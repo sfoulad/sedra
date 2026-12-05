@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { FouladError } from "../errors"
 import { erpBusinessOf } from "./business"
@@ -106,8 +107,19 @@ async function clearableItems(c: any, tenantId: string, items: unknown) {
   if (unknown.length) throw new FouladError("unprocessable", "Some items are not payments or journals recorded for this business", { reason: "unknown_items", items: unknown.slice(0, 20) })
   const wrong = ids.filter((id) => !CLEARABLE_TYPES.includes(byId.get(id).type))
   if (wrong.length) throw new FouladError("unprocessable", "Only payments, deposits, payouts, refunds, expenses and supplier payments can be cleared", { reason: "not_clearable", items: wrong.slice(0, 20) })
+  const failed = ids.filter((id) => byId.get(id).status === "failed_permanent")
+  if (failed.length) throw new FouladError("conflict", "Some items were refused by accounting (dead letter); fix or retry them before clearing", { reason: "item_failed", items: failed.slice(0, 20) })
   return ids
 }
+
+/** A live (not failed) bill of this business with the same supplier and bill number, other than `exceptEventId`. */
+export async function duplicateBillOf(c: any, tenantId: string, supplierId: string, billNo: string, exceptEventId: string, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
+  const { rows } = await db.raw(
+    `select event_id from foulad_erp_outbox where tenant_id = ? and type = 'purchase.invoiced' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'supplier_id' = ? and payload->>'bill_no' = ? and event_id <> ? limit 1`, [tenantId, supplierId, billNo, exceptEventId])
+  return (rows[0]?.event_id as string | undefined) ?? null
+}
+const duplicateBill = (eventId: string) => new FouladError("conflict", "A supplier bill with this supplier and bill number is already recorded", { reason: "duplicate_bill", event_id: eventId })
 
 type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
 
@@ -125,7 +137,12 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
 /** Side-effect-free: the validated event that would be enqueued (dry run and approval preview). */
 export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, input: any, env: NodeJS.ProcessEnv = process.env) {
   await requireActiveErp(ctx.container, ctx.tenantId!, env)
-  const s = await shape(ctx, kind, input, eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview"))
+  const previewId = eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview")
+  const s = await shape(ctx, kind, input, previewId)
+  if (kind === "purchase.invoiced") {
+    const dup = await duplicateBillOf(ctx.container, ctx.tenantId!, String(s.event.supplier_id), String(s.event.bill_no), previewId)
+    if (dup) throw duplicateBill(dup)
+  }
   return { would_enqueue: { type: s.type, event: { ...s.event, event_id: undefined }, waits_for: s.dependsOn }, beta: true }
 }
 
@@ -135,7 +152,21 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   await requireActiveErp(ctx.container, tenantId, env)
   const eventId = eventIdFor(kind, tenantId, ctx.actor, keyOf(ctx))
   const s = await shape(ctx, kind, input, eventId)
-  const r = await enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn }, env)
+  const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn }, env)
+  let r: Awaited<ReturnType<typeof enqueue>>
+  if (kind === "purchase.invoiced") {
+    // One bill per supplier and bill number: the check and the enqueue run under a transaction-scoped advisory lock, so two
+    // requests with different keys cannot both pass. The same key (same event id) is a replay and never a duplicate.
+    const supplier = String(s.event.supplier_id), billNo = String(s.event.bill_no)
+    r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:purchase-bill:${tenantId}:${supplier}:${billNo}`])
+      if (!(await findByEventId(ctx.container, eventId))) {
+        const dup = await duplicateBillOf(ctx.container, tenantId, supplier, billNo, eventId, trx)
+        if (dup) throw duplicateBill(dup)
+      }
+      return enqueue()
+    })
+  } else r = await enqueue()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: r.reason })
   if (r.row.status === "failed_permanent") throw new FouladError("unprocessable", "ERP would refuse this record", { reason: "erp_contract_violation", violation: r.row.last_error_reason ?? null })
   return { ...shapeRow(r.row), duplicate: r.status === "exists", beta: true }

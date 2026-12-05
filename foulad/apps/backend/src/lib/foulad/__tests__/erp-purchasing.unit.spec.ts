@@ -1,5 +1,7 @@
 import { erpContractViolation } from "../erp/events"
-import { buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf } from "../erp/purchasing"
+import { getCapability } from "../registry"
+import "../capabilities/purchasing"
+import { duplicateBillOf, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf } from "../erp/purchasing"
 
 /** Purchasing and bank clearing events: the Core mirror of ERP's events.py rules (purchase.invoiced, purchase.paid, bank.cleared). */
 const bill = { date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }] }
@@ -98,5 +100,30 @@ describe("status shape", () => {
     expect(failed).toMatchObject({ state: "failed", failure_reason: "http_422", retry_reason: null, amount: "1.250", waits_for: ["pur_y:invoiced"] })
     expect(shapeRow({ event_id: "pur_x:invoiced", type: "purchase.invoiced", status: "pending", last_error_reason: "http_503", payload: { lines: [{}, {}], bill_no: "B1", supplier_id: "s" } })).toMatchObject({ state: "pending", failure_reason: null, retry_reason: "http_503", lines: 2, erp_document: null })
     expect(shapeRow({ event_id: "bnk_x:cleared", type: "bank.cleared", status: "applied", erp_document: "ACC-PAY-1", payload: { items: ["a", "b", "c"] } })).toMatchObject({ state: "applied", erp_document: "ACC-PAY-1", items: 3 })
+  })
+})
+
+describe("duplicate bill lookup", () => {
+  it("looks for a live bill of this business with the same supplier and bill number, other than the event itself", async () => {
+    const seen: any[] = []
+    const db = (rows: any[]) => ({ raw: async (q: string, p: any[]) => { seen.push({ q, p }); return { rows } } })
+    expect(await duplicateBillOf(null, "ten_1", "sup_1", "INV-77", "pur_me:invoiced", db([{ event_id: "pur_other:invoiced" }]))).toBe("pur_other:invoiced")
+    expect(await duplicateBillOf(null, "ten_1", "sup_1", "INV-77", "pur_me:invoiced", db([]))).toBeNull()
+    expect(seen[0].p).toEqual(["ten_1", "sup_1", "INV-77", "pur_me:invoiced"])
+    expect(seen[0].q).toMatch(/status <> 'failed_permanent'/)
+    expect(seen[0].q).toMatch(/tenant_id = \?/)
+  })
+})
+
+describe("schema limits match the contract (200 lines, 200 items)", () => {
+  const parse = (name: string, input: any) => getCapability(name)!.input.safeParse(input).success
+  const line = { sku: "A", qty: "1", price: "1" }
+  const id = (i: number) => `pay_order_${String(i).padStart(4, "0")}:captured`
+  it("accepts 200 and refuses 201 at the schema", () => {
+    const inv = (n: number) => ({ date: "2026-12-05", supplier_id: "s", bill_no: "b", lines: Array.from({ length: n }, () => line) })
+    expect(parse("finance.purchases.invoice", inv(200))).toBe(true)
+    expect(parse("finance.purchases.invoice", inv(201))).toBe(false)
+    expect(parse("finance.bank.clear", { date: "2026-12-07", items: Array.from({ length: 200 }, (_, i) => id(i)) })).toBe(true)
+    expect(parse("finance.bank.clear", { date: "2026-12-07", items: Array.from({ length: 201 }, (_, i) => id(i)) })).toBe(false)
   })
 })

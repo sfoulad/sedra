@@ -10,7 +10,7 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { purchasingStatus } from "../../src/lib/foulad/erp/purchasing"
+import { purchasingStatus, recordPurchasing } from "../../src/lib/foulad/erp/purchasing"
 
 jest.setTimeout(240 * 1000)
 
@@ -32,9 +32,10 @@ medusaIntegrationTestRunner({
       const erp = () => c().resolve(ERP_MODULE) as any
       const rows = async (filter: any = {}) => erp().listErpOutboxEvents(filter, { take: 200 })
       const who = (id: string, tenant: string, role: any) => ({ type: "user" as const, id, scopes: "*" as const, platformAdmin: false, memberships: { [tenant]: role } })
-      const owner = () => who("user_it_pur_owner", t.A.tenant.id, "owner")
+      let seq = 0 // a fresh owner id per test: the per-actor write rate limit (30 a minute) is process-wide
+      const owner = () => who(`user_it_pur_owner_${seq}`, t.A.tenant.id, "owner")
       const viewer = () => who("user_it_pur_viewer", t.A.tenant.id, "viewer")
-      const ownerB = () => who("user_it_pur_owner_b", t.B.tenant.id, "owner")
+      const ownerB = () => who(`user_it_pur_owner_b_${seq}`, t.B.tenant.id, "owner")
       const ownerReal = () => who("user_it_pur_owner_r", t.REAL.tenant.id, "owner")
       const run = (actor: any, capability: string, input: any, opts: { key?: string; dry_run?: boolean; tenant: string }) =>
         invokeCapability(c(), actor, { capability, tenant: opts.tenant, input, idempotency_key: opts.key ?? `it-pur-${++n}-${Date.now()}`, dry_run: opts.dry_run }, { channel: "test" } as any)
@@ -42,6 +43,7 @@ medusaIntegrationTestRunner({
       const bill = (over: any = {}) => ({ date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }], ...over })
 
       beforeEach(async () => {
+        seq++
         const mk = async (handle: string, flagged: boolean) => {
           const r = await provisionTenant(c(), { handle, name: handle })
           if (flagged) await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
@@ -79,7 +81,7 @@ medusaIntegrationTestRunner({
         const billId = inv.data.event_id
         expect(billId).toMatch(/^pur_[0-9a-f]{24}:invoiced$/)
         const [row] = await rows({ event_id: billId })
-        expect(row).toMatchObject({ tenant_id: t.A.tenant.id, type: "purchase.invoiced", status: "pending", actor_type: "user", actor_id: "user_it_pur_owner" })
+        expect(row).toMatchObject({ tenant_id: t.A.tenant.id, type: "purchase.invoiced", status: "pending", actor_type: "user", actor_id: owner().id })
         expect(row.payload).toMatchObject({ supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", vat: true, lines: [{ sku: "SYN-WIDGET", qty: 2, price: 1.25 }] })
 
         const pay: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: billId, amount: "1.250", paid_from: "cash" })
@@ -112,9 +114,62 @@ medusaIntegrationTestRunner({
         const changed: any = await A("finance.purchases.invoice", bill({ bill_no: "INV-78" }), { key: "it-pur-key-0001" })
         expect(changed.error.code).toBe("idempotency_conflict")
         // A different key is a different bill.
-        const other: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-key-0002" })
+        const other: any = await A("finance.purchases.invoice", bill({ bill_no: "INV-OTHER" }), { key: "it-pur-key-0002" })
         expect(other.data.event_id).not.toBe(first.data.event_id)
         expect(await rows()).toHaveLength(2)
+      })
+
+      it("one live bill per supplier and bill number: 409 duplicate_bill, replay of the same key is not a duplicate, a failed bill can be re-recorded, concurrent requests cannot both pass", async () => {
+        const first: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-dup-0001" })
+        const dup: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-dup-0002" })
+        expect(dup.error).toMatchObject({ code: "conflict", details: { reason: "duplicate_bill", event_id: first.data.event_id } })
+        const dry: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-dup-0003", dry_run: true })
+        expect(dry.error.details.reason).toBe("duplicate_bill")
+        // Same key again: the pipeline replays, and a direct handler call returns the original event, never 409.
+        expect(((await A("finance.purchases.invoice", bill(), { key: "it-pur-dup-0001" })) as any).data.event_id).toBe(first.data.event_id)
+        const direct = await recordPurchasing({ container: c(), actor: { type: "user", id: owner().id }, tenantId: t.A.tenant.id, requestId: "req_it_dup_1", idempotencyKey: "it-pur-dup-0001" }, "purchase.invoiced", bill())
+        expect(direct).toMatchObject({ event_id: first.data.event_id, duplicate: true })
+        // Another supplier or another bill number is a different bill; another business may reuse both.
+        expect(((await A("finance.purchases.invoice", bill({ supplier_id: "sup_2" }))) as any).ok).toBe(true)
+        expect(((await A("finance.purchases.invoice", bill({ bill_no: "INV-78" }))) as any).ok).toBe(true)
+        expect(((await run(ownerB(), "finance.purchases.invoice", bill(), { tenant: "pur-b" })) as any).ok).toBe(true)
+        // Concurrent requests with different keys: exactly one wins.
+        const race: any[] = await Promise.all([1, 2, 3, 4].map((i) => A("finance.purchases.invoice", bill({ bill_no: "INV-RACE" }), { key: `it-pur-race-000${i}` })))
+        expect(race.filter((r) => r.ok)).toHaveLength(1)
+        expect(race.filter((r) => !r.ok).every((r) => r.error.details.reason === "duplicate_bill")).toBe(true)
+        expect(await rows({ tenant_id: t.A.tenant.id, type: "purchase.invoiced" })).toHaveLength(4)
+        // A failed bill does not block the same number: it can be recorded again.
+        await erp().updateErpOutboxEvents({ id: (await rows({ event_id: first.data.event_id }))[0].id, status: "failed_permanent", last_error_reason: "http_422" })
+        const again: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-dup-0004" })
+        expect(again.ok).toBe(true)
+        expect(again.data.event_id).not.toBe(first.data.event_id)
+        // The route answers 409.
+        const user = ((await createUsersWorkflow(c()).run({ input: { users: [{ email: "pur-dup@example.test" }] } as any })).result as any)[0].id as string
+        await (c().resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: t.A.tenant.id, actor_type: "user", actor_id: user, role: "manager" }])
+        const tok = (await issueSession(c(), user, "email")).access_token
+        const res = await api.post("/sedra/app/businesses/pur-a/finance/purchases", bill(), { headers: { authorization: `Bearer ${tok}`, "idempotency-key": "it-pur-dup-route" }, validateStatus: () => true })
+        expect(res.status).toBe(409)
+        expect(res.data.error.details.reason).toBe("duplicate_bill")
+      })
+
+      it("a dead-lettered payment cannot be cleared: 409 item_failed lists the ids", async () => {
+        const inv: any = await A("finance.purchases.invoice", bill())
+        const p1: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: inv.data.event_id, amount: "1" })
+        const p2: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: inv.data.event_id, amount: "0.500" })
+        await erp().updateErpOutboxEvents({ id: (await rows({ event_id: p1.data.event_id }))[0].id, status: "failed_permanent", last_error_reason: "http_422" })
+        const r: any = await A("finance.bank.clear", { date: "2026-12-07", items: [p1.data.event_id, p2.data.event_id] })
+        expect(r.error).toMatchObject({ code: "conflict", details: { reason: "item_failed", items: [p1.data.event_id] } })
+        expect((await rows({ type: "bank.cleared" }))).toHaveLength(0)
+        expect(((await A("finance.bank.clear", { date: "2026-12-07", items: [p2.data.event_id] })) as any).ok).toBe(true)
+      })
+
+      it("schema limits: 201 lines or 201 items is a schema error (400 invalid_input), nothing is enqueued", async () => {
+        const many = Array.from({ length: 201 }, () => ({ sku: "A", qty: "1", price: "1" }))
+        const r: any = await A("finance.purchases.invoice", bill({ lines: many }))
+        expect(r.error.code).toBe("invalid_input")
+        const k: any = await A("finance.bank.clear", { date: "2026-12-07", items: Array.from({ length: 201 }, (_, i) => `pay_order_${String(i).padStart(4, "0")}:captured`) })
+        expect(k.error.code).toBe("invalid_input")
+        expect(await rows()).toHaveLength(0)
       })
 
       it("input ERP would refuse is 422 and nothing is enqueued", async () => {
@@ -180,7 +235,7 @@ medusaIntegrationTestRunner({
         const decided: any = await decideApproval(c(), owner(), p.data.approval_id, "approve")
         expect(decided.status).toBe("executed")
         const [row] = await rows()
-        expect(row).toMatchObject({ type: "purchase.invoiced", actor_type: "user", actor_id: "user_it_pur_owner", status: "pending" })
+        expect(row).toMatchObject({ type: "purchase.invoiced", actor_type: "user", actor_id: owner().id, status: "pending" })
         // Same for a payment and a clearance proposal.
         const pp = await ai("finance.purchases.pay", { tenant: "pur-a", idempotency_key: "it-pur-ai-0002", input: { date: "2026-12-06", purchase_event_id: row.event_id, amount: "2.500" } })
         expect(pp.data.status).toBe("pending_approval")
