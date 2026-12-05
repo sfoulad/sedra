@@ -13,6 +13,7 @@ export type FouladErrorCode =
   | "internal"
   | "unavailable"
   | "report_window_too_large"
+  | "unprocessable"
 
 const STATUS: Record<FouladErrorCode, number> = {
   unauthenticated: 401,
@@ -29,6 +30,7 @@ const STATUS: Record<FouladErrorCode, number> = {
   internal: 500,
   unavailable: 503,
   report_window_too_large: 422,
+  unprocessable: 422,
 }
 
 /** Short user-facing titles per stable code (the message carries specifics). Additive field: error.user_message. */
@@ -47,6 +49,7 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
   unavailable: { en: "This is temporarily unavailable. Try again shortly", ar: "هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل" },
   report_window_too_large: { en: "Choose a shorter period", ar: "اختر فترة أقصر" },
+  unprocessable: { en: "These details cannot be accepted. Check them and try again", ar: "لا يمكن قبول هذه البيانات. راجعها وحاول مرة أخرى" },
 }
 
 /**

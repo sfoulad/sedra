@@ -16,7 +16,7 @@ export const ErpOutboxEvent = model
     tenant_id: model.text().index(),
     /** The business id bound at enqueue time; delivery refuses a row whose tenant now maps to another id. */
     erp_business_id: model.text(),
-    type: model.enum(["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated"]),
+    type: model.enum(["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared"]),
     /** The source record (order or payment id), for support and reconciliation. */
     source_id: model.text(),
     /** The ERP event exactly as sent (ERP rejects unknown fields): never Core's own figures. */

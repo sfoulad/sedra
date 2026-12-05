@@ -97,7 +97,7 @@ export type ProblemBucket = (typeof PROBLEM_BUCKETS)[number]
 
 const SECURITY = new Set(["unauthenticated", "forbidden", "tenant_forbidden", "not_a_member", "rate_limited"])
 // report_window_too_large (422): the caller asked for a period too large to report; a request to narrow, not a fault.
-const VALIDATION = new Set(["invalid_input", "tenant_required", "idempotency_key_required", "report_window_too_large"])
+const VALIDATION = new Set(["invalid_input", "tenant_required", "idempotency_key_required", "report_window_too_large", "unprocessable"])
 const APPLICATION = new Set(["not_found", "conflict", "idempotency_conflict"])
 const SERVER = new Set(["internal", "unavailable"])
 

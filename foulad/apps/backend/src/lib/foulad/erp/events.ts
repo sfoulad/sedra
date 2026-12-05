@@ -421,7 +421,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -437,6 +437,9 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
   "profile.updated": ["type", "event_id", "profile"],
+  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat"],
+  "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
+  "bank.cleared": ["type", "event_id", "date", "items"],
 }
 
 /**
@@ -506,6 +509,19 @@ export function erpContractViolation(ev: any): string | null {
       if (!Number.isInteger(ev.version) || ev.version < 1) return "version: invalid"
       if (typeof ev.name_en !== "string" || !ev.name_en || ev.name_en.length > 140) return "name_en: required"
       if (typeof ev.is_stock_item !== "boolean" || typeof ev.accounting_category !== "string" || !ev.accounting_category || /[<>"\\]/.test(ev.accounting_category)) return "is_stock_item/accounting_category: invalid"
+      return null
+    case "purchase.invoiced":
+      if (!SHORT_RE.test(String(ev.supplier_id ?? ""))) return "supplier_id: invalid"
+      if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
+      if (!SHORT_RE.test(String(ev.bill_no ?? ""))) return "bill_no: invalid"
+      if (ev.vat !== undefined && typeof ev.vat !== "boolean") return "vat: boolean"
+      return skuLines(true)
+    case "purchase.paid":
+      if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "bank.cleared":
+      if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
       return null
     case "profile.updated":
       return ev.profile && typeof ev.profile === "object" && Number.isInteger(ev.profile.version) ? null : "profile: invalid"
