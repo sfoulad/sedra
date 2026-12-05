@@ -1126,7 +1126,7 @@ medusaIntegrationTestRunner({
 
         it("the probe records new_id (and raises an alert) when Tap does not honour the reference, so the evidence is never a false PASS", async () => {
           const { inv } = await subscribePro(qa, T0)
-          const r = await requestRefund(c(), inv.id, { amount: "1.000", reason: "probe", end_subscription: false }, { key: "probe-refund-key2", actor: "user:admin_it", now: at(1) })
+          const r = await requestRefund(c(), inv.id, { amount: "1.000", reason: "probe", end_subscription: false }, { key: "probe-refund-again", actor: "user:admin_it", now: at(1) })
           tap.state.ignoreIdempotent = true
           const out: any = await qaIdempotencyProbe(c(), adminActor(), await tenantOf(qa), { refund_id: r.refund.id })
           expect(out.charge).toMatchObject({ same: false, verdict: "new_id" })
