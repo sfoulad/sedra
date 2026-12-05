@@ -120,7 +120,10 @@ Merchants record their own expenses (`finance.expenses.*`, `/businesses/{t}/fina
   `[from, to)`.
 - `expenses_total`: the business's own expenses in the period (deleted ones excluded; vendor seats' expenses are
   separate).
-- `net_before_tax = net_sales - expenses_total`, in the same currency only. The sales report and the business overview
+- `expenses_cost_total`: expenses at cost, that is gross minus recoverable input VAT (`recoverable_vat_total`); non-recoverable
+  VAT (`non_recoverable_vat_total`) stays part of the cost.
+- `net_before_tax = net_sales - expenses_cost_total`, in the same currency only (equal to `net_sales - expenses_total`
+  when no expense carries recoverable VAT). The sales report and the business overview
   add these for managers and owners (never for marketplace vendor seats), without changing existing fields.
 - `net_before_tax` is `null` when the sales are filtered by channel, payment method, payment status or category.
 - Test businesses' expenses count only in the sandbox environment.

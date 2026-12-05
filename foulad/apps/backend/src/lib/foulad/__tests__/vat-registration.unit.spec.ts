@@ -48,13 +48,13 @@ describe("VAT registration setting", () => {
     const pg = { raw: jest.fn(async (sql: string, b: any[]) => (raws.push({ sql, b }), { rows: [{ id: "ten_1" }] })) }
     const c = { resolve: (k: string) => (k === TENANT_MODULE ? svc : k === "__pg_connection__" ? pg : null) }
     const r = await setVatRegistration(c, "ten_1", { registered: true, number: "200-000-000-000-003" }, "user:u1")
-    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" }, changed: true })
+    expect(r).toEqual({ previous: { registered: false, number: null }, vat: { registered: true, number: "200000000000003" }, window: { effective_from: null, effective_to: null }, changed: true })
     // One statement that touches only the vat key, so it can't revert another key. The other settings writers write only
     // their own keys too (writeTenantSettingKeys, tenant-settings.unit.spec.ts), so none of them can revert vat.
     expect(svc.updateTenants).not.toHaveBeenCalled()
     expect(raws).toHaveLength(1)
     expect(raws[0].sql).toMatch(/jsonb_set\(.*'\{vat\}'/s)
-    expect(JSON.parse(raws[0].b[0])).toEqual({ registered: true, number: "200000000000003", updated_at: expect.any(String), updated_by: "user:u1" })
+    expect(JSON.parse(raws[0].b[0])).toEqual({ registered: true, number: "200000000000003", effective_from: null, effective_to: null, updated_at: expect.any(String), updated_by: "user:u1" })
     expect(raws[0].b[1]).toBe("ten_1")
     await expect(setVatRegistration(c, "ten_1", { registered: true, number: "123" }, "user:u1")).rejects.toMatchObject({ code: "invalid_input" })
     expect(raws).toHaveLength(1)

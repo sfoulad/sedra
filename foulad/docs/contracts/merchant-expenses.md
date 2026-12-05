@@ -8,10 +8,10 @@ never Sedra revenue. Not a tax figure.
 
 ## Rules
 
-- **Currency:** always the business currency (`default_currency_code`), with its decimals (BHD, KWD, OMR: 3; others 2).
+- **Currency:** always the business currency (`default_currency_code`), with its decimals (BHD, KWD, OMR and four more: 3; JPY and similar: 0; others 2; see "Exact decimal format").
   Amounts are returned as **decimal strings** (`"12.345"`) and sums are exact. `amount` and `vat_amount` may be sent
   either as a JSON number (`12.345`) or, additively since 2026-12-05, as a **decimal string** (`"12.345"`); prefer
-  strings, which cannot lose precision. See "Amounts as decimal strings" below.
+  strings, which cannot lose precision. See "Exact decimal format" and "Amounts as decimal strings" below.
   Currencies are never added together.
 - **Date:** `date` is a calendar date `YYYY-MM-DD` in the business timezone, not in the future. In a report period
   (`from` inclusive, `to` exclusive, instants), an expense counts when the start of its date falls in the period.
@@ -106,8 +106,10 @@ clients that ignore the new fields keep working, and `amount` still means the gr
   `supplier_bill`, from the purchasing feature) mark an expense owned by another record. Such an expense cannot be
   corrected or deleted here: `409 conflict / managed_by_source` (`details.source`, `details.source_id`). The app should
   hide edit and delete for `source != "manual"`.
-- **Unchanged:** `expenses_total` and `net_before_tax` keep their meaning (gross `amount`); the expense summary does not
-  split VAT. The history records changes to the new fields like any other.
+- **Changed afterwards (2026-12-05, VAT by expense date):** VAT eligibility, the recoverable flag, the approval preview and
+  the profit figures are defined in "VAT by expense date", "Recoverable and non-recoverable VAT" and "Profit before tax
+  in the sales report" below. `amount` and `expenses_total` still mean the gross paid. The history records changes to the
+  new fields like any other.
 - **Capabilities:** the same fields on `finance.expenses.create` and `finance.expenses.update` (MCP `finance_expenses_*`).
   The approval kind and summary are unchanged.
 
@@ -126,6 +128,94 @@ exactly as before.
   `400 invalid_input`. For `vat_amount`, a value that is zero, negative or not below the amount keeps `invalid_vat_amount`
   when sent as a number; as a string, zero or negative is `invalid_amount` and not-below-the-amount is `invalid_vat_amount`.
 
+## Exact decimal format (Apple: build against this text)
+
+This is what the code does (`lib/foulad/finance/money.ts`, `lib/foulad/expenses.ts` `money()`), not an aspiration.
+
+- **Type:** every money amount in a response is a JSON **string**, never a number: `"12.500"`. Never parse it as a float;
+  use a decimal type (Swift `Decimal(string:)`).
+- **Scale (decimals) is fixed per currency and always present, trailing zeros included.** BHD, KWD, OMR, JOD, TND, LYD and IQD: exactly **3**
+  digits after the point (`"1.500"`, never `"1.5"`; zero is `"0.000"`; a negative is `"-12.695"`). USD, EUR and other
+  2-decimal currencies: exactly 2 (`"1.50"`, `"0.00"`). JPY and the other 0-decimal currencies: no point (`"5"`); CLF and UYW: 4. The table is `CURRENCY_DECIMALS` in `money-precision.ts`. The scale comes from the
+  expense's `currency_code`, which is the business currency; currencies are never added together.
+- **Format:** optional leading `-`, digits, then `.` and the fixed number of digits. No thousands separator, no exponent, no
+  `+`, no spaces, no locale. The point is always `.`.
+- **Input:** `amount` and `vat_amount` accept a JSON number or a decimal string (`"12"`, `"12.5"`, `"12.500"` are all
+  fine; `"1,5"`, `"1e3"`, `"-1"`, `"٣"` are refused `invalid_amount`). Input may carry fewer decimals than the scale; it
+  is returned padded (`"12"` is stored and returned as `"12.000"`). **Input is never rounded:** more decimals than the
+  scale is `400 invalid_input / too_many_decimals` (`details.decimals` = the scale), in the number and string form alike.
+  Send strings: a JSON number such as `1.0005` is judged by its shortest decimal form, and one in exponent notation is
+  refused.
+- **Limits:** `amount` is more than 0 and at most `100000000`; `vat_amount` is more than 0 and less than `amount`.
+- **VAT is recorded, not computed.** `vat_amount` is exactly what the supplier invoice shows; Core never derives it from a
+  rate and never rounds it. `net_amount` = `amount - vat_amount` and `cost_amount` = `amount - recoverable VAT` are exact
+  subtractions of two values that already have the scale, so they need no rounding.
+- **Sums** (list `totals`, summary, sales report) add the stored values exactly (Postgres `numeric`, then decimal
+  arithmetic) and print the result at the scale. They are never summed as floats and never across currencies.
+- **Rounding rule** (only where a result could have more decimals than the scale, for example a percentage or a product
+  in the shared finance code, and the display of a stored value that is over-precise): **half away from zero** to the
+  currency's scale (`0.0005` becomes `0.001`, `-0.0005` becomes `-0.001`, `40.0025` becomes `40.003`). Where VAT is computed
+  from a rate (checkout, invoices) it is rounded per line with this rule and the rounded lines are then summed; the sum
+  of rounded lines, not the rounded sum, is the total. Merchant expenses never round: they refuse instead.
+
+## VAT by expense date (additive, 2026-12-05)
+
+Input VAT is judged by the business's VAT registration **on the expense date** (`date`), not by today's registration.
+
+- **Registration dates:** `POST /businesses/{tenant}/vat` accepts, besides `registered` and `number`, optional
+  `effective_from` and `effective_to` (`YYYY-MM-DD`, business calendar dates). `GET` returns them (`null` when unset).
+  `effective_to` is allowed only with `registered: false` (the date a registration ended, inclusive) and must not be
+  before `effective_from`; otherwise `400 invalid_input / invalid_effective_date` or `effective_to_requires_deregistration`.
+- **Rule:** an expense may carry `vat_amount` only when the business was registered on its `date`: `effective_from <= date`
+  and (no `effective_to` or `date <= effective_to`). Owner decision 2026-12-05: a registration without a recorded
+  `effective_from` (including those recorded before the field existed) is not assumed for any date and no date is
+  invented; VAT on an expense is refused with `vat_effective_from_required` until the owner records the real date
+  (charging VAT at checkout is unaffected: it follows `registered`). A business that has never been registered has no
+  registration on any date.
+- **Reconciliation flags:** `GET` and `POST …/vat` also return `needs_effective_from` (a registration without its date)
+  and `expenses_to_review` (expenses that carry VAT on a date the registration does not cover; all VAT expenses while the
+  date is unknown). Existing expenses are never changed by a registration change: they are counted for the owner to
+  review and correct (remove the VAT or fix the date).
+- **Refusals** (`400 invalid_input`, on create, update and in the approval preview):
+  - `vat_not_registered`: the business has no registration at all (unchanged).
+  - `vat_effective_from_required`: it is registered but the date the registration took effect is not recorded.
+    `details`: `expense_date`, `effective_from: null`, `effective_to`, `registration_state: "effective_from_unknown"`.
+  - `vat_not_registered_on_date`: it has, but not on the expense date. `details`: `expense_date`, `effective_from`,
+    `effective_to` (either may be `null`) and `registration_state` (`before_effective_from` or `after_effective_to`).
+    The user message says to remove the VAT or correct the date.
+- **Edits:** changing `date` of an expense that keeps VAT, or setting `vat_amount`, re-checks the rule on the new date.
+  Changing only the amount, description and so on of an existing expense does not (a registration that changed later
+  never blocks fixing an old expense).
+
+## Recoverable and non-recoverable VAT (additive, 2026-12-05)
+
+- **Request:** `vat_recoverable` (boolean, optional, default `true`) on create and update: whether the VAT is recoverable
+  input VAT (reclaimed from the tax authority, so not a cost) or VAT the business cannot recover (part of the cost). It
+  needs a `vat_amount` (on the expense or in the same request), else `400 invalid_input / vat_recoverable_without_vat`.
+  Clearing the VAT resets it to `true`.
+- **Response fields on `expense` (always present):** `vat_recoverable` (`true`, `false`, or `null` when there is no VAT),
+  `vat_treatment` (`"none"`, `"recoverable_input_vat"` or `"non_recoverable_vat"`) and `cost_amount` (decimal string:
+  `amount` minus recoverable VAT; equal to `amount` with no VAT or non-recoverable VAT). `net_amount` is unchanged
+  (`amount - vat_amount`). Expenses recorded before this field read as `vat_recoverable: true` when they have VAT.
+- **Totals:** list `totals.by_currency[]` and summary `summary.by_currency[]`, `by_category[].by_currency[]`,
+  `by_payment_method[].by_currency[]` and `series[].by_currency[]` gain `recoverable_vat_total`,
+  `non_recoverable_vat_total` and `cost_total` (decimal strings); `total` stays the gross.
+
+## Approval preview (additive, 2026-12-05)
+
+The preview of `finance.expenses.update` (dry run and the approval request an AI proposal becomes) is now:
+`{ expense_id, before, after, changes, will_record }`.
+
+- `before` and `after`: `{ date, amount, vat_amount, vat_recoverable, vat_treatment, net_amount, cost_amount }` (decimal
+  strings; `vat_amount` and `vat_recoverable` are `null` without VAT). `after` is the expense as it will be once approved.
+- `changes`: only the fields that change, each `{ from, to }` (same keys as the history: `date`, `amount`, `vat_amount`,
+  `vat_recoverable`, `category`, ...). A change that touches only the VAT shows only the VAT fields; it is never reduced
+  to the gross amount.
+- `will_record`: the new values of the changed fields (kept from the earlier preview shape).
+- The same validation as the real edit runs, so a refusal such as `vat_not_registered_on_date` appears in the preview.
+- The preview of `finance.expenses.create` now also shows `vat_recoverable`, `vat_treatment`, `net_amount` and
+  `cost_amount` inside `will_record` when it carries VAT.
+
 ## Profit before tax in the sales report (additive)
 
 These calls gain new fields for managers and owners (not for marketplace vendor seats):
@@ -135,11 +225,17 @@ These calls gain new fields for managers and owners (not for marketplace vendor 
 
 Existing fields do not change, and viewers get the report exactly as before.
 
-- `summary.by_currency[].expenses_total`: the period's expenses in that currency.
-- `summary.by_currency[].net_before_tax`: `net_sales - expenses_total`, same currency only.
-- `expenses`: `{ by_currency: [{ currency_code, count, expenses_total, net_sales, net_before_tax }], net_before_tax_available, note?, is_tax_figure: false }`.
+- `summary.by_currency[].expenses_total`: the period's expenses in that currency, gross (VAT included).
+- `summary.by_currency[].recoverable_vat_total`, `.non_recoverable_vat_total` (additive, 2026-12-05): the VAT inside
+  `expenses_total`, split by recoverability.
+- `summary.by_currency[].expenses_cost_total` (additive, 2026-12-05): `expenses_total - recoverable_vat_total`, the
+  expenses that count as a cost.
+- `summary.by_currency[].net_before_tax`: `net_sales - expenses_cost_total`, same currency only. **Changed 2026-12-05:**
+  it used to subtract the gross `expenses_total`. Recoverable input VAT is not an expense, so it no longer reduces profit;
+  non-recoverable VAT is part of the cost and still does. The two figures are equal when no expense has recoverable VAT.
+- `expenses`: `{ by_currency: [{ currency_code, count, expenses_total, recoverable_vat_total, non_recoverable_vat_total, expenses_cost_total, net_sales, net_before_tax }], net_before_tax_available, note?, is_tax_figure: false }`.
   It also lists a currency that has expenses but no sales, so `net_before_tax` can be negative.
-- `definitions.expenses_total` and `definitions.net_before_tax`.
+- `definitions.expenses_total`, `.recoverable_vat_total`, `.non_recoverable_vat_total`, `.expenses_cost_total` and `.net_before_tax`.
 
 When the sales report is filtered (`channel`, `payment_method`/`payment_provider`, `payment_status`, `category`),
 `net_before_tax` is `null` and `net_before_tax_available` is `false`, because expenses cover the whole business.
@@ -163,6 +259,8 @@ Branch on `details.reason`.
 | 404 | `not_found` | unknown id, another business's id, deleted (for update), no receipt | Not found | غير موجود |
 | 409 | `conflict` / `revision_conflict` (`current_revision`) | `if_revision` is stale | This expense was changed by someone else. Reload it and try again | عدّل شخص آخر هذا المصروف. أعد تحميله وحاول مرة أخرى |
 | 400 | `invalid_input` / `vat_not_registered` | `vat_amount` sent for a business without a VAT registration | VAT can be recorded only after the business records its VAT registration | لا يمكن تسجيل ضريبة القيمة المضافة إلا بعد تسجيل النشاط في الضريبة |
+| 400 | `invalid_input` / `vat_not_registered_on_date` | `vat_amount` on an expense dated before the VAT registration took effect (or after it ended); `details.expense_date`, `effective_from`, `effective_to`, `registration_state` | VAT cannot be recorded on an expense dated 2026-09-15: the business was not VAT registered on that date. Remove the VAT or correct the date. | لا يمكن تسجيل الضريبة على مصروف بتاريخ 2026-09-15: لم يكن النشاط مسجلاً في ضريبة القيمة المضافة في ذلك التاريخ. احذف الضريبة أو صحّح التاريخ. |
+| 400 | `invalid_input` / `vat_recoverable_without_vat` | `vat_recoverable` sent for an expense without `vat_amount` | Say whether VAT is recoverable only when the expense has a VAT amount | حدّد قابلية استرداد الضريبة فقط عند وجود مبلغ ضريبة |
 | 400 | `invalid_input` / `invalid_vat_amount` | `vat_amount` is zero, negative or not less than `amount` | The VAT amount must be less than the expense amount (the amount includes VAT) | يجب أن تكون الضريبة أقل من مبلغ المصروف (المبلغ شامل الضريبة) |
 | 400 | `invalid_input` / `invalid_vat_number` | `supplier_vat_number` is not 15 digits | Enter the 15-digit VAT account number from your NBR registration. | أدخل رقم حساب ضريبة القيمة المضافة المكوّن من 15 رقمًا من تسجيلك لدى الجهاز الوطني للإيرادات. |
 | 409 | `conflict` / `managed_by_source` | update or delete of an expense whose `source` is not `manual` | This expense was created from another record (for example a supplier bill). Change it there | أُنشئ هذا المصروف من سجل آخر (مثل فاتورة مورد). عدّله من هناك |

@@ -71,8 +71,8 @@ describe("profit before tax in the sales report", () => {
     // USD sales are never reduced by BHD expenses.
     expect(usd).toMatchObject({ ...before[1], expenses_total: "0.00", net_before_tax: "50.00" })
     expect((r as any).expenses.by_currency).toEqual([
-      { currency_code: "bhd", count: 3, expenses_total: "40.003", net_sales: "100.105", net_before_tax: "60.103" },
-      { currency_code: "usd", count: 0, expenses_total: "0.00", net_sales: "50.00", net_before_tax: "50.00" },
+      { currency_code: "bhd", count: 3, expenses_total: "40.003", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", expenses_cost_total: "40.003", net_sales: "100.105", net_before_tax: "60.103" },
+      { currency_code: "usd", count: 0, expenses_total: "0.00", recoverable_vat_total: "0.00", non_recoverable_vat_total: "0.00", expenses_cost_total: "0.00", net_sales: "50.00", net_before_tax: "50.00" },
     ])
     expect((r as any).definitions).toMatchObject({ net_sales: "x", net_before_tax: expect.any(String), expenses_total: expect.any(String) })
   })
@@ -81,7 +81,7 @@ describe("profit before tax in the sales report", () => {
     const r: any = report([])
     await withExpenses(containerWith([{ currency_code: "bhd", total: "12.5", count: 1 }]) as any, manager as any, tenant, period(), r)
     expect(r.summary.by_currency).toEqual([])
-    expect(r.expenses.by_currency).toEqual([{ currency_code: "bhd", count: 1, expenses_total: "12.500", net_sales: "0.000", net_before_tax: "-12.500" }])
+    expect(r.expenses.by_currency).toEqual([{ currency_code: "bhd", count: 1, expenses_total: "12.500", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", expenses_cost_total: "12.500", net_sales: "0.000", net_before_tax: "-12.500" }])
   })
 
   it("filtered sales (channel, payment status, ...) get no net_before_tax", async () => {
@@ -252,7 +252,7 @@ describe("input VAT on expenses (finance S0)", () => {
   })
 
   it("preview shows the VAT that will be recorded and validates it", async () => {
-    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { effective_from: "2020-01-01", registered: true, number: "123456789012345" } } }) }) }
     const unreg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: {} }) }) }
     const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: 11, vat_amount: 1, supplier_vat_number: "1234 5678 9012 345", document_number: " S-77 " })
     expect(p.will_record).toMatchObject({ amount: "11.000", vat_amount: "1.000", supplier_vat_number: "123456789012345", document_number: "S-77" })
@@ -306,7 +306,7 @@ describe("decimal strings as amounts (parsed exactly, never rounded)", () => {
     expect(update.input.safeParse({ id: "exp_1", amount: 12.345, vat_amount: null }).success).toBe(true)
   })
   it("preview shows the exact string amount that would be recorded", async () => {
-    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { effective_from: "2020-01-01", registered: true, number: "123456789012345" } } }) }) }
     const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.55", vat_amount: "1.05" })
     expect(p.will_record).toMatchObject({ amount: "11.550", vat_amount: "1.050" })
     await expect(previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.5555" })).rejects.toMatchObject({ details: { reason: "too_many_decimals" } })

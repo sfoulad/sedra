@@ -37,6 +37,43 @@ export function vatRegistrationOf(t: any): VatRegistration {
   return { registered, number }
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+const validDate = (d: unknown): d is string => {
+  if (typeof d !== "string" || !DATE_ONLY.test(d)) return false
+  const x = new Date(`${d}T00:00:00Z`)
+  return !Number.isNaN(+x) && x.toISOString().slice(0, 10) === d
+}
+
+/** The dates (YYYY-MM-DD, business calendar dates) a VAT registration applies from and to; null = open ended. */
+export type VatWindow = { effective_from: string | null; effective_to: string | null }
+
+/** The effective dates recorded with a business's VAT registration (malformed values read as null). */
+export function vatWindowOf(t: any): VatWindow {
+  const v = settingsOf(t).vat
+  const o = v && typeof v === "object" ? v : {}
+  return { effective_from: validDate(o.effective_from) ? o.effective_from : null, effective_to: validDate(o.effective_to) ? o.effective_to : null }
+}
+
+export type VatStatusOn = VatWindow & { registered: boolean; reason: null | "never_registered" | "before_effective_from" | "after_effective_to" | "effective_from_unknown" }
+
+/**
+ * Whether the business was VAT registered ON a calendar date (an expense's or transaction's date), not today. Owner
+ * decision 2026-12-05: a registration whose effective date was never recorded is NOT assumed for any past date and no
+ * date is invented: such a date is `effective_from_unknown` (not registered for input VAT) until the merchant records
+ * the real `effective_from`. A business that is no longer registered but recorded `effective_to` was registered up to
+ * and including that date; with no `effective_to` it is treated as never registered.
+ */
+export function vatStatusOn(t: any, date: string): VatStatusOn {
+  const w = vatWindowOf(t)
+  const v = settingsOf(t).vat
+  const flagged = !!v && typeof v === "object" && v.registered === true
+  if (!flagged && !w.effective_to) return { ...w, registered: false, reason: "never_registered" }
+  if (!w.effective_from) return { ...w, registered: false, reason: "effective_from_unknown" }
+  if (date < w.effective_from) return { ...w, registered: false, reason: "before_effective_from" }
+  if (w.effective_to && date > w.effective_to) return { ...w, registered: false, reason: "after_effective_to" }
+  return { ...w, registered: true, reason: null }
+}
+
 /** Normalizes a VAT number (removes spaces and hyphens); null when empty. Throws invalid_input when malformed. */
 export function normalizeVatNumber(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null
@@ -56,8 +93,19 @@ export function normalizeVatNumber(raw: unknown): string | null {
  * Records a business's VAT registration. Only settings.vat changes. Registered businesses are charged VAT on carts
  * calculated from now on; orders already placed keep the tax they were placed with.
  */
-export async function setVatRegistration(c: any, tenantId: string, input: { registered: boolean; number?: string | null }, actorId: string) {
+export async function setVatRegistration(c: any, tenantId: string, input: { registered: boolean; number?: string | null; effective_from?: string | null; effective_to?: string | null }, actorId: string) {
   const number = normalizeVatNumber(input.number)
+  const badDate = (field: string) => new FouladError("invalid_input", `${field} must be a calendar date (YYYY-MM-DD)`, { field, reason: "invalid_effective_date" }, {
+    en: "Enter the date as YYYY-MM-DD.", ar: "أدخل التاريخ بصيغة YYYY-MM-DD.",
+  })
+  for (const f of ["effective_from", "effective_to"] as const) if (input[f] != null && !validDate(input[f])) throw badDate(f)
+  const window: VatWindow = { effective_from: input.effective_from ?? null, effective_to: input.effective_to ?? null }
+  if (window.effective_to && input.registered === true) {
+    throw new FouladError("invalid_input", "effective_to is the date a registration ended; it applies only when registered is false", { field: "effective_to", reason: "effective_to_requires_deregistration" })
+  }
+  if (window.effective_from && window.effective_to && window.effective_to < window.effective_from) {
+    throw new FouladError("invalid_input", "effective_to must not be before effective_from", { field: "effective_to", reason: "invalid_effective_date" })
+  }
   // A registered seller's invoices must show its VAT account number, so registering needs one.
   if (input.registered === true && !number) {
     throw new FouladError("invalid_input", "A VAT-registered business needs its VAT number", { field: "number", reason: "vat_number_required" }, {
@@ -66,7 +114,7 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
     })
   }
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-  const vat = { registered: input.registered === true, number, updated_at: new Date().toISOString(), updated_by: actorId }
+  const vat = { registered: input.registered === true, number, ...window, updated_at: new Date().toISOString(), updated_by: actorId }
   // Only settings.vat is written, in one statement: a concurrent writer of other settings keys can't revert it, and
   // this write can't revert theirs.
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
@@ -81,7 +129,25 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   const previous = vatRegistrationOf(t)
   const next = vatRegistrationOf({ settings: { vat } })
   // changed: the caller starts recalcAfterVatChange once the change is recorded (route: after the audit).
-  return { previous, vat: next, changed: previous.registered !== next.registered }
+  return { previous, vat: next, window, changed: previous.registered !== next.registered }
+}
+
+/**
+ * What the merchant still has to settle about VAT dates (read-only, tenant-scoped): `needs_effective_from` when a
+ * registration (current, or ended with effective_to) has no recorded effective_from; `expenses_to_review` counts the
+ * business's expenses that carry VAT on a date the registration does not cover (all VAT expenses while the date is
+ * unknown). Existing records are never changed: they are flagged for the merchant to review.
+ */
+export async function vatReconciliationOf(c: any, t: any): Promise<{ needs_effective_from: boolean; expenses_to_review: number }> {
+  const w = vatWindowOf(t)
+  const v = settingsOf(t).vat
+  const flagged = !!v && typeof v === "object" && v.registered === true
+  const needs = (flagged || !!w.effective_to) && !w.effective_from
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select count(*)::int as n from foulad_expense where tenant_id = ? and deleted_at is null and vat_amount is not null
+        and (?::text is null or expense_date < ? or (?::text is not null and expense_date > ?))`,
+    [t.id, w.effective_from, w.effective_from, w.effective_to, w.effective_to])
+  return { needs_effective_from: needs, expenses_to_review: rows[0]?.n ?? 0 }
 }
 
 /** The Bahrain tax region's provider (null when there is none). */
