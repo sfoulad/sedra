@@ -106,6 +106,41 @@ transport; tests use a fake, and nothing contacts Tap in tests. The Tap account 
    `sub_<invoiceId>_<attempt>`, every business is handled under one per-business advisory lock (concurrent changes and
    webhooks are serialized), and a paid invoice is never charged again. Running the daily job twice never charges twice.
 
+### Pending charges, stray captures and voids
+
+- **One charge in flight at most.** Before any new attempt for an invoice, Sedra re-reads the invoice's last charge. Captured
+  settles the invoice; still pending means no new attempt, no new token and no hosted page (renewals, and an upgrade submitted
+  again or concurrently, return `change.action: "payment_pending"` with no instruction); failed and not yet counted is counted
+  once. Retry days (1, 3, 6, with the 6 hour tolerance) apply only after a failed charge. A network error to Tap records
+  nothing, and the next run repeats the same attempt under the same idempotency reference.
+- **A capture that cannot be applied** (the invoice is already paid by another charge, void, or otherwise not open) is never a
+  silent success: Sedra writes an alert to the audit log (`billing.subscription.charge_not_applied`, status `failed`, one per
+  charge, visible in `operations.failed`) and refunds the whole charge through Tap (`POST /v2/refunds`, idempotent per charge
+  id: `sub_refund_<charge_id>`). If Tap refuses the refund a second alert (`billing.subscription.refund_failed`) is written and
+  the refund is retried when Tap redelivers the webhook. The webhook answers `result: duplicate_payment | invoice_not_open` with
+  `refund: issued | failed`. Sandbox only today: the live path goes through the charging guard.
+- **No void under a pending charge.** An invoice is voided (plan switch, the 7 day cleanup of an unpaid hosted page) only after
+  its charge is re-read: captured settles it instead; a merchant-initiated charge still pending blocks the void
+  (`409 payment_in_progress`). An unpaid hosted page may be voided; if it is paid later the capture is refunded as above.
+- **Upgrade from `past_due`.** Proration needs an active, paid, unexpired period. A `past_due` business has nothing paid to
+  credit, so its upgrade is a new purchase at the full price of the chosen plan and cycle for a new period starting at
+  payment (`kind: initial`); the unpaid renewal invoice is voided (subject to the rule above).
+- **Renewal invoices** use their own period key, `YYYY-MM-r`, so a legacy calendar-month invoice (`YYYY-MM`) can never
+  collide with or block one.
+- **Input checks.** Charge ids must match `^chg_[A-Za-z0-9_]+$` before anything is sent to Tap or read from a webhook
+  (`400 invalid_charge_id`). `return_url` must be https on `sedra.one` or a subdomain, or on the host of a configured Sedra URL
+  (`SEDRA_PUBLIC_API_URL`, `SEDRA_ACCOUNT_URL`); otherwise `400 invalid_return_url`.
+
+### When the guard flips
+
+When `SUBSCRIPTION_CHARGING_LIVE` becomes true (a reviewed code change), the internal sandbox stops being a provider:
+`available_providers` lists it as `available: false`; `change` refuses `provider: "sandbox"`, and any requested provider that
+is not available, with `403 provider_not_available`; the default provider is Tap and never falls back to the sandbox;
+sandbox provider events are refused. Existing sandbox subscriptions end at their current period end: the daily job moves
+them to Start (`complimentary`, transition `sandbox_ended`), unless the business has paid through Tap (its provider is `tap`).
+No data is removed. Tests flip the guard with an injected override (`setChargingLiveOverrideForTests`) that exists only
+under a test runner; there is no environment flag.
+
 ### Per-method `auto_renew_supported`
 
 | Method | `auto_renew_supported` |
@@ -188,7 +223,7 @@ due_at, payment_url }` when a payment is waiting. `mode` is always `sandbox` whi
 Returns the same body plus `change`: `{ action, effective, instruction?, invoice_id?, replayed? }`.
 
 - `action`: `trial_started`, `switched_to_free`, `scheduled`, `applied`, `resumed`, `noop`, `subscribed`, `upgraded`,
-  `purchase_started`. `effective`: `now`, `period_end`, `requires_purchase`, `none`.
+  `purchase_started`, `payment_pending` (a charge is in flight), `payment_settled`. `effective`: `now`, `period_end`, `requires_purchase`, `none`.
 - A purchase through Tap returns `purchase_started` with `instruction: { kind: "redirect", url, invoice_id, charge_id }`;
   the app opens `url`. Nothing changes until Tap reports the charge paid. Re-sending the same request returns the same
   invoice; it never creates a second one.
@@ -210,6 +245,10 @@ Returns the same body plus `change`: `{ action, effective, instruction?, invoice
 | `tap_billing_not_configured`, `tap_billing_misconfigured` | 503 | Tap billing variables missing, or key and mode disagree |
 | `tap_unavailable` | 503 | Tap could not be reached; try again |
 | `tap_declined` | 409 | Tap declined the request |
+| `payment_in_progress` | 409 | a charge for the business's invoice is still pending; try again shortly |
+| `provider_not_available` | 403 | the requested provider is not available (the sandbox once charging is live) |
+| `invalid_return_url` | 400 | `return_url` is not a Sedra address |
+| `invalid_charge_id` | 400 | a malformed Tap charge id |
 
 ## Data
 

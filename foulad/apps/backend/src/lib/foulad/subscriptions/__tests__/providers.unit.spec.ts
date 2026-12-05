@@ -1,5 +1,5 @@
 import { FouladError } from "../../errors"
-import { SUBSCRIPTION_CHARGING_LIVE, assertChargingAllowed, isChargingLive } from "../charging-guard"
+import { SUBSCRIPTION_CHARGING_LIVE, assertChargingAllowed, isChargingLive, setChargingLiveOverrideForTests } from "../charging-guard"
 import { APPLE_PRODUCTS, appleProductId, createAppleProvider, mapAppleNotification, type AppleVerifier } from "../providers/apple"
 import { appAccountTokenToTenantId, tenantIdToAppAccountToken } from "../providers/account-token"
 import { mapTapEvent, tapProvider, type TapVerifier } from "../providers/tap"
@@ -78,6 +78,28 @@ describe("production charging guard", () => {
       { id: "manual", invoicing: "sedra", live: false, available: false },
     ])
     for (const id of ["sandbox", "apple", "tap", "manual"] as const) expect(getProvider(id).chargingLive()).toBe(false)
+  })
+  it("once charging is live the sandbox is not listed as available and Tap follows its configuration", () => {
+    setChargingLiveOverrideForTests(true)
+    const keep = { m: process.env.SEDRA_BILLING_TAP_MODE, k: process.env.SEDRA_BILLING_TAP_SECRET_KEY }
+    try {
+      delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY
+      expect(availableProviders().map((p) => [p.id, p.live, p.available])).toEqual([["tap", true, false], ["apple", true, false], ["sandbox", false, false], ["manual", true, false]])
+      process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "z".repeat(20)
+      expect(availableProviders().find((p) => p.id === "tap")!.available).toBe(true)
+    } finally {
+      setChargingLiveOverrideForTests(null)
+      if (keep.m === undefined) delete process.env.SEDRA_BILLING_TAP_MODE; else process.env.SEDRA_BILLING_TAP_MODE = keep.m
+      if (keep.k === undefined) delete process.env.SEDRA_BILLING_TAP_SECRET_KEY; else process.env.SEDRA_BILLING_TAP_SECRET_KEY = keep.k
+    }
+    expect(isChargingLive()).toBe(false)
+  })
+  it("the test override exists only under a test runner and is not an environment flag", () => {
+    const id = process.env.JEST_WORKER_ID
+    delete process.env.JEST_WORKER_ID
+    try { expect(() => setChargingLiveOverrideForTests(true)).toThrow(/tests only/) } finally { process.env.JEST_WORKER_ID = id }
+    process.env.SEDRA_SUBSCRIPTION_CHARGING_LIVE = "1"; process.env.SUBSCRIPTION_CHARGING_LIVE = "true"
+    try { expect(isChargingLive()).toBe(false) } finally { delete process.env.SEDRA_SUBSCRIPTION_CHARGING_LIVE; delete process.env.SUBSCRIPTION_CHARGING_LIVE }
   })
   it("an unknown provider id is refused", () => {
     expect(() => getProvider("paypal")).toThrow(/Unknown billing provider/)

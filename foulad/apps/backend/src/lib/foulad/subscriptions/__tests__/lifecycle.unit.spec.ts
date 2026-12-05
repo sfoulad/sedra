@@ -283,6 +283,18 @@ describe("period end and renewal", () => {
     expect(iso(r.state.current_period_end!)).toBe(iso(addCycle(days(T0, 20), "monthly")))
     expect(r.transitions.map((t) => t.kind)).toEqual(["sandbox_renewed"])
   })
+  it("once charging is live a sandbox subscription ends at its period end on Start instead of renewing, even with a scheduled change", () => {
+    const end = ctxAt(days(T0, 20), { charging_live: true })
+    const r = advance(activePro(), end)
+    expect(r.state).toMatchObject({ plan_code: "start", status: "complimentary" })
+    expect(r.transitions.map((t) => t.kind)).toEqual(["sandbox_ended"])
+    expect(r.ended).toBe(true)
+    // Before the end nothing changes, and a scheduled change does not keep it alive.
+    expect(advance(activePro(), ctxAt(days(T0, 5), { charging_live: true })).transitions).toEqual([])
+    expect(advance({ ...activePro(), scheduled_plan_code: "growth", scheduled_cycle: "monthly" }, end).state.plan_code).toBe("start")
+    // Another provider's subscription is not a sandbox one.
+    expect(advance({ ...activePro(), provider: "tap" }, end).transitions.map((t) => t.kind)).toEqual(["period_lapsed"])
+  })
   it("catches up several periods in one call", () => {
     const r = advance(activePro(), ctxAt(days(T0, 100)))
     expect(r.state.current_period_end!.getTime()).toBeGreaterThan(days(T0, 100).getTime())

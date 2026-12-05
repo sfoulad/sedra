@@ -22,7 +22,18 @@ export const SUBSCRIPTION_CHARGING_LIVE: boolean = false
 
 /** Whether production subscription charging is active. Everything asks this function, never the constant directly. */
 export function isChargingLive(): boolean {
-  return SUBSCRIPTION_CHARGING_LIVE
+  return chargingOverride ?? SUBSCRIPTION_CHARGING_LIVE
+}
+
+let chargingOverride: boolean | null = null
+/**
+ * TEST ONLY. Lets a test exercise what happens after the constant is flipped, without editing it. It is an injected value,
+ * not a setting: it exists only while a test runner is present (JEST_WORKER_ID) and throws anywhere else, and no
+ * environment variable reaches it. Pass null to restore the constant.
+ */
+export function setChargingLiveOverrideForTests(v: boolean | null): void {
+  if (!process.env.JEST_WORKER_ID) throw new Error("setChargingLiveOverrideForTests is for tests only")
+  chargingOverride = v
 }
 
 /**

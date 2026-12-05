@@ -40,6 +40,8 @@ export interface LifecycleContext {
   /** The onboarding policy's free_plan_code (default "start"). */
   free_plan_code: string
   plan(code: string): PlanFacts | undefined
+  /** Real charging is live: internal sandbox subscriptions end at their period end instead of renewing. */
+  charging_live?: boolean
 }
 
 export type LifecycleReason =
@@ -49,7 +51,7 @@ export type LifecycleReason =
 export type TransitionKind =
   | "trial_started" | "trial_expired" | "purchased" | "renewed" | "recovered" | "payment_failed" | "period_lapsed"
   | "grace_expired" | "cancel_requested" | "cancelled_at_period_end" | "resumed" | "plan_upgraded" | "downgrade_scheduled"
-  | "scheduled_change_applied" | "switched_to_free" | "expired" | "refunded" | "sandbox_renewed" | "cycle_changed"
+  | "scheduled_change_applied" | "switched_to_free" | "expired" | "refunded" | "sandbox_renewed" | "sandbox_ended" | "cycle_changed"
 
 export interface Transition { kind: TransitionKind; from_plan: string; to_plan: string; at: string }
 
@@ -326,6 +328,8 @@ export function advance(state: SubState, ctx: LifecycleContext): Applied {
     if (s.status === "active" && !onFree(s, ctx) && s.current_period_end && s.current_period_end <= ctx.now) {
       const end = s.current_period_end
       if (s.cancel_at_period_end) { step("cancelled_at_period_end", toFree(s, ctx), end, true); continue }
+      // Once real charging is live a sandbox subscription never renews (and a scheduled change is moot): it ends here, on Start.
+      if (s.provider === "sandbox" && ctx.charging_live) { step("sandbox_ended", toFree(s, ctx), end, true); continue }
       if (s.scheduled_plan_code) {
         const code = s.scheduled_plan_code
         if (code === ctx.free_plan_code || !ctx.plan(code)) { step("scheduled_change_applied", toFree(s, ctx), end, true); continue }

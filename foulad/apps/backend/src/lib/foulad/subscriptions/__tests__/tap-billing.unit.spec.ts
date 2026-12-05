@@ -4,7 +4,7 @@ import { tapHashString } from "../../gateways/tap"
 import { SUBSCRIPTION_CHARGING_LIVE } from "../charging-guard"
 import { prorate } from "../proration"
 import {
-  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, savedMethodOf, setTapBillingTransport, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
+  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, isAllowedReturnUrl, isChargeId, refundCharge, retrieveCharge, savedMethodOf, tapUsableNow, setTapBillingTransport, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
 } from "../tap-billing"
 
 const KEY = "sk_test_" + "k".repeat(20)
@@ -123,6 +123,60 @@ describe("requests built for Tap (fake transport, no network)", () => {
     process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "k".repeat(20)
     await expect(createHostedCharge(inv, { return_url: "r", webhook_url: "w", payer: "card", customer: {} })).rejects.toMatchObject({ details: { reason: "subscription_charging_not_enabled" } })
     expect(sent).toHaveLength(0)
+  })
+})
+
+describe("charge ids (O1)", () => {
+  it("accepts only chg_ followed by letters, digits and underscores", () => {
+    for (const ok of ["chg_TS01A1234", "chg_a_b_9"]) expect(isChargeId(ok)).toBe(true)
+    for (const bad of ["", "chg_", "re_123", "chg_1/../x", "chg_1?x=1", "chg_1 2", "CHG_1", "chg_é", "chg_" + "a".repeat(100), 5, null, undefined, "chg_1\n"]) expect(isChargeId(bad as any)).toBe(false)
+  })
+  it("a malformed id never reaches the transport, for reads or refunds", async () => {
+    const sent: any[] = []
+    Object.assign(process.env, SANDBOX)
+    setTapBillingTransport(async (r) => { sent.push(r); return { status: 200, ok: true, json: {} } })
+    try {
+      await expect(retrieveCharge("chg_1/../../v2/refunds")).rejects.toMatchObject({ details: { reason: "invalid_charge_id" } })
+      await expect(refundCharge("../x", 1, "bhd", "r")).rejects.toMatchObject({ details: { reason: "invalid_charge_id" } })
+      expect(sent).toHaveLength(0)
+    } finally { setTapBillingTransport(); delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY }
+  })
+})
+
+describe("refundCharge", () => {
+  afterEach(() => { setTapBillingTransport(); delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY })
+  it("sends one idempotent whole-charge refund in sandbox", async () => {
+    const sent: any[] = []
+    Object.assign(process.env, SANDBOX)
+    setTapBillingTransport(async (r) => { sent.push(r); return { status: 200, ok: true, json: { id: "re_1", status: "PENDING" } } })
+    expect(await refundCharge("chg_9", 9.9, "bhd", "duplicate_payment")).toEqual({ refund_id: "re_1", status: "PENDING" })
+    expect(sent[0]).toMatchObject({ method: "POST", path: "/v2/refunds", body: { charge_id: "chg_9", amount: 9.9, currency: "BHD", reference: { idempotent: "sub_refund_chg_9", merchant: "sub_refund_chg_9" } } })
+  })
+  it("is refused by the charging guard in live mode before any request", async () => {
+    const sent: any[] = []
+    process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "k".repeat(20)
+    setTapBillingTransport(async (r) => { sent.push(r); return { status: 200, ok: true, json: { id: "re_1" } } })
+    await expect(refundCharge("chg_9", 9.9, "bhd", "x")).rejects.toMatchObject({ details: { reason: "subscription_charging_not_enabled" } })
+    expect(sent).toHaveLength(0)
+  })
+})
+
+describe("return_url (O2)", () => {
+  const env = { SEDRA_PUBLIC_API_URL: "https://api.sedra.example", SEDRA_ACCOUNT_URL: "https://app.sedra.example/x" }
+  it("allows https on sedra.one, its subdomains and the configured Sedra hosts only", () => {
+    for (const ok of ["https://sedra.one/billing", "https://app.sedra.one/a?b=1", "https://a.b.sedra.one/", "https://SEDRA.ONE/x", "https://api.sedra.example/done", "https://app.sedra.example/y"]) expect(isAllowedReturnUrl(ok, env)).toBe(true)
+  })
+  it("refuses everything else", () => {
+    for (const bad of ["http://sedra.one/x", "https://evil.example/", "https://sedra.one.evil.example/", "https://evilsedra.one/", "https://sedra.one@evil.example/", "https://user:pw@sedra.one/", "javascript:alert(1)", "//sedra.one/x", "/billing", "not a url", "https://other.sedra.example/"]) expect(isAllowedReturnUrl(bad, env)).toBe(false)
+    expect(isAllowedReturnUrl("https://api.sedra.example/", {})).toBe(false)
+  })
+})
+
+describe("tapUsableNow", () => {
+  it("follows the guard: sandbox with a test key yes; live or unset no while charging is off", () => {
+    expect(tapUsableNow(SANDBOX)).toBe(true)
+    expect(tapUsableNow({})).toBe(false)
+    expect(tapUsableNow({ SEDRA_BILLING_TAP_MODE: "live", SEDRA_BILLING_TAP_SECRET_KEY: "sk_live_" + "k".repeat(20) })).toBe(false)
   })
 })
 
