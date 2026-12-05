@@ -253,10 +253,15 @@ export async function siteStatus(cfg: ErpGatewayConfig, business: string, opts: 
   return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
 }
 
-export type ReconcileFound = { doctype: string; document: string; docstatus: number; posting_date: string; amount: number | null; outstanding: number | null; order_id: string | null; is_return: number | null; payment_type: string | null }
-export type ReconcileResult = { kind: "ok"; found: Record<string, ReconcileFound>; missing: string[]; totals: { invoiced: number; receivable: number; invoices: number; received: number; payments: number } } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+export type ReconcileFound = { doctype: string; document: string; docstatus: number; posting_date: string; amount: number | null; outstanding: number | null; order_id?: string | null; is_return?: number | null; payment_type?: string | null; cancelled?: boolean; type?: string; amended_from?: string | null; currency?: string | null }
+/** Per kind (invoice | credit_note | depreciation): what the ERP feed has published (issues and cancellations, counts and amounts). */
+export type FeedTotals = Record<string, { published: number; published_amount: number; cancelled: number; cancelled_amount: number }>
+export type ReconcileResult = { kind: "ok"; found: Record<string, ReconcileFound>; missing: string[]; totals: { invoiced: number; receivable: number; invoices: number; received: number; payments: number; feed?: FeedTotals } } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
 
-/** POST sedra_erp.api.reconcile (read-only, up to 500 event ids): which events have an accounting document, with amounts and state. */
+/**
+ * POST sedra_erp.api.reconcile (read-only, up to 500 event ids): which events have an accounting document, with amounts and state.
+ * Takes Core event ids (outbound) and ERP feed ids `erp:<business>:<kind>:<document>:v1|v2` (inbound), plus `totals.feed`.
+ */
 export async function reconcileEvents(cfg: ErpGatewayConfig, business: string, eventIds: string[], opts: ErpSendOptions = {}): Promise<ReconcileResult> {
   const t = await transport(cfg, "POST", RECONCILE_PATH, business, Buffer.from(JSON.stringify({ event_ids: eventIds.slice(0, 500) }), "utf8"), opts)
   if (t.kind !== "response") return t

@@ -28,4 +28,7 @@ export const ErpBusiness = model
     feed_pulled_at: model.dateTime().nullable(),
     /** A reason code only, for the last failed pull (null after a successful one). */
     feed_error_reason: model.text().nullable(),
+    /** Inbound reconciliation of the feed: matched | behind (ERP published more than Core holds yet) | mismatch. */
+    feed_reconcile_status: model.text().nullable(),
+    feed_reconciled_at: model.dateTime().nullable(),
   })

@@ -236,6 +236,38 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "feed_reconcile_status": {
+          "name": "feed_reconcile_status",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "feed_reconciled_at": {
+          "name": "feed_reconciled_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamptz",
@@ -412,7 +444,10 @@
           "enumItems": [
             "invoice.issued",
             "credit_note.issued",
-            "depreciation.posted"
+            "depreciation.posted",
+            "invoice.cancelled",
+            "credit_note.cancelled",
+            "depreciation.cancelled"
           ],
           "mappedType": "enum"
         },
@@ -562,6 +597,42 @@
             "ignored_stale"
           ],
           "mappedType": "enum"
+        },
+        "reconcile_status": {
+          "name": "reconcile_status",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [
+            "matched",
+            "mismatch",
+            "erp_missing"
+          ],
+          "mappedType": "enum"
+        },
+        "reconciled_at": {
+          "name": "reconciled_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
         },
         "created_at": {
           "name": "created_at",

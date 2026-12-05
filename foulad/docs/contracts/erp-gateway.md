@@ -107,6 +107,17 @@ other call, called by the `sedra-erp-sweep` job for every `ready` test business 
 - A page with a foreign `business_id`, a non-`erp` origin, an unknown type, a missing field or `data` over 64 KiB is
   refused whole, and its cursor is kept.
 - Reason codes: `feed_contract:<field>`, `feed_http_<status>`, `feed_feed_malformed`.
+- Corrections: `invoice.cancelled`, `credit_note.cancelled`, `depreciation.cancelled` are version 2 of the issued entity
+  (event id `...:v2`) and must carry `data.cancels_event_id` (`feed_contract:cancels_event_id` otherwise). An amendment
+  is a new issue event with `data.amended_from`. All timestamps are UTC with an explicit `Z`.
+- Inbound reconciliation: after each pull the sweep sends the ids of rows not yet `matched` (at most 500) to
+  `sedra_erp.api.reconcile`, which also accepts feed ids and returns `found[id] = {amount, cancelled, type, amended_from,
+  currency}` plus `totals.feed[kind] = {published, published_amount, cancelled, cancelled_amount}`. Each row becomes
+  `matched` (same amount; a cancellation also needs `cancelled: true`), `mismatch` or `erp_missing`. Totals per kind:
+  `matched`, `behind` (Core holds fewer, it has not pulled yet) or `mismatch` (audited, `inbound_reconcile_disagreement`).
+  Holding fewer right after a pull that reached the end of the feed is a `mismatch` (`totals_unreachable`). Audits are
+  written on change only. `cancels_event_id` must be the v1 id of the same entity, and `data.total` (`data.amount` for
+  depreciation) must be a finite number (`feed_contract:data.total` / `data.amount`).
 - Status: `accounting.sync_status.inbound`. Decision: ADR 0021 addendum.
 
 ## Durability and catch-up

@@ -77,3 +77,10 @@ published contract (sedra-internal-contracts `contracts/erp-core-v1.md`, "ERP-to
 - **Gates.** The same gates as the outbox: `SEDRA_ERP_SYNC`, test businesses only, and a ledger in state `ready`.
 - **Visibility.** `accounting.sync_status` reports the inbound side under `inbound`, with counts per type, the latest
   event time, the pull time and the last reason code.
+- **Corrections (2026-12-05).** ERPNext never edits a submitted document. A cancellation of a published document
+  arrives as `<kind>.cancelled` (entity version 2, `data.cancels_event_id`), so it supersedes the issue under the same
+  version rule; an amendment is a new issued document naming `data.amended_from`. A document cancelled before it was
+  published is never published.
+- **Inbound reconciliation (2026-12-05).** Core verifies what it holds: the read-only `reconcile` method accepts ERP
+  feed ids and reports per-kind feed totals, and the sweep records `matched`, `mismatch` or `erp_missing` per row and
+  `matched`, `behind` or `mismatch` per business. Reconciliation never changes or deletes an inbound row's content.
