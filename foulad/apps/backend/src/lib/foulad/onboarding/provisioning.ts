@@ -15,7 +15,7 @@ import { isTestBusiness } from "../test-business"
 import { hashInviteCode } from "../invites"
 import { notifyUsers } from "../push"
 import type { Actor } from "../authz"
-import { countryOf, getPolicy, publicCountries, type Policy } from "./policy"
+import { countryOf, getPolicy, phoneRequiredToCreate, publicCountries, type Policy } from "./policy"
 import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
 import { isTestEmail } from "../test-accounts"
 import { TenantScope } from "../scope"
@@ -120,7 +120,13 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   const policy = await getPolicy(c)
   const reasons: string[] = []
   const phone = await activePhone(c, actor.id)
-  if (policy.phone_requirement !== "off" && !phone) reasons.push("phone_verification_required")
+  const phoneRequired = phoneRequiredToCreate(policy)
+  if (phoneRequired && !phone) reasons.push("phone_verification_required")
+  // Without working phone verification, the account proves itself with its sign-in email (Apple, Google, email).
+  if (!phoneRequired && !phone && !actor.platformAdmin) {
+    const [u] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
+    if (!(await userEmailProven(c, u))) reasons.push("email_verification_required")
+  }
   const owned = await ownedBusinesses(c, actor.id)
   const realOwned = owned.filter((t: any) => !isTestBusiness(t))
   const existingMerchant = realOwned.length > 0
@@ -137,7 +143,7 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   return {
     eligible: reasons.length === 0, reasons,
     registration_mode: policy.registration_mode,
-    phone: phoneView(phone), phone_required: policy.phone_requirement !== "off",
+    phone: phoneView(phone), phone_required: phoneRequired,
     free_businesses: { used: freeUsed, limit },
     qa_identity: qa || undefined,
     free_plan: fp.plan ? { code: fp.plan.code, name: fp.plan.display_name ?? fp.plan.name, card_required: false } : null,
@@ -333,9 +339,14 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // 3. Owner membership.
     const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
     if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
-    // 4. Modules for the chosen activities, only when the plan includes them.
-    const wanted = new Set(country.activities.filter((a) => d.business!.activities!.includes(a.key)).flatMap((a) => a.modules))
+    // 4. Modules: the chosen activities plus every available module the plan includes (owner decision 2026-12-05:
+    // a new business gets everything its package includes). Marketplace operation is a different kind of business and
+    // is enabled only when chosen as an activity.
     const states = await moduleStates(c, tenant.id)
+    const wanted = new Set([
+      ...country.activities.filter((a) => d.business!.activities!.includes(a.key)).flatMap((a) => a.modules),
+      ...states.modules.filter((x: any) => x.entitled && x.status === "available" && x.id !== "marketplace").map((x: any) => x.id),
+    ])
     const bm = c.resolve(BUSINESS_MODULE)
     for (const id of wanted) {
       const st = states.modules.find((x: any) => x.id === id)
