@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { erpBusinessOf } from "./business"
 import { buildProfile } from "./events"
 import { profileInputOf } from "./master"
-import { erpEligible, erpSyncEnabled, type ErpIneligibleReason } from "./outbox"
+import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness, type ErpIneligibleReason } from "./outbox"
 import { requestLedger } from "./provision"
 
 /**
@@ -57,7 +57,7 @@ const GUIDE: Record<string, MissingDetail> = {
   "address.city": {
     field: "branch_location",
     label: { en: "Branch address with block, road and building", ar: "عنوان الفرع (المجمّع والطريق والمبنى)" },
-    hint: { en: "Set the address of one branch with its block, road and building. Sedra works out the area and city from the block for you.", ar: "حدّد عنوان أحد الفروع مع المجمّع والطريق والمبنى. تستخرج سدرة المنطقة والمدينة من رقم المجمّع تلقائيًا." },
+    hint: { en: "Set the address of one branch with its block, road and building. Sedra works out the area and city from the block for you.", ar: "حدّد عنوان أحد الفروع مع المجمّع والطريق والمبنى. تستخرج سيدرا المنطقة والمدينة من رقم المجمّع تلقائيًا." },
     fix: { capability: "locations.address.set", app_route: null, input: { location_id: "branch id", address: "block, road, building" } },
   },
   "vat.number": {
@@ -79,15 +79,15 @@ export function missingDetails(codes: string[]): MissingDetail[] {
 }
 
 const TEXT: Record<string, { title: Localized; message: Localized }> = {
-  not_in_plan: { title: { en: "Accounting is not in your plan", ar: "المحاسبة غير مشمولة في باقتك" }, message: { en: "Accounting is not part of your current plan. Upgrade your plan and Sedra sets it up automatically.", ar: "المحاسبة غير مشمولة في باقتك الحالية. قم بترقية باقتك وستُعدّها سدرة تلقائيًا." } },
+  not_in_plan: { title: { en: "Accounting is not in your plan", ar: "المحاسبة غير مشمولة في باقتك" }, message: { en: "Accounting is not part of your current plan. Upgrade your plan and Sedra sets it up automatically.", ar: "المحاسبة غير مشمولة في باقتك الحالية. قم بترقية باقتك وستُعدّها سيدرا تلقائيًا." } },
   not_bahrain: { title: { en: "Accounting is not available for this business", ar: "المحاسبة غير متاحة لهذه المنشأة" }, message: { en: "Accounting is available for businesses registered in Bahrain that trade in Bahraini dinars.", ar: "المحاسبة متاحة للمنشآت المسجّلة في البحرين التي تتعامل بالدينار البحريني." } },
   paused: { title: { en: "Accounting setup is paused", ar: "إعداد المحاسبة متوقف مؤقتًا" }, message: { en: "Setting up new accounting is paused for now. Nothing is needed from you; it starts automatically when it resumes.", ar: "إعداد المحاسبة الجديدة متوقف مؤقتًا. لا يلزمك أي إجراء، وسيبدأ تلقائيًا عند الاستئناف." } },
   not_available: { title: { en: "Accounting is not available for this business", ar: "المحاسبة غير متاحة لهذه المنشأة" }, message: { en: "Accounting is not available for this business.", ar: "المحاسبة غير متاحة لهذه المنشأة." } },
   waiting_for_details: { title: { en: "We need a few details", ar: "نحتاج إلى بعض البيانات" }, message: { en: "Add the details below and your accounting is set up automatically within minutes. You do not need to do anything else.", ar: "أضف البيانات أدناه وسيتم إعداد محاسبتك تلقائيًا خلال دقائق. لا يلزمك أي إجراء آخر." } },
   setting_up: { title: { en: "Setting up your accounting", ar: "جارٍ إعداد محاسبتك" }, message: { en: "Your accounting is being set up in the background. Nothing is needed from you.", ar: "يجري إعداد محاسبتك في الخلفية. لا يلزمك أي إجراء." } },
   ready: { title: { en: "Your accounting is ready", ar: "محاسبتك جاهزة" }, message: { en: "Your sales, payments and refunds are recorded in your books automatically.", ar: "تُسجَّل مبيعاتك ومدفوعاتك ومبالغك المستردة في دفاترك تلقائيًا." } },
-  failed: { title: { en: "Setting up accounting did not finish", ar: "لم يكتمل إعداد المحاسبة" }, message: { en: "Setting up your accounting did not finish. Ask Sedra to try again; a manager approves the retry.", ar: "لم يكتمل إعداد محاسبتك. اطلب من سدرة المحاولة مجددًا؛ يوافق المدير على إعادة المحاولة." } },
-  suspended: { title: { en: "Your accounting is paused", ar: "محاسبتك متوقفة مؤقتًا" }, message: { en: "Your accounting is paused. Contact Sedra support.", ar: "محاسبتك متوقفة مؤقتًا. تواصل مع دعم سدرة." } },
+  failed: { title: { en: "Setting up accounting did not finish", ar: "لم يكتمل إعداد المحاسبة" }, message: { en: "Setting up your accounting did not finish. Ask Sedra to try again; a manager approves the retry.", ar: "لم يكتمل إعداد محاسبتك. اطلب من سيدرا المحاولة مجددًا؛ يوافق المدير على إعادة المحاولة." } },
+  suspended: { title: { en: "Your accounting is paused", ar: "محاسبتك متوقفة مؤقتًا" }, message: { en: "Your accounting is paused. Contact Sedra support.", ar: "محاسبتك متوقفة مؤقتًا. تواصل مع دعم سيدرا." } },
 }
 
 const BOOKS_NOTE: Localized = {
@@ -108,6 +108,10 @@ export type SetupInput = {
   /** Profile codes (buildProfile) still missing; null when not computed (ready ledger). */
   missing: string[] | null
   skippedPreLedger: number
+  /** Of those, money that moved after the books started (refund or chargeback of an earlier order), not yet posted. */
+  reconciliationRequired?: number
+  /** A queued request (never started at ERP) while new ledger starts are paused by the platform switch. */
+  startsPaused?: boolean
 }
 
 export type SetupStatus = {
@@ -128,6 +132,8 @@ export type SetupStatus = {
   books_note: Localized | null
   /** Money events of orders placed before the books started: skipped by design, not failures. */
   skipped_pre_ledger: number
+  /** Refunds or chargebacks paid out after the books started for orders placed before them: kept, not yet in the ledger. */
+  reconciliation_required: number
   retry: { capability: "accounting.retry_failed"; needs_approval: true } | null
 }
 
@@ -137,7 +143,7 @@ const iso = (d: any) => (d ? new Date(d).toISOString() : null)
 export function buildSetupStatus(i: SetupInput): SetupStatus {
   const row = i.row
   const books = row ? iso(row.books_start_at ?? row.requested_at) : null
-  const base = { requested_at: row ? iso(row.requested_at) : null, books_start_at: books, books_note: books ? BOOKS_NOTE : null, skipped_pre_ledger: i.skippedPreLedger, missing: [] as MissingDetail[], progress: null as number | null, ready_at: null as string | null, retry: null as SetupStatus["retry"] }
+  const base = { requested_at: row ? iso(row.requested_at) : null, books_start_at: books, books_note: books ? BOOKS_NOTE : null, skipped_pre_ledger: i.skippedPreLedger, reconciliation_required: i.reconciliationRequired ?? 0, missing: [] as MissingDetail[], progress: null as number | null, ready_at: null as string | null, retry: null as SetupStatus["retry"] }
   const make = (state: SetupState, key: string, extra: Partial<SetupStatus> = {}): SetupStatus => ({ state, eligible: state !== "not_eligible", ready: state === "ready", reason: null, ...TEXT[key], ...base, ...extra })
   if (row) {
     switch (row.state) {
@@ -150,6 +156,8 @@ export function buildSetupStatus(i: SetupInput): SetupStatus {
     const reason = REASONS[i.ineligible ?? "disabled"] ?? "not_available"
     return make("not_eligible", reason, { reason, eligible: false })
   }
+  // Queued but never started while new starts are paused: still eligible, nothing for the merchant to do.
+  if (row && row.state === "requested" && i.startsPaused) return make("setting_up", "paused", { reason: "paused", progress: 5 })
   const missing = missingDetails(i.missing ?? [])
   if (missing.length && (!row || row.state === "requested")) return make("waiting_for_details", "waiting_for_details", { missing })
   return make("setting_up", "setting_up", { progress: row?.state === "provisioning" ? PROGRESS[String(row.erp_step ?? "requested")] ?? 10 : 5 })
@@ -173,8 +181,10 @@ export async function erpSetupStatus(c: any, tenantId: string, env: NodeJS.Proce
     const built = buildProfile(await profileInputOf(c, tenantId, tenant), 1)
     missing = built.ok ? [] : built.missing
   }
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped'`, [tenantId])
-  return buildSetupStatus({ enabled, row, ineligible, missing, skippedPreLedger: rows[0]?.n ?? 0 })
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select count(*)::int as n, (count(*) filter (where last_error_reason = 'reconciliation_required'))::int as r from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped'`, [tenantId])
+  const startsPaused = !!row && row.state === "requested" && !row.provision_started_at && !erpAutoProvisionEnabled(env) && !!tenant && !isErpTestBusiness(tenant)
+  return buildSetupStatus({ enabled, row, ineligible, missing, skippedPreLedger: rows[0]?.n ?? 0, reconciliationRequired: rows[0]?.r ?? 0, startsPaused })
 }
 
 /**

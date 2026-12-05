@@ -7,10 +7,10 @@ import { BUSINESS_MODULE } from "../../src/modules/business"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { assignPlan } from "../../src/lib/foulad/plans"
-import { setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { allErpBusinesses, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { erpEligible, erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
-import { BACKFILL_PER_PASS, maxLedgers, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
+import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
@@ -282,6 +282,116 @@ medusaIntegrationTestRunner({
         const pay = (await emitPaymentCaptured(c(), "pay_new1", null, ON))[0] as any
         expect(pay.row).toMatchObject({ status: "pending", depends_on: [`ord_${fresh.id}:invoiced`] })
         expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).skipped_pre_ledger).toBe(3)
+      })
+
+      it("payment first, deposit first and concurrent first facts never cut their own order out of the books", async () => {
+        // Payment before invoice: the payment requests the ledger, and the books start at its order.
+        const x = await orderOf(t.A)
+        await capture(x.id, "pay_first_x")
+        const [p] = (await emitPaymentCaptured(c(), "pay_first_x", null, ON)) as any
+        expect(new Date((await rowOf(t.A.tenant.id)).books_start_at).getTime()).toBe(new Date(x.created_at).getTime())
+        const inv = (await emitOrderInvoiced(c(), x.id, null, ON)) as any
+        expect(inv.row).toMatchObject({ status: "pending", last_error_reason: null })
+        expect(p.row).toMatchObject({ status: "pending", depends_on: [`ord_${x.id}:invoiced`] })
+        // Concurrent arrival: one ledger row, both facts inside the books.
+        const y = await orderOf(t.B)
+        await capture(y.id, "pay_first_y")
+        const [i2, p2] = await Promise.all([emitOrderInvoiced(c(), y.id, null, ON), emitPaymentCaptured(c(), "pay_first_y", null, ON)]) as any
+        expect(await erp().listErpBusinesses({ tenant_id: t.B.tenant.id }, { take: 5 })).toHaveLength(1)
+        expect([i2.row.status, p2[0].row.status]).toEqual(["pending", "pending"])
+        // Deposit first: a booking deposit requests the ledger; the books start at the capture, the deposit is posted and a
+        // later order is invoiced.
+        const d = await merchant("auto-live-dep")
+        const paymentSvc: any = c().resolve(Modules.PAYMENT)
+        const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount: 3 }])
+        const at = new Date(Date.now() + 864e5)
+        await (c().resolve(require("../../src/modules/booking").BOOKING_MODULE) as any).createBookings([{
+          tenant_id: d.tenant.id, reference: "AUTO-BK-1", location_id: "loc_auto", service_id: "svc_auto", starts_at: at, ends_at: new Date(+at + 3600e3), block_starts_at: at, block_ends_at: new Date(+at + 3600e3),
+          status: "confirmed", price: "10.000", currency_code: "bhd", deposit_amount: "3.000", paid_amount: "3.000", payment_mode: "deposit", payment_status: "deposit_paid", channel: "app", payment_collection_id: pc.id,
+        }])
+        await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at) values ('payses_autodep', 'bhd', 3, '{"value":"3","precision":20}', 'pp_system_default', '{}', '{}', 'authorized', ?, now(), now())`, [pc.id])
+        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values ('pay_autodep', 3, '{"value":"3","precision":20}', 'bhd', 'pp_system_default', '{}', ?, 'payses_autodep', now(), now(), now())`, [pc.id])
+        const [dep] = (await emitPaymentCaptured(c(), "pay_autodep", null, ON)) as any
+        expect(dep.row).toMatchObject({ type: "deposit.received", status: "pending" })
+        const later = await orderOf(d)
+        expect(((await emitOrderInvoiced(c(), later.id, null, ON)) as any).row.status).toBe("pending")
+      })
+
+      it("money moved after the books started on an earlier order is posted or kept for reconciliation, never lost", async () => {
+        const old = await orderOf(t.A)
+        await requestAutoProvisioning(c(), ON)
+        await new Promise((r) => setTimeout(r, 20))
+        // A capture after the books started: an unallocated customer receipt (deposit.received without an order).
+        await capture(old.id, "pay_late")
+        const [adv] = (await emitPaymentCaptured(c(), "pay_late", null, ON)) as any
+        expect(adv.row).toMatchObject({ type: "deposit.received", status: "pending", event_id: "pay_pay_late:advance:capt_pay_late", depends_on: [] })
+        expect(adv.row.payload).toMatchObject({ amount: 5, walkin_key: "walkin" })
+        expect(adv.row.payload.order_id).toBeUndefined()
+        // A refund after the books started: no document to post it against yet; kept with its figures, flagged.
+        await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refund_late', 2, '{"value":"2","precision":20}'::jsonb, 'pay_late', 'user_x', 'succeeded', now(), now())`)
+        const [ref] = (await emitPaymentRefunded(c(), "pay_late", null, ON)) as any
+        expect(ref.row).toMatchObject({ status: "skipped", last_error_reason: "reconciliation_required" })
+        expect(ref.row.meta).toMatchObject({ reconciliation_required: true, movement: { amount: "2", currency: "bhd", direction: "out" } })
+        // The invoice of the earlier order stays out of the books (pre_ledger).
+        expect(((await emitOrderInvoiced(c(), old.id, null, ON)) as any).row).toMatchObject({ status: "skipped", last_error_reason: "pre_ledger" })
+        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 1, dead_letter: 0 })
+        expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(1)
+        // The sweep adds nothing more (the advance counts as the capture's fact).
+        await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(3)
+      })
+
+      it("the emergency switch pauses every new start but never the ledgers that run", async () => {
+        const idOf = (x: any) => `sb${x.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`
+        // A: queued, never started. B: started earlier and still provisioning.
+        await erp().createErpBusinesses({ tenant_id: t.A.tenant.id, erp_business_id: idOf(t.A), state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+        await erp().createErpBusinesses({ tenant_id: t.B.tenant.id, erp_business_id: idOf(t.B), state: "provisioning", erp_step: "db_ready", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date(), provision_started_at: new Date(Date.now() - 7_200_000) })
+        for (const x of [t.A, t.B]) await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
+        const started: string[] = []
+        const polled: string[] = []
+        const deps = {
+          start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any },
+          status: async (_c: any, b: string) => { polled.push(b); return { kind: "state", state: "registered", error: null, status: 202 } as any },
+        }
+        const r = await provisionPass(c(), { env: PAUSED, config: CFG, deps, startsPerPass: 5 })
+        expect(started).toEqual([])
+        expect(polled).toEqual([idOf(t.B)])
+        expect(r.paused).toBe(1)
+        expect(await rowOf(t.A.tenant.id)).toMatchObject({ state: "requested", provision_started_at: null })
+        expect(await erpSetupStatus(c(), t.A.tenant.id, PAUSED)).toMatchObject({ state: "setting_up", reason: "paused" })
+        // Existing accounting goes on: facts of a business with a ledger are still recorded while starts are paused.
+        await setErpProvisioningState(c(), t.B.tenant.id, "ready")
+        const o = await orderOf(t.B)
+        expect(((await emitOrderInvoiced(c(), o.id, null, PAUSED)) as any).row.status).toBe("pending")
+        // Lifted: the queued request starts.
+        await provisionPass(c(), { env: ON, config: CFG, deps, startsPerPass: 5 })
+        expect(started).toEqual([idOf(t.A)])
+      })
+
+      it("limits are configurable, survive a restart and hold with two workers at once", async () => {
+        expect(provisionLimits({})).toEqual({ startsPerPass: 1, startsPerHour: 20, maxConcurrent: 3, backfillPerPass: 3, maxLedgers: 25 })
+        expect(provisionLimits({ SEDRA_ERP_STARTS_PER_HOUR: "10", SEDRA_ERP_BACKFILL_PER_PASS: "5", SEDRA_ERP_MAX_CONCURRENT: "x" })).toMatchObject({ startsPerHour: 10, backfillPerPass: 5, maxConcurrent: 3 })
+        const idOf = (x: any) => `sb${x.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`
+        for (const x of [t.A, t.B]) {
+          await erp().createErpBusinesses({ tenant_id: x.tenant.id, erp_business_id: idOf(x), state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+          await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
+        }
+        const started: string[] = []
+        const deps = { start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
+        // Two workers at once: one pass runs, the other skips; the per-pass budget is not doubled.
+        const [r1, r2] = await Promise.all([provisionPass(c(), { env: ON, config: CFG, deps }), provisionPass(c(), { env: ON, config: CFG, deps })])
+        expect([r1.skipped, r2.skipped]).toContain("locked")
+        expect(started).toHaveLength(1)
+        // A capacity pause recorded on a row is restored after a restart (the in-process pause is gone).
+        const other = started[0] === idOf(t.A) ? t.B : t.A
+        const [startedRow] = await erp().listErpBusinesses({ erp_business_id: started[0] }, { take: 1 })
+        await erp().updateErpBusinesses({ id: startedRow.id, last_error_reason: "provision:business_limit_reached", provision_next_at: new Date(Date.now() + 30 * 60_000) })
+        resetProvisionCapacityBlock()
+        const r3 = await provisionPass(c(), { env: ON, config: CFG, deps, startsPerPass: 5 })
+        expect(r3.capacity_blocked).toBe("business_limit_reached")
+        expect(started).not.toContain(idOf(other))
+        // Every business is visited, beyond any fixed page size.
+        expect((await allErpBusinesses(c(), {}, 1)).map((b: any) => b.tenant_id).sort()).toEqual([t.A.tenant.id, t.B.tenant.id].sort())
       })
 
       it("a ledger of a business that has none yet is created by its first invoice with that order inside the books", async () => {

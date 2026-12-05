@@ -125,7 +125,17 @@ export type EnqueueInput = {
   booksStartAt?: Date | null
   /** The fact belongs to an order placed before the business's books started: recorded as skipped (pre_ledger), never sent. */
   preLedger?: boolean
+  /** With preLedger: the fact is a money movement inside the books period (reason reconciliation_required, not pre_ledger). */
+  movement?: PreLedgerMovement
 }
+
+/**
+ * A money movement that happened INSIDE the books period (on or after books_start_at) for an order placed before it, which
+ * ERP cannot post yet (a refund or chargeback has no invoice or credit note in the ledger to go against). It is never
+ * dropped: the row is kept as skipped with reason `reconciliation_required` and these figures (Core's own, never sent), and
+ * counted separately so bank reconciliation and the merchant see that money moved and is not yet in the books.
+ */
+export type PreLedgerMovement = { amount: string; currency: string; at: string | null; direction: "in" | "out" }
 
 export type EnqueueResult = { status: "skipped"; reason: string } | { status: "created" | "exists"; row: any }
 
@@ -168,13 +178,15 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
  * is a separate piece of work (accounting-setup.md); this row never blocks anything and has no dependants.
  */
 async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
+  const reason = input.movement ? "reconciliation_required" : "pre_ledger"
   let row: any
   try {
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
-      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: "pre_ledger" },
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: reason },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: "pre_ledger", depends_on: [], meta: { pre_ledger: true },
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
+      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -185,13 +197,19 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
   return { status: "created", row }
 }
 
+/** Skipped rows that are money movements inside the books period (reason reconciliation_required). Tenant-scoped. */
+export async function reconciliationRequiredCount(c: any, tenantId: string): Promise<number> {
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required'`, [tenantId])
+  return rows[0]?.n ?? 0
+}
+
 /** Audit entry for a skipped (pre-ledger) fact: status success, so it is a record, not an entry of operations.failed. */
 export async function auditSkipped(c: any, row: any) {
   try {
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
       capability: ERP_DELIVERY_CAPABILITY, action_class: "write", status: "success", channel: "system",
-      input_redacted: { event_id: row.event_id, type: row.type }, result_summary: { skipped: "pre_ledger", outbox_id: row.id },
+      input_redacted: { event_id: row.event_id, type: row.type }, result_summary: { skipped: row.last_error_reason ?? "pre_ledger", outbox_id: row.id },
       request_id: row.correlation_id ?? null, idempotency_key: `${row.event_id}:skipped`, duration_ms: 0,
     })
   } catch {
@@ -384,7 +402,8 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
       books_start_at: biz ? biz.books_start_at ?? biz.requested_at ?? null : null,
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
     reconcile,
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,

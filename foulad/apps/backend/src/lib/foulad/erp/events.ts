@@ -44,6 +44,11 @@ export const cancelledEventId = (orderId: string) => `ord_${orderId}:cancelled`
 export const returnedEventId = (returnId: string) => `ret_${returnId}:returned`
 export const refundedEventId = (refundId: string) => `ref_${refundId}:refunded`
 export const depositEventId = (paymentId: string) => `pay_${paymentId}:deposit`
+/** An unallocated customer receipt: a capture after the books started on an order placed before them (emit.ts enqueueAdvance). */
+export const advanceEventId = (paymentId: string, captureId: string) => {
+  const id = `pay_${paymentId}:advance:${captureId}`
+  return id.length <= 96 ? id : `pay_${crypto.createHash("sha256").update(`${paymentId}:${captureId}`).digest("hex").slice(0, 40)}:advance`
+}
 export const settledEventId = (provider: string, reference: string) => `psp_${provider}_${reference}:settled`
 export const chargebackEventId = (disputeId: string) => `cb_${disputeId}:opened`
 export const productEventId = (variantId: string, version: number) => `prd_${variantId}:v${version}`

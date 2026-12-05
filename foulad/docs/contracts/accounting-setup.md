@@ -7,7 +7,8 @@ Additive change: new capability, new route, new optional response fields, new ou
 
 ## Who gets a ledger, and when
 
-Eligible: `features.erp_accounting` in the plan (an existing ledger keeps flowing even if the plan later loses it),
+Eligible: `features.erp_accounting` in the plan, as published by the commercial catalogue (the business's resolved
+entitlements; no package name is hardcoded anywhere in the decision) (an existing ledger keeps flowing even if the plan later loses it),
 a Bahrain business trading in BHD (registration country `bh`, or timezone Asia/Bahrain), a live merchant (not a test
 or demo business). Test businesses behave as before (`settings.test_business`, opt-in by `settings.erp_profile.auto_provision`).
 
@@ -17,25 +18,75 @@ the first financial fact, and a background backfill of existing businesses (3 le
 When the merchant saves a missing detail (profile, VAT number, branch address), the next provisioning pass starts it
 at once instead of waiting for the 15-minute re-check.
 
-Kill switch: server env `SEDRA_DISABLE_ERP_AUTO_PROVISION` (default: automatic provisioning on). When set, no new
-ledger is requested for real merchants; existing ledgers and test businesses keep working. Status reason: `paused`.
+Emergency switch: server env `SEDRA_DISABLE_ERP_AUTO_PROVISION` (default: automatic provisioning on). When set, no new
+ledger of a real merchant is requested AND no queued request is started at ERP (no `POST /v1/provision`, including the
+restart of one ERP forgot). It is independent of existing accounting: a provisioning already in progress is still polled,
+and every ledger keeps receiving events, reports and reconciliation. A queued business reports `state: "setting_up"`,
+`reason: "paused"`; a business with no ledger reports `not_eligible`, `reason: "paused"`. Test businesses are not affected.
+The job heartbeat counts `paused`.
 
-Ledger cap: Core never starts more ledgers than `SEDRA_ERP_MAX_LEDGERS` (default 25, kept below the ERP provisioner's
-`MAX_BUSINESSES` and the ERP database volume). A business beyond the cap stays `requested` (merchant sees "setting up",
-never failed); a ledger already started is always resumed. The job heartbeat reports `ledger_cap_reached`. ERP's own
-full answer (409 `code: capacity_exhausted`) is treated the same as its "business limit" wording.
+Limits (owner decision 2026-12-05; server env, a positive integer, anything else keeps the default):
 
-Limits: one ledger starts per pass, at most 20 starts per hour, 3 in flight. When ERP reports its business limit the
-backfill pauses (30 minutes), the businesses stay `requested` (not failed) and the platform sees
-`provision:business_limit_reached` in `accounting.sync_status`. Rows are never deleted or rewritten.
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `SEDRA_ERP_BACKFILL_PER_PASS` | 3 | ledger requests per 10-minute sweep (existing businesses) |
+| `SEDRA_ERP_STARTS_PER_HOUR` | 20 | starts at ERP in any hour |
+| `SEDRA_ERP_STARTS_PER_PASS` | 1 | starts per provisioning pass (every minute) |
+| `SEDRA_ERP_MAX_CONCURRENT` | 3 | provisionings in flight |
+| `SEDRA_ERP_MAX_LEDGERS` | 25 | ledgers ever started (kept below the provisioner's `MAX_BUSINESSES` and the ERP volume) |
+
+Every count is read from the database on each pass (starts in the last hour, in flight, ever started, an open capacity
+pause recorded on a row), so the limits hold across restarts; one pass runs at a time across all workers (Postgres
+advisory lock). A business held by a limit stays `requested` (merchant: "setting up", never failed); a ledger already
+started is always resumed.
+
+Capacity answers are machine-readable: ERP's provisioner answers a full database with 409
+`{ "code": "capacity_exhausted" }` (Core: capacity, `business_limit_reached`) and its hourly limit with 429 (Core:
+capacity, `rate_limited`). Core pauses new starts (30 and 10 minutes), the businesses stay queued and the platform sees
+`provision:business_limit_reached` or `provision:rate_limited`. Matching the error wording remains only as a fallback
+until ERP confirms the codes are relayed unchanged by the gateway (request sent to Sedra-ERP). Rows are never deleted or
+rewritten.
 
 ## Books start (financial integrity)
 
-`books_start_at` is recorded when the ledger is requested. Nothing before it is replayed. Money events (payment
-captured, refunded, chargeback, cancel, return, booking deposit) of orders placed before that moment are stored as
-outbox rows with status `skipped`, `last_error_reason: "pre_ledger"`, audited as a success
-(`accounting.erp_delivery`) and counted as `outbox.skipped_pre_ledger` in `accounting.sync_status`. They are not dead
-letters and never block the queue. An opening-balance import is out of scope.
+`books_start_at` is written once, with the ledger row, and never moves. A ledger requested by business creation, a plan
+change or the backfill starts then. A ledger requested by a financial fact starts at that fact's order (or, for a booking
+deposit, its capture) when that was within the last hour, else at the request: so whichever fact of an order arrives first
+(invoice, payment, deposit, refund), and also when several arrive at once, the order is inside the books, and every fact
+of one order is compared with the same stored boundary (all inside, or all before). Nothing older is replayed.
+
+Facts of an order placed before the books started:
+
+| Fact | Dated | Treatment |
+| --- | --- | --- |
+| invoice, credit note (cancel, return) | any | `skipped`, `pre_ledger` (the document belongs to the earlier period) |
+| payment captured, refund, chargeback | before books start | `skipped`, `pre_ledger` |
+| payment captured | on or after books start | posted as `deposit.received` without an order: an unallocated customer receipt (event `pay_<payment>:advance:<capture>`). Bank or clearing and the customer's advance are right at once; it is allocated to the order's receivable when its opening balance is imported |
+| refund, chargeback | on or after books start | `skipped`, `reconciliation_required`, with Core's own figures in the row (`meta.movement`: amount, currency, date, direction). ERP has no document to post it against yet; it is counted as `outbox.reconciliation_required` in `accounting.sync_status` and `reconciliation_required` in the setup status, so bank reconciliation shows money that moved and is not yet in the ledger. ERP support for posting it (against the customer advance or an opening-balance clearing account) is requested from Sedra-ERP |
+
+Every skipped row is audited as a success (`accounting.erp_delivery`, `result_summary.skipped` = the reason), is not a
+dead letter, never blocks the queue and is never deleted: it is the auditable record of transactions excluded from the
+ledger. Counted as `outbox.skipped_pre_ledger` (all) in `accounting.sync_status`.
+
+Opening balances and historical migration (prepared, not implemented): the skipped rows (event id, type, source id,
+reason, movement figures) are the input a later opening-balance import uses to post the receivables of earlier orders
+and allocate the advances and `reconciliation_required` movements against them. No such import runs today.
+
+## Downgrade, cancellation and retained records
+
+A downgrade or cancellation never deletes a ledger, an outbox row or an issued document. The existing ledger keeps
+receiving every financial event (refunds of earlier sales, chargebacks), so the books stay complete. Commercial
+entitlements are enforced separately: capability writes whose plan feature the business no longer has are refused
+(`not_in_plan`); capability reads are never plan-gated, so the merchant keeps access to the records they are entitled
+to retain (reports, invoices, setup and sync status).
+
+## Migration and rollback
+
+`Migration20261205223429` adds four nullable columns to `foulad_erp_business` and the outbox status `skipped`. It is
+forward-only in production: never run its `down()`, which would drop `books_start_at` and could not restore the old status
+check while skipped rows exist. To roll back the code, redeploy the previous image and leave the schema: the previous
+code ignores the new columns and leaves `skipped` rows untouched (it neither reads nor deletes them), so the record of
+excluded transactions is preserved. A fix is rolled forward.
 
 ## GET /sedra/app/businesses/{tenant}/accounting/setup
 
@@ -58,12 +109,14 @@ letters and never block the queue. An opening-balance import is out of scope.
   "requested_at": "ISO | null", "ready_at": "ISO | null", "books_start_at": "ISO | null",
   "books_note": { "en": "...", "ar": "..." },
   "skipped_pre_ledger": 0,
+  "reconciliation_required": 0,
   "retry": { "capability": "accounting.retry_failed", "needs_approval": true }
 }
 ```
 
 - `missing` is filled only for `waiting_for_details`; `progress` (0 to 100) only while `setting_up`; `retry` only for `failed`.
-- `reason` is set only for `not_eligible`. No ERP identifiers, hosts, secrets or internal field codes are returned.
+- Six states. `reason` is set for `not_eligible`, and is `paused` for a `setting_up` business whose start is held by the
+  emergency switch. No ERP identifiers, hosts, secrets or internal field codes are returned.
 - Accounting reads without a ledger keep their `erp_not_active` empty state and now carry an additive `setup`
   object (same shape) saying why.
 

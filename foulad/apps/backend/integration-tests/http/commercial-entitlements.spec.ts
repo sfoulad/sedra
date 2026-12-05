@@ -4,6 +4,7 @@ import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 import { BILLING_MODULE } from "../../src/modules/billing"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { ERP_MODULE } from "../../src/modules/erp"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { cachedEntitlements, entitlementsOf, invalidateModuleGate } from "../../src/lib/foulad/business-modules"
 import { assignPlan, migratePlanVersion, resolvePlan } from "../../src/lib/foulad/plans"
@@ -128,6 +129,26 @@ medusaIntegrationTestRunner({
         expect(await erpEligible(c, shop.tenant.id, env)).toMatchObject({ ok: false, reason: "not_in_plan" })
         await ensureErpBusiness(c, shop.tenant.id)
         expect((await erpEligible(c, shop.tenant.id, env)).ok).toBe(true)
+      })
+
+      it("a downgrade keeps the ledger syncing and its records readable, while plan entitlements still refuse new writes", async () => {
+        const c = getContainer()
+        const env = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" }
+        await writeTenantSettingKeys(c, shop.tenant.id, { test_business: true })
+        await ensureErpBusiness(c, shop.tenant.id)
+        await newVersion("ce-down", { erp_accounting: false, expenses: false })
+        await assignPlan(c, shop.tenant.id, "ce-down")
+        invalidateModuleGate(shop.tenant.id)
+        // Financial synchronisation continues: the existing ledger is never cut off and nothing is deleted.
+        expect((await erpEligible(c, shop.tenant.id, env)).ok).toBe(true)
+        expect(await (c.resolve(ERP_MODULE) as any).listErpBusinesses({ tenant_id: shop.tenant.id }, { take: 2 })).toHaveLength(1)
+        // Commercial entitlements are enforced on their own: a write of an excluded feature is refused...
+        const today = new Date().toISOString().slice(0, 10)
+        const w = await run(owner(), "finance.expenses.create", { date: today, amount: 1, category: "rent", payment_method: "cash" })
+        expect(w.error).toMatchObject({ code: "forbidden", details: { reason: "not_in_plan", feature: "expenses" } })
+        // ...while the records stay readable (reads are never plan-gated).
+        expect((await run(owner(), "finance.expenses.list", {})).ok).toBe(true)
+        expect((await run(owner(), "accounting.setup_status", {})).ok).toBe(true)
       })
 
       it("external AI on capabilities without a business: refused when no business of the credential includes it; comparisons skip excluded businesses", async () => {

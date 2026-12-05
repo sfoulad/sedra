@@ -67,11 +67,9 @@ describe("availability", () => {
     if (empty) expect(r).toMatchObject({ available: false, reason: "erp_not_active", status: "beta", items: [], next_cursor: null, has_more: false })
     else expect(r.available).toBe(true)
   })
-  it("a real (non test) business gets the empty state and no error", async () => {
+  it("a ready ledger is served whether or not it is a test business (an existing ledger is never cut off)", async () => {
     const w = world({ test: false, rows: [outbox()] })
-    expect(await listInvoices(w.c, T, {}, { env: ENV, config: CFG })).toMatchObject({ available: false, reason: "erp_not_active", provisioning_state: "ready" })
-    expect(await getInvoice(w.c, T, "erpo_1", { env: ENV, config: CFG })).toMatchObject({ available: false, reason: "erp_not_active", invoice: null })
-    expect(await invoiceDocumentLink(w.c, T, T, "erpo_1", "en", { env: ENV, config: CFG })).toMatchObject({ available: false })
+    expect((await listInvoices(w.c, T, {}, { env: ENV, config: CFG, reconcile: okReconcile({}) }) as any).available).toBe(true)
   })
   it("the kill switch gives the empty state", async () => {
     const w = world({ rows: [outbox()] })
@@ -200,8 +198,8 @@ describe("issued PDF archive", () => {
     const w = world({ rows: [feed(), outbox({ id: "erpo_p", event_id: "ord_order_01PPPP:invoiced", ob_status: "pending" })] })
     await expect(invoiceDocument(w.c, T, "erpi_1", "en", null, { env: ENV, config: CFG, send })).rejects.toMatchObject({ details: { reason: "document_not_available_for_erp_issued" } })
     await expect(invoiceDocument(w.c, T, "erpo_p", "en", null, { env: ENV, config: CFG, send })).rejects.toMatchObject({ details: { reason: "not_issued_yet" } })
-    const off = world({ test: false, rows: [outbox()] })
-    await expect(invoiceDocument(off.c, T, "erpo_1", "en", null, { env: ENV, config: CFG, send })).rejects.toMatchObject({ code: "not_found", details: { reason: "erp_not_active" } })
+    const off = world({ rows: [outbox()] })
+    await expect(invoiceDocument(off.c, T, "erpo_1", "en", null, { env: { ...ENV, SEDRA_DISABLE_ERP_SYNC: "1" } as any, config: CFG, send })).rejects.toMatchObject({ code: "not_found", details: { reason: "erp_not_active" } })
     expect(calls).toHaveLength(0)
   })
 

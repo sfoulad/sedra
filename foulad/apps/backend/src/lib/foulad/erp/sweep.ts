@@ -51,7 +51,7 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
   const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr} and x.payload->>'event_id' is not null)`
   // One event per capture (the first under the original id): a payment is missing facts while it has more captures than real outbox rows.
   const capturesMissing = `(select greatest(count(*), 1) from capture cp where cp.payment_id = p.id and cp.deleted_at is null)
-                 > (select count(*) from foulad_erp_outbox x where x.deleted_at is null and x.type = 'payment.captured' and x.source_id = p.id and x.payload->>'event_id' is not null)`
+                 > (select count(*) from foulad_erp_outbox x where x.deleted_at is null and x.type in ('payment.captured', 'deposit.received') and x.source_id = p.id and x.payload->>'event_id' is not null)`
   // Orders placed before the books started are never invoiced (no history is replayed); their later money events are recorded by the emitters as skipped (pre_ledger).
   const invoiceSince = booksStart && booksStart.getTime() > since.getTime() ? booksStart : since
   const own = `join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?`
@@ -114,8 +114,8 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
   const since = new Date(now.getTime() - (opts.lookbackDays ?? SWEEP_LOOKBACK_DAYS) * 86_400_000)
   const limit = opts.batch ?? SWEEP_BATCH
   // A ledger that failed, or whose merchant notice is still open, is brought in step with its setup state (one notice per transition).
-  for (const b of await svc(c).listErpBusinesses({ $or: [{ state: "failed" }, { setup_notice_state: { $ne: null } }] }, { take: 500 })) await require("./notice").syncSetupNotice(c, b.tenant_id, env, now)
-  const businesses = await svc(c).listErpBusinesses({ state: ["requested", "provisioning", "ready"] }, { take: 500 })
+  for (const b of await require("./business").allErpBusinesses(c, { $or: [{ state: "failed" }, { setup_notice_state: { $ne: null } }] })) await require("./notice").syncSetupNotice(c, b.tenant_id, env, now)
+  const businesses = await require("./business").allErpBusinesses(c, { state: ["requested", "provisioning", "ready"] })
   const corr = `sweep-${now.toISOString().slice(0, 10)}`
   for (const biz of businesses) {
     const gate = await erpEligible(c, biz.tenant_id, env)
@@ -237,7 +237,7 @@ export async function sweepAndReconcile(c: any, opts: Parameters<typeof sweepMis
   const sweep = await sweepMissingFacts(c, opts)
   const reconcile: Record<string, ReconcileSummary> = {}
   if (!sweep.skipped) {
-    const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
+    const businesses = await require("./business").allErpBusinesses(c, { state: "ready" })
     for (const b of businesses) {
       try {
         reconcile[b.erp_business_id] = await reconcileBusiness(c, b.tenant_id, { env: opts.env, now: opts.now, config: opts.config, reconcile: opts.reconcile })
