@@ -170,8 +170,8 @@ Default ceilings ship in code (owner decision 2026-12-03), so ceilings exist bef
      is not re-run by the job; an admin re-check is `{ recheck_build_gate: true }`. A transient failure (database
      unreachable) does not close an open gate until three in a row; a definite check failure closes it at once, and a
      build with no record serves nobody.
-   - The owner steps need `SEDRA_OWNER_ACTOR_IDS` set (step 2); it is not set in production today (do not set it as part of
-     a code change), so every owner-only call, including enabling AI, is refused until the owner sets it.
+   - The owner steps need `SEDRA_OWNER_ACTOR_IDS` set (step 2); it is set in production (do not change it as part of a
+     code change).
 5. Review the usage page (`GET /sedra/app/admin/native-ai/usage`) and the code guard tests, then set
    `SEDRA_NATIVE_AI=enabled` on Railway and finally `enabled: true` in the control. Start with one business only
    (list one handle), run one assignment, reconcile its ledger row with the Console's usage for the workspace, then add

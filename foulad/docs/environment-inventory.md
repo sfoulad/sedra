@@ -34,6 +34,8 @@ Legend for the tables:
 - **Production**: "Railway" = `sedra-backend` service variable; "Railway (platform)" = injected by Railway;
   "Worker secret" / "Worker var" / "Worker binding" = `foulad-os-mcp`; "owner" = only the owner holds it.
 - **Secret**: yes = credential or key; no = configuration.
+- Whether a capability is on in production, and what keeps it off, is in the
+  [production capability registry](capability-matrix.md).
 
 ## Backend (foulad/apps/backend)
 
@@ -81,14 +83,14 @@ Legend for the tables:
 | APPLE_AUDIENCES | Sign in with Apple audiences (bundle ids / services ids) | P opt (Apple off without it) | env | Railway | no |
 | GOOGLE_AUDIENCES | Google ID-token audiences (iOS and web clients); a token's `azp`, when present, must also be listed | P opt (Google off without it) | env | Railway | no |
 | GOOGLE_WEB_AUDIENCES | Extra Google **web** client ids (also in GOOGLE_AUDIENCES) whose tokens are accepted only with the raw nonce whose hex SHA-256 is the token's nonce. The Sedra MCP web client `159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com` and `CUSTOMER_GOOGLE_CLIENT_ID` are always included, so unset never turns the check off | P opt | unset | Railway | no |
-| CUSTOMER_GOOGLE_CLIENT_ID / CUSTOMER_GOOGLE_CLIENT_SECRET | Shopper Google web sign-in (code flow) | opt | unset | not set (feature off) | secret: yes |
-| CUSTOMER_APPLE_SERVICES_ID, APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY | Shopper Sign in with Apple (web) | opt | unset | not set (feature off) | private key: yes |
+| CUSTOMER_GOOGLE_CLIENT_ID / CUSTOMER_GOOGLE_CLIENT_SECRET | Shopper Google web sign-in (code flow) | opt | unset | Railway | secret: yes |
+| CUSTOMER_APPLE_SERVICES_ID, APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY | Shopper Sign in with Apple (web) | opt | unset | Railway | private key: yes |
 | FIREBASE_PROJECT_ID | Firebase phone tokens (audience pin) | P opt | unset | Railway | no |
 | FIREBASE_WEB_API_KEY, FIREBASE_AUTH_DOMAIN | Public Firebase web config returned to clients | opt | unset | Railway | no (public client key) |
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
-| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only.  `qa` needs no method to be live for real shoppers | opt | unset (on) | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only. `qa` needs no method to be live for real shoppers | opt | unset (on) | Railway: `1` | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments

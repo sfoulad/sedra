@@ -1,8 +1,7 @@
 # Living Office: Core contracts for Sedra-Apple
 
-Status: **implemented on branch `feat/living-office-core` (PR #45), not merged, not deployed.** Nothing here is live
-on api.sedra.one. Shipping needs an independent review and an owner-approved release, and each business is then
-switched on only through the activation checklist (§10). Sedra-Apple's Build 11 keeps these contracts gated off
+Status: **merged and deployed** (`SEDRA_LIVING_OFFICE=1` in production). Each business is switched on only through the
+activation checklist (§10); see the [production capability registry](capability-matrix.md). Sedra-Apple's Build 11 keeps these contracts gated off
 until Core sends the deployed SHA and the business passes that checklist.
 
 Contract authority: Sedra-Apple's approved skill `sedra-living-office` (1.2.0) and Sedra-Apple's confirmed contract

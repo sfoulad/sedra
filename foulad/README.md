@@ -5,8 +5,8 @@ Sedra is an AI-operable, multi-brand business and commerce platform built on
 fork of `medusajs/medusa`. Upstream code is untouched; everything Sedra-specific
 lives under `foulad/` and `.github/workflows/foulad-*.yml`.
 
-> Status: **development / demonstration**. It is deployed and tested, but it is not
-> production-ready. See [docs/production-readiness.md](docs/production-readiness.md).
+> Status: in production for real businesses with offline payments; live payments, production customer
+> sign-in and other switches are listed in the [production capability registry](docs/capability-matrix.md).
 
 ## Live development environment
 
@@ -56,7 +56,7 @@ Then see [docs/local-development.md](docs/local-development.md).
 - [Devices / Foulad ATM](docs/devices.md) · [Mobile apps and FluxStore](docs/mobile.md) · [Business OS modules](docs/business-os.md)
 - [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)
 - [Deployment](docs/deployment.md) · [Operational runbook](docs/runbook.md) · [Upstream sync](docs/upstream-sync.md)
-- [Railway free features & observability](docs/railway-observability.md) · [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Capability matrix](docs/capability-matrix.md)
+- [Railway free features & observability](docs/railway-observability.md) · [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Production capability registry](docs/capability-matrix.md)
 - [Naming (Sedra)](docs/naming.md) · [Production readiness](docs/production-readiness.md) · [Known limitations](docs/limitations.md) · [ADRs](docs/adr/)
 
 ## License

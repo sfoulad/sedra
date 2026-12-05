@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (docs: one production capability registry)
+
+- Docs: `docs/capability-matrix.md` is now the single production capability registry, built from the code on `foulad/main` and the production switches read on 2026-12-03: every capability's production state, its exact gate, credentials, spend, whether it is safe to switch on, the permanent QA and money controls, and the ordered owner actions. `production-readiness.md` and `limitations.md` now point to it; stale statuses corrected in the README, `environment-inventory.md` (customer Google and Apple credentials are set, `SEDRA_CUSTOMER_AUTH_V2=qa`), `living-office-contracts.md`, `mcp-authorization.md`, `living-workforce-engine.md` (workforce is off in production) and `claude-api-product-intelligence-config.md` (`SEDRA_OWNER_ACTOR_IDS` is set). No code change.
+
 ## Unreleased (staff-assisted bookings: interim rules, option A, owner decision 2026-12-04)
 
 - Core: staff-assisted bookings are not a workaround for the prohibition of online guest checkout. `bookings.hold` from an API credential, AI connection or device accepts `customer_id` of a customer already linked to the business only (`contact` and `guest`: 403 `staff_only`; missing or unlinked: 409 `customer_identification_required`). Signed-in staff may send `contact` (or the deprecated `guest`, which the shipped Sedra app sends and which keeps working; a phone or an email is required): a verified contact of a customer already linked to the business links the booking, anything else records it as `staff_recorded` with the typed contact and an identical response. No customer and no business-customer link is created.

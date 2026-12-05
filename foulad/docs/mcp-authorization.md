@@ -1,7 +1,6 @@
 # Connecting AI assistants: OAuth 2.1 login and consent
 
-Status: implemented and tested locally (`tools/e2e/mcp-oauth-acceptance.mjs`). Not deployed yet. All Core API
-changes are additive.
+Status: deployed (gateway Worker `foulad-os-mcp`, https://mcp.sedra.one). All Core API changes are additive.
 
 > **MCP is merchant-only ([ADR 0015](adr/0015-mcp-merchant-only.md)).**
 > - Every MCP connection acts with the business memberships it was granted and nothing else. That includes a
