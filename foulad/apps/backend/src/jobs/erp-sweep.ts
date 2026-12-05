@@ -10,7 +10,14 @@ import { sweepAndReconcile } from "../lib/foulad/erp/sweep"
  */
 async function erpSweep(container: MedusaContainer) {
   if (!erpSyncEnabled()) return
-  await withHeartbeat(container, "sedra-erp-sweep", async () => sweepAndReconcile(container))
+  await withHeartbeat(container, "sedra-erp-sweep", async () => {
+    const r: any = await sweepAndReconcile(container)
+    // One count-only line when the feed or the inbound reconciliation did anything (the evidence of a live check).
+    if (r?.feed?.applied || r?.feed?.refused || r?.inbound?.mismatch || r?.inbound?.erp_missing || r?.inbound?.totals_mismatch || r?.reconcile_mismatch) {
+      try { (container as any).resolve("logger")?.info?.(`[erp] sweep ${JSON.stringify({ feed: r.feed, inbound: r.inbound, reconcile_mismatch: r.reconcile_mismatch })}`) } catch { /* logging never fails the job */ }
+    }
+    return r
+  })
 }
 
 export default scheduledJob(erpSweep)
