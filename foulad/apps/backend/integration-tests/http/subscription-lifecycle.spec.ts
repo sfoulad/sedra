@@ -683,9 +683,8 @@ medusaIntegrationTestRunner({
         expect(r2).toMatchObject({ result: "invoice_not_open", refund: "issued" })
         expect([...tap.refunds.values()]).toHaveLength(1)
         expect((await subscriptionView(c(), shop.tenant.id, at(0.3))).plan.code).not.toBe("pro")
-        // The invoice was never paid: the only paid row is the credit note that books the refunded stray charge (net zero on the ledger).
-        expect(await invoices({ status: "paid", kind: ["initial", "renewal", "proration", "upgrade_new_period"] })).toHaveLength(0)
-        expect(await invoices({ kind: "credit_note" })).toEqual([expect.objectContaining({ total: "-9.900", currency_code: "bhd" })])
+        // The invoice was never paid and the charge was never booked as a sale: no paid row and no credit note (the ledger pair is the record).
+        expect(await invoices({ status: "paid" })).toHaveLength(0)
       })
 
       it("a stale hosted invoice whose charge is captured is settled by the job, never voided", async () => {

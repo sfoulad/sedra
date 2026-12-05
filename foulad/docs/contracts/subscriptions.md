@@ -274,15 +274,16 @@ another body is `409 idempotency_conflict`.
   transport has no refund list call, so the idempotent reference is the guard. A decline never marks the row failed when the refund
   turns out to exist, and a decline that says the charge is already refunded keeps the row pending (`failure_reason:
   possibly_already_refunded`, amount held) for the verified refund webhook to settle.
-- **Stray charges reverse the books.** Every automatic refund of a stray charge gets exactly one credit note and one reversing
-  ledger entry through the same settle path, once per charge (`foulad_billing_refund` keyed `stray:<charge>`); it never ends a paid
-  period, and Tap's refund notification for it is a replay.
+- **Stray charges reverse the books.** Every automatic refund of a stray charge gets one reversing ledger entry through the same settle path, once per charge (`foulad_billing_refund` keyed `stray:<charge>`); it never
+  ends a paid period, and Tap's refund notification for it is a replay. A credit note is issued only when the charge paid the invoice.
   - *Plan not applied* (the charge paid the invoice and was booked): credit note, `kind: refund` entry and `refunded_total`, net zero.
-  - *Duplicate payment, or a capture on a void or not-open invoice* (the charge was never booked as received): the receipt is booked
-    first as a ledger `adjustment` (+amount, `reference` = the charge id) and then reversed by the `kind: refund` entry (-amount), so
-    the ledger nets to zero and both entries trace to the charge. One credit note (negative, in the invoice's currency, 3 decimals for
-    BHD) names the invoice the charge was meant for. The invoice's own payment, `refunded_total` and refundable amount are untouched
-    (only refunds of the charge that paid an invoice hold its amount).
+  - *Duplicate payment, or a capture on a void or not-open invoice* (the charge never paid the invoice and was never booked as
+    received): **no credit note**, because the invoice still stands, paid by its own charge, and returning an overpayment must not
+    reduce the sale or its VAT. The receipt is booked first as a ledger `adjustment` (+amount, `reference` = the charge id) and then
+    reversed by the `kind: refund` entry (-amount), so the ledger nets to zero and both entries trace to the charge; the
+    `foulad_billing_refund` row (`stray:<charge>`, `credit_note_id: null`, `status: succeeded`) is the record. The invoice's own
+    payment, `refunded_total` and refundable amount are untouched (only refunds of the charge that paid an invoice hold its amount).
+    A later full admin refund of that invoice therefore gives that invoice's one credit note.
   - Refund after a later renewal: books against the refunded invoice only; it ends the paid period only when that invoice is the latest paid one.
 - **Tap's refund `reason`** is one of `duplicate`, `fraudulent`, `requested_by_customer` (https://developers.tap.company/reference/create-a-refund).
   Core sends `requested_by_customer` (`duplicate` for a duplicate payment); the admin's free text goes to `metadata.sedra_reason` and our row.
@@ -296,7 +297,14 @@ another body is `409 idempotency_conflict`.
   `POST /sedra/app/admin/billing/refunds/{id}/close { outcome: succeeded | failed, note }` (platform admins, audited
   `admin.billing.refund.close`, no Tap call) closes one after the admin checked Tap's portal: `succeeded` posts the books through the
   settle path (provider status `manual_close: <note>`), `failed` releases the held amount. The same outcome again is a replay;
-  another is `409 refund_not_pending`; an unflagged refund is `409 refund_not_in_review`.
+  another is `409 refund_not_pending`; an unflagged refund is `409 refund_not_in_review`. A row flagged `amount_mismatch`,
+  `charge_mismatch`, `currency_mismatch` or `revived_refund_over_limit` (Tap's refund disagrees with our row, or settling would over-refund)
+  must be **corrected, not closed as succeeded**: closing it as `succeeded` is `409 needs_correction`; closing it as `failed` is allowed.
+- **A refund closed as failed that Tap later reports as done** is never settled blindly. The invoice's refundable amount is re-checked:
+  over the limit, the row returns to `pending` with `failure_reason: revived_refund_over_limit`, an alert
+  `billing.subscription.revived_refund_over_limit` is written and the webhook answers `result: needs_review`; within it, the row is settled
+  and the alert `billing.subscription.failed_refund_revived` records the revival.
+- **Sweep order.** The sweep takes pending refunds with no `failure_reason` first, then the ones parked in review, so parked rows cannot crowd it out.
 - Records: `foulad_billing_refund`; a **credit note** (an invoice of `kind: credit_note`, `status: paid`, negative subtotal, tax
   and total, `credit_for_invoice_id`, number `SDR-TCN-00001` from one global sequence); a reversing ledger entry (`kind: refund`,
   negative amount). The fee is adjusted only when Tap reports `fee_refunded_amount`. The invoice gains `refunded_total` and
@@ -438,6 +446,7 @@ No value is ever put in the repository, a ticket or a chat; secrets go into the 
 | `qa_only` | 403 | QA time control outside a sandbox QA business or without owner-in-QA or platform admin |
 | `invoice_settled` | 409 | admin void: the charge was captured, the invoice was settled instead |
 | `refund_not_pending` / `refund_not_in_review` / `refund_not_found` | 409 / 409 / 404 | closing a refund: already settled or failed, not flagged for review, unknown id |
+| `needs_correction` | 409 | closing as succeeded a refund flagged `amount_mismatch`, `charge_mismatch`, `currency_mismatch` or `revived_refund_over_limit` |
 | `chargeback_not_recorded` / `charge_not_found` | 409 / 404 | recording a won dispute without a recorded loss, or no paid Tap invoice for the charge |
 | `probe_refund_invalid` | 409 | the QA idempotency probe needs a succeeded admin refund of this business |
 

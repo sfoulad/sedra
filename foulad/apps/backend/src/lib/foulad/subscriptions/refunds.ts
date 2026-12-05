@@ -29,6 +29,8 @@ const neg = (v: string, cur: string) => (MathBN.eq(v, 0) ? fmtMoney(0, cur) : fm
 const subscriptionId = (accountId: string) => `tap:${accountId}`
 /** provider_status of a chargeback row whose dispute Tap released in our favour (the funds came back). */
 const RELEASED = "DISPUTE_RELEASED"
+/** failure_reason values that say our row and Tap's refund disagree (or that settling would over-refund): corrected by a person, never closed as succeeded. */
+const NEEDS_CORRECTION = ["amount_mismatch", "charge_mismatch", "currency_mismatch", "revived_refund_over_limit"]
 
 /** True when Tap reports the charge as reversed (tap-billing.ts `TAP_CHARGE_REVERSAL_STATUSES`). */
 export const isChargeReversed = isReversedCharge
@@ -116,7 +118,7 @@ async function continueRefundLocked(c: C, row: any, now: Date): Promise<any> {
   const reload = async () => (await svc(c).listBillingRefunds({ id: row.id }, { take: 1 }))[0] ?? row
   try {
     row = await reload()
-    if (row.status === "succeeded" && row.credit_note_id) return row
+    if (row.status === "succeeded") return row
     let providerId = row.provider_refund_id as string | null
     if (!providerId) {
       const r = await createTapRefund({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: WEBHOOK_URL() })
@@ -155,7 +157,7 @@ async function refundResult(c: C, row: any, replayed: boolean) {
  * never recorded.
  */
 export async function settleRefundLocked(c: C, row: any, tapRefund: any | null, now: Date, o: { provider_status?: string } = {}): Promise<any> {
-  if (row.status === "succeeded" && row.credit_note_id) return row
+  if (row.status === "succeeded") return row
   const state = tapRefund ? tapRefundState(tapRefund.status) : "succeeded" // a chargeback has no provider refund object
   if (tapRefund) {
     const bad = String(tapRefund.charge_id ?? "") !== row.provider_charge_id ? "charge_mismatch"
@@ -185,8 +187,11 @@ async function finalizeLocked(c: C, row: any, tapRefund: any | null, providerSta
   const subtotal = fmtMoney(MathBN.sub(amount, tax), cur)
   const line = (Array.isArray(inv.lines) ? inv.lines[0] : null) ?? {}
   const lines = [{ description: `Credit note for ${inv.number}: ${row.reason}`.slice(0, 300), plan_code: line.plan_code ?? null, plan_version: line.plan_version ?? null, cycle: line.cycle ?? null, quantity: 1, unit_amount: neg(subtotal, cur), amount: neg(subtotal, cur) }]
-  let note: any = (await svc(c).listBillingInvoices({ tenant_id: inv.tenant_id, period: `cn-${row.id}`, status: { $ne: "void" } }, { take: 1 }))[0]
-  for (let attempt = 0; !note && attempt < 5; attempt++) {
+  // A charge that never paid this invoice (a duplicate payment, a capture on a void or not-open invoice) gets NO credit note: the invoice still
+  // stands, paid by its own charge, so returning the overpayment must not reduce the sale or its VAT. The ledger pair and this refund row are the record.
+  const unbooked = row.provider_charge_id !== inv.payment_reference
+  let note: any = unbooked ? null : (await svc(c).listBillingInvoices({ tenant_id: inv.tenant_id, period: `cn-${row.id}`, status: { $ne: "void" } }, { take: 1 }))[0]
+  for (let attempt = 0; !unbooked && !note && attempt < 5; attempt++) {
     try {
       note = await svc(c).createBillingInvoices({
         tenant_id: inv.tenant_id, account_id: inv.account_id, number: await nextCreditNoteNumber(c, inv.mode), period: `cn-${row.id}`, status: "paid", mode: inv.mode, currency_code: cur, lines,
@@ -206,7 +211,6 @@ async function finalizeLocked(c: C, row: any, tapRefund: any | null, providerSta
   // A charge that never paid this invoice (a duplicate payment, a capture on a void or not-open invoice) was never booked as received.
   // Its refund therefore books a matching receipt first (ledger `adjustment`, +amount, reference = the charge), so the receipt and the
   // reversing entry net to zero and both stay traceable to the charge. The invoice's own payment and refunded_total are untouched.
-  const unbooked = row.provider_charge_id !== inv.payment_reference
   if (unbooked) {
     const [rec] = await svc(c).listBillingLedgerEntries({ invoice_id: inv.id, kind: "adjustment", reference: row.provider_charge_id }, { take: 1 })
     if (!rec) await svc(c).createBillingLedgerEntries({ tenant_id: inv.tenant_id, invoice_id: inv.id, kind: "adjustment", mode: inv.mode, currency_code: cur, amount, reference: row.provider_charge_id, actor: ACTOR, provider: "tap", occurred_at: now })
@@ -229,7 +233,7 @@ async function finalizeLocked(c: C, row: any, tapRefund: any | null, providerSta
     const r = await applyResolved(c, inv.tenant_id, ev, now)
     ended = r.outcome === "applied"
   }
-  return svc(c).updateBillingRefunds({ id: row.id, status: "succeeded", provider_status: providerStatus, failure_reason: null, credit_note_id: note.id, fee_refunded: feeBack, subscription_ended: ended, settled_at: now })
+  return svc(c).updateBillingRefunds({ id: row.id, status: "succeeded", provider_status: providerStatus, failure_reason: null, credit_note_id: note?.id ?? null, fee_refunded: feeBack, subscription_ended: ended, settled_at: now })
 }
 
 /* ---------------------------------------------------------------- Tap notifications */
@@ -259,7 +263,19 @@ export async function handleTapRefundWebhook(c: C, refundId: string, now: Date) 
     const stray = !byProvider && !ours ? (await svc(c).listBillingRefunds({ idempotency_key: `stray:${String(refund.charge_id ?? "")}` }, { take: 1 }))[0] : null
     let row = byProvider ?? ours ?? stray
     if (row && !row.provider_refund_id) row = await svc(c).updateBillingRefunds({ id: row.id, provider_refund_id: String(refund.id) })
-    if (row?.status === "succeeded" && row.credit_note_id) return { received: true, result: "replayed", tenant_id: inv.tenant_id, invoice_id: inv.id, refund_id: row.id }
+    if (row?.status === "succeeded") return { received: true, result: "replayed", tenant_id: inv.tenant_id, invoice_id: inv.id, refund_id: row.id }
+    // A refund that was failed (by hand or by a decline) and now arrives from Tap as done is never settled blindly: the invoice may have been
+    // refunded again meanwhile. Over the limit it goes back to review; within it, it is settled and an alert records the revival.
+    if (row?.status === "failed" && tapRefundState(refund.status) === "succeeded") {
+      const alert = require("./tap-flow").raiseAlert
+      const detail = { refund_id: row.id, provider_refund_id: String(refund.id), invoice_id: inv.id, amount: row.amount, failure_reason: row.failure_reason ?? null }
+      if (MathBN.gt(row.amount, await refundable(c, await adminInvoice(c, inv.id)))) {
+        await alert(c, `sub-refund-revived-over:${row.id}`, inv.tenant_id, "revived_refund_over_limit", detail)
+        const held = await svc(c).updateBillingRefunds({ id: row.id, status: "pending", failure_reason: "revived_refund_over_limit", provider_status: String(refund.status ?? ""), settled_at: null })
+        return { received: true, result: "needs_review", reason: "revived_refund_over_limit", tenant_id: inv.tenant_id, invoice_id: inv.id, refund_id: held.id }
+      }
+      await alert(c, `sub-refund-revived:${row.id}`, inv.tenant_id, "failed_refund_revived", detail)
+    }
     if (!row && inv.payment_reference !== String(refund.charge_id ?? "")) return { received: true, result: "ignored", reason: "invoice_not_found" }
     if (!row) {
       const fresh = await adminInvoice(c, inv.id)
@@ -286,7 +302,7 @@ export async function reverseChargedInvoiceLocked(c: C, invoiceId: string, charg
   if (inv.status !== "paid" || inv.payment_reference !== String(charge.id)) return { result: "ignored", reason: "invoice_not_paid_by_this_charge" }
   const key = `chargeback:${charge.id}`
   let row = (await svc(c).listBillingRefunds({ idempotency_key: key }, { take: 1 }))[0]
-  if (row?.status === "succeeded" && row.credit_note_id) return { result: "replayed", refund_id: row.id }
+  if (row?.status === "succeeded") return { result: "replayed", refund_id: row.id }
   if (!row) {
     const left = await refundable(c, inv)
     if (!MathBN.gt(left, 0)) return { result: "ignored", reason: "nothing_to_refund" }
@@ -313,7 +329,7 @@ export async function recordStrayRefundLocked(c: C, invoiceId: string, charge: a
   let row = (await svc(c).listBillingRefunds({ idempotency_key: key }, { take: 1 }))[0]
   // Tap's own refund notification may have arrived first and created a `provider_refund` row for this charge: adopt it, never book twice.
   if (!row) row = (await svc(c).listBillingRefunds({ provider_charge_id: String(charge.id), source: "provider_refund", status: ["pending", "succeeded"] }, { take: 1 }))[0]
-  if (row?.status === "succeeded" && row.credit_note_id) return { result: "replayed", refund_id: row.id }
+  if (row?.status === "succeeded") return { result: "replayed", refund_id: row.id }
   if (!row) {
     // A booked charge refunds what the invoice still holds; an unbooked one refunds exactly the charge (it never touched the invoice's balance).
     const left = booked ? await refundable(c, inv) : fmtMoney(charge.amount, inv.currency_code)
@@ -341,7 +357,11 @@ export async function recordStrayRefundLocked(c: C, invoiceId: string, charge: a
 export async function reconcilePendingRefunds(c: C, now: Date, onlyTenantId?: string): Promise<{ checked: number; settled: number; pending: number; failed: number; unavailable: number }> {
   const out = { checked: 0, settled: 0, pending: 0, failed: 0, unavailable: 0 }
   try { assertTapUsable() } catch { return out }
-  const rows = await svc(c).listBillingRefunds({ provider: "tap", status: "pending", ...(onlyTenantId ? { tenant_id: onlyTenantId } : {}) }, { take: 500, order: { created_at: "ASC" } })
+  // Rows with no failure_reason first: refunds parked in review (they keep being declined) can never crowd out the ones that can still finish.
+  const base = { provider: "tap", status: "pending", ...(onlyTenantId ? { tenant_id: onlyTenantId } : {}) }
+  const fresh = await svc(c).listBillingRefunds({ ...base, failure_reason: null }, { take: 500, order: { created_at: "ASC" } })
+  const parked = fresh.length < 500 ? await svc(c).listBillingRefunds({ ...base, failure_reason: { $ne: null } }, { take: 500 - fresh.length, order: { created_at: "ASC" } }) : []
+  const rows = [...fresh, ...parked]
   for (const r of rows) {
     out.checked++
     try {
@@ -389,6 +409,7 @@ export async function closeRefund(c: C, refundId: string, input: { outcome: "suc
       throw new FouladError("conflict", `The refund is ${row.status}`, { reason: "refund_not_pending", status: row.status })
     }
     if (!row.failure_reason) throw new FouladError("conflict", "Only a refund flagged for review can be closed by hand", { reason: "refund_not_in_review" })
+    if (input.outcome === "succeeded" && NEEDS_CORRECTION.includes(row.failure_reason)) throw new FouladError("conflict", "This refund does not match Tap's refund and must be corrected, not closed as succeeded", { reason: "needs_correction", failure_reason: row.failure_reason })
     const note = input.note.trim().slice(0, 200)
     if (input.outcome === "succeeded") await settleRefundLocked(c, row, null, now, { provider_status: `manual_close: ${note}`.slice(0, 250) })
     else await svc(c).updateBillingRefunds({ id: row.id, status: "failed", provider_status: "manual_close", failure_reason: `manual_close: ${note}`.slice(0, 300), settled_at: now })

@@ -810,31 +810,38 @@ medusaIntegrationTestRunner({
           await expectOneBook(renewal.id, "0.750")
         })
 
-        it("a duplicate payment is refunded and booked as a net-zero receipt and reversal, traceable to the charge, without touching the invoice's own payment", async () => {
+        it("a duplicate payment is refunded with a net-zero receipt and reversal and NO credit note; the invoice and its VAT stand", async () => {
           const { inv, ch } = await subscribePro()
           const dup: any = { ...ch, id: "chg_dupbooks", reference: { ...ch.reference, idempotent: "dupbooks" } }
           tap.charges.set(dup.id, dup)
           const w = tap.chargeHook(dup)
           expect(await handleTapWebhook(c(), w.headers, w.body, at(1))).toMatchObject({ result: "duplicate_payment", refund: "issued" })
-          await expectOneBook(inv.id, inv.total)
+          expect(await creditNotes()).toHaveLength(0)
+          const rev = await refundLedger(inv.id)
+          expect(rev).toEqual([expect.objectContaining({ amount: `-${inv.total}`, currency_code: "bhd" })])
           const entries = (await ledger()).filter((e: any) => e.invoice_id === inv.id)
           expect(entries.filter((e: any) => e.kind === "adjustment")).toEqual([expect.objectContaining({ amount: inv.total, reference: dup.id })])
           expect(entries.filter((e: any) => e.kind === "invoice_paid")).toHaveLength(1)
           expect(entries.reduce((a: number, e: any) => a + Number(e.amount), 0)).toBeCloseTo(Number(inv.total), 6) // only the real payment remains
           const row = (await refundRows()).find((x: any) => x.idempotency_key === `stray:${dup.id}`)
-          expect(row).toMatchObject({ provider_charge_id: dup.id, status: "succeeded", amount: inv.total })
+          expect(row).toMatchObject({ provider_charge_id: dup.id, status: "succeeded", amount: inv.total, credit_note_id: null })
           // The invoice is untouched: still paid by its own charge, not refunded, and fully refundable.
-          expect((await invoices({ id: inv.id }))[0]).toMatchObject({ status: "paid", payment_reference: ch.id, refunded_total: "0" })
-          // A redelivery and Tap's own refund notification are replays.
+          expect((await invoices({ id: inv.id }))[0]).toMatchObject({ status: "paid", payment_reference: ch.id, refunded_total: "0", total: inv.total, tax: inv.tax })
+          // A redelivery and Tap's own refund notification are replays (a settled row has no credit note, and that is fine).
           await handleTapWebhook(c(), w.headers, w.body, at(1.1))
           const tapRefund = [...tap.refunds.values()].find((x: any) => x.charge_id === dup.id)
           const rw = tap.refundHook(tapRefund)
           expect(await handleTapWebhook(c(), rw.headers, rw.body, at(1.2))).toMatchObject({ result: "replayed" })
-          await expectOneBook(inv.id, inv.total)
+          expect(await refundLedger(inv.id)).toHaveLength(1)
+          expect(tap.refunds.size).toBe(1)
+          // A full admin refund afterwards is allowed and gives the ONE credit note of this invoice.
           expect((await refund(inv.id, {}, undefined, at(2))).refund).toMatchObject({ status: "succeeded", amount: inv.total })
+          expect(await noteOf(inv.id)).toHaveLength(1)
+          expect(await creditNotes()).toHaveLength(1)
+          expect(await refundLedger(inv.id)).toHaveLength(2)
         })
 
-        it("a capture on a void invoice is refunded and booked as a net-zero pair on that invoice", async () => {
+        it("a capture on a void invoice is refunded and booked as a net-zero pair on that invoice, without a credit note", async () => {
           const a = (await billing().listBillingAccounts({ tenant_id: shop.tenant.id }, { take: 1 }))[0]
           await billing().updateBillingAccounts({ id: a.id, trials_used: { ...(a.trials_used ?? {}), pro: "2026-01-01T00:00:00.000Z" } })
           const r = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: `buy-void-${++n}`, now: T0 })
@@ -844,11 +851,85 @@ medusaIntegrationTestRunner({
           const chg = tap.pay((r.change.instruction as any).charge_id)
           const w = tap.chargeHook(chg)
           expect(await handleTapWebhook(c(), w.headers, w.body, at(21))).toMatchObject({ result: "invoice_not_open", refund: "issued" })
-          await expectOneBook(open.id, open.total)
+          expect(await creditNotes()).toHaveLength(0)
+          expect(await refundLedger(open.id)).toEqual([expect.objectContaining({ amount: `-${open.total}`, currency_code: "bhd" })])
           const net = (await ledger()).filter((e: any) => e.invoice_id === open.id).reduce((x: number, e: any) => x + Number(e.amount), 0)
           expect(net).toBeCloseTo(0, 6)
           await handleTapWebhook(c(), w.headers, w.body, at(22))
-          await expectOneBook(open.id, open.total)
+          expect(await refundLedger(open.id)).toHaveLength(1)
+          expect(await creditNotes()).toHaveLength(0)
+          expect((await refundRows()).filter((x: any) => x.idempotency_key === `stray:${chg.id}`)).toEqual([expect.objectContaining({ status: "succeeded", credit_note_id: null })])
+        })
+      })
+
+      describe("review safeguards", () => {
+        const stuck = async (inv: any, key: string) => {
+          tap.state.alreadyRefunded = true
+          await refund(inv.id, { amount: "3.000" }, key)
+          tap.state.alreadyRefunded = false
+          return (await refundRows()).find((x: any) => x.idempotency_key === key)
+        }
+
+        it("a refund closed by hand as failed that later arrives REFUNDED is settled with an alert, or kept in review when it would over-refund", async () => {
+          const { inv } = await subscribePro()
+          const row = await stuck(inv, "revive-key-0001")
+          await closeRefund(c(), row.id, { outcome: "failed", note: "not in Tap portal" }, { actor: "user:admin_it" })
+          // Within the limit: settled, with an alert.
+          const re: any = { id: "re_revive1", object: "refund", live_mode: false, charge_id: row.provider_charge_id, amount: 3, currency: "BHD", reason: "x", reference: { merchant: row.id, idempotent: row.id }, metadata: { refund_id: row.id, tenant_id: shop.tenant.id }, status: "REFUNDED", created: "1765357300000" }
+          tap.refunds.set(re.id, re)
+          const w = tap.refundHook(re)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(2))).toMatchObject({ result: "succeeded" })
+          expect(await strayAlerts(`sub-refund-revived:${row.id}`)).toHaveLength(1)
+          expect(await creditNotes()).toHaveLength(1)
+          expect((await invoices({ id: inv.id }))[0].refunded_total).toBe("3.000")
+          // Over the limit: the invoice was refunded again meanwhile, so the revived refund goes back to review and books nothing.
+          const second = await stuck(inv, "revive-key-0002")
+          await closeRefund(c(), second.id, { outcome: "failed", note: "not in Tap portal" }, { actor: "user:admin_it" })
+          await refund(inv.id, { amount: fmt(Number(inv.total) - 3 - 1) }, undefined, at(3)) // leaves 1.000, less than the 3.000 that is about to revive
+          const re2: any = { ...re, id: "re_revive2", reference: { merchant: second.id, idempotent: second.id }, metadata: { refund_id: second.id, tenant_id: shop.tenant.id } }
+          tap.refunds.set(re2.id, re2)
+          const w2 = tap.refundHook(re2)
+          expect(await handleTapWebhook(c(), w2.headers, w2.body, at(4))).toMatchObject({ result: "needs_review", reason: "revived_refund_over_limit" })
+          expect(await strayAlerts(`sub-refund-revived-over:${second.id}`)).toHaveLength(1)
+          const after = (await refundRows()).find((x: any) => x.id === second.id)
+          expect(after).toMatchObject({ status: "pending", failure_reason: "revived_refund_over_limit", credit_note_id: null })
+          expect((await invoices({ id: inv.id }))[0].refunded_total).toBe(fmt(Number(inv.total) - 1))
+          // It cannot be closed as succeeded; it can only be failed.
+          await expect(closeRefund(c(), second.id, { outcome: "succeeded", note: "looks fine" }, { actor: "u" })).rejects.toMatchObject({ code: "conflict", details: { reason: "needs_correction" } })
+          expect((await closeRefund(c(), second.id, { outcome: "failed", note: "over limit, corrected" }, { actor: "u" })).refund.status).toBe("failed")
+        })
+
+        it("a row flagged amount_mismatch or charge_mismatch cannot be closed as succeeded (409 needs_correction), but can be failed", async () => {
+          const { inv } = await subscribePro()
+          tap.state.refundStatus = "PENDING"
+          const r = await refund(inv.id, { amount: "2.000" }, "mismatch-key-01")
+          const re = [...tap.refunds.values()][0]
+          re.amount = 1 // Tap's refund no longer matches our row
+          re.status = "REFUNDED"
+          const w = tap.refundHook(re)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(1))).toMatchObject({ reason: "amount_mismatch" })
+          expect((await refundRows())[0]).toMatchObject({ status: "pending", failure_reason: "amount_mismatch" })
+          await expect(closeRefund(c(), r.refund.id, { outcome: "succeeded", note: "looks right" }, { actor: "u" })).rejects.toMatchObject({ code: "conflict", details: { reason: "needs_correction", failure_reason: "amount_mismatch" } })
+          expect(await creditNotes()).toHaveLength(0)
+          expect((await closeRefund(c(), r.refund.id, { outcome: "failed", note: "wrong amount at Tap" }, { actor: "u" })).refund.status).toBe("failed")
+        })
+
+        it("the sweep takes refunds with no failure_reason before rows parked in review", async () => {
+          const { inv } = await subscribePro()
+          tap.state.alreadyRefunded = true
+          await refund(inv.id, { amount: "1.000" }, "parked-key-001") // parked: possibly_already_refunded
+          tap.state.alreadyRefunded = false
+          tap.state.loseRefundAnswer = true
+          await expect(refund(inv.id, { amount: "2.000" }, "fresh-key-0001")).rejects.toMatchObject({ details: { reason: "tap_unavailable" } })
+          const order: string[] = []
+          const orig = tap.transport
+          setTapBillingTransport((async (q: any) => { if (q.method === "POST" && q.path === "/v2/refunds") order.push(q.body.metadata.refund_id); return orig(q) }) as any)
+          await reconcilePendingRefunds(c(), at(1))
+          const rows = await refundRows()
+          const fresh = rows.find((x: any) => x.idempotency_key === "fresh-key-0001"), parked = rows.find((x: any) => x.idempotency_key === "parked-key-001")
+          expect(order[0]).toBe(fresh.id)
+          expect(order).toContain(parked.id)
+          expect(order.indexOf(fresh.id)).toBeLessThan(order.indexOf(parked.id))
         })
       })
 

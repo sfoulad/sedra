@@ -50,7 +50,7 @@ async function planRecord(c: C, code: string) {
  * Records an alert in the audit log (operations.failed shows `failed` entries) once per charge, so a replayed webhook does
  * not repeat it.
  */
-async function raiseAlert(c: C, key: string, tenantId: string | null, kind: string, detail: Record<string, unknown>) {
+export async function raiseAlert(c: C, key: string, tenantId: string | null, kind: string, detail: Record<string, unknown>) {
   try {
     const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
     const [seen] = await gov.listAuditLogs({ idempotency_key: key }, { take: 1 })
