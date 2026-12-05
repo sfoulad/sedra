@@ -20,6 +20,8 @@ export const RECONCILE_PATH = "/api/method/sedra_erp.api.reconcile"
 export const PROVISION_PATH = "/v1/provision"
 export const PROVISION_STATUS_PATH = "/v1/provision_status"
 export const FEED_PATH = "/api/method/sedra_erp.api.feed_events"
+export const REPORT_PATH = "/api/method/sedra_erp.api.report"
+export const DOCUMENT_PATH = "/api/method/sedra_erp.api.document"
 export const PING_PATH = "/api/method/ping"
 /** The gateway's business id rule (BUSINESS_RE). */
 export const ERP_BUSINESS_ID_RE = /^[a-z0-9]{4,40}$/
@@ -287,6 +289,79 @@ export async function feedEvents(cfg: ErpGatewayConfig, business: string, after:
     return { kind: "ok", events: m.events, next: m.next, has_more: m.has_more }
   }
   if (t.status === 200) return { kind: "permanent", reason: "feed_malformed", status: 200 }
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+/** The read-only reports ERP computes from a business's own ledger (sedra-erp endpoint/sedra_erp/reports.py REPORTS). */
+export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets"] as const
+export type ErpReportName = (typeof ERP_REPORTS)[number]
+/** Reports for which ERP requires from_date (reports.py NEEDS_FROM). */
+export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow"]
+export type ErpReportRequest = { report: ErpReportName; to_date: string; from_date?: string; account?: string; party_id?: string; statement_balance?: string | number }
+export type ErpReportResult =
+  | { kind: "ok"; report: Record<string, unknown> }
+  | { kind: "invalid"; detail: string | null; status: 422 }
+  | { kind: "not_found"; status: 404 }
+  | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+/** Validates a report request against ERP's own rules before anything is sent (ERP rejects unknown keys with 422). */
+export function erpReportBody(r: ErpReportRequest): Buffer | { invalid: string } {
+  if (!(ERP_REPORTS as readonly string[]).includes(r.report)) return { invalid: "report" }
+  if (!ISO_DATE.test(r.to_date)) return { invalid: "to_date" }
+  if (r.from_date !== undefined && !ISO_DATE.test(r.from_date)) return { invalid: "from_date" }
+  if (ERP_REPORTS_NEEDING_FROM.includes(r.report) && r.from_date === undefined) return { invalid: "from_date" }
+  if (r.from_date && r.from_date > r.to_date) return { invalid: "from_date" }
+  if (r.statement_balance !== undefined && r.report !== "bank_reconciliation") return { invalid: "statement_balance" }
+  if (r.account !== undefined && r.report !== "general_ledger") return { invalid: "account" }
+  if (r.party_id !== undefined && r.report !== "customer_statement" && r.report !== "supplier_statement") return { invalid: "party_id" }
+  const body: Record<string, unknown> = { report: r.report, to_date: r.to_date }
+  for (const k of ["from_date", "account", "party_id", "statement_balance"] as const) if (r[k] !== undefined) body[k] = r[k]
+  return Buffer.from(JSON.stringify(body), "utf8")
+}
+
+/** POST sedra_erp.api.report: one read-only report from the business's own ledger. Amounts come back as numbers to 3 decimals. */
+export async function erpReport(cfg: ErpGatewayConfig, business: string, req: ErpReportRequest, opts: ErpSendOptions = {}): Promise<ErpReportResult> {
+  const body = erpReportBody(req)
+  if (!Buffer.isBuffer(body)) return { kind: "invalid", detail: body.invalid, status: 422 }
+  const t = await transport(cfg, "POST", REPORT_PATH, business, body, opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && m.report === req.report) return { kind: "ok", report: m }
+  if (t.status === 422) return { kind: "invalid", detail: typeof m?.detail === "string" ? m.detail.slice(0, 200) : null, status: 422 }
+  if (t.status === 404) return { kind: "not_found", status: 404 }
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+export type ErpDocumentKind = "invoice" | "credit_note" | "receipt"
+export type ErpDocumentResult =
+  | { kind: "issued"; document: string; language: "en" | "ar"; sha256: string; size: number; pdf: Buffer }
+  | { kind: "already_issued"; document: string; language: "en" | "ar"; sha256: string; issued_at: string | null }
+  | { kind: "not_found"; status: 404 }
+  | { kind: "invalid"; detail: string | null; status: 422 }
+  | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+/**
+ * POST sedra_erp.api.document: issues the merchant-branded PDF for the document an event created, ONCE per document and
+ * language. The first answer carries the bytes; Core must store them (and the hash) as the authoritative copy, because every
+ * later call answers 409 already_issued with the recorded hash only. The SHA-256 of the bytes is checked against ERP's.
+ */
+export async function erpDocument(cfg: ErpGatewayConfig, business: string, eventId: string, kind: ErpDocumentKind, language: "en" | "ar", opts: ErpSendOptions = {}): Promise<ErpDocumentResult> {
+  if (!ID_RE.test(eventId) || !["invoice", "credit_note", "receipt"].includes(kind) || !["en", "ar"].includes(language)) return { kind: "invalid", detail: "request", status: 422 }
+  const t = await transport(cfg, "POST", DOCUMENT_PATH, business, Buffer.from(JSON.stringify({ event_id: eventId, kind, language }), "utf8"), opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && typeof m.pdf_base64 === "string" && typeof m.sha256 === "string") {
+    const pdf = Buffer.from(m.pdf_base64, "base64")
+    const sha = crypto.createHash("sha256").update(pdf).digest("hex")
+    if (sha !== m.sha256) return { kind: "permanent", reason: "document_hash_mismatch", status: 200 }
+    return { kind: "issued", document: String(m.document).slice(0, 140), language, sha256: sha, size: pdf.length, pdf }
+  }
+  if (t.status === 409 && m?.error === "already_issued" && typeof m.sha256 === "string") return { kind: "already_issued", document: String(m.document ?? "").slice(0, 140), language, sha256: m.sha256, issued_at: typeof m.issued_at === "string" ? m.issued_at : null }
+  if (t.status === 404) return { kind: "not_found", status: 404 }
+  if (t.status === 422) return { kind: "invalid", detail: typeof m?.detail === "string" ? m.detail.slice(0, 200) : null, status: 422 }
   if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
   return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
 }
