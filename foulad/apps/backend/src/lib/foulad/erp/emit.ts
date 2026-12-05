@@ -276,7 +276,7 @@ export async function emitChargebackOpened(c: any, tenantId: string, d: { id: st
   const biz = await ensureErpBusiness(c, tenantId, { booksStartAt: booksStartFor(rows[0]?.created_at) })
   const pre = placedBeforeBooks(biz, rows[0]?.created_at)
   const built = buildChargebackEvent(d, { timeZone: gate.tenant.timezone })
-  const movement = pre && inBooks(biz, d.opened_at) ? movementOf(Number(d.amount) + Number(d.fee ?? 0), "bhd", d.opened_at, "out") : undefined
+  const movement = pre && inBooks(biz, d.opened_at) ? movementOf(require("@medusajs/framework/utils").MathBN.add(d.amount ?? 0, d.fee ?? 0).toString(), "bhd", d.opened_at, "out") : undefined
   return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)], preLedger: pre, movement })
 }
 
