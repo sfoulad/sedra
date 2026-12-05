@@ -185,7 +185,7 @@ export async function retrieveCharge(chargeId: string): Promise<any> {
 export async function refundCharge(chargeId: string, amount: number, currency: string, reason: string): Promise<{ refund_id: string; status: string }> {
   if (!isChargeId(chargeId)) throw new FouladError("invalid_input", "Invalid charge id", { reason: "invalid_charge_id" })
   const ref = `sub_refund_${chargeId}`
-  const r = await call("POST", "/v2/refunds", { charge_id: chargeId, amount, currency: currency.toUpperCase(), reason: "requested_by_customer", reference: { merchant: ref, idempotent: ref }, metadata: { sedra_reason: reason.slice(0, 100) } })
+  const r = await call("POST", "/v2/refunds", { charge_id: chargeId, amount, currency: currency.toUpperCase(), reason: reason === "duplicate_payment" ? "duplicate" : "requested_by_customer", reference: { merchant: ref, idempotent: ref }, metadata: { sedra_reason: reason.slice(0, 100) } })
   if (!r?.id) throw new FouladError("conflict", "Tap did not create the refund", { reason: "tap_declined" })
   return { refund_id: String(r.id), status: String(r.status ?? "") }
 }
@@ -245,19 +245,31 @@ export function tapRefundState(raw: unknown): "succeeded" | "failed" | "pending"
 }
 
 /**
- * Charge statuses that mean Tap took the money back from the merchant (a reversal or chargeback). Tap's documented
- * charge statuses (gateways/tap.ts `TAP_STATUS`) have no such word, so this list is deliberately minimal and is the one place
- * to extend once Tap sandbox confirms how a chargeback is reported. An unknown status is never treated as a reversal.
+ * Charge statuses that mean Tap took the money back from the merchant (a reversal or chargeback): NONE.
+ *
+ * Tap's documented charge `status` values are INITIATED, ABANDONED, CANCELLED, FAILED, DECLINED, RESTRICTED, CAPTURED, VOID,
+ * TIMEDOUT and UNKNOWN (https://developers.tap.company/reference/charges). The docs have no REVERSED or DISPUTED status
+ * and no dispute or chargeback webhook (https://developers.tap.company/docs/webhook). Disputes are reported only in Tap's
+ * payout files (the optional Dispute and Dispute_Release sheets, https://developers.tap.company/reference/webhook-api) and
+ * in the CSV of POST /v2/disputes/download (https://developers.tap.company/reference/download-disputes), whose status values
+ * the docs do not define. `VOID` is an authorization void, not a chargeback. Core therefore never infers a chargeback from a
+ * charge status; a platform admin records one (and its later release) from those files (refunds.ts `recordChargeback`).
+ * The list stays as the single place to extend if the Tap sandbox ever shows a documented dispute status; an unknown
+ * status is never treated as a reversal.
  */
-export const TAP_CHARGE_REVERSAL_STATUSES: readonly string[] = ["REVERSED"]
+export const TAP_CHARGE_REVERSAL_STATUSES: readonly string[] = []
+/** Documented charge statuses that mean the charge did not (or no longer does not) stand as money received. A PAID invoice whose charge now reads one of these is flagged for review, never booked automatically. */
+export const TAP_CHARGE_NOT_CAPTURED_STATUSES: readonly string[] = ["ABANDONED", "CANCELLED", "FAILED", "DECLINED", "RESTRICTED", "VOID", "TIMEDOUT"]
+export const isNotCapturedCharge = (charge: any) => TAP_CHARGE_NOT_CAPTURED_STATUSES.includes(String(charge?.status ?? "").trim().toUpperCase())
 export const isReversedCharge = (charge: any) => TAP_CHARGE_REVERSAL_STATUSES.includes(String(charge?.status ?? "").trim().toUpperCase())
 
 /** POST /v2/refunds { charge_id, amount, currency, reason }. Refunds the captured charge; `reference.merchant` and `reference.idempotent` are our refund row id, so a retry after a lost answer cannot create a second refund (Tap has no refund list call in this transport, so the idempotent reference is the guard). */
 export async function createTapRefund(r: { charge_id: string; amount: string; currency_code: string; reason: string; refund_id: string; tenant_id: string; invoice_id: string; webhook_url: string }) {
   const body = {
     charge_id: r.charge_id, amount: Number(fixed(Number(r.amount), r.currency_code)), currency: r.currency_code.toUpperCase(),
-    reason: r.reason.slice(0, 200), description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
-    reference: { merchant: r.refund_id, idempotent: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id }, post: { url: r.webhook_url },
+    // Tap documents `reason` as one of duplicate, fraudulent, requested_by_customer (https://developers.tap.company/reference/create-a-refund); our free text goes in metadata.
+    reason: "requested_by_customer", description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
+    reference: { merchant: r.refund_id, idempotent: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id, sedra_reason: r.reason.slice(0, 100) }, post: { url: r.webhook_url },
   }
   const j = await call("POST", "/v2/refunds", body)
   if (!j?.id) throw new FouladError("conflict", "Tap did not create the refund", { reason: "tap_declined" })
@@ -275,4 +287,17 @@ export async function retrieveTapRefund(refundId: string): Promise<any> {
 export function reportedFeeRefund(refund: any): string | null {
   const v = refund?.fee_refunded_amount
   return v !== undefined && v !== null && /^\d{1,9}(\.\d{1,3})?$/.test(String(v)) ? String(v) : null
+}
+
+/**
+ * QA evidence only (qa-advance.ts `qaIdempotencyProbe`, sandbox, QA business): sends the SAME hosted-charge request twice with the same
+ * `reference.idempotent` and reports whether Tap answered with the same charge. Nothing is paid; the charge belongs to no invoice, so
+ * its webhooks are ignored. Same for a refund request: re-sends the refund a row already made and reports whether Tap returned the original.
+ */
+export async function probeChargeIdempotency(probeId: string): Promise<{ first: string; second: string; same: boolean }> {
+  const inv: TapInvoice = { id: probeId, number: probeId, tenant_id: "qa-probe", account_id: "qa-probe", total: "0.100", currency_code: "bhd" }
+  const o = { return_url: "https://sedra.one/app/billing", webhook_url: "https://sedra.one/sedra/billing/webhooks/tap", payer: "card" as const, customer: { first_name: "QA probe" }, description: `Sedra QA idempotency probe ${probeId}` }
+  const a = await createHostedCharge(inv, o)
+  const b = await createHostedCharge(inv, o)
+  return { first: a.charge_id, second: b.charge_id, same: a.charge_id === b.charge_id }
 }
