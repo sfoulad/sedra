@@ -372,6 +372,12 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
       else await bm.createBusinessModules({ tenant_id: tenant.id, module_id: id, status: "enabled", enabled_at: new Date(), changed_by: "system:onboarding" })
     }
     invalidateModuleGate(tenant.id)
+    // 4a. Cash on delivery is on by default for a new business that sells physical products (owner directive
+    // 2026-12-05, enable by default). Bank transfer stays off until the owner enters bank details. Set only once: a
+    // retry or an owner's later choice is never overwritten. Checkout still needs a verified business (commercial lock).
+    if (wanted.has("commerce.physical") && settingsOf(await tenants.retrieveTenant(tenant.id)).offline_payments === undefined) {
+      await require("../offline-payments").setOfflineMethods(c, tenant.id, { cash_on_delivery: { enabled: true } })
+    }
     // 4b. A professional website DRAFT from the Sedra default theme and the industry preset (never published; the owner
     // reviews, edits and publishes it). Failure never blocks creating the business.
     await require("../website-templates").createStarterDraft(c, tenant.id, d.business!.industry ?? tenant.industry ?? null)

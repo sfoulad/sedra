@@ -120,7 +120,8 @@ Provisioning is idempotent and recoverable step by step. It creates:
 - the stock location and Bahrain shipping
 - owner membership
 - the free plan (`settings.plan_code`) and a complimentary billing account with no card
-- the modules for the chosen activities, only when the plan includes them
+- the modules for the chosen activities, plus every available module the plan includes (marketplace operation only when chosen)
+- cash on delivery, on by default when the business sells physical products; bank transfer stays off until the owner enters bank details
 - the `sedra.one/<address>` website address
 - the verification record, prefilled from the registry when a CR was entered
 - the setup checklist

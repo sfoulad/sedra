@@ -64,6 +64,11 @@ medusaIntegrationTestRunner({
         expect((t.settings as any)?.test_business).toBeUndefined()
         const mods = await c.resolve(BUSINESS_MODULE).listBusinessModules({ tenant_id: t.id, status: "enabled" }, { take: 50 })
         expect(mods.map((x: any) => x.module_id).sort()).toEqual(["commerce.physical", "reservations"])
+        // Cash on delivery is on for a new product business; bank transfer stays off until bank details are entered.
+        const { offlineConfig } = require("../../src/lib/foulad/offline-payments")
+        const pay = offlineConfig(await c.resolve(TENANT_MODULE).retrieveTenant(t.id))
+        expect(pay.cash_on_delivery.enabled).toBe(true)
+        expect(pay.bank_transfer.enabled).toBe(false)
         // Verification still applies to transacting (regulated operations): a new self-service business may not sell yet.
         const { commercialState } = require("../../src/lib/foulad/onboarding/verification")
         expect((await commercialState(c, t.id)).can_transact).toBe(false)
