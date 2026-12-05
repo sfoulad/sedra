@@ -11,6 +11,11 @@ export const PERMISSIONS = {
   "payments.refund_record": { default_min_role: "manager", label: { en: "Record offline refunds", ar: "تسجيل المبالغ المستردة" }, description: "Record money given back to a customer outside an online gateway." },
   "payments.reverse": { default_min_role: "owner", label: { en: "Reverse recorded payments", ar: "عكس المدفوعات المسجلة" }, description: "Reverse a payment that was recorded by mistake. The original entry and the reversal both stay in the history." },
   "expenses.record": { default_min_role: "manager", label: { en: "Record business expenses", ar: "تسجيل مصروفات النشاط" }, description: "Record, correct and delete business expenses (rent, salaries, purchases and other costs). Every change is kept in the expense history." },
+  "invoices.issue": { default_min_role: "manager", label: { en: "Issue invoices and credit notes", ar: "إصدار الفواتير وإشعارات الدائن" }, description: "Issue tax invoices and credit notes through the accounting ledger and download issued documents. Issued documents are never edited; a mistake is corrected by a credit note." },
+  "quotations.manage": { default_min_role: "operator", label: { en: "Manage quotations", ar: "إدارة عروض الأسعار" }, description: "Prepare, send, record the answer to and convert quotations." },
+  "banking.manage": { default_min_role: "manager", label: { en: "Manage bank accounts and reconciliation", ar: "إدارة الحسابات البنكية والمطابقة" }, description: "Mark bank items cleared in the accounting ledger and check them against a bank statement balance." },
+  "purchasing.manage": { default_min_role: "manager", label: { en: "Manage purchasing", ar: "إدارة المشتريات" }, description: "Record supplier bills and supplier payments in the accounting ledger." },
+  "vat.manage": { default_min_role: "manager", label: { en: "Manage VAT returns", ar: "إدارة إقرارات ضريبة القيمة المضافة" }, description: "Prepare VAT returns from the accounting ledger when available. Reading the VAT report needs only the reports role." },
 } as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
 
 export type PermissionKey = keyof typeof PERMISSIONS
