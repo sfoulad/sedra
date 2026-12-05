@@ -62,14 +62,14 @@ medusaIntegrationTestRunner({
       it("a business without an active ERP binding: writes are 409 erp_not_active, nothing is enqueued, reads are an explicit empty state", async () => {
         for (const [cap, input] of [["finance.purchases.invoice", bill()], ["finance.purchases.pay", { date: "2026-12-06", purchase_event_id: "pur_0123456789abcdef01234567:invoiced", amount: "1" }], ["finance.bank.clear", { date: "2026-12-06", items: ["pay_order_1:captured"] }]] as const) {
           const r: any = await run(ownerReal(), cap, input, { tenant: "pur-real" })
-          expect(r.error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active", why: "not_test_business" } })
+          expect(r.error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active", why: "not_live_business" } })
         }
         const dry: any = await run(ownerReal(), "finance.purchases.invoice", bill(), { tenant: "pur-real", dry_run: true })
         expect(dry.error.details.reason).toBe("erp_not_active")
         expect(await rows()).toHaveLength(0)
         expect(await erp().listErpBusinesses({}, { take: 5 })).toHaveLength(0)
         const st: any = await run(ownerReal(), "finance.purchases.status", {}, { tenant: "pur-real" })
-        expect(st.data).toEqual({ available: false, reason: "erp_not_active", why: "not_test_business", beta: true, events: [], count: 0 })
+        expect(st.data).toEqual({ available: false, reason: "erp_not_active", why: "not_live_business", beta: true, events: [], count: 0 })
         const off: any = await purchasingStatus(c(), t.A.tenant.id, {}, { env: { ...process.env, SEDRA_DISABLE_ERP_SYNC: "1" } })
         expect(off).toMatchObject({ available: false, reason: "erp_not_active", why: "disabled" })
       })
@@ -251,9 +251,17 @@ medusaIntegrationTestRunner({
         // A viewer has neither the permission nor the role.
         const v: any = await run(viewer(), "finance.purchases.invoice", bill({ bill_no: "INV-V" }), { tenant: "pur-a" })
         expect(v.error.code).toMatch(/forbidden/)
-        // An approved proposal for a business that lost its binding is refused (nothing enqueued).
-        await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: t.A.tenant.id, settings: { test_business: false } })
-        const late: any = await decideApproval(c(), owner(), pp.data.approval_id, "approve")
+        // An approved proposal is refused (nothing enqueued) when accounting sync is off by the time it runs. (An existing
+        // ledger is never cut off by a business or plan change, so the platform switch is what removes the binding.)
+        const prevSync = process.env.SEDRA_DISABLE_ERP_SYNC
+        process.env.SEDRA_DISABLE_ERP_SYNC = "1"
+        let late: any
+        try {
+          late = await decideApproval(c(), owner(), pp.data.approval_id, "approve")
+        } finally {
+          if (prevSync === undefined) delete process.env.SEDRA_DISABLE_ERP_SYNC
+          else process.env.SEDRA_DISABLE_ERP_SYNC = prevSync
+        }
         expect(JSON.stringify(late)).toMatch(/erp_not_active/)
         expect(await rows()).toHaveLength(2)
       })
@@ -339,7 +347,7 @@ medusaIntegrationTestRunner({
         expect((await clearable({}, ownerB())).error.code).toMatch(/forbidden/)
         expect((await clearable({}, ownerB(), "pur-b")).data.items).toEqual([])
         const real: any = await clearable({}, ownerReal(), "pur-real")
-        expect(real.data).toEqual({ available: false, reason: "erp_not_active", why: "not_test_business", beta: true, items: [], count: 0, next_cursor: null })
+        expect(real.data).toEqual({ available: false, reason: "erp_not_active", why: "not_live_business", beta: true, items: [], count: 0, next_cursor: null })
       })
 
       it("app routes: sedra and foulad paths, idempotency header, 409, 422, status", async () => {

@@ -22,8 +22,13 @@ import { pullErpFeeds, reconcileInboundAll } from "./feed"
  * back in the outbox (idempotent); an amount that differs from Core's own figures is recorded as `mismatch` and audited (it
  * appears in operations.failed). Core's tax is never recomputed: the comparison uses the figures Core stored at emit time.
  *
- * Not covered, by design: a fact of a business that has no ERP row yet and no `auto_provision` setting (its first fact
- * creates the row, and an event-bus failure before that is retried by the bus).
+ * Ledger backfill (provision.ts requestAutoProvisioning): every pass also asks for a ledger for the eligible businesses that
+ * have none (live merchants in the plan, Bahrain/BHD; a few per pass), so existing merchants are provisioned without any
+ * action of theirs. Books start when the ledger is requested: orders placed before are not invoiced (the invoice query is
+ * bounded by books_start_at) and their money events become skipped `pre_ledger` rows.
+ *
+ * Not covered, by design: a fact of a business that has no ERP row yet (it is not eligible, or the backfill has not reached
+ * it yet; its first fact creates the row, and an event-bus failure before that is retried by the bus).
  */
 const svc = (c: any) => c.resolve(ERP_MODULE)
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -36,24 +41,26 @@ export const INVOICE_TOLERANCE = 0.002
 export const AMOUNT_TOLERANCE = 0.0005
 export const RECONCILE_MAX_REQUEUES = 3
 
-export type SweepSummary = { skipped?: string; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; errors: number; seeded: number; requested: number }
+export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; errors: number; seeded: number; requested: number }
 
 type Q = { sql: string; args: any[] }
 
 /** Source facts without an outbox row, per kind. `since` bounds the lookback; every query is scoped to the tenant. */
-function queries(tenantId: string, since: Date, limit: number): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds", Q> {
+function queries(tenantId: string, since: Date, limit: number, booksStart: Date | null = null): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds", Q> {
   // An unbuilt dead letter (no ERP event in its payload) does not count as a row: the emitter heals it when the fact can be built now.
   const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr} and x.payload->>'event_id' is not null)`
   // One event per capture (the first under the original id): a payment is missing facts while it has more captures than real outbox rows.
   const capturesMissing = `(select greatest(count(*), 1) from capture cp where cp.payment_id = p.id and cp.deleted_at is null)
-                 > (select count(*) from foulad_erp_outbox x where x.deleted_at is null and x.type = 'payment.captured' and x.source_id = p.id and x.payload->>'event_id' is not null)`
+                 > (select count(*) from foulad_erp_outbox x where x.deleted_at is null and x.type in ('payment.captured', 'deposit.received') and x.source_id = p.id and x.payload->>'event_id' is not null)`
+  // Orders placed before the books started are never invoiced (no history is replayed); their later money events are recorded by the emitters as skipped (pre_ledger).
+  const invoiceSince = booksStart && booksStart.getTime() > since.getTime() ? booksStart : since
   const own = `join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?`
   return {
     invoices: {
       sql: `select o.id from "order" o ${own}
              where o.deleted_at is null and o.created_at >= ? and coalesce(o.is_draft_order, false) = false and o.status <> 'canceled' and ${noRow(`'ord_' || o.id || ':invoiced'`)}
              order by o.created_at asc limit ?`,
-      args: [tenantId, since, limit],
+      args: [tenantId, invoiceSince, limit],
     },
     payments: {
       sql: `select p.id from payment p
@@ -100,17 +107,21 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
   const env = opts.env ?? process.env
   const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, errors: 0, seeded: 0, requested: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
-  out.requested = (await requestAutoProvisioning(c, env)).requested
+  const auto = await requestAutoProvisioning(c, env)
+  out.requested = auto.requested
+  if (auto.waiting) out.backfill_waiting = auto.waiting
   const now = opts.now ?? new Date()
   const since = new Date(now.getTime() - (opts.lookbackDays ?? SWEEP_LOOKBACK_DAYS) * 86_400_000)
   const limit = opts.batch ?? SWEEP_BATCH
-  const businesses = await svc(c).listErpBusinesses({ state: ["requested", "provisioning", "ready"] }, { take: 500 })
+  // A ledger that failed, or whose merchant notice is still open, is brought in step with its setup state (one notice per transition).
+  for (const b of await require("./business").allErpBusinesses(c, { $or: [{ state: "failed" }, { setup_notice_state: { $ne: null } }] })) await require("./notice").syncSetupNotice(c, b.tenant_id, env, now)
+  const businesses = await require("./business").allErpBusinesses(c, { state: ["requested", "provisioning", "ready"] })
   const corr = `sweep-${now.toISOString().slice(0, 10)}`
   for (const biz of businesses) {
     const gate = await erpEligible(c, biz.tenant_id, env)
     if (!gate.ok) continue
     out.businesses += 1
-    const q = queries(biz.tenant_id, since, limit)
+    const q = queries(biz.tenant_id, since, limit, biz.books_start_at ? new Date(biz.books_start_at) : null)
     const run = async (kind: keyof typeof q, fn: (r: any) => Promise<unknown>, counter: keyof SweepSummary) => {
       const { rows } = await pg(c).raw(q[kind].sql, q[kind].args)
       for (const r of rows) {
@@ -226,7 +237,7 @@ export async function sweepAndReconcile(c: any, opts: Parameters<typeof sweepMis
   const sweep = await sweepMissingFacts(c, opts)
   const reconcile: Record<string, ReconcileSummary> = {}
   if (!sweep.skipped) {
-    const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
+    const businesses = await require("./business").allErpBusinesses(c, { state: "ready" })
     for (const b of businesses) {
       try {
         reconcile[b.erp_business_id] = await reconcileBusiness(c, b.tenant_id, { env: opts.env, now: opts.now, config: opts.config, reconcile: opts.reconcile })

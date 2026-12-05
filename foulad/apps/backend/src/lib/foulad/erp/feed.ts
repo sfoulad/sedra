@@ -154,7 +154,7 @@ export async function pullErpFeed(c: any, tenantId: string, opts: { env?: NodeJS
 /** Every ready business; one failing business never stops the others. Called by the erp-sweep job. */
 export async function pullErpFeeds(c: any, opts: Parameters<typeof pullErpFeed>[2] = {}) {
   if (!erpSyncEnabled(opts.env ?? process.env)) return { businesses: 0, applied: 0, refused: 0, caught_up: [] as string[], skipped: "disabled" as const }
-  const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
+  const businesses = await require("./business").allErpBusinesses(c, { state: "ready" })
   let applied = 0, refused = 0
   const caught_up: string[] = []
   for (const b of businesses) {
@@ -250,7 +250,7 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
 /** Every ready business; one failing business never stops the others. Called by the erp-sweep job after the feed pull. */
 export async function reconcileInboundAll(c: any, opts: Parameters<typeof reconcileInbound>[2] & { caughtUpTenants?: string[] } = {}) {
   if (!erpSyncEnabled(opts.env ?? process.env)) return { businesses: 0, mismatch: 0, erp_missing: 0, totals_mismatch: 0 }
-  const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
+  const businesses = await require("./business").allErpBusinesses(c, { state: "ready" })
   let mismatch = 0, missing = 0, totals = 0
   for (const b of businesses) {
     try {

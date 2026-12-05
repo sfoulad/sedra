@@ -13,8 +13,10 @@ twice. Transport: [erp-gateway.md](erp-gateway.md). Sync status for the app: [ac
   outbox. Corrections are new facts, never edits of a posted record.
 - **Core reads accounting results from ERP** (reports, document status, issued PDFs) and shows them as ERP returned
   them. Core may keep the authoritative copy of an issued PDF and its SHA-256, because ERP issues each document once.
-- **Without an active ERP ledger** for the business (today: every real merchant, until the owner approves activation),
-  accounting reads return an explicit empty state with a reason (`erp_not_active`), never a figure Core worked out.
+- **Without an active ERP ledger** for the business, accounting reads return an explicit empty state with a reason
+  (`erp_not_active`, now with a `setup` object saying why), never a figure Core worked out. Eligible businesses (Bahrain,
+  BHD, plan includes accounting) get a ledger automatically; see [accounting-setup.md](accounting-setup.md). Books start
+  at `books_start_at`; earlier history is not imported (opening balances are out of scope).
 
 ## Records
 

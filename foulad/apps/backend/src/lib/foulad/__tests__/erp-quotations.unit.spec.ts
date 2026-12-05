@@ -175,8 +175,8 @@ describe("availability and the capability check", () => {
     await expect(saveQuotation(ctx(w), input(), D())).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "erp_not_active" } })
     expect(w.outbox).toHaveLength(0)
   })
-  it("a real (non test) business gets the empty state and no error, and the kill switch too", async () => {
-    expect(await listQuotations(world({ test: false }).c, T, {}, D())).toMatchObject({ available: false, reason: "erp_not_active" })
+  it("a ledger is served whether or not it is a test business (never cut off); the kill switch gives the empty state", async () => {
+    expect((await listQuotations(world({ test: false }).c, T, {}, D()) as any).reason).not.toBe("erp_not_active")
     expect(await listQuotations(world().c, T, {}, D({ env: { SEDRA_DISABLE_ERP_SYNC: "1" } as any }))).toMatchObject({ available: false, reason: "erp_not_active" })
   })
   it("an ERP that does not list the capability: reads empty with erp_capability_missing, writes 409, nothing is queued", async () => {

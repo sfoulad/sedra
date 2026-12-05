@@ -13,6 +13,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | accounting | `accounting.retry_failed` | yes (invoke) | yes | approval | manager | AI: approval | - | - |
+| accounting | `accounting.setup_status` | yes (`GET accounting/setup`) | yes | yes | manager | - | - | erp-auto-provisioning |
 | accounting | `accounting.sync_status` | yes (invoke) | yes | yes | manager | - | - | - |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
 | ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |

@@ -44,6 +44,8 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   platform_alert: { kind: "platform_alert", id: "alert" },
   qa_monitoring: { kind: "qa_monitoring", id: null },
   website_schedule: { kind: "website", id: "tenant_id" },
+  // The merchant must complete a detail (or retry) for accounting setup: opens the accounting setup screen (accounting.setup_status).
+  accounting_setup: { kind: "accounting_setup", id: "tenant_id" },
   // Website taken offline or brought back (website.unpublish / website.republish).
   website_status: { kind: "website", id: "tenant_id" },
   // Commerce Calendar and campaigns (D5; campaign_opportunity is sent from D6).
@@ -72,6 +74,8 @@ export function actionRefOf(data: Record<string, any> | null | undefined): strin
   // A campaign opportunity (D6) asks the merchant to convert or dismiss it; its day-before reminder for a converted
   // but unscheduled campaign asks to schedule (or cancel) that campaign.
   if (type === "campaign_opportunity") return data?.campaign_id ? `campaign_schedule:${data.campaign_id}` : data?.opportunity_id ? `campaign_opportunity:${data.opportunity_id}` : null
+  // Accounting setup needs the merchant (waiting_for_details or failed): one item per state transition, cleared when the state moves on (erp/notice.ts).
+  if (type === "accounting_setup") return data?.tenant_id && data?.notice_ref ? `accounting_setup:${data.tenant_id}:${data.notice_ref}` : null
   // A shopper's request waits for a person: it clears when someone reviews or decides it (customer-requests.ts).
   if (type === "customer_request") return data?.request_id ? `customer_request:${data.request_id}` : null
   return null

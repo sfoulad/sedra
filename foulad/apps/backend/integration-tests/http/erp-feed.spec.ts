@@ -50,8 +50,11 @@ medusaIntegrationTestRunner({
         const mk = async (handle: string, flagged: boolean) => {
           const r = await provisionTenant(c(), { handle, name: handle })
           if (flagged) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
-          await ensureErpBusiness(c(), r.tenant.id)
-          await setErpProvisioningState(c(), r.tenant.id, "ready")
+          // A business that is not a live merchant (demo data) has no ledger and is never eligible; a ledger that exists always is.
+          if (flagged) {
+            await ensureErpBusiness(c(), r.tenant.id)
+            await setErpProvisioningState(c(), r.tenant.id, "ready")
+          }
           return r.tenant
         }
         t.A = await mk("erp-feed-a", true)
@@ -59,11 +62,11 @@ medusaIntegrationTestRunner({
         t.REAL = await mk("erp-feed-real", false)
       })
 
-      it("is gated: flag off, gateway not configured, a real business, a business not ready", async () => {
+      it("is gated: flag off, gateway not configured, a business that is not a live merchant, a business not ready", async () => {
         const f = feed({})
         expect(await pullErpFeed(c(), t.A.id, { env: OFF, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ skipped: "disabled" })
         expect(await pullErpFeed(c(), t.A.id, { env: ON, config: null, fetchPage: f.fetchPage })).toMatchObject({ skipped: "not_configured" })
-        expect(await pullErpFeed(c(), t.REAL.id, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ skipped: "not_test_business" })
+        expect(await pullErpFeed(c(), t.REAL.id, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ skipped: "not_live_business" })
         await setErpProvisioningState(c(), t.B.id, "suspended")
         expect(await pullErpFeed(c(), t.B.id, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ skipped: "not_ready" })
         expect(f.asked).toEqual([])
@@ -208,9 +211,9 @@ medusaIntegrationTestRunner({
         const r4 = await reconcileInbound(c(), A, { env: ON, config: CFG, caughtUp: true, reconcile: result({ invoice: { published: 4, published_amount: 22.25, cancelled: 1, cancelled_amount: 10 } }) })
         expect(r4.totals).toBe("mismatch")
         expect(await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 4, published_amount: 22.25, cancelled: 1, cancelled_amount: 10 } }) })).toMatchObject({ totals: "behind" })
-        // Equal totals: matched. Gated like the pull: never for a real business.
+        // Equal totals: matched. Gated like the pull: never for a business that is not a live merchant.
         expect((await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 3, published_amount: 17.25, cancelled: 1, cancelled_amount: 10 } }) })).totals).toBe("matched")
-        expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_test_business" })
+        expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_live_business" })
       })
       it("the qa-shop opt-in sets the ERP profile once, on the test fixture only, and the sweep then requests its ledger", async () => {
         expect(await optInQaShop(c())).toEqual({ outcome: "absent" })

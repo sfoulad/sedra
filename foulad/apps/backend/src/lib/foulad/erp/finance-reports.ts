@@ -102,13 +102,26 @@ export function decimalize(value: unknown): unknown {
 
 const OMIT = new Set(["report", "company", "currency", "from_date", "to_date", "ok"])
 
-export type EmptyReason = "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" | "gateway_not_configured" | "ledger_not_ready" | "ledger_none"
+/** `not_test_business` is retired (kept in the type for old clients); `not_bahrain`, `auto_provision_disabled` and `not_live_business` are new (additive). */
+export type EmptyReason = "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" | "not_bahrain" | "auto_provision_disabled" | "not_live_business" | "gateway_not_configured" | "ledger_not_ready" | "ledger_none"
 
 export type FinanceReportResult =
   | { available: true; status: "beta"; source: "erp"; report: FinanceReport; currency: string | null; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: Record<string, unknown>; notes?: Record<string, unknown> }
-  | { available: false; status: "beta"; reason: "erp_not_active"; detail: EmptyReason; report: FinanceReport; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: null }
+  | { available: false; status: "beta"; reason: "erp_not_active"; detail: EmptyReason; report: FinanceReport; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: null; setup?: unknown }
 
 export type RunOptions = { env?: NodeJS.ProcessEnv; config?: ErpGatewayConfig | null; now?: Date; send?: ErpSendOptions }
+
+/**
+ * An empty state is never a dead end: it carries the merchant's accounting setup status (accounting.setup_status: state, what is
+ * missing and where to fix it). Additive; omitted if the status cannot be read (the empty state itself never fails because of it).
+ */
+async function setupOf(c: any, tenantId: string, env: NodeJS.ProcessEnv): Promise<{ setup?: unknown }> {
+  try {
+    return { setup: await require("./setup").erpSetupStatus(c, tenantId, env) }
+  } catch {
+    return {}
+  }
+}
 
 /** Why a business has no active ERP binding, or the binding itself. Reads only. */
 async function binding(c: any, tenantId: string, env: NodeJS.ProcessEnv, config: ErpGatewayConfig | null | undefined) {
@@ -137,9 +150,9 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   // The VAT report needs the plan feature features.erp_accounting. PR256: also vat_reports (planned, depends on erp_accounting).
   // A fresh entitlement read, not the "ledger exists" shortcut: an existing ledger keeps receiving records, but VAT is a plan feature.
   if (b.ok && input.report === "vat" && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
-    return { available: false, status: "beta", reason: "erp_not_active", detail: "not_in_plan", report: input.report, period, data: null }
+    return { available: false, status: "beta", reason: "erp_not_active", detail: "not_in_plan", report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
   }
-  if (!b.ok) return { available: false, status: "beta", reason: "erp_not_active", detail: b.detail, report: input.report, period, data: null }
+  if (!b.ok) return { available: false, status: "beta", reason: "erp_not_active", detail: b.detail, report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
 
   const req: ErpReportRequest = { report: input.report, to_date: dates.to }
   if (dates.from) req.from_date = dates.from

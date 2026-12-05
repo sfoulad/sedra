@@ -41,6 +41,8 @@ export const POST = appRoute({ superAdmin: true, limit: 5, body: Body }, async (
       default_currency_code: p.currency_code, timezone: p.timezone, industry: p.industry ?? null,
       domains: { hosts: [] }, content: null,
     })
+    // A converted business is a live merchant: its ledger is requested at once when eligible (idempotent, best effort).
+    await require("../../../../../../../lib/foulad/erp/hooks").afterMerchantDetailsChanged(req.scope, t.id, "profile_updated")
   }
   await audit(req.scope, ctx!.actor, t.id, "admin.tenants.convert_to_merchant", "sensitive", { dry_run: b.dry_run, profile: b.profile }, r)
   return { tenant_id: t.id, handle: t.handle, ...r }

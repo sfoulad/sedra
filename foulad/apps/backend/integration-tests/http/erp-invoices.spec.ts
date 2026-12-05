@@ -74,7 +74,9 @@ medusaIntegrationTestRunner({
         const other: any = await listInvoices(c(), t.B.id, {}, deps)
         expect(other.items.map((i: any) => i.event_id)).toEqual(["ord_order_01B:invoiced"])
         await expect(getInvoice(c(), t.B.id, all.items[3].id, deps)).rejects.toMatchObject({ code: "not_found" })
-        for (const n of [t.REAL, t.NONE]) expect(await listInvoices(c(), n.id, {}, deps)).toMatchObject({ available: false, reason: "erp_not_active", items: [] })
+        // A business without a ready ledger gets the empty state; a ledger that exists is always readable, test business or not.
+        expect(await listInvoices(c(), t.NONE.id, {}, deps)).toMatchObject({ available: false, reason: "erp_not_active", items: [] })
+        expect(await listInvoices(c(), t.REAL.id, {}, deps)).toMatchObject({ available: true, items: [] })
       })
 
       it("archives an issued PDF once, scoped to the business", async () => {

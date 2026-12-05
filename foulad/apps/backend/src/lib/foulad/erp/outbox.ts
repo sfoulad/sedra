@@ -4,7 +4,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
 import { applyEvent, erpGatewayConfig, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
-import { ensureErpBusiness, erpBusinessOf, safeReason } from "./business"
+import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
@@ -12,10 +12,14 @@ import { erpFeedStatus } from "./feed"
 /**
  * Durable Core to ERP financial event outbox (ADR 0021).
  *
- * Gates, all required, checked at enqueue AND again at delivery:
- *  1. SEDRA_ERP_SYNC is on (off by default: nothing is written or sent);
- *  2. the business has settings.test_business === true (synthetic and QA businesses only; real merchants are not
- *     approved). A `qa-` handle alone is not enough.
+ * Gates, all required, checked at enqueue AND again at delivery (owner approval 2026-12-05: real merchants are eligible):
+ *  1. erp_sync is on (a kill switch, see feature-flags.ts);
+ *  2. a business that has a ledger always keeps it flowing (a downgrade never cuts off an existing ledger). A business
+ *     without one needs: the plan feature features.erp_accounting, a Bahrain/BHD business (ERP accepts nothing else) and,
+ *     for real merchants (live: not demo data, not a test or `qa-` business), the auto-provisioning switch to be on (SEDRA_DISABLE_ERP_AUTO_PROVISION turns off new
+ *     ledgers for real merchants only). A test business (settings.test_business) behaves as before: it asks for a ledger
+ *     through its first financial fact or settings.erp_profile.auto_provision, and is not checked for country.
+ *  A `qa-` handle alone never makes a business a test business.
  *
  * Delivery order: a row is sent only when the business is `ready` (provisioned, see provision.ts), every event id in its
  * `depends_on` is `applied` (master data before the invoice that uses it, an invoice before its payment, credit note and
@@ -64,15 +68,33 @@ const settingsOf = (t: any) => {
   }
 }
 
-/** The owner's gate: flag on and an explicitly flagged test business. */
-export async function erpEligible(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; tenant: any } | { ok: false; reason: "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" }> {
+/** Server-side kill switch for NEW ledgers of real merchants (SEDRA_DISABLE_ERP_AUTO_PROVISION=1|true|on|yes). On by default. */
+export const erpAutoProvisionEnabled = (env: NodeJS.ProcessEnv = process.env) => !/^(1|true|on|yes)$/i.test(String(env.SEDRA_DISABLE_ERP_AUTO_PROVISION ?? "").trim())
+
+export type ErpIneligibleReason = "disabled" | "unknown_tenant" | "not_bahrain" | "not_in_plan" | "auto_provision_disabled" | "not_live_business"
+
+/** Whether a tenant row is a test business (synthetic or QA): only settings.test_business === true counts. */
+export const isErpTestBusiness = (tenant: any) => settingsOf(tenant)?.test_business === true
+
+/**
+ * The gate for every ERP read and write of a business: erp_sync on, and either a ledger exists already or the business
+ * may have one (plan feature, Bahrain/BHD, auto-provisioning switch for real merchants).
+ */
+export async function erpEligible(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; tenant: any } | { ok: false; reason: ErpIneligibleReason }> {
   if (!erpSyncEnabled(env)) return { ok: false, reason: "disabled" }
   const [tenant] = await c.resolve(TENANT_MODULE).listTenants({ id: tenantId }, { take: 1 })
   if (!tenant) return { ok: false, reason: "unknown_tenant" }
-  if (settingsOf(tenant)?.test_business !== true) return { ok: false, reason: "not_test_business" }
-  // Plan gate (features.erp_accounting): only for a business without a ledger. A ledger that exists keeps receiving
-  // every financial record, so its books, refunds and reconciliation stay complete after a downgrade.
-  if (!(await planAllowsErp(c, tenantId))) return { ok: false, reason: "not_in_plan" }
+  // A ledger that exists keeps receiving every financial record, so its books, refunds and reconciliation stay complete
+  // after a downgrade, a switch change or a plan change. Only a business WITHOUT a ledger is checked.
+  if (await erpBusinessOf(c, tenantId)) return { ok: true, tenant }
+  if (!isErpTestBusiness(tenant)) {
+    if (!isLiveMerchant(tenant)) return { ok: false, reason: "not_live_business" }
+    if (!erpAutoProvisionEnabled(env)) return { ok: false, reason: "auto_provision_disabled" }
+    if (!isBahrainBhdBusiness(tenant)) return { ok: false, reason: "not_bahrain" }
+  }
+  // Plan gate (features.erp_accounting). Fresh read (not the short gate cache): a ledger created on a stale allow could never be cut off again.
+  const ent = await require("../business-modules").entitlementsOf(c, tenantId)
+  if (ent.features.erp_accounting !== true) return { ok: false, reason: "not_in_plan" }
   return { ok: true, tenant }
 }
 
@@ -99,7 +121,21 @@ export type EnqueueInput = {
   meta?: Record<string, unknown> | null
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
+  /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
+  booksStartAt?: Date | null
+  /** The fact belongs to an order placed before the business's books started: recorded as skipped (pre_ledger), never sent. */
+  preLedger?: boolean
+  /** With preLedger: the fact is a money movement inside the books period (reason reconciliation_required, not pre_ledger). */
+  movement?: PreLedgerMovement
 }
+
+/**
+ * A money movement that happened INSIDE the books period (on or after books_start_at) for an order placed before it, which
+ * ERP cannot post yet (a refund or chargeback has no invoice or credit note in the ledger to go against). It is never
+ * dropped: the row is kept as skipped with reason `reconciliation_required` and these figures (Core's own, never sent), and
+ * counted separately so bank reconciliation and the merchant see that money moved and is not yet in the books.
+ */
+export type PreLedgerMovement = { amount: string; currency: string; at: string | null; direction: "in" | "out" }
 
 export type EnqueueResult = { status: "skipped"; reason: string } | { status: "created" | "exists"; row: any }
 
@@ -109,7 +145,8 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   const existing = await findByEventId(c, input.eventId)
   if (existing) return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
-  const biz = await ensureErpBusiness(c, input.tenantId)
+  const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
+  if (input.preLedger) return skipPreLedger(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? erpContractViolation(input.event) : null
@@ -132,6 +169,52 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   if (failed) await auditDeadLetter(c, row)
   return { status: "created", row }
+}
+
+/**
+ * A fact of an order placed before the books started. It is NOT sent and NOT a failure: one row per deterministic event id
+ * (so the sweep never repeats it), status `skipped`, reason `pre_ledger`, counted in accounting.sync_status and written to
+ * the audit log as a skipped (success) entry. The payload keeps only ids (no customer data). A later opening-balance import
+ * is a separate piece of work (accounting-setup.md); this row never blocks anything and has no dependants.
+ */
+async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
+  const reason = input.movement ? "reconciliation_required" : "pre_ledger"
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: reason },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
+      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** Skipped rows that are money movements inside the books period (reason reconciliation_required). Tenant-scoped. */
+export async function reconciliationRequiredCount(c: any, tenantId: string): Promise<number> {
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required'`, [tenantId])
+  return rows[0]?.n ?? 0
+}
+
+/** Audit entry for a skipped (pre-ledger) fact: status success, so it is a record, not an entry of operations.failed. */
+export async function auditSkipped(c: any, row: any) {
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
+      capability: ERP_DELIVERY_CAPABILITY, action_class: "write", status: "success", channel: "system",
+      input_redacted: { event_id: row.event_id, type: row.type }, result_summary: { skipped: row.last_error_reason ?? "pre_ledger", outbox_id: row.id },
+      request_id: row.correlation_id ?? null, idempotency_key: `${row.event_id}:skipped`, duration_ms: 0,
+    })
+  } catch {
+    c.resolve?.("logger")?.warn?.(`[erp] could not audit skipped fact ${row.id}`)
+  }
 }
 
 /** A dead letter whose event Core could not build: the payload holds only the source id, no ERP event. */
@@ -293,7 +376,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
   const { rows } = await pg(c).raw(
     `select status, count(*)::int as n, min(case when status in ('pending','sent') then created_at end) as oldest_open
        from foulad_erp_outbox where tenant_id = ? and deleted_at is null group by status`, [tenantId])
-  const counts: Record<string, number> = { pending: 0, sent: 0, applied: 0, failed_permanent: 0 }
+  const counts: Record<string, number> = { pending: 0, sent: 0, applied: 0, failed_permanent: 0, skipped: 0 }
   let oldest: Date | null = null
   for (const r of rows) {
     counts[r.status] = r.n
@@ -316,8 +399,11 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     provisioning: {
       state: biz?.state ?? "none", erp_business_id: biz?.erp_business_id ?? null, requested_at: biz?.requested_at ?? null, state_changed_at: biz?.state_changed_at ?? null,
       erp_step: biz?.erp_step ?? null, attempts: biz?.provision_attempts ?? 0, last_error_reason: biz?.last_error_reason ?? null,
+      books_start_at: biz ? biz.books_start_at ?? biz.requested_at ?? null : null,
     },
-    outbox: { ...counts, dead_letter: counts.failed_permanent, blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
+    // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
     reconcile,
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,

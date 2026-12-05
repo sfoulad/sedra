@@ -9,8 +9,8 @@
  * - campaigns: Commerce Calendar and campaigns (calendar.*, campaigns.*), their routes, the storefront overlay and job.
  * - living_workforce: Living Workforce engine (workforce.*, its job and subscriber). Each skill still runs only after a
  *   manager of the business enables it: that is the merchant's choice, not a platform gate.
- * - erp_sync: Core to ERP financial event outbox (ADR 0021) and accounting.*. Real merchants stay excluded by the
- *   financial activation gate in lib/foulad/erp/outbox.ts erpEligible, which this switch does not change.
+ * - erp_sync: Core to ERP financial event outbox (ADR 0021) and accounting.*. Real merchants are eligible by plan and
+ *   country (lib/foulad/erp/outbox.ts erpEligible); automatic provisioning has its own switch SEDRA_DISABLE_ERP_AUTO_PROVISION.
  * Feature access is still decided by authentication, tenant isolation, roles, plan entitlements and spend ceilings.
  */
 export type FeatureFlag = "business_workspace" | "living_office" | "campaigns" | "living_workforce" | "erp_sync"

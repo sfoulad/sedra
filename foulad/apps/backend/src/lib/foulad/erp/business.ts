@@ -31,6 +31,23 @@ export async function erpBusinessOf(c: any, tenantId: string): Promise<any | nul
   return row ?? null
 }
 
+/**
+ * Every ERP business row matching `filter`, read in pages by id (keyset, ERP_PAGE rows a page), so no job is limited to a fixed
+ * number of businesses and a row created during the walk is either seen once or picked up by the next pass.
+ */
+export const ERP_PAGE = 200
+export async function allErpBusinesses(c: any, filter: Record<string, unknown> = {}, pageSize = ERP_PAGE): Promise<any[]> {
+  const out: any[] = []
+  let after: string | null = null
+  for (;;) {
+    const where = after ? { $and: [filter, { id: { $gt: after } }] } : filter
+    const page: any[] = await svc(c).listErpBusinesses(where, { take: pageSize, order: { id: "ASC" } })
+    out.push(...page)
+    if (page.length < pageSize) return out
+    after = page[page.length - 1].id
+  }
+}
+
 /** Hooks called once when a business's ERP ledger is first requested (phase B wires the ERP provisioning trigger). */
 type RequestedHook = (c: any, row: { tenant_id: string; erp_business_id: string }) => Promise<void> | void
 const requestedHooks: RequestedHook[] = []
@@ -43,17 +60,39 @@ export function onErpProvisioningRequested(hook: RequestedHook) {
 }
 
 /**
+ * How far before the ledger request the books may start, so the order whose fact requested the ledger (placed seconds or
+ * minutes earlier) is inside the books whichever of its facts (invoice, payment, deposit, refund) arrives first. An older
+ * order is never pulled in: the books never start more than this before the request (no history is replayed).
+ */
+export const BOOKS_START_WINDOW_MS = 60 * 60_000
+/** The books start a fact may ask for: its time when within BOOKS_START_WINDOW_MS before now, else null (now). */
+export function booksStartFor(at: unknown, now = new Date()): Date | null {
+  if (!at) return null
+  const d = new Date(at as any)
+  if (Number.isNaN(d.getTime()) || d.getTime() > now.getTime() || now.getTime() - d.getTime() > BOOKS_START_WINDOW_MS) return null
+  return d
+}
+
+/**
  * Idempotent and resumable: returns the business's row, creating it in state "requested" when there is none. A
  * concurrent creator loses on the unique index and reads the winner's row. Hooks run only for the creating call and
  * never fail the caller (a failed hook is resumed by the next request through the stored state).
+ *
+ * Books boundary (`booksStartAt`, not in the future; the emitters pass their order's or capture's time when it lies within
+ * BOOKS_START_WINDOW_MS, see booksStartFor): the row is created with the books starting then, else now. The boundary is written once,
+ * with the row, and never moves: every fact of one order (invoice, payment, refund, credit note, chargeback) is compared with
+ * the same stored value, so they are all inside or all before the books whatever order they arrive in, and two concurrent
+ * first facts end on the one row the unique index lets through (the loser reads it back).
  */
-export async function ensureErpBusiness(c: any, tenantId: string): Promise<any> {
+export async function ensureErpBusiness(c: any, tenantId: string, opts: { booksStartAt?: Date | null } = {}): Promise<any> {
+  const want = opts.booksStartAt instanceof Date && !Number.isNaN(opts.booksStartAt.getTime()) ? opts.booksStartAt : null
   const found = await erpBusinessOf(c, tenantId)
   if (found) return found
   const now = new Date()
+  const booksStartAt = want && want.getTime() <= now.getTime() ? want : now
   let row: any
   try {
-    row = await svc(c).createErpBusinesses({ tenant_id: tenantId, erp_business_id: erpBusinessId(tenantId), state: "requested", requested_at: now, state_changed_at: now })
+    row = await svc(c).createErpBusinesses({ tenant_id: tenantId, erp_business_id: erpBusinessId(tenantId), state: "requested", requested_at: now, state_changed_at: now, books_start_at: booksStartAt })
   } catch (e) {
     const again = await erpBusinessOf(c, tenantId)
     if (again) return again
@@ -67,6 +106,49 @@ export async function ensureErpBusiness(c: any, tenantId: string): Promise<any> 
     }
   }
   return row
+}
+
+/**
+ * ERP accepts Bahrain and BHD only (anything else is a 422 there). A business is a Bahrain business when its registration
+ * country (settings.onboarding.country, written by self-service registration) is Bahrain; a business created without a
+ * registration (the platform default) is Bahrain when its timezone is Asia/Bahrain. Its currency must be BHD.
+ */
+export function isBahrainBhdBusiness(tenant: any): boolean {
+  let s = tenant?.settings
+  if (typeof s === "string") {
+    try { s = JSON.parse(s) } catch { s = null }
+  }
+  const country = typeof s?.onboarding?.country === "string" ? s.onboarding.country.toLowerCase() : null
+  const bahrain = country ? country === "bh" : String(tenant?.timezone ?? "") === "Asia/Bahrain"
+  return bahrain && String(tenant?.default_currency_code ?? "").toLowerCase() === "bhd"
+}
+
+const settingsOf = (t: any): Record<string, any> => {
+  let s = t?.settings
+  if (typeof s === "string") {
+    try { s = JSON.parse(s) } catch { s = null }
+  }
+  return s && typeof s === "object" ? s : {}
+}
+
+/**
+ * A live merchant: an active business that is not seeded demo data (`settings.demo_data` is false: written by self-service
+ * registration and by the admin "convert to merchant" action) and not a test business or a `qa-` look-alike. Only a live
+ * merchant gets a NEW ledger by itself; a demo or QA business never uses a ledger of the platform's limited capacity.
+ */
+export function isLiveMerchant(tenant: any): boolean {
+  if (!tenant || tenant.status === "suspended") return false
+  if (settingsOf(tenant).test_business === true || /^qa-/.test(String(tenant.handle ?? ""))) return false
+  return settingsOf(tenant).demo_data === false
+}
+
+/**
+ * True when an order was placed before this business's books started: its facts are not posted (pre_ledger). A ledger
+ * with no `books_start_at` (requested before the field existed) has no cut-off. Tenant-scoped by the business row.
+ */
+export function placedBeforeBooks(biz: { books_start_at?: Date | string | null } | null | undefined, orderCreatedAt: Date | string | null | undefined): boolean {
+  if (!biz?.books_start_at || !orderCreatedAt) return false
+  return new Date(orderCreatedAt).getTime() < new Date(biz.books_start_at).getTime()
 }
 
 /** Allowed transitions. The same state again is a no-op (idempotent). "failed" can be requested again (resume). */

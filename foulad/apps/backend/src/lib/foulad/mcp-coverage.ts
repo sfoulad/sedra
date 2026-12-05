@@ -71,6 +71,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET finance/quotations": { capability: "finance.quotations.list" }, "POST finance/quotations": { capability: "finance.quotations.save" }, "GET finance/quotations/[id]": { capability: "finance.quotations.get" },
   "PATCH finance/quotations/[id]": { capability: "finance.quotations.save" }, "POST finance/quotations/[id]": { capability: "finance.quotations.save" }, "POST finance/quotations/[id]/send": { capability: "finance.quotations.send" },
   "POST finance/quotations/[id]/lost": { capability: "finance.quotations.lost" }, "POST finance/quotations/[id]/convert": { capability: "finance.quotations.convert" }, "GET finance/quotations/[id]/pdf": { capability: "finance.quotations.pdf" },
+  "GET accounting/setup": { capability: "accounting.setup_status" },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
   "GET website": { capability: "website.get" }, "GET website/address": { capability: "website.status" }, "POST website/address": { exempt: EX.address },

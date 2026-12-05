@@ -4,8 +4,7 @@ Mirrors sfoulad/sedra-erp as published in its open PRs #9 (foundation: signed en
 attribution), #10 (provisioner, merchant profile, customer and product sync, reconcile), #11 (credit notes, refunds,
 deposits) and #12 (PSP clearing, `payout.settled`, `chargeback.opened`), read on 2026-12-04 (#12 head d7a0ee7). The ERP
 repository is authoritative; this page records what Core sends. Decision: ADR 0021. Everything here is behind
-`SEDRA_ERP_SYNC` and limited to businesses with `settings.test_business === true`. Real merchant financial activation is
-not approved.
+`SEDRA_ERP_SYNC` and limited to eligible businesses (accounting-setup.md) and test businesses. Real merchant activation was approved by the owner on 2026-12-05 (automatic, background).
 
 ## Transport
 

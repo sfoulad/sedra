@@ -7,6 +7,7 @@ jest.mock("../erp/emit", () => ({ rebuildUnbuilt: jest.fn() }))
 jest.mock("../erp/outbox", () => ({ erpSyncStatus: jest.fn(), previewRetryFailed: jest.fn(), retryFailedErpEvents: jest.fn() }))
 jest.mock("../erp/provision", () => ({ requestProvisioningAgain: jest.fn() }))
 jest.mock("../erp/business", () => ({ erpBusinessOf: jest.fn() }))
+jest.mock("../erp/setup", () => ({ erpSetupStatus: jest.fn() }))
 import "../capabilities/accounting"
 import { getCapability } from "../registry"
 

@@ -218,7 +218,16 @@ export type ProvisionOutcome =
   | { kind: "state"; state: ErpAgentState; error: string | null; status: number }
   | { kind: "not_started"; status: 404 }
   | { kind: "retryable"; reason: string; status: number | null }
+  /**
+   * The provisioner is full or rate limited (its limits: 150 businesses in total, 30 creations per hour, one at a time). Not a
+   * failure of the business: it waits, is not counted toward `failed`, and no further start is attempted for a while.
+   */
+  | { kind: "capacity"; reason: "business_limit_reached" | "rate_limited"; status: number | null }
   | { kind: "permanent"; reason: string; status: number | null }
+
+/** The words (error or detail) with which the provisioner reports that it is full. Only the matched class is kept, never the text. */
+const CAPACITY_WORDS = /(business[ _-]?limit|max[ _-]?businesses|capacity|limit[ _-]reached|quota)/i
+const wordOf = (v: any) => (typeof v === "string" ? v.slice(0, 200) : "")
 
 /** POST /v1/provision answers 200 (active) or 202 (running); GET /v1/provision_status 200, or 404 when never provisioned. Flat JSON. */
 export function classifyProvision(status: number, body: any): ProvisionOutcome {
@@ -227,6 +236,9 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
     return { kind: "state", state: body.state, error: err, status }
   }
   if (status === 404 && body?.error === "not provisioned") return { kind: "not_started", status: 404 }
+  if (status >= 300 && body?.code === "capacity_exhausted") return { kind: "capacity", reason: "business_limit_reached", status }
+  if (status >= 300 && (CAPACITY_WORDS.test(wordOf(body?.error)) || CAPACITY_WORDS.test(wordOf(body?.detail)))) return { kind: "capacity", reason: "business_limit_reached", status }
+  if (status === 429) return { kind: "capacity", reason: "rate_limited", status }
   if (status === 401 || status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
   if (status >= 200 && status < 300) return { kind: "retryable", reason: "unexpected_provision_answer", status }
   return { kind: "permanent", reason: `http_${status}${errWord(body)}`, status }
