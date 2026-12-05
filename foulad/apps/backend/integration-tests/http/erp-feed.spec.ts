@@ -7,6 +7,8 @@ import { erpBusinessId, ensureErpBusiness, setErpProvisioningState } from "../..
 import { erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
 import { ERP_FEED_CAPABILITY, erpFeedStatus, pullErpFeed, pullErpFeeds, reconcileInbound } from "../../src/lib/foulad/erp/feed"
 import type { FeedPage, ReconcileResult } from "../../src/lib/foulad/erp/client"
+import { ERP_PROFILE, optInQaShop } from "../../src/migration-scripts/erp-e2e-qa-shop-ledger"
+import { requestAutoProvisioning } from "../../src/lib/foulad/erp/provision"
 
 jest.setTimeout(240 * 1000)
 
@@ -209,6 +211,18 @@ medusaIntegrationTestRunner({
         // Equal totals: matched. Gated like the pull: never for a real business.
         expect((await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 3, published_amount: 17.25, cancelled: 1, cancelled_amount: 10 } }) })).totals).toBe("matched")
         expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_test_business" })
+      })
+      it("the qa-shop opt-in sets the ERP profile once, on the test fixture only, and the sweep then requests its ledger", async () => {
+        expect(await optInQaShop(c())).toEqual({ outcome: "absent" })
+        const r = await provisionTenant(c(), { handle: "qa-shop", name: "QA Shop" })
+        const out = await optInQaShop(c())
+        expect(out.outcome).toBe("opted_in")
+        const tenants: any = c().resolve(TENANT_MODULE)
+        const [t] = await tenants.listTenants({ id: r.tenant.id }, { take: 1 })
+        expect(t.settings).toMatchObject({ erp_profile: ERP_PROFILE, test_business: true })
+        expect(await optInQaShop(c())).toEqual({ outcome: "already_set" })
+        expect((await requestAutoProvisioning(c(), ON)).requested).toBe(1)
+        expect(await biz(r.tenant.id)).toMatchObject({ state: "requested" })
       })
     })
   },

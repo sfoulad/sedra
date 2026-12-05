@@ -13,6 +13,10 @@ async function erpOutbox(container: MedusaContainer) {
   await withHeartbeat(container, "sedra-erp-outbox", async () => {
     const provisioning = await provisionPass(container)
     const delivery = await deliverDue(container)
+    // One count-only line when a business moved through provisioning or a pass delivered or dead-lettered events.
+    if (provisioning.started || provisioning.ready || provisioning.failed || delivery.applied || delivery.dead_lettered) {
+      try { (container as any).resolve("logger")?.info?.(`[erp] outbox ${JSON.stringify({ provisioning, delivery })}`) } catch { /* logging never fails the job */ }
+    }
     return { provisioning, ...delivery }
   })
 }
