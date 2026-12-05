@@ -6,6 +6,7 @@ import { featureEnabled } from "../feature-flags"
 import { applyEvent, erpGatewayConfig, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
+import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
 
 /**
@@ -85,7 +86,7 @@ export async function planAllowsErp(c: any, tenantId: string) {
 
 export type EnqueueInput = {
   tenantId: string
-  type: ErpEventType
+  type: ErpEventType | QuotationEventType
   eventId: string
   sourceId: string
   /** The ERP event, or null with `failure` when Core cannot build it (kept as a dead letter, never dropped). */
@@ -242,7 +243,8 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   if (outcome.kind === "applied") {
     await svc(c).updateErpOutboxEvents({
       id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status,
-      ...(outcome.duplicate ? { meta: { ...(row.meta ?? {}), erp_duplicate: true } } : {}),
+      // `erp_result`: what ERP returned for a quotation event (its number, status and COMPUTED totals); Core stores it, never computes it.
+      ...(outcome.duplicate || outcome.result ? { meta: { ...(row.meta ?? {}), ...(outcome.duplicate ? { erp_duplicate: true } : {}), ...(outcome.result ? { erp_result: outcome.result } : {}) } } : {}),
     })
     return "applied"
   }
