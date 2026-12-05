@@ -12,7 +12,12 @@ jest.mock("../onboarding/phone", () => ({
   phoneHistory: async () => [],
   phoneProviderStatus: () => ({ providers: ["sedra"], production: true, test_only: false }),
 }))
-jest.mock("../onboarding/policy", () => ({ getPolicy: async () => ({ phone_requirement: "onboarding_only" }) }))
+// Core can verify real numbers here (providers lists "sedra"), so the policy's phone requirement applies as configured.
+jest.mock("../onboarding/policy", () => ({
+  getPolicy: async () => ({ phone_requirement: "onboarding_only" }),
+  phoneRequiredToCreate: (p: any) => p.phone_requirement !== "off",
+  phoneRequiredForMerchantAccess: (p: any) => p.phone_requirement === "enforced",
+}))
 
 import { appClientOf, clientSupportsPhoneOtp } from "../app-client"
 import { GET } from "../../../api/foulad/app/me/phone/route"
