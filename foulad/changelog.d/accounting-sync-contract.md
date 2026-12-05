@@ -1,0 +1,1 @@
+- Accounting sync contract for Sedra Apple (`docs/contracts/accounting-sync.md`): `accounting.sync_status` and `accounting.retry_failed`, availability gates, financial workflows and errors. Released for Build 37 onward after the qa-shop ERP end-to-end acceptance.
