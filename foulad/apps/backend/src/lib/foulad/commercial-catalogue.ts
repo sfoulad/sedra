@@ -112,11 +112,11 @@ const money = (v: unknown): string | null => (typeof v === "string" && /^\d+(\.\
 /**
  * How a page labels a catalogue key (enable by default, owner directive 2026-12-05): "coming" for keys not built yet
  * (availability planned: shown, never promised as available), "beta" for built keys still being proven (availability
- * preview, or a limit or feature Sedra records but does not enforce yet), otherwise "available". `beta` is the boolean
+ * preview, an explicit `beta: true` on the definition, or a limit or feature Sedra records but does not enforce yet), otherwise "available". `beta` is the boolean
  * form of the same answer.
  */
-export function releaseLabel(d: { availability: string; enforcement?: string }) {
-  const label = d.availability === "planned" ? "coming" : d.availability === "preview" || d.enforcement === "recorded" || d.enforcement === "planned" ? "beta" : "available"
+export function releaseLabel(d: { availability: string; enforcement?: string; beta?: boolean }) {
+  const label = d.availability === "planned" ? "coming" : d.beta === true || d.availability === "preview" || d.enforcement === "recorded" || d.enforcement === "planned" ? "beta" : "available"
   return { label, beta: label === "beta" } as { label: "available" | "beta" | "coming"; beta: boolean }
 }
 

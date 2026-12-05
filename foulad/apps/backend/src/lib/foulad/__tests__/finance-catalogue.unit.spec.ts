@@ -1,4 +1,5 @@
 jest.mock("../plans", () => ({ resolvePlan: async () => null }))
+import { assertFeature } from "../business-modules"
 import { releaseLabel } from "../commercial-catalogue"
 import { entitlementCatalog, FEATURE_UNSET_VALUES } from "../entitlement-catalog"
 import { PERMISSIONS, hasPermission, permissionCatalog } from "../permissions"
@@ -9,12 +10,28 @@ const ERP_KEYS = ["invoices_full", "banking", "quotations", "purchasing", "vat_r
 const def = (id: string) => entitlementCatalog().find((d) => d.key === `features.${id}`)!
 
 describe("catalogue", () => {
-  it("the finance keys stay planned ('coming') and depend on the ERP ledger", () => {
+  it("the implemented finance keys are available, enforced, beta, default to included and depend on the ERP ledger", () => {
     for (const id of ERP_KEYS) {
-      expect(def(id)).toMatchObject({ kind: "feature", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] })
+      expect(def(id)).toMatchObject({ kind: "feature", category: "accounting", availability: "available", enforcement: "enforced", depends_on: ["features.erp_accounting"], unset_value: true, beta: true })
+      expect(releaseLabel(def(id))).toEqual({ label: "beta", beta: true })
+      expect(FEATURE_UNSET_VALUES[id]).toBe(true)
+    }
+  })
+  it("finance keys without an end-to-end Core capability stay planned ('coming')", () => {
+    for (const id of ["installments", "fixed_assets", "budgets", "cost_centers", "multi_currency_accounting"]) {
+      expect(def(id)).toMatchObject({ availability: "planned", enforcement: "planned" })
       expect(releaseLabel(def(id))).toEqual({ label: "coming", beta: false })
-      expect(def(id).unset_value).toBeUndefined()
       expect(FEATURE_UNSET_VALUES[id]).toBeUndefined()
+    }
+  })
+  it("a plan that leaves a finance key unset includes it; an explicit false refuses with not_in_plan", async () => {
+    const plans = require("../plans")
+    const container = { resolve: () => ({ listEntitlementOverrides: async () => [] }) }
+    for (const id of ERP_KEYS) {
+      plans.resolvePlan = async () => ({ code: "p", version: 1, name: "P", entitlements: { modules: {}, features: {}, limits: {} } })
+      await expect(assertFeature(container, "ten_a", id, "x")).resolves.toBeDefined()
+      plans.resolvePlan = async () => ({ code: "p", version: 1, name: "P", entitlements: { modules: {}, features: { [id]: false }, limits: {} } })
+      await expect(assertFeature(container, "ten_a", id, "x")).rejects.toMatchObject({ details: { reason: "not_in_plan", feature: id } })
     }
   })
   it("vat_reports is named in both languages", () => {

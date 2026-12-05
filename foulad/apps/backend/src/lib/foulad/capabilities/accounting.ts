@@ -4,6 +4,7 @@ import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
+import { assertFeature } from "../business-modules"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -70,5 +71,11 @@ defineCapability({
     party_id: z.string().trim().min(1).max(140).optional(),
     statement_balance: z.string().trim().regex(/^-?\d{1,12}(\.\d{1,3})?$/, "Use a decimal such as 1250.500").optional(),
   }).strict(),
-  handler: async (ctx, input) => runFinanceReport(ctx.container, ctx.tenantId!, input),
+  handler: async (ctx, input) => {
+    // Plan gate (2026-12-05): a plan that explicitly sets vat_reports or banking to false refuses that report. Unset means
+    // included, so a business on a normal plan reaches runFinanceReport and gets the ledger reason when it has no ledger.
+    const feature = input.report === "vat" ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
+    if (feature) await assertFeature(ctx.container, ctx.tenantId!, feature, "This report is not included in this business's plan")
+    return runFinanceReport(ctx.container, ctx.tenantId!, input)
+  },
 })

@@ -8,7 +8,7 @@ import { PUBLIC_API } from "../gateway-runtime"
 import { DECIMALS } from "../gateways/types"
 import { assertChargingAllowed } from "./charging-guard"
 import { applyResolved, withTenantLock } from "./service"
-import { assertTapUsable, createTapRefund, isReversedCharge, reportedFeeRefund, retrieveTapRefund, tapRefundState, TapTransportError } from "./tap-billing"
+import { assertTapUsable, createTapRefund, isChargeId, isReversedCharge, reportedFeeRefund, retrieveCharge, retrieveTapRefund, tapRefundState, TapTransportError, verifyCharge } from "./tap-billing"
 import type { SubscriptionEvent } from "./types"
 
 /**
@@ -35,7 +35,18 @@ const NEEDS_CORRECTION = ["amount_mismatch", "charge_mismatch", "currency_mismat
 /** True when Tap reports the charge as reversed (tap-billing.ts `TAP_CHARGE_REVERSAL_STATUSES`). */
 export const isChargeReversed = isReversedCharge
 
-export type RefundInput = { amount?: string; reason: string; end_subscription: boolean }
+/**
+ * `charge_id` returns an OVERPAYMENT: a captured charge of this invoice that never paid it (a duplicate payment, or a capture on a void invoice).
+ * It is always the whole charge, never ends a period and never touches the invoice or its credit notes.
+ */
+export type RefundInput = { amount?: string; reason: string; end_subscription: boolean; charge_id?: string }
+
+/**
+ * Tap's `reason` for a refund row (https://developers.tap.company/reference/create-a-refund allows duplicate, fraudulent, requested_by_customer):
+ * `duplicate` when the row returns a second payment of an invoice that is already paid, otherwise `requested_by_customer`.
+ */
+export const tapReasonOf = (row: { provider_charge_id: string }, inv: { status: string; payment_reference?: string | null }): "duplicate" | "requested_by_customer" =>
+  inv.status === "paid" && inv.payment_reference && row.provider_charge_id !== inv.payment_reference ? "duplicate" : "requested_by_customer"
 
 export const refundView = (r: any) => ({
   id: r.id, invoice_id: r.invoice_id, tenant_id: r.tenant_id, status: r.status as "pending" | "succeeded" | "failed", provider: r.provider, provider_refund_id: r.provider_refund_id ?? null,
@@ -55,7 +66,7 @@ async function refundable(c: C, inv: any): Promise<string> {
   return fmtMoney(MathBN.sub(inv.total, held), inv.currency_code)
 }
 
-const requestHash = (invoiceId: string, i: RefundInput) => crypto.createHash("sha256").update(JSON.stringify([invoiceId, i.amount ?? null, i.reason, i.end_subscription])).digest("hex")
+const requestHash = (invoiceId: string, i: RefundInput) => crypto.createHash("sha256").update(JSON.stringify(i.charge_id ? [invoiceId, i.amount ?? null, i.reason, i.end_subscription, i.charge_id] : [invoiceId, i.amount ?? null, i.reason, i.end_subscription])).digest("hex")
 
 /* ---------------------------------------------------------------- the platform admin's refund */
 
@@ -81,6 +92,7 @@ export async function requestRefund(c: C, invoiceId: string, input: RefundInput,
     // Real money is refused before anything is created. Only Tap invoices can be refunded here.
     if (inv.mode === "live") assertChargingAllowed("Tap live refund")
     if (inv.provider !== "tap") throw new FouladError("conflict", "Only invoices paid through Tap can be refunded here", { reason: "refund_not_supported", provider: inv.provider ?? null })
+    if (input.charge_id) return await returnOverpaymentLocked(c, inv, input, o, hash, now)
     if (inv.kind === "credit_note" || inv.status !== "paid" || !inv.payment_reference) throw new FouladError("conflict", `Invoice is ${inv.kind === "credit_note" ? "a credit note" : inv.status}; only a paid invoice can be refunded`, { reason: "invalid_state" })
     assertTapUsable()
     const left = await refundable(c, inv)
@@ -98,6 +110,34 @@ export async function requestRefund(c: C, invoiceId: string, input: RefundInput,
     })
     return await refundResult(c, await continueRefundLocked(c, row, now), false)
   })
+}
+
+/**
+ * An admin returns an overpayment: a captured charge that belongs to this invoice (its metadata names it) but never paid it, because the
+ * invoice was already paid by another charge or was void. The charge is re-read from Tap first. The refund is the whole charge, is booked as a
+ * ledger overpayment receipt reversed by the refund (net zero), and issues NO credit note: the invoice, its number, amount and VAT stand.
+ */
+async function returnOverpaymentLocked(c: C, inv: any, input: RefundInput, o: { key: string; actor: string }, hash: string, now: Date) {
+  if (inv.kind === "credit_note") throw new FouladError("conflict", "Invoice is a credit note", { reason: "invalid_state" })
+  const chargeId = String(input.charge_id)
+  if (!isChargeId(chargeId)) throw new FouladError("invalid_input", "Invalid charge id", { reason: "invalid_charge_id" })
+  if (input.amount !== undefined || input.end_subscription) throw new FouladError("invalid_input", "Returning an overpayment refunds the whole charge and never ends the subscription", { reason: "charge_return_is_whole" })
+  if (chargeId === inv.payment_reference) throw new FouladError("conflict", "This charge paid the invoice; refund the invoice itself", { reason: "charge_pays_invoice" })
+  assertTapUsable()
+  let charge: any
+  try { charge = await retrieveCharge(chargeId) } catch (e) {
+    if (e instanceof TapTransportError) throw new FouladError("unavailable", "Tap could not be reached. Try again with the same Idempotency-Key", { reason: "tap_unavailable" })
+    throw new FouladError("conflict", "This charge cannot be returned", { reason: "charge_not_refundable" })
+  }
+  const check = verifyCharge(charge, { id: inv.id, number: inv.number, tenant_id: inv.tenant_id, account_id: inv.account_id, total: inv.total, currency_code: inv.currency_code })
+  if (!check.ok) throw new FouladError("conflict", "This charge cannot be returned", { reason: "charge_not_refundable" })
+  const held = await svc(c).listBillingRefunds({ provider_charge_id: chargeId, status: ["pending", "succeeded"] }, { take: 50 })
+  if (held.some((r: any) => r.provider_status !== RELEASED)) throw new FouladError("conflict", "This charge is already being returned or was returned", { reason: "nothing_to_refund", refundable: fmtMoney(0, inv.currency_code) })
+  const row = await svc(c).createBillingRefunds({
+    tenant_id: inv.tenant_id, invoice_id: inv.id, account_id: inv.account_id, provider: "tap", mode: inv.mode, source: "admin", provider_charge_id: chargeId,
+    currency_code: inv.currency_code, amount: fmtMoney(charge.amount, inv.currency_code), reason: input.reason, status: "pending", end_subscription: false, idempotency_key: o.key, request_hash: hash, requested_by: o.actor,
+  })
+  return await refundResult(c, await continueRefundLocked(c, row, now), false)
 }
 
 /** The error for an exceeded amount: one place for the error so its details stay uniform. */
@@ -121,7 +161,7 @@ async function continueRefundLocked(c: C, row: any, now: Date): Promise<any> {
     if (row.status === "succeeded") return row
     let providerId = row.provider_refund_id as string | null
     if (!providerId) {
-      const r = await createTapRefund({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: WEBHOOK_URL() })
+      const r = await createTapRefund({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: WEBHOOK_URL(), tap_reason: tapReasonOf(row, await adminInvoice(c, row.invoice_id)) })
       providerId = r.refund_id
       row = await svc(c).updateBillingRefunds({ id: row.id, provider_refund_id: providerId })
     }
@@ -208,12 +248,12 @@ async function finalizeLocked(c: C, row: any, tapRefund: any | null, providerSta
     ? { fee_source: "provider", fee_rate: null, fee_amount: neg(feeBack, cur), net_amount: neg(fmtMoney(MathBN.sub(amount, feeBack), cur), cur) }
     : {}
   const reference = row.provider_refund_id ?? row.id
-  // A charge that never paid this invoice (a duplicate payment, a capture on a void or not-open invoice) was never booked as received.
-  // Its refund therefore books a matching receipt first (ledger `adjustment`, +amount, reference = the charge), so the receipt and the
+  // A charge that never paid this invoice (a duplicate payment, a capture on a void or not-open invoice) is an OVERPAYMENT: money received that
+  // is not revenue. Its refund therefore books the receipt first (ledger `overpayment`, +amount, reference = the charge), so the receipt and the
   // reversing entry net to zero and both stay traceable to the charge. The invoice's own payment and refunded_total are untouched.
   if (unbooked) {
-    const [rec] = await svc(c).listBillingLedgerEntries({ invoice_id: inv.id, kind: "adjustment", reference: row.provider_charge_id }, { take: 1 })
-    if (!rec) await svc(c).createBillingLedgerEntries({ tenant_id: inv.tenant_id, invoice_id: inv.id, kind: "adjustment", mode: inv.mode, currency_code: cur, amount, reference: row.provider_charge_id, actor: ACTOR, provider: "tap", occurred_at: now })
+    const [rec] = await svc(c).listBillingLedgerEntries({ invoice_id: inv.id, kind: ["overpayment", "adjustment"], reference: row.provider_charge_id }, { take: 1 }) // `adjustment` is how an earlier build booked it
+    if (!rec) await svc(c).createBillingLedgerEntries({ tenant_id: inv.tenant_id, invoice_id: inv.id, kind: "overpayment", mode: inv.mode, currency_code: cur, amount, reference: row.provider_charge_id, actor: ACTOR, provider: "tap", occurred_at: now })
   }
   const [entry] = await svc(c).listBillingLedgerEntries({ invoice_id: inv.id, kind: "refund", reference }, { take: 1 })
   if (!entry) await svc(c).createBillingLedgerEntries({ tenant_id: inv.tenant_id, invoice_id: inv.id, kind: "refund", mode: inv.mode, currency_code: cur, amount: neg(amount, cur), reference, actor: row.requested_by, provider: "tap", ...fees, occurred_at: now })
@@ -253,6 +293,12 @@ export async function handleTapRefundWebhook(c: C, refundId: string, now: Date) 
     const [sr] = await svc(c).listBillingRefunds({ idempotency_key: `stray:${String(refund.charge_id ?? "")}` }, { take: 1 })
     if (sr) inv = (await svc(c).listBillingInvoices({ id: sr.invoice_id }, { take: 1 }))[0]
   }
+  // An admin-returned overpayment (refund row on the charge that never paid the invoice): found through the refund's own id or its provider id.
+  if (!inv) {
+    const mine = [refund.reference?.merchant, refund.metadata?.refund_id].find((v) => typeof v === "string" && v.startsWith("bref_"))
+    const [orow] = mine ? await svc(c).listBillingRefunds({ id: mine, provider_charge_id: String(refund.charge_id ?? "") }, { take: 1 }) : await svc(c).listBillingRefunds({ provider: "tap", provider_refund_id: String(refund.id) }, { take: 1 })
+    if (orow) inv = (await svc(c).listBillingInvoices({ id: orow.invoice_id }, { take: 1 }))[0]
+  }
   if (!inv || inv.kind === "credit_note") return { received: true, result: "ignored", reason: "invoice_not_found" }
   if (refund.metadata?.tenant_id !== undefined && refund.metadata.tenant_id !== inv.tenant_id) throw new FouladError("forbidden", "The refund does not belong to this invoice's business", { reason: "tenant_mismatch" })
   return withTenantLock(c, inv.tenant_id, async () => {
@@ -262,6 +308,12 @@ export async function handleTapRefundWebhook(c: C, refundId: string, now: Date) 
     const ours = !byProvider && ownId ? (await svc(c).listBillingRefunds({ id: ownId, invoice_id: inv.id }, { take: 1 }))[0] : null
     const stray = !byProvider && !ours ? (await svc(c).listBillingRefunds({ idempotency_key: `stray:${String(refund.charge_id ?? "")}` }, { take: 1 }))[0] : null
     let row = byProvider ?? ours ?? stray
+    // Tap created a SECOND refund object for a refund row we already hold: the idempotent reference was not honoured and money went back twice.
+    // Never swallowed as a replay: an alert records it for a person.
+    if (!byProvider && ours?.provider_refund_id && ours.provider_refund_id !== String(refund.id) && !String(ours.provider_refund_id).startsWith("stray:") && !String(ours.provider_refund_id).startsWith("reversal:")) {
+      await require("./tap-flow").raiseAlert(c, `sub-tap-second-refund:${refund.id}`, inv.tenant_id, "tap_second_refund", { refund_id: ours.id, ours: ours.provider_refund_id, tap_refund: String(refund.id), charge_id: String(refund.charge_id ?? "") })
+      return { received: true, result: "needs_review", reason: "tap_created_second_refund", tenant_id: inv.tenant_id, invoice_id: inv.id, refund_id: ours.id }
+    }
     if (row && !row.provider_refund_id) row = await svc(c).updateBillingRefunds({ id: row.id, provider_refund_id: String(refund.id) })
     if (row?.status === "succeeded") return { received: true, result: "replayed", tenant_id: inv.tenant_id, invoice_id: inv.id, refund_id: row.id }
     // A refund that was failed (by hand or by a decline) and now arrives from Tap as done is never settled blindly: the invoice may have been
@@ -330,6 +382,11 @@ export async function recordStrayRefundLocked(c: C, invoiceId: string, charge: a
   // Tap's own refund notification may have arrived first and created a `provider_refund` row for this charge: adopt it, never book twice.
   if (!row) row = (await svc(c).listBillingRefunds({ provider_charge_id: String(charge.id), source: "provider_refund", status: ["pending", "succeeded"] }, { take: 1 }))[0]
   if (row?.status === "succeeded") return { result: "replayed", refund_id: row.id }
+  // An admin already returns this charge (admin overpayment return): it settles through its own Tap read-back, never from the books side here.
+  if (!row) {
+    const admin = (await svc(c).listBillingRefunds({ provider_charge_id: String(charge.id), source: "admin", status: ["pending", "succeeded"] }, { take: 1 }))[0]
+    if (admin) return { result: admin.status === "succeeded" ? "replayed" : "pending", refund_id: admin.id }
+  }
   if (!row) {
     // A booked charge refunds what the invoice still holds; an unbooked one refunds exactly the charge (it never touched the invoice's balance).
     const left = booked ? await refundable(c, inv) : fmtMoney(charge.amount, inv.currency_code)

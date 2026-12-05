@@ -8,7 +8,7 @@ export const BillingLedgerEntry = model.define("foulad_billing_ledger", {
   id: model.id({ prefix: "bled" }).primaryKey(),
   tenant_id: model.text().index(),
   invoice_id: model.text().nullable(),
-  kind: model.enum(["invoice_paid", "credit", "refund", "adjustment"]),
+  kind: model.enum(["invoice_paid", "credit", "refund", "adjustment", "overpayment"]),
   mode: model.enum(["sandbox", "live"]),
   currency_code: model.text(),
   amount: model.text(),

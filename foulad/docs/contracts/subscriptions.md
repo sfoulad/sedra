@@ -260,7 +260,7 @@ Returns the same body plus `change`: `{ action, effective, instruction?, invoice
 ## Refunds and credit notes
 
 `POST /sedra/app/admin/billing/invoices/{id}/refund` (alias `/foulad/app/...`), platform administrators only, audited,
-`Idempotency-Key` header required (`400 idempotency_key_required`). Body `{ amount?, reason, end_subscription }`; without
+`Idempotency-Key` header required (`400 idempotency_key_required`). Body `{ amount?, reason, end_subscription, charge_id? }`; without
 `amount` the rest of the invoice is refunded. It never exceeds the paid amount less earlier refunds (`409 refund_exceeds_paid`,
 `details: { requested, refundable }`; `409 nothing_to_refund`). Same key and body replays the stored result; the same key with
 another body is `409 idempotency_conflict`.
@@ -279,12 +279,22 @@ another body is `409 idempotency_conflict`.
   - *Plan not applied* (the charge paid the invoice and was booked): credit note, `kind: refund` entry and `refunded_total`, net zero.
   - *Duplicate payment, or a capture on a void or not-open invoice* (the charge never paid the invoice and was never booked as
     received): **no credit note**, because the invoice still stands, paid by its own charge, and returning an overpayment must not
-    reduce the sale or its VAT. The receipt is booked first as a ledger `adjustment` (+amount, `reference` = the charge id) and then
+    reduce the sale or its VAT. The money is an **overpayment** (received, not revenue): the receipt is booked first as a ledger `overpayment` entry (+amount, `reference` = the charge id) and then
     reversed by the `kind: refund` entry (-amount), so the ledger nets to zero and both entries trace to the charge; the
     `foulad_billing_refund` row (`stray:<charge>`, `credit_note_id: null`, `status: succeeded`) is the record. The invoice's own
     payment, `refunded_total` and refundable amount are untouched (only refunds of the charge that paid an invoice hold its amount).
-    A later full admin refund of that invoice therefore gives that invoice's one credit note.
-  - Refund after a later renewal: books against the refunded invoice only; it ends the paid period only when that invoice is the latest paid one.
+    A later full admin refund of that invoice therefore gives that invoice's one credit note. Credit notes exist only to reduce a valid
+    invoice's billed amount, never to return an overpayment.
+  - *Returning an overpayment by hand* (the automatic refund failed, or Tap declined it): `POST .../invoices/{id}/refund` with `charge_id` (a
+    captured charge whose metadata names this invoice and that is not the charge that paid it). The charge is re-read from Tap; the refund is the
+    whole charge (`amount` or `end_subscription: true` with it is `400 charge_return_is_whole`; the paying charge is `409 charge_pays_invoice`;
+    a charge that is not captured, unknown or another invoice's is `409 charge_not_refundable`; one already returned or being returned is
+    `409 nothing_to_refund`). Tap's `reason` is `duplicate` when the invoice is already paid. The books are the same net-zero pair, no credit
+    note, the invoice, its number, amount and `refunded_total` unchanged, no period ended. The automatic path, the daily sweep, the verified Tap
+    refund notification, and closing a parked row by hand all book it the same way, once; the automatic path never sends a second Tap refund for
+    a charge an admin is returning.
+  - *Reports*: cash collected is the signed sum of the ledger; a returned overpayment nets to zero and is not a revenue refund (the platform
+    overview's `refunds_and_credits` is the amount given back, net of overpayments).  - Refund after a later renewal: books against the refunded invoice only; it ends the paid period only when that invoice is the latest paid one.
 - **Tap's refund `reason`** is one of `duplicate`, `fraudulent`, `requested_by_customer` (https://developers.tap.company/reference/create-a-refund).
   Core sends `requested_by_customer` (`duplicate` for a duplicate payment); the admin's free text goes to `metadata.sedra_reason` and our row.
 - **Timeouts and the sweep.** A transport timeout, abort, network failure or 5xx is a `TapTransportError`: the row stays `pending` with
@@ -392,7 +402,7 @@ Preconditions (see "What the owner must provide" below): the target backend has 
    `node subscription-tap-sandbox-acceptance.mjs --dry-run`.
 2. Check the target: `GET /sedra/app/businesses/qa-shop/subscription` must show `charging_live: false`, `mode: sandbox` and the Tap provider
    `available: true, live: false`. The script stops with exit 2 and a message otherwise.
-3. Export the run environment (names only; values come from the owner's secret store, never a file in the repo):
+3. Export the run environment (names only; `SEDRA_BILLING_TAP_MODE=sandbox` is required, the script exits 2 without it; values come from the owner's secret store, never a file in the repo):
    `TARGET_URL`, `ALLOW_DEMO_MUTATIONS=1` (any non-local host), `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`, `QA_EMAIL`, `SECRETS` (seeded
    platform-admin session file, steps f and k), `TAP_TEST_CARD`, `TAP_TEST_EXPIRY`, `TAP_TEST_CVC` (a card from Tap's testing page),
    optional `TAP_DECLINE_CARD`, `TAP_RENEWAL_DECLINE_CARD`, `RETURN_URL`, `EVIDENCE_DIR`.
@@ -404,8 +414,11 @@ Preconditions (see "What the owner must provide" below): the target backend has 
    - `subscription-tap-sandbox-<step>-<run>.json` per step: a creation, c upgrade, d downgrade, b renewal, f refund (including three concurrent
      requests with one key giving one refund and at most one credit note, and the over-refund, missing-key and owner-refused checks),
      g duplicate protection, h cancellation, e failed payment and recovery, i invoices;
-   - step `j`: Tap returned the **same charge** and the **same refund** for a repeated `reference.idempotent` (the QA probe
-     `POST .../subscription/qa/idempotency-probe`, which sends Tap's sandbox the same request twice; run `--steps=f,j` to include the refund);
+   - step `j`: a **duplicated charge request** and a **duplicated refund request** with one `reference.idempotent` are sent to Tap's sandbox
+     (the QA probe `POST .../subscription/qa/idempotency-probe`; run `--steps=f,j` so the refund half has a refund to repeat) and the ids Tap
+     returns are recorded per request as `same_id` (Tap answered with the first object, as its docs say) or `new_id` (Tap created another: a
+     FAIL, and Core raises the alert `tap_ignored_idempotent_reference`). Without the refund of step f the step is BLOCKED, never a PASS. The
+     summary carries `idempotency_verdicts: { charge, refund }`; reference values and keys are never printed;
    - step `k`: how Tap reported a chargeback. It needs the operator's observation (`TAP_CHARGEBACK_CHARGE_ID`, `TAP_CHARGEBACK_OUTCOME`,
      `TAP_CHARGEBACK_SIGNAL`); without them it SKIPs and prints the manual steps (ask the Tap account manager whether a sandbox dispute can be
      simulated, where it shows, and the exact status word);
@@ -448,6 +461,9 @@ No value is ever put in the repository, a ticket or a chat; secrets go into the 
 | `refund_not_pending` / `refund_not_in_review` / `refund_not_found` | 409 / 409 / 404 | closing a refund: already settled or failed, not flagged for review, unknown id |
 | `needs_correction` | 409 | closing as succeeded a refund flagged `amount_mismatch`, `charge_mismatch`, `currency_mismatch` or `revived_refund_over_limit` |
 | `chargeback_not_recorded` / `charge_not_found` | 409 / 404 | recording a won dispute without a recorded loss, or no paid Tap invoice for the charge |
+| `charge_pays_invoice` | 409 | `charge_id` is the charge that paid the invoice: refund the invoice instead |
+| `charge_not_refundable` | 409 | `charge_id` is unknown to Tap, not captured, or not a charge of this invoice |
+| `charge_return_is_whole` | 400 | an overpayment return refunds the whole charge and never ends the subscription |
 | `probe_refund_invalid` | 409 | the QA idempotency probe needs a succeeded admin refund of this business |
 
 ## Data

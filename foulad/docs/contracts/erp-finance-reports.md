@@ -2,7 +2,7 @@
 
 Capability `finance.erp_report`, route `GET /sedra/app/businesses/{tenant}/finance/reports/{report}` (also `/foulad/app/...`), MCP tool `finance_erp_report`. Core is a thin layer: ERP computes every number from the business's ledger (ADR 0021). Core validates, checks the ERP binding, asks ERP over the signed gateway (`erpReport`) and returns the numbers as decimal strings. Nothing is cached or stored. Reads only; no writes.
 
-Access: manager or owner (scope `reports:read`); vendor seats refused. The VAT report also needs the plan feature `features.erp_accounting` (PR256: also `vat_reports`).
+Access: manager or owner (scope `reports:read`); vendor seats refused. The VAT report also needs the plan feature `features.erp_accounting` ; since 2026-12-05 the `vat` report also needs `features.vat_reports` and `bank_reconciliation` needs `features.banking` (both available and enforced; unset in a plan means included, an explicit false refuses with 403 `not_in_plan`, `details.feature`). A business without a ledger still gets `erp_not_active`.
 
 ## Request
 `{report}` is one of `vat`, `bank_reconciliation`, `cash_flow`, `supplier_statement`, `customer_statement`, `receivables`, `trial_balance`, `profit_and_loss`, `balance_sheet`, `general_ledger`.

@@ -1156,7 +1156,8 @@
             "invoice_paid",
             "credit",
             "refund",
-            "adjustment"
+            "adjustment",
+            "overpayment"
           ],
           "mappedType": "enum"
         },

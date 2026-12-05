@@ -2,7 +2,7 @@
 
 Core is a thin layer over the ERP accounting engine (ADR 0021): it checks the tenant, the permission and the ERP binding, mirrors ERP's event validation, and puts one source event into the existing ERP outbox (`lib/foulad/erp/outbox.ts`). ERP applies it and is the system of record. Core stores nothing but the outbox row: no supplier ledger, no bill list, no balances, no bank statement.
 
-Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `finance_bank_clear`, `finance_purchases_status`) and routes (all also under `/foulad/app/...`):
+Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `finance_bank_clear`, `finance_purchases_status`, `finance_bank_clearable`) and routes (all also under `/foulad/app/...`):
 
 | Capability | Route | ERP event |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `f
 | `finance.purchases.pay` | `POST .../finance/purchases/payments` | `purchase.paid` |
 | `finance.bank.clear` | `POST .../finance/bank-clearances` | `bank.cleared` |
 | `finance.purchases.status` | `GET .../finance/purchasing/status` | none (reads the outbox) |
+| `finance.bank.clearable` | `GET .../finance/bank-clearances/clearable` | none (reads the outbox) |
 
 ## Writes
 - Idempotency: `Idempotency-Key` header (or body `idempotency_key`) is required on the routes (400 `idempotency_key_required`). The ERP event id is derived from business, actor and key, so a retry returns the same event (`replayed`, or `duplicate: true`).
@@ -27,7 +28,7 @@ Response: the same shape with `type: "purchase.paid"`, `amount`, `paid_from`, `p
 
 ### Mark bank items cleared: `finance.bank.clear`
 Request: `{ date, items: [event_id, ...] }`, 1 to 200 distinct (201 or more is a schema error, 400 `invalid_input`) event ids of this business's own `payment.captured`, `payment.refunded`, `deposit.received`, `payout.settled`, `chargeback.opened`, `expense.recorded` or `purchase.paid` events. Only the clearance date changes in ERP; no amounts. The clearance waits until its items are applied.
-Errors: 422 `unknown_items` (not in this business, `items` lists up to 20) and 422 `not_clearable` (for example a bill).
+Errors: 422 `unknown_items` (not in this business, `items` lists up to 20), 422 `not_clearable` (for example a bill), 409 `item_failed` (dead letter) and 409 `already_cleared` (a pending or applied clearance of this business already lists the item; `items` lists up to 20; a re-clear is not supported, a dead-lettered clearance does not count). Replaying the same idempotency key is not refused. Use `finance.bank.clearable` to see what can still be cleared.
 Response: the same shape with `type: "bank.cleared"`, `items: <count>`.
 
 ### Errors (writes)
@@ -40,6 +41,7 @@ Response: the same shape with `type: "bank.cleared"`, `items: <count>`.
 | 409 | `conflict` / `bill_failed` | The bill was refused by ERP. |
 | 409 | `conflict` / `duplicate_bill` (`event_id` of the existing bill) | A live (not failed) bill already exists for this business with the same `supplier_id` and `bill_no`. Checked under a per-bill advisory lock together with the enqueue, so concurrent requests with different keys cannot both pass; a bill that failed in ERP does not block re-recording. Replaying the same idempotency key returns the original event (`duplicate: true`), never 409. Also applies to dry runs. |
 | 409 | `conflict` / `item_failed` (`items`) | A bank item was refused by ERP (dead letter); fix or retry it first. |
+| 409 | `conflict` / `already_cleared` (`items`) | A bank item is already listed by a live (pending or applied) `bank.cleared` of this business. Checked under a per-business advisory lock with the enqueue; also applies to dry runs. |
 | 403 | `forbidden` / `missing_permission` | Needs the permission above. |
 | 409 | `idempotency_conflict` | Same key, different request. |
 
@@ -50,6 +52,33 @@ Overpayment refusal and accounting period locking belong to ERP: Core keeps no b
 Query: `event_id?`, `type?` (`purchase.invoiced`, `purchase.paid`, `bank.cleared`), `state?` (`pending`, `applied`, `failed`), `limit?` (1 to 100, default 25), `verify?` (`true`). Manager or owner.
 Response (200): `{ available: true, beta: true, count, events: [ { event_id, type, state, erp_document, failure_reason, retry_reason, attempts, waits_for, created_at, applied_at, ...summary } ], erp_check? }`, newest first. `state`: `pending` (waiting, in flight or retrying; `retry_reason` is the last reason code), `applied` (`erp_document` is ERP's document) or `failed` (dead letter, `failure_reason` is a reason code; an operator can retry it with `accounting.retry_failed`). With `verify`, ERP's read-only `reconcile` adds `erp: { found, document, doctype, docstatus, outstanding }` per event; `erp_check: { state: "unavailable", reason }` when the gateway is not configured or ERP is unreachable (never an error).
 Without an active binding: `{ available: false, reason: "erp_not_active", why, beta: true, events: [], count: 0 }` (200).
+
+## Clearable items: `finance.bank.clearable`
+`GET /sedra/app/businesses/{tenant}/finance/bank-clearances/clearable` (also under `/foulad/app/...`). Manager or owner, scope `reports:read`; party names are untrusted content (`meta.untrusted_content`). Lists this business's bank items from the ERP outbox, newest first (by when Core recorded them), so an app never offers an item that is already cleared. `finance.purchases.status` events carry no cleared flag; use this list for clearing.
+Query: `cleared?` (`true` | `false`, default `false`), `from?` and `to?` (item date `YYYY-MM-DD`, inclusive, real dates), `limit?` (1 to 200, default 50), `cursor?` (the previous `next_cursor`). Anything else is 400 `invalid_input`.
+Items are the outbox events of types `payment.captured`, `payment.refunded`, `deposit.received`, `payout.settled`, `chargeback.opened`, `expense.recorded` and `purchase.paid` of this business. An item is `cleared` when a `bank.cleared` event of the same business that is pending, sent or applied lists it (the earliest one is reported); a dead-lettered clearance is ignored.
+Response (200): `{ available: true, beta: true, count, items: [ { event_id, type, amount, currency, date, party, state, cleared, cleared_on, cleared_by_event_id, clearable, reason } ], next_cursor }`.
+- `amount`: decimal string with 3 places or `null`; `currency`: `"BHD"` (the ERP ledger is BHD only). `date`: the item's own date (or `null`).
+- `party`: the customer name (`customer_name`) or supplier name (`supplier_name`, for a supplier payment the name recorded on its bill) or `null`.
+- `state`: `pending` | `applied` | `failed` (accounting state; see status).
+- `cleared`, `cleared_on` (statement date of the clearance, else `null`), `cleared_by_event_id` (the `bank.cleared` event, else `null`).
+- `clearable`: `false` for a cleared item (`reason: "already_cleared"`) and for a dead letter (`state: "failed"`, `reason: "item_failed"`); `reason` is `null` when clearable. `finance.bank.clear` refuses exactly these with 409.
+- `next_cursor`: opaque string for the next page, `null` on the last page.
+Without an active binding: `{ available: false, reason: "erp_not_active", why, beta: true, items: [], count: 0, next_cursor: null }` (200).
+
+Example: `GET .../finance/bank-clearances/clearable?limit=2`
+```json
+{
+  "available": true, "beta": true, "count": 2,
+  "items": [
+    { "event_id": "ppay_3f9a1c0d5b7e4a2c8d1e6f03:paid", "type": "purchase.paid", "amount": "1.250", "currency": "BHD", "date": "2026-12-06",
+      "party": "Gulf Supplies WLL", "state": "applied", "cleared": false, "cleared_on": null, "cleared_by_event_id": null, "clearable": true, "reason": null },
+    { "event_id": "dep_pay_01JABC:received", "type": "deposit.received", "amount": "3.000", "currency": "BHD", "date": "2026-12-02",
+      "party": "Aisha Ali", "state": "failed", "cleared": false, "cleared_on": null, "cleared_by_event_id": null, "clearable": false, "reason": "item_failed" }
+  ],
+  "next_cursor": "MjAyNi0xMi0wNSAxMDowMDowMC4xMjM0NTYrMDB8ZXJwb18wMUo"
+}
+```
 
 ## ERP requests (gaps; not built in Core)
 1. (Done in Core, Migration20261205214317) The outbox `type` enum now lists the three event types.

@@ -782,7 +782,9 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
     `select currency_code, kind, sum(amount::numeric)::text as amount from foulad_billing_ledger where deleted_at is null and mode = ? and occurred_at >= ? and occurred_at < ? ${f.tenantId ? "and tenant_id = ?" : ""} group by 1, 2`,
     [mode, f.from.toISOString(), f.to.toISOString(), ...(f.tenantId ? [f.tenantId] : [])])
   const collected = new Map<string, any>()
-  for (const l of ledger) collected.set(l.currency_code, l.kind === "refund" || l.kind === "credit" ? sub(collected.get(l.currency_code), l.amount) : add(collected.get(l.currency_code), l.amount))
+  // Ledger amounts are signed (refunds are stored negative, an overpayment receipt positive and reversed by its refund), so cash collected is their sum.
+  for (const l of ledger) collected.set(l.currency_code, add(collected.get(l.currency_code), l.amount))
+  const overpaid = new Map<string, any>(ledger.filter((l: any) => l.kind === "overpayment").map((l: any) => [l.currency_code, l.amount]))
   const activeAtStart = accounts.filter((a: any) => a.activated_at && new Date(a.activated_at) < f.from && (!a.cancelled_at || new Date(a.cancelled_at) >= f.from)).length
   const cancelledIn = accounts.filter((a: any) => inPeriod(a.cancelled_at)).length
   const soon = new Date(Date.now() + 30 * 864e5)
@@ -810,7 +812,8 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
       invoiced: money(invoices.filter((i: any) => inPeriod(i.issued_at) && i.status !== "void")),
       collected: [...collected.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
       recognized: [...recognized.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
-      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: l.currency_code, kind: l.kind, amount: fmtMoney(l.amount, l.currency_code) })),
+      // An overpayment (a duplicate or void-invoice charge) is received and returned in full: its receipt cancels its refund here, so a returned overpayment is not a revenue refund.
+      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: l.currency_code, kind: l.kind, amount: fmtMoney(l.kind === "refund" ? add(l.amount, overpaid.get(l.currency_code)) : l.amount, l.currency_code) })),
     },
     definitions: SUBSCRIPTION_DEFINITIONS,
   }
@@ -826,7 +829,8 @@ export async function platformOverview(c: C, f: Filters) {
     by_currency: [...cur].map((cc) => {
       const sub_ = subs.revenue.recognized.find((r: any) => r.currency_code === cc)?.amount ?? fmtMoney(0, cc)
       const com = comm.summary.by_currency.find((r: any) => r.currency_code === cc)?.commission_earned.sedra ?? fmtMoney(0, cc)
-      const refunds = subs.revenue.refunds_and_credits.filter((r: any) => r.currency_code === cc).reduce((s: any, r: any) => add(s, r.amount), 0)
+      // Ledger refunds are stored negative: the amount given back is their magnitude.
+      const refunds = MathBN.mult(subs.revenue.refunds_and_credits.filter((r: any) => r.currency_code === cc).reduce((s: any, r: any) => add(s, r.amount), 0), -1)
       return {
         currency_code: cc,
         subscription_revenue_recognized: sub_, subscription_cash_collected: subs.revenue.collected.find((r: any) => r.currency_code === cc)?.amount ?? fmtMoney(0, cc),
