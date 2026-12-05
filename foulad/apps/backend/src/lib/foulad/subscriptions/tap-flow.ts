@@ -93,6 +93,8 @@ async function refundStray(c: C, inv: any, charge: any, reason: string): Promise
   await raiseAlert(c, `sub-charge-alert:${charge.id}`, inv.tenant_id, "charge_not_applied", detail)
   // A redelivered webhook finds the refund already issued: success, never a second request and never a false refund_failed.
   if (await strayRefundRecorded(c, charge.id)) return "issued"
+  // An admin already returns (or returned) this very charge: never a second Tap refund request for it.
+  if ((await svc(c).listBillingRefunds({ provider_charge_id: String(charge.id), source: "admin", status: ["pending", "succeeded"] }, { take: 1 })).length) return "issued"
   try {
     await refundCharge(String(charge.id), Number(charge.amount), String(charge.currency), reason)
     await markStrayRefunded(c, inv.tenant_id, detail)

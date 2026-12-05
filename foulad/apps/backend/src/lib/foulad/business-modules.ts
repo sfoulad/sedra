@@ -256,8 +256,9 @@ export async function experienceFor(container: any, actor: Actor, tenantId: stri
     screens: [...new Set(screens)],
     active_modules: modules.filter((m) => m.active).map((m) => m.id),
     sales_channels: await channelsFor(container, tenant, modules),
-    // Vendor seats see what the plan allows (features, limits) but not which subscription the business is on.
-    entitlements: { plan: vendorId ? null : entitlements.plan, features: entitlements.features, limits: entitlements.limits },
+    // Vendor seats see what the plan allows (features, limits) but not which subscription the business is on, nor the
+    // business's own accounting features (invoices, banking, VAT, ...), which a vendor seat can never use.
+    entitlements: { plan: vendorId ? null : entitlements.plan, features: vendorId ? withoutAccountingFeatures(entitlements.features) : entitlements.features, limits: entitlements.limits },
     // Additive: the business's roles; operator mode is reported apart from marketplace participation.
     business_roles: await businessRoles(container, tenant, modules),
     marketplace_operator: await operatorOf(container, tenant, modules),
@@ -289,4 +290,10 @@ export async function syncMarketplaceModule(container: any, tenantId: string, mo
   }
   if (mode === "single" && row?.status === "enabled") await svc.updateBusinessModules({ id: row.id, status: "disabled", disabled_at: new Date(), changed_by: "system:mode" })
   invalidateModuleGate(tenantId)
+}
+
+const ACCOUNTING_FEATURES = () => new Set(require("./entitlement-catalog").entitlementCatalog().filter((d: any) => d.kind === "feature" && d.category === "accounting").map((d: any) => String(d.key).replace(/^features\./, "")))
+function withoutAccountingFeatures(features: Record<string, unknown>) {
+  const hidden = ACCOUNTING_FEATURES()
+  return Object.fromEntries(Object.entries(features ?? {}).filter(([k]) => !hidden.has(k)))
 }

@@ -8,7 +8,7 @@ import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
-import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { actorFrom, deliverDue, enqueueErpEvent, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { purchasingStatus, recordPurchasing } from "../../src/lib/foulad/erp/purchasing"
 
@@ -266,6 +266,90 @@ medusaIntegrationTestRunner({
         expect(await rows()).toHaveLength(2)
       })
 
+      const seed = async (tenant: string, type: string, eventId: string, event: Record<string, unknown>) =>
+        (await enqueueErpEvent(c(), { tenantId: tenant, type: type as any, eventId, sourceId: eventId, event: { type, event_id: eventId, ...event }, actor: actorFrom("system:it", null), dependsOn: [] })) as any
+      const clearable = async (input: any = {}, actor: any = owner(), tenant = "pur-a") => run(actor, "finance.bank.clearable", input, { tenant }) as any
+
+      it("clearable items: lists this business's payments newest first with party, state and cleared flags; cleared items are refused again (409 already_cleared); isolation holds", async () => {
+        await seed(t.A.tenant.id, "payment.captured", "pay_it_clr_1:captured", { order_id: "order_it_1", date: "2026-12-01", amount: 12.5, provider: "tap" })
+        await seed(t.A.tenant.id, "deposit.received", "dep_it_clr_2:received", { date: "2026-12-02", amount: 3, customer_id: "cus_1", customer_name: "Aisha Ali" })
+        await seed(t.B.tenant.id, "payment.captured", "pay_it_clr_b:captured", { order_id: "order_b", date: "2026-12-03", amount: 99, provider: "tap" })
+        const inv: any = await A("finance.purchases.invoice", bill())
+        const pay: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: inv.data.event_id, amount: "1.250" })
+        const all: any = await clearable()
+        expect(all.ok).toBe(true)
+        expect(all.data).toMatchObject({ available: true, beta: true, count: 3, next_cursor: null })
+        expect(all.meta.untrusted_content).toBe(true)
+        expect(all.data.items.map((i: any) => i.event_id)).toEqual([pay.data.event_id, "dep_it_clr_2:received", "pay_it_clr_1:captured"])
+        expect(all.data.items[0]).toEqual({
+          event_id: pay.data.event_id, type: "purchase.paid", amount: "1.250", currency: "BHD", date: "2026-12-06", party: "Gulf Supplies WLL", state: "pending",
+          cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null,
+        })
+        expect(all.data.items[1]).toMatchObject({ party: "Aisha Ali", amount: "3.000" })
+        expect(all.data.items[2]).toMatchObject({ party: null, amount: "12.500", currency: "BHD" })
+        expect(JSON.stringify(all.data)).not.toMatch(/order_b|pay_it_clr_b/)
+
+        // Clear two of them: they leave the default list and show under cleared=true with the statement date and the clearance.
+        const clr: any = await A("finance.bank.clear", { date: "2026-12-08", items: [pay.data.event_id, "pay_it_clr_1:captured"] })
+        expect(clr.error).toBeUndefined()
+        const open: any = await clearable()
+        expect(open.data.items.map((i: any) => i.event_id)).toEqual(["dep_it_clr_2:received"])
+        const done: any = await clearable({ cleared: true })
+        expect(done.data.items.map((i: any) => [i.event_id, i.cleared, i.cleared_on, i.cleared_by_event_id, i.clearable, i.reason])).toEqual([
+          [pay.data.event_id, true, "2026-12-08", clr.data.event_id, false, "already_cleared"],
+          ["pay_it_clr_1:captured", true, "2026-12-08", clr.data.event_id, false, "already_cleared"],
+        ])
+
+        // A second clearance of a cleared item is refused; nothing is enqueued; a replay of the same key is not refused.
+        const again: any = await A("finance.bank.clear", { date: "2026-12-09", items: ["dep_it_clr_2:received", "pay_it_clr_1:captured"] })
+        expect(again.error).toMatchObject({ code: "conflict", details: { reason: "already_cleared", items: ["pay_it_clr_1:captured"] } })
+        const dry: any = await A("finance.bank.clear", { date: "2026-12-09", items: ["pay_it_clr_1:captured"] }, { dry_run: true })
+        expect(dry.error.details.reason).toBe("already_cleared")
+        expect(await rows({ type: "bank.cleared" })).toHaveLength(1)
+        const k = { date: "2026-12-11", items: ["dep_it_clr_2:received"] }
+        const first: any = await run(owner(), "finance.bank.clear", k, { tenant: "pur-a", key: "it-pur-clr-replay-1" })
+        const replay: any = await run(owner(), "finance.bank.clear", k, { tenant: "pur-a", key: "it-pur-clr-replay-1" })
+        expect(first.ok).toBe(true)
+        expect(replay.ok).toBe(true)
+        expect(replay.data.event_id).toBe(first.data.event_id)
+
+        // A clearance in another business never marks this business's items, and a dead-lettered clearance does not count.
+        await seed(t.B.tenant.id, "bank.cleared", "bnk_it_foreign:cleared", { date: "2026-12-10", items: ["pay_it_clr_b:captured", "pay_it_clr_1:captured"] })
+        expect((await clearable({ cleared: true }, owner())).data.items.filter((i: any) => i.cleared_by_event_id === "bnk_it_foreign:cleared")).toEqual([])
+        await erp().updateErpOutboxEvents({ id: (await rows({ event_id: first.data.event_id }))[0].id, status: "failed_permanent", last_error_reason: "http_422" })
+        expect((await clearable()).data.items.map((i: any) => i.event_id)).toEqual(["dep_it_clr_2:received"])
+        expect(((await A("finance.bank.clear", { date: "2026-12-12", items: ["dep_it_clr_2:received"] })) as any).ok).toBe(true)
+      })
+
+      it("clearable items: dead letters are listed as not clearable, filters, paging, viewers and a business without ERP", async () => {
+        const base = [["pay_it_clr_p1:captured", "2026-12-01"], ["pay_it_clr_p2:captured", "2026-12-02"], ["pay_it_clr_p3:captured", "2026-12-03"]]
+        for (const [id, date] of base) await seed(t.A.tenant.id, "payment.captured", id, { order_id: "order_it_1", date, amount: 1, provider: "tap" })
+        const dead: any = await seed(t.A.tenant.id, "payment.captured", "pay_it_clr_dead:captured", { order_id: "order_it_1", date: "2026-12-04", amount: 2, provider: "tap" })
+        await erp().updateErpOutboxEvents({ id: dead.row.id, status: "failed_permanent", last_error_reason: "http_422" })
+        await seed(t.A.tenant.id, "order.invoiced", "ord_it_clr:invoiced", { date: "2026-12-04" })
+        const all: any = await clearable()
+        expect(all.data.items).toHaveLength(4) // the order invoice is not a clearable type
+        expect(all.data.items[0]).toMatchObject({ event_id: "pay_it_clr_dead:captured", state: "failed", clearable: false, reason: "item_failed", cleared: false })
+        expect(all.data.items.slice(1).map((i: any) => [i.event_id, i.clearable, i.state])).toEqual(["p3", "p2", "p1"].map((n) => [`pay_it_clr_${n}:captured`, true, "pending"]))
+        expect(((await A("finance.bank.clear", { date: "2026-12-08", items: ["pay_it_clr_dead:captured"] })) as any).error.details.reason).toBe("item_failed")
+        const range: any = await clearable({ from: "2026-12-02", to: "2026-12-03", cleared: false })
+        expect(range.data.items.map((i: any) => i.event_id)).toEqual(["pay_it_clr_p3:captured", "pay_it_clr_p2:captured"])
+        const p1: any = await clearable({ limit: 3 })
+        expect(p1.data.items).toHaveLength(3)
+        expect(p1.data.next_cursor).toEqual(expect.any(String))
+        const p2: any = await clearable({ limit: 3, cursor: p1.data.next_cursor })
+        expect([...p1.data.items, ...p2.data.items].map((i: any) => i.event_id)).toEqual(all.data.items.map((i: any) => i.event_id))
+        expect(p2.data.next_cursor).toBeNull()
+        expect((await clearable({ limit: 201 })).error.code).toBe("invalid_input")
+        expect((await clearable({ from: "2026-13-01" })).error).toBeTruthy()
+        expect((await clearable({ cursor: "not-a-cursor" })).error).toBeTruthy()
+        expect((await clearable({}, viewer())).error.code).toMatch(/forbidden/)
+        expect((await clearable({}, ownerB())).error.code).toMatch(/forbidden/)
+        expect((await clearable({}, ownerB(), "pur-b")).data.items).toEqual([])
+        const real: any = await clearable({}, ownerReal(), "pur-real")
+        expect(real.data).toEqual({ available: false, reason: "erp_not_active", why: "not_test_business", beta: true, items: [], count: 0, next_cursor: null })
+      })
+
       it("app routes: sedra and foulad paths, idempotency header, 409, 422, status", async () => {
         const user = async (email: string) => ((await createUsersWorkflow(c()).run({ input: { users: [{ email }] } as any })).result as any)[0].id as string
         const mgr = await user("pur-manager@example.test")
@@ -309,6 +393,18 @@ medusaIntegrationTestRunner({
         expect((await api.post(`${base}/finance/purchases`, bill({ bill_no: "INV-O" }), H(opTok, { "idempotency-key": "it-pur-app-0006" }))).status).toBe(403)
         // Another business's member cannot reach this business.
         expect((await api.get(`/sedra/app/businesses/pur-b/finance/purchasing/status`, H(opTok))).status).toBe(403)
+        // Clearable items over both paths: the cleared payment is not offered again, and clearing it again is 409 already_cleared.
+        const open = await api.get(`${base}/finance/bank-clearances/clearable`, H(tok))
+        expect(open.status).toBe(200)
+        expect(open.data).toMatchObject({ available: true, count: 0, items: [] })
+        const done = await api.get(`/foulad/app/businesses/pur-a/finance/bank-clearances/clearable?cleared=true&limit=5`, H(tok))
+        expect(done.data.items).toEqual([expect.objectContaining({ event_id: paid.data.event_id, cleared: true, cleared_on: "2026-12-07", cleared_by_event_id: cleared.data.event_id, clearable: false, reason: "already_cleared" })])
+        const twice = await api.post(`${base}/finance/bank-clearances`, { date: "2026-12-08", items: [paid.data.event_id] }, H(tok, { "idempotency-key": "it-pur-app-0007" }))
+        expect(twice.status).toBe(409)
+        expect(twice.data.error.details.reason).toBe("already_cleared")
+        expect((await api.get(`${base}/finance/bank-clearances/clearable?cleared=maybe`, H(tok))).status).toBe(400)
+        expect((await api.get(`/sedra/app/businesses/pur-real/finance/bank-clearances/clearable`, H(tok))).data).toMatchObject({ available: false, reason: "erp_not_active", items: [] })
+        expect((await api.get(`${base}/finance/bank-clearances/clearable`, H(opTok))).status).toBe(403)
       })
     })
   },

@@ -98,7 +98,7 @@ async function billOf(c: any, tenantId: string, eventId: unknown) {
 }
 
 /** Every item must be this business's own payment or journal event (never another business's id). */
-async function clearableItems(c: any, tenantId: string, items: unknown) {
+async function checkClearable(c: any, tenantId: string, items: unknown, exceptEventId: string) {
   const ids = Array.isArray(items) ? items.filter((x): x is string => typeof x === "string") : []
   if (!ids.length || ids.length > 200) return []
   const rows = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, event_id: ids }, { take: ids.length })
@@ -109,7 +109,21 @@ async function clearableItems(c: any, tenantId: string, items: unknown) {
   if (wrong.length) throw new FouladError("unprocessable", "Only payments, deposits, payouts, refunds, expenses and supplier payments can be cleared", { reason: "not_clearable", items: wrong.slice(0, 20) })
   const failed = ids.filter((id) => byId.get(id).status === "failed_permanent")
   if (failed.length) throw new FouladError("conflict", "Some items were refused by accounting (dead letter); fix or retry them before clearing", { reason: "item_failed", items: failed.slice(0, 20) })
+  const cleared = await alreadyCleared(c, tenantId, ids, exceptEventId)
+  if (cleared.length) throw alreadyClearedError(cleared)
   return ids
+}
+
+const alreadyClearedError = (items: string[]) => new FouladError("conflict", "Some items are already cleared by an earlier bank clearance", { reason: "already_cleared", items: items.slice(0, 20) })
+
+/** Subset of `ids` that a live (pending, sent or applied) bank.cleared of THIS business other than `exceptEventId` already lists. */
+export async function alreadyCleared(c: any, tenantId: string, ids: string[], exceptEventId: string, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)): Promise<string[]> {
+  const { rows } = await db.raw(
+    `select distinct i.item from foulad_erp_outbox b cross join lateral jsonb_array_elements_text(b.payload->'items') as i(item)
+      where b.tenant_id = ? and b.type = 'bank.cleared' and b.deleted_at is null and b.status in ('pending', 'sent', 'applied') and b.event_id <> ?
+        and jsonb_typeof(b.payload->'items') = 'array' and i.item in (select jsonb_array_elements_text(?::jsonb))`, [tenantId, exceptEventId, JSON.stringify(ids)])
+  const hit = new Set<string>(rows.map((r: any) => r.item))
+  return ids.filter((id) => hit.has(id))
 }
 
 /** A live (not failed) bill of this business with the same supplier and bill number, other than `exceptEventId`. */
@@ -131,7 +145,7 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
     return { type: kind, event: ev, dependsOn: [bill.event_id] }
   }
   const ev = buildClearEvent(eventId, input)
-  return { type: kind, event: ev, dependsOn: await clearableItems(ctx.container, ctx.tenantId!, input.items) }
+  return { type: kind, event: ev, dependsOn: await checkClearable(ctx.container, ctx.tenantId!, input.items, eventId) }
 }
 
 /** Side-effect-free: the validated event that would be enqueued (dry run and approval preview). */
@@ -163,6 +177,16 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       if (!(await findByEventId(ctx.container, eventId))) {
         const dup = await duplicateBillOf(ctx.container, tenantId, supplier, billNo, eventId, trx)
         if (dup) throw duplicateBill(dup)
+      }
+      return enqueue()
+    })
+  } else if (kind === "bank.cleared") {
+    // Two clearances with different keys cannot both take the same item: the re-check and the enqueue run under a per-business lock.
+    r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:bank-clear:${tenantId}`])
+      if (!(await findByEventId(ctx.container, eventId))) {
+        const dup = await alreadyCleared(ctx.container, tenantId, s.dependsOn, eventId, trx)
+        if (dup.length) throw alreadyClearedError(dup)
       }
       return enqueue()
     })
@@ -230,4 +254,70 @@ export async function purchasingStatus(c: any, tenantId: string, i: StatusInput,
     }
   }
   return { available: true, beta: true, count: events.length, events, ...(erp_check ? { erp_check } : {}) }
+}
+
+/* ------------------------------------------------------------------ clearable items */
+
+export type ClearableInput = { cleared?: boolean; from?: string; to?: string; limit?: number; cursor?: string }
+const CURSOR_AT = /^\d{4}-\d{2}-\d{2}[ T][\d:.]+([+-]\d{2}(:?\d{2})?|Z)?$/
+
+/** Opaque keyset cursor over (created_at, id), newest first. The timestamp is Postgres's own text, so no precision is lost. */
+export const encodeClearableCursor = (at: string, id: string) => Buffer.from(`${at}|${id}`, "utf8").toString("base64url")
+export function decodeClearableCursor(cursor: string): { at: string; id: string } {
+  const [at, id, extra] = Buffer.from(String(cursor), "base64url").toString("utf8").split("|")
+  if (!at || !id || extra !== undefined || !CURSOR_AT.test(at) || !/^[A-Za-z0-9_]{1,64}$/.test(id)) throw new FouladError("invalid_input", "cursor is not valid", { field: "cursor" })
+  return { at, id }
+}
+
+const partyOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 140) : null)
+
+/** One item for the app: amount as a decimal string (the ERP ledger is BHD), accounting state, cleared flags and why it cannot be cleared. */
+export function shapeClearable(row: any) {
+  const p = row.payload ?? {}
+  const state = stateOf(row)
+  const cleared = !!row.cleared_by_event_id
+  const reason = cleared ? "already_cleared" : state === "failed" ? "item_failed" : null
+  return {
+    event_id: row.event_id, type: row.type, amount: moneyStr(p.amount), currency: "BHD", date: typeof p.date === "string" ? p.date : null,
+    party: partyOf(p.customer_name) ?? partyOf(p.supplier_name) ?? partyOf(row.supplier), state,
+    cleared, cleared_on: cleared ? row.cleared_on ?? null : null, cleared_by_event_id: cleared ? row.cleared_by_event_id : null,
+    clearable: !reason, reason,
+  }
+}
+
+/**
+ * The business's bank items a statement could clear, newest first, from the ERP outbox. Cleared = listed by a live bank.cleared of the SAME
+ * business (pending, sent or applied; a dead-lettered clearance does not count). Every table access is filtered by tenant_id. Without an
+ * active binding it is an explicit empty state, never an error.
+ */
+export async function listClearableItems(c: any, tenantId: string, i: ClearableInput, opts: { env?: NodeJS.ProcessEnv; gate?: { ok: boolean; reason?: string } } = {}) {
+  const gate = opts.gate ?? (await erpEligible(c, tenantId, opts.env ?? process.env))
+  if (!gate.ok) return { available: false, reason: "erp_not_active", why: (gate as any).reason, beta: true, items: [], count: 0, next_cursor: null }
+  for (const f of ["from", "to"] as const) if (i[f] !== undefined && !realDate(i[f])) throw new FouladError("invalid_input", `${f} must be a real date (YYYY-MM-DD)`, { field: f })
+  const limit = Math.min(Math.max(i.limit ?? 50, 1), 200)
+  const cursor = i.cursor ? decodeClearableCursor(i.cursor) : null
+  const where: string[] = []
+  const params: any[] = [tenantId, tenantId, tenantId]
+  if (i.from) { where.push("o.payload->>'date' >= ?"); params.push(i.from) }
+  if (i.to) { where.push("o.payload->>'date' <= ?"); params.push(i.to) }
+  where.push(i.cleared ? "k.event_id is not null" : "k.event_id is null")
+  if (cursor) { where.push("(o.created_at, o.id) < (?::timestamptz, ?)"); params.push(cursor.at, cursor.id) }
+  params.push(limit + 1)
+  const db = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await db.raw(
+    `select o.id, o.event_id, o.type, o.status, o.payload, o.created_at::text as created_at_txt, k.event_id as cleared_by_event_id, k.payload->>'date' as cleared_on,
+            bl.payload->>'supplier_name' as supplier
+       from foulad_erp_outbox o
+       left join lateral (select b.event_id, b.payload from foulad_erp_outbox b
+                           where b.tenant_id = ? and b.tenant_id = o.tenant_id and b.type = 'bank.cleared' and b.deleted_at is null and b.status in ('pending', 'sent', 'applied')
+                             and jsonb_typeof(b.payload->'items') = 'array' and b.payload->'items' @> to_jsonb(o.event_id)
+                           order by b.created_at asc, b.id asc limit 1) k on true
+       left join foulad_erp_outbox bl on bl.tenant_id = ? and bl.tenant_id = o.tenant_id and bl.type = 'purchase.invoiced' and bl.deleted_at is null
+                                      and o.type = 'purchase.paid' and bl.event_id = o.payload->>'purchase_event_id'
+      where o.tenant_id = ? and o.deleted_at is null and o.type in (${CLEARABLE_TYPES.map((t) => `'${t}'`).join(", ")}) and ${where.join(" and ")}
+      order by o.created_at desc, o.id desc limit ?`, params)
+  const page = rows.slice(0, limit)
+  const last = page[page.length - 1]
+  const items = page.map(shapeClearable)
+  return { available: true, beta: true, count: items.length, items, next_cursor: rows.length > limit && last ? encodeClearableCursor(last.created_at_txt, last.id) : null }
 }
