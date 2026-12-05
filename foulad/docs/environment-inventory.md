@@ -88,7 +88,7 @@ Legend for the tables:
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
-| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only.  `qa` needs no method to be live for real shoppers | opt | unset (on) | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only.  `qa` needs no method to be live for real shoppers | opt | unset (on) | `1` | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments
@@ -106,6 +106,8 @@ Legend for the tables:
 | CREDIMAX_API_VERSION | Mastercard Gateway API version | opt | default 100 | unset | no |
 | BENEFIT_SANDBOX_HOST / BENEFIT_LIVE_HOST | Local stand-ins for BENEFIT (loopback only, local development only) | opt | unset (real BENEFIT test host) | never | no |
 | SEDRA_BILLING_TAX_RATE | Tax rate on Sedra's own invoices | opt | default 0 | unset | no |
+| SEDRA_BILLING_TAP_SECRET_KEY | Sedra's OWN Tap secret key for platform subscription billing (sk_test_ in sandbox). Not a merchant gateway key. Read by `subscriptions/tap-billing.ts`; live mode is refused while `SUBSCRIPTION_CHARGING_LIVE` is false | opt | unset (Tap billing off, the internal sandbox provider is used) | not set | yes |
+| SEDRA_BILLING_TAP_MODE | `sandbox` or `live` for Tap subscription billing. `live` is refused by the charging guard in code; there is no switch for it | opt | unset | not set (never `live`) | no |
 
 Merchant gateway credentials (Tap secret keys, CrediMax API passwords, BENEFIT tranportal password and resource
 key) are not environment variables: each business enters its own, and they are sealed in the database with
@@ -207,6 +209,7 @@ Features that stay off until the owner sets them:
 - SEDRA_PHONE_VERIFICATION, SEDRA_PHONE_PRODUCTION: merchant phone verification stays test-only.
 - BH_LOCATOR_TOKEN / SEDRA_BH_LOCATOR, SEDRA_REGISTRY_BH_SIJILAT: official registries not connected.
 - SEDRA_LIVE_PAYMENTS_ENABLED, SEDRA_PAYOUTS_ENABLED: intentionally off.
+- SEDRA_BILLING_TAP_SECRET_KEY, SEDRA_BILLING_TAP_MODE: Tap subscription billing off; subscriptions run on the internal sandbox provider and nothing is charged.
 - Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: set in wrangler.jsonc by CORE-030; buttons appear after the next gateway deploy.
 
 Everything else missing in production falls back to a documented default or is a local/test-only override

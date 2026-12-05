@@ -1,0 +1,148 @@
+import crypto from "crypto"
+import { FouladError } from "../../errors"
+import { tapHashString } from "../../gateways/tap"
+import { SUBSCRIPTION_CHARGING_LIVE } from "../charging-guard"
+import { prorate } from "../proration"
+import {
+  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, savedMethodOf, setTapBillingTransport, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
+} from "../tap-billing"
+
+const KEY = "sk_test_" + "k".repeat(20)
+const SANDBOX = { SEDRA_BILLING_TAP_MODE: "sandbox", SEDRA_BILLING_TAP_SECRET_KEY: KEY }
+const inv = { id: "binv_1", number: "SDR-1", tenant_id: "ten_1", account_id: "bacc_1", total: "9.900", currency_code: "bhd" }
+const charge = (o: any = {}) => ({ id: "chg_1", status: "CAPTURED", amount: 9.9, currency: "BHD", metadata: { invoice_id: "binv_1", tenant_id: "ten_1", billing_account_id: "bacc_1" }, ...o })
+const reason = (fn: () => unknown) => { try { fn() } catch (e: any) { return e instanceof FouladError ? (e.details as any)?.reason : String(e) } }
+
+describe("charging guard", () => {
+  it("is a constant that stays false", () => expect(SUBSCRIPTION_CHARGING_LIVE).toBe(false))
+})
+
+describe("tap billing configuration", () => {
+  it("reads only the two documented variable names", () => {
+    expect(tapBillingConfig({})).toEqual({ mode: null, secret_key: null })
+    expect(tapBillingConfig({ ...SANDBOX })).toEqual({ mode: "sandbox", secret_key: KEY })
+    expect(tapBillingConfig({ SEDRA_BILLING_TAP_MODE: "LIVE", SEDRA_BILLING_TAP_SECRET_KEY: "x" }).mode).toBe("live")
+    expect(tapBillingConfig({ SEDRA_BILLING_TAP_MODE: "prod" }).mode).toBeNull()
+  })
+  it("is ready only in sandbox mode with an sk_test key", () => {
+    expect(tapSandboxReady({})).toBe(false)
+    expect(tapSandboxReady(SANDBOX)).toBe(true)
+    expect(tapSandboxReady({ ...SANDBOX, SEDRA_BILLING_TAP_SECRET_KEY: "sk_live_" + "k".repeat(20) })).toBe(false)
+    expect(tapSandboxReady({ SEDRA_BILLING_TAP_MODE: "live", SEDRA_BILLING_TAP_SECRET_KEY: "sk_live_" + "k".repeat(20) })).toBe(false)
+  })
+  it("refuses live and unset modes through the charging guard, and a key of the wrong mode", () => {
+    expect(reason(() => assertTapUsable({ SEDRA_BILLING_TAP_MODE: "live", SEDRA_BILLING_TAP_SECRET_KEY: "sk_live_" + "k".repeat(20) }))).toBe("subscription_charging_not_enabled")
+    expect(reason(() => assertTapUsable({}))).toBe("subscription_charging_not_enabled")
+    expect(reason(() => assertTapUsable({ SEDRA_BILLING_TAP_MODE: "sandbox" }))).toBe("tap_billing_not_configured")
+    expect(reason(() => assertTapUsable({ ...SANDBOX, SEDRA_BILLING_TAP_SECRET_KEY: "sk_live_" + "k".repeat(20) }))).toBe("tap_billing_misconfigured")
+    expect(assertTapUsable(SANDBOX)).toEqual({ mode: "sandbox", secret_key: KEY })
+  })
+  it("the fee estimate rate and retry days are the owner's numbers", () => {
+    expect(TAP_BILLING_FEE_RATE).toBe("0.05")
+    expect([...TAP_RETRY_DAYS]).toEqual([1, 3, 6])
+  })
+})
+
+describe("verifyCharge", () => {
+  it("accepts only a captured charge with the invoice's amount, currency and ids", () => {
+    expect(verifyCharge(charge(), inv)).toEqual({ ok: true, charge_id: "chg_1" })
+    expect(verifyCharge(charge({ status: "INITIATED" }), inv)).toMatchObject({ ok: false, state: "pending" })
+    expect(verifyCharge(charge({ status: "DECLINED" }), inv)).toMatchObject({ ok: false, state: "failed" })
+    expect(verifyCharge(charge({ amount: 9.901 }), inv)).toMatchObject({ ok: false, reason: "amount_mismatch" })
+    expect(verifyCharge(charge({ currency: "SAR" }), inv)).toMatchObject({ ok: false, reason: "currency_mismatch" })
+    expect(verifyCharge(charge({ metadata: { invoice_id: "binv_2", tenant_id: "ten_1", billing_account_id: "bacc_1" } }), inv)).toMatchObject({ ok: false, reason: "metadata_mismatch" })
+    expect(verifyCharge(charge({ metadata: { invoice_id: "binv_1", tenant_id: "ten_2", billing_account_id: "bacc_1" } }), inv)).toMatchObject({ ok: false, reason: "metadata_mismatch" })
+    expect(verifyCharge(charge({ metadata: { invoice_id: "binv_1", tenant_id: "ten_1" } }), inv)).toMatchObject({ ok: false, reason: "metadata_mismatch" })
+    expect(verifyCharge(undefined, inv)).toMatchObject({ ok: false })
+  })
+})
+
+describe("savedMethodOf: auto_renew_supported and evidence", () => {
+  const full = { customer: { id: "cus_1" }, card: { id: "card_1", brand: "VISA", last_four: "4242" }, payment_agreement: { id: "agr_1" } }
+  it("a card is reusable only with customer, card and agreement", () => {
+    expect(savedMethodOf({ ...full, source: { payment_method: "VISA" } })).toMatchObject({ kind: "card", auto_renew_supported: true, evidence: { agreement_id: true, card_id: true }, tap_agreement_id: "agr_1", brand: "VISA", last4: "4242" })
+    expect(savedMethodOf({ ...full, payment_agreement: undefined, source: { payment_method: "VISA" } })).toBeNull()
+    expect(savedMethodOf({ ...full, card: undefined, source: { payment_method: "VISA" } })).toBeNull()
+    expect(savedMethodOf({ ...full, customer: undefined, source: { payment_method: "VISA" } })).toBeNull()
+  })
+  it("Apple Pay is unverified (null) unless Tap returned both ids, and BENEFIT never renews", () => {
+    expect(savedMethodOf({ customer: { id: "cus_1" }, source: { payment_method: "APPLE_PAY" } })).toBeNull()
+    expect(savedMethodOf({ ...full, source: { payment_method: "APPLE_PAY" } })).toMatchObject({ kind: "apple_pay", auto_renew_supported: true, evidence: { agreement_id: true, card_id: true } })
+    expect(savedMethodOf({ ...full, source: { payment_method: "BENEFIT" } })).toEqual({ kind: "benefit", auto_renew_supported: false })
+  })
+})
+
+describe("webhook hashstring", () => {
+  const body = { id: "chg_1", amount: 9.9, currency: "BHD", status: "CAPTURED", reference: { gateway: "g", payment: "p" }, transaction: { created: "1765357200000" } }
+  const hash = (b: any, k = KEY) => crypto.createHmac("sha256", k).update(tapHashString(b)).digest("hex")
+  it("verifies the HMAC and rejects anything else", () => {
+    expect(tapWebhookHashValid(body, hash(body), KEY)).toBe(true)
+    expect(tapWebhookHashValid(body, hash(body).toUpperCase(), KEY)).toBe(true)
+    expect(tapWebhookHashValid({ ...body, amount: 1 }, hash(body), KEY)).toBe(false)
+    expect(tapWebhookHashValid(body, hash(body, "sk_test_other"), KEY)).toBe(false)
+    expect(tapWebhookHashValid(body, undefined, KEY)).toBe(false)
+    expect(tapWebhookHashValid({ ...body, id: "" }, hash(body), KEY)).toBe(false)
+  })
+})
+
+describe("requests built for Tap (fake transport, no network)", () => {
+  const OLD = { ...process.env }
+  const sent: any[] = []
+  beforeEach(() => {
+    Object.assign(process.env, SANDBOX)
+    sent.length = 0
+    setTapBillingTransport(async (r) => {
+      sent.push(r)
+      if (r.path === "/v2/tokens") return { status: 200, ok: true, json: { id: "tok_1" } }
+      return { status: 200, ok: true, json: { id: "chg_9", transaction: { url: "https://tap.test/p" } } }
+    })
+  })
+  afterEach(() => { process.env = { ...OLD }; setTapBillingTransport() })
+
+  it("the first charge is customer-initiated, 3DS, saves the card and carries the ids Tap must echo back", async () => {
+    const r = await createHostedCharge(inv, { return_url: "https://x/r", webhook_url: "https://x/w", payer: "card", customer: { first_name: "Shop" } })
+    expect(r).toEqual({ charge_id: "chg_9", url: "https://tap.test/p" })
+    expect(sent[0].body).toMatchObject({ amount: 9.9, currency: "BHD", customer_initiated: true, threeDSecure: true, save_card: true, metadata: { tenant_id: "ten_1", billing_account_id: "bacc_1", invoice_id: "binv_1" }, post: { url: "https://x/w" } })
+  })
+  it("BENEFIT saves nothing and is BHD only", async () => {
+    await createHostedCharge(inv, { return_url: "r", webhook_url: "w", payer: "benefit", customer: {} })
+    expect(sent[0].body).toMatchObject({ save_card: false, source: { id: "src_bh.benefit" } })
+    await expect(createHostedCharge({ ...inv, currency_code: "sar" }, { return_url: "r", webhook_url: "w", payer: "benefit", customer: {} })).rejects.toMatchObject({ details: { reason: "unsupported_currency" } })
+  })
+  it("a renewal first creates a single-use token from the saved card, then charges merchant-initiated under the agreement", async () => {
+    await chargeSavedMethod(inv, { kind: "card", auto_renew_supported: true, tap_customer_id: "cus_1", tap_card_id: "card_1", tap_agreement_id: "agr_1" }, 2, { webhook_url: "w" })
+    expect(sent.map((x) => x.path)).toEqual(["/v2/tokens", "/v2/charges"])
+    expect(sent[0].body).toEqual({ saved_card: { card_id: "card_1", customer_id: "cus_1" } })
+    expect(sent[1].body).toMatchObject({ customer_initiated: false, threeDSecure: false, save_card: false, source: { id: "tok_1" }, payment_agreement: { id: "agr_1" }, customer: { id: "cus_1" }, reference: { idempotent: "sub_binv_1_2" } })
+  })
+  it("no saved method means no request at all", async () => {
+    await expect(chargeSavedMethod(inv, { kind: "card", auto_renew_supported: false }, 1, { webhook_url: "w" })).rejects.toMatchObject({ details: { reason: "no_saved_payment_method" } })
+    expect(sent).toHaveLength(0)
+  })
+  it("live mode never reaches the transport", async () => {
+    process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "k".repeat(20)
+    await expect(createHostedCharge(inv, { return_url: "r", webhook_url: "w", payer: "card", customer: {} })).rejects.toMatchObject({ details: { reason: "subscription_charging_not_enabled" } })
+    expect(sent).toHaveLength(0)
+  })
+})
+
+describe("proration", () => {
+  const base = { period_start: new Date("2026-12-01T00:00:00Z"), period_end: new Date("2026-12-31T00:00:00Z"), currency: "bhd" }
+  it("same cycle: the price difference times the days left over the days in the period", () => {
+    const p = prorate({ ...base, old_price: "9.900", new_price: "24.900", old_cycle: "monthly", new_cycle: "monthly", now: new Date("2026-12-11T00:00:00Z") })
+    expect(p).toMatchObject({ mode: "same_cycle", period_days: 30, remaining_days: 20, amount: "10.000" }) // 15.000 x 20 / 30
+  })
+  it("a started day counts, the last instant costs nothing, and a price drop is never a charge", () => {
+    expect(prorate({ ...base, old_price: "9.900", new_price: "24.900", old_cycle: "monthly", new_cycle: "monthly", now: new Date("2026-12-10T12:00:00Z") }).remaining_days).toBe(21)
+    expect(prorate({ ...base, old_price: "9.900", new_price: "24.900", old_cycle: "monthly", new_cycle: "monthly", now: base.period_end }).amount).toBe("0.000")
+    expect(prorate({ ...base, old_price: "24.900", new_price: "9.900", old_cycle: "monthly", new_cycle: "monthly", now: base.period_start }).amount).toBe("0.000")
+  })
+  it("a different cycle starts a new period at the full new price less the unused credit", () => {
+    const p = prorate({ ...base, old_price: "9.900", new_price: "249.000", old_cycle: "monthly", new_cycle: "yearly", now: new Date("2026-12-16T00:00:00Z") })
+    expect(p).toMatchObject({ mode: "new_period", remaining_days: 15, credit: "4.950", amount: "244.050" })
+  })
+  it("rounds half up to the currency precision, with no float drift", () => {
+    const p = prorate({ ...base, old_price: "0.000", new_price: "0.100", old_cycle: "monthly", new_cycle: "monthly", now: new Date("2026-12-02T00:00:00Z") })
+    expect(p.amount).toBe("0.097") // 0.1 x 29 / 30 = 0.09666...
+  })
+})

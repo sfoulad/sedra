@@ -44,6 +44,16 @@ public terms (marketplace commission, support, AI tiers) and internal settings (
 public catalogue is `GET /sedra/catalog/packages` ([contract](contracts/commercial-catalogue.md)). Launch packages: Start,
 Pro, Growth, Enterprise (`seed-commercial-packages`, created once, then configured in Platform Admin).
 
+## Subscriptions (how a business gets a package)
+
+A business chooses a package through the subscription lifecycle ([contract](contracts/subscriptions.md)): a trial from the
+offer (`trial_days`, once per business per plan code), then a paid period. The offer's `grace_days` is the grace after a
+failed payment. A trial that ends, a cancellation at the period end, a downgrade and an unpaid grace period all change
+the package only through `assignPlan`, so entitlements and limits follow one writer. They never delete or hide data:
+over-limit records stay readable and only new creates are refused by the limits below. A business that falls back lands
+on Start with status `complimentary`. Enterprise (`contact_sales`) cannot be self-selected. The catalogue keeps
+`billing_live: false`: production charging is off by a code constant, and sandbox runs are labelled mode `sandbox`.
+
 ## Usage limits
 
 `limits.products`, `limits.monthly_orders` and `limits.monthly_reservations` (`lib/foulad/usage-limits.ts`). Unset or null

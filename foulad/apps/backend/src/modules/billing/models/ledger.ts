@@ -14,5 +14,11 @@ export const BillingLedgerEntry = model.define("foulad_billing_ledger", {
   amount: model.text(),
   reference: model.text().nullable(),
   actor: model.text().nullable(),
+  // The provider fee (Tap) on a paid subscription invoice, exact decimal strings: fee_amount + net_amount = amount.
+  provider: model.text().nullable(),
+  fee_source: model.text().nullable(),
+  fee_rate: model.text().nullable(),
+  fee_amount: model.text().nullable(),
+  net_amount: model.text().nullable(),
   occurred_at: model.dateTime(),
 })
