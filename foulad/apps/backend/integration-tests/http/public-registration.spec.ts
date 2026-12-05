@@ -2,7 +2,8 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { Modules } from "@medusajs/framework/utils"
 import { seedCommercialPackages } from "../../src/migration-scripts/seed-commercial-packages"
 import { enablePublicRegistration } from "../../src/migration-scripts/zz-public-registration-2026-12-05"
-import { TERMS_VERSION, eligibility, provisionBusiness, saveDraft } from "../../src/lib/foulad/onboarding/provisioning"
+import { TERMS_VERSION, eligibility, isTestIdentity, provisionBusiness, saveDraft } from "../../src/lib/foulad/onboarding/provisioning"
+import { attachVerifiedPhone } from "../../src/lib/foulad/onboarding/phone"
 import { PROVEN_EMAIL_KEY } from "../../src/lib/foulad/identity-policy"
 import { getPolicy, invalidatePolicy, phoneRequiredToCreate, setPolicy } from "../../src/lib/foulad/onboarding/policy"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -82,6 +83,30 @@ medusaIntegrationTestRunner({
         expect(el.eligible).toBe(false)
         expect(el.reasons).toContain("email_verification_required")
         expect(el.reasons).not.toContain("registration_invitation_required")
+      })
+
+      it("in production a fictional test number alone is neither a phone nor a test identity (G245-1)", async () => {
+        const c = getContainer()
+        const actor = await person(false)
+        await attachVerifiedPhone(c, actor.id, { provider: "dev", subject: null, phone_e164: "+12025550142", country: "US", credential: "dev" })
+        // Outside production (this test process) the number still marks a test identity, as before.
+        expect(await isTestIdentity(c, actor.id)).toBe(true)
+        expect(await isTestIdentity(c, actor.id, { NODE_ENV: "production" })).toBe(false)
+        const env = process.env.NODE_ENV
+        process.env.NODE_ENV = "production"
+        try {
+          const el = await eligibility(c, actor)
+          expect(el.eligible).toBe(false)
+          expect(el.reasons).toContain("email_verification_required")
+          expect(el.qa_identity).toBeUndefined()
+          expect(el.phone.verified).toBe(false)
+          // A QA session keeps working with the same number.
+          const qa = await eligibility(c, { ...actor, qaSession: true })
+          expect(qa.reasons).not.toContain("email_verification_required")
+          expect(qa.qa_identity).toBe(true)
+        } finally {
+          process.env.NODE_ENV = env
+        }
       })
     })
   },

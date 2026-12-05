@@ -24,6 +24,7 @@ import { consumeInvitation, expireInvitation, invitationEvent } from "./invitati
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
 import { isReservedBusinessHandle } from "../reserved-handles"
+import { isProductionRuntime } from "../runtime-env"
 
 /**
  * Self-service merchant registration: a resumable draft, an eligibility answer with stable reason codes, and
@@ -89,11 +90,26 @@ async function ownedBusinesses(c: C, userId: string) {
   return ids.length ? tenants.listTenants({ id: ids }, { take: ids.length }) : []
 }
 
-/** Reserved test identity: a reserved test email (*.test, example.com, …) or a fictional +1 NXX 555-01XX number. */
-export async function isTestIdentity(c: C, userId: string) {
+/**
+ * Reserved test identity: a reserved test email (*.test, example.com, …), or, outside production only, a fictional
+ * +1 NXX 555-01XX number. In production a fictional number alone does not make a test identity (Guardian G245-1):
+ * with public registration anyone who learns a configured test number could otherwise reach the internal QA plan.
+ * Production QA identities use a reserved test email or a QA session (actor.qaSession).
+ */
+export async function isTestIdentity(c: C, userId: string, env: Record<string, string | undefined> = process.env) {
   const [me] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
   if (isTestEmail(String(me?.email ?? ""))) return true
-  return FICTIONAL_TEST_NUMBER.test((await activePhone(c, userId))?.phone_e164 ?? "")
+  return !isProductionRuntime(env) && FICTIONAL_TEST_NUMBER.test((await activePhone(c, userId))?.phone_e164 ?? "")
+}
+
+/**
+ * The account's verified phone for registration. In production a fictional test number counts as no phone unless the
+ * request is a QA session (G245-1), so it neither satisfies a phone requirement nor replaces the email proof.
+ */
+export async function registrationPhone(c: C, actor: Actor, env: Record<string, string | undefined> = process.env) {
+  const phone = await activePhone(c, actor.id)
+  if (phone && actor.qaSession !== true && isProductionRuntime(env) && FICTIONAL_TEST_NUMBER.test(phone.phone_e164 ?? "")) return null
+  return phone
 }
 
 /**
@@ -119,7 +135,7 @@ async function invitationFor(c: C, userId: string) {
 export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string } = {}) {
   const policy = await getPolicy(c)
   const reasons: string[] = []
-  const phone = await activePhone(c, actor.id)
+  const phone = await registrationPhone(c, actor)
   const phoneRequired = phoneRequiredToCreate(policy)
   if (phoneRequired && !phone) reasons.push("phone_verification_required")
   // Without working phone verification, the account proves itself with its sign-in email (Apple, Google, email).
@@ -329,8 +345,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
     const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
-    const myPhone = await activePhone(c, actor.id)
-    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
+    const myPhone = await registrationPhone(c, actor)
+    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || (!isProductionRuntime() && FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? ""))
     const settings = {
       ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, plan_version: fp.plan.version, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
