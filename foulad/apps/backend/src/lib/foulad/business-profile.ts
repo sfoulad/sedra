@@ -205,6 +205,8 @@ export async function updateProfile(c: C, tenantId: string, a: ProfileAuthor, p:
       await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_business_profile set social = ?::jsonb, updated_at = now() where id = ?`, [cols.social === null ? null : JSON.stringify(cols.social), row.id])
     }
   }
+  // The ledger's merchant profile uses these fields: a waiting ledger is checked at once (best effort, never fails the save).
+  if (keys.length) await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "profile_updated")
   return profileView(c, tenantId)
 }
 
@@ -227,6 +229,7 @@ export async function recordVerifiedIdentity(c: C, v: any) {
     source: "business_verification", registry_source: v.registry_source ?? null, country_code: v.country_code ?? null,
   }
   await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_business_profile set verified_identity = ?::jsonb, updated_at = now() where id = ?`, [JSON.stringify(verified_identity), row.id])
+  await require("./erp/hooks").afterMerchantDetailsChanged(c, v.tenant_id, "profile_updated")
   return verified_identity
 }
 

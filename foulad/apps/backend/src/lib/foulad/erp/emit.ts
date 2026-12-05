@@ -7,7 +7,7 @@ import {
 } from "./events"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor } from "./outbox"
-import { ensureErpBusiness } from "./business"
+import { ensureErpBusiness, erpBusinessOf, placedBeforeBooks } from "./business"
 
 /**
  * Emitters called by the subscribers right after the commerce event, and by the catch-up sweep (ADR 0021). The tenant is
@@ -17,6 +17,13 @@ import { ensureErpBusiness } from "./business"
  *
  * Order of facts in ERP: customer and items, then the invoice, then payment / credit note, then refund. The outbox
  * enforces it with `depends_on` (the credit note and refund of one order also wait on each other, see outbox.ts).
+ *
+ * Pre-ledger rule (no history is replayed): the books of a business start when its ledger is requested
+ * (foulad_erp_business.books_start_at). A fact that belongs to an order placed BEFORE that moment (its invoice, payment, credit
+ * note, refund, chargeback; a deposit captured before it) is never sent: it is recorded as a `skipped` outbox row with reason
+ * `pre_ledger` (one row per fact, audited, counted in accounting.sync_status). Without that, a payment or refund of an old
+ * order would wait forever for an invoice that is not in the ledger, or post a wrong entry. An opening-balance import is out of
+ * scope (docs/contracts/accounting-setup.md).
  */
 const log = (c: any) => c.resolve("logger")
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -43,15 +50,20 @@ async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate
 const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
 
 async function enqueueBuilt<T extends { event_id: string; type: string }>(
-  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string } = {},
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
   const r = await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
-    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore,
+    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt,
   }, env)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
+}
+
+/** Whether an order placed at `createdAt` belongs to the time before this tenant's books started (false while there is no ledger row yet: the fact creates it). */
+async function beforeBooks(c: any, tenantId: string, createdAt: unknown): Promise<boolean> {
+  return placedBeforeBooks(await erpBusinessOf(c, tenantId), createdAt as any)
 }
 
 /** The id of an event that could not be built (a dead letter row still needs the deterministic id of its source). */
@@ -73,8 +85,11 @@ export async function emitOrderInvoiced(c: any, orderId: string, correlationId: 
   const order = await orderOf(c, orderId)
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return g
-  await ensureErpBusiness(c, g.tenantId)
+  // An invoice is the first fact of a ledger it requests: the books start at the order itself, so this order is inside them.
+  await ensureErpBusiness(c, g.tenantId, { booksStartAt: order.created_at ? new Date(order.created_at) : null })
+  const pre = await beforeBooks(c, g.tenantId, order.created_at)
   const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: vatRegistrationOf(g.tenant).registered })
+  if (pre) return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { preLedger: true })
   // An order with an item of another business (marketplace) cannot be posted to one ledger: kept as a dead letter with the
   // reason, never touching the vendor's outbox (ensureOrderMaster would otherwise emit the vendor's items for the vendor).
   if (built.ok && (await foreignProductsOf(c, g.tenantId, order)).length) {
@@ -107,10 +122,11 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
   const actor = actorFrom(capturedBy, correlationId ?? payment.id)
   const orderId = await orderOfPayment(c, payment)
   if (!orderId) return [await emitBookingDeposit(c, payment, actor, env)]
-  const order = await orderOf(c, orderId, ["id", "sales_channel_id"])
+  const order = await orderOf(c, orderId, ["id", "sales_channel_id", "created_at"])
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return [g]
   await ensureErpBusiness(c, g.tenantId)
+  const pre = await beforeBooks(c, g.tenantId, order.created_at)
   const offline = await offlineMethodOf(c, payment.id)
   // One event per capture: a later (partial) capture of the same payment is its own fact and is posted too. A payment with
   // no capture rows keeps the single event of its amount. A row emitted before per-capture ids carried the capture sum at
@@ -118,7 +134,7 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
   const caps = capturesOf(payment)
   if (!caps.length) {
     const built = buildCapturedEvent(payment, order.id, { timeZone: g.tenant.timezone, offlineMethod: offline })
-    return [await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)] })]
+    return [await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre })]
   }
   const legacy = await findByEventId(c, capturedEventId(payment.id))
   let covered = legacy?.payload?.amount !== undefined ? Number(legacy.payload.amount) : 0
@@ -127,7 +143,7 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
     const ref = { id: String(cap.id ?? i), amount: cap.amount, created_at: cap.created_at, first: i === 0 }
     if (i > 0 && covered > 0 && covered + 1e-9 >= caps.slice(0, i + 1).reduce((s: number, x: any) => s + Number(x.amount ?? 0), 0)) continue
     const built = buildCapturedEvent(payment, order.id, { timeZone: g.tenant.timezone, offlineMethod: offline, capture: ref })
-    out.push(await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)], fallbackEventId: captureEventId(payment.id, ref.id, ref.first) }))
+    out.push(await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)], fallbackEventId: captureEventId(payment.id, ref.id, ref.first), preLedger: pre }))
   }
   return out
 }
@@ -139,6 +155,8 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
   const gate = await erpEligible(c, b.tenant_id, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   await ensureErpBusiness(c, b.tenant_id)
+  // A deposit captured before the books started is not posted (pre_ledger), like the facts of an order placed before.
+  const pre = await beforeBooks(c, b.tenant_id, payment.captured_at ?? new Date())
   let name: string | null = null
   if (b.customer_id) {
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
@@ -146,18 +164,18 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
     name = [cu?.first_name, cu?.last_name].filter(Boolean).join(" ") || null
   }
   const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
-  return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env)
+  return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 
 /** order.cancelled: a full credit note after the invoice. */
 export async function emitOrderCancelled(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
-  const order = await orderOf(c, orderId, ["id", "currency_code", "canceled_at", "sales_channel_id", "metadata"])
+  const order = await orderOf(c, orderId, ["id", "currency_code", "canceled_at", "created_at", "sales_channel_id", "metadata"])
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return g
   await ensureErpBusiness(c, g.tenantId)
   const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone })
-  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)] })
+  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: await beforeBooks(c, g.tenantId, order.created_at) })
 }
 
 /** order.returned: the received lines of one return as a credit note after the invoice. */
@@ -171,7 +189,7 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
   if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
   await ensureErpBusiness(c, g.tenantId)
   const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
-  return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)] })
+  return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: await beforeBooks(c, g.tenantId, order.created_at) })
 }
 
 /**
@@ -187,16 +205,17 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   if (!payment?.payment_collection_id) return [{ status: "skipped", reason: "payment_not_found" }]
   const orderId = await orderOfPayment(c, payment)
   if (!orderId) return [{ status: "skipped", reason: "no_order" }]
-  const order = await orderOf(c, orderId, ["id", "sales_channel_id"])
+  const order = await orderOf(c, orderId, ["id", "sales_channel_id", "created_at"])
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return [g]
   await ensureErpBusiness(c, g.tenantId)
+  const pre = await beforeBooks(c, g.tenantId, order.created_at)
   const { rows } = await pg(c).raw(
     `select id, amount::text as amount, created_at, created_by from refund where payment_id = ? and deleted_at is null and status <> 'failed' order by created_at asc`, [paymentId])
   const out: EnqueueResult[] = []
   for (const r of rows) {
     const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone })
-    out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS) }))
+    out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre }))
   }
   return out
 }
@@ -220,8 +239,9 @@ export async function emitChargebackOpened(c: any, tenantId: string, d: { id: st
   const gate = await erpEligible(c, tenantId, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   await ensureErpBusiness(c, tenantId)
+  const { rows } = await pg(c).raw(`select created_at from "order" where id = ? and deleted_at is null limit 1`, [d.order_id])
   const built = buildChargebackEvent(d, { timeZone: gate.tenant.timezone })
-  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)] })
+  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)], preLedger: await beforeBooks(c, tenantId, rows[0]?.created_at) })
 }
 
 /**

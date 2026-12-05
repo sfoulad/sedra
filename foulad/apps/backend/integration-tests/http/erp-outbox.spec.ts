@@ -44,9 +44,11 @@ medusaIntegrationTestRunner({
         enqueueErpEvent(c(), { tenantId, type: "order.invoiced", eventId: `ord_${orderId}:invoiced`, sourceId: orderId, event: invoice(orderId), actor, ...extra }, env)
       const enqPayment = (tenantId: string, paymentId: string, orderId: string) =>
         enqueueErpEvent(c(), { tenantId, type: "payment.captured", eventId: `pay_${paymentId}:captured`, sourceId: paymentId, event: payment(paymentId, orderId), actor: SYSTEM, dependsOn: [`ord_${orderId}:invoiced`] }, ON)
+      /** The ledger of the business already existed before the test's facts (its books start a day ago): no fact of the test is pre-ledger. */
+      const ledger = (tenantId: string) => ensureErpBusiness(c(), tenantId, { booksStartAt: new Date(Date.now() - 864e5) })
       /** The business has an ERP site: delivery starts. */
       const ready = async (tenantId: string) => {
-        await ensureErpBusiness(c(), tenantId)
+        await ledger(tenantId)
         await setErpProvisioningState(c(), tenantId, "ready")
       }
       /** A fake gateway: records what was sent and answers with the given outcome. */
@@ -88,23 +90,20 @@ medusaIntegrationTestRunner({
         expect(f.calls).toHaveLength(0)
       })
 
-      it("a business without settings.test_business is never emitted, also when it stops being one later", async () => {
-        expect(await enqInvoice(t.REAL.tenant.id, "order_real")).toEqual({ status: "skipped", reason: "not_test_business" })
-        expect(await enqInvoice(t.LOOK.tenant.id, "order_look")).toEqual({ status: "skipped", reason: "not_test_business" })
+      it("a business that is not a live merchant (demo data, qa- look-alike) never gets a ledger; a ledger that exists keeps flowing when the test flag is removed", async () => {
+        // Not marked as a live merchant (demo_data is not false): refused, nothing is written.
+        expect(await enqInvoice(t.REAL.tenant.id, "order_real")).toEqual({ status: "skipped", reason: "not_live_business" })
+        expect(await enqInvoice(t.LOOK.tenant.id, "order_look")).toEqual({ status: "skipped", reason: "not_live_business" })
         expect(await rows()).toHaveLength(0)
+        expect(await erp().listErpBusinesses({}, { take: 10 })).toHaveLength(0)
         await enqInvoice(t.A.tenant.id, "order_unflag")
         await ready(t.A.tenant.id)
+        // A ledger is never cut off: the delivery continues although the flag is gone (a business with a ledger is eligible).
         await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: t.A.tenant.id, settings: { test_business: false } })
         const f = fake(applied)
         const out = await deliver(f.send)
-        expect(out).toMatchObject({ claimed: 1, dead_lettered: 1 })
-        expect(f.calls).toHaveLength(0)
-        expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "not_test_business" })
-        // Nor is it ever provisioned.
-        await erp().updateErpBusinesses((await erp().listErpBusinesses({}, { take: 1 })).map((b: any) => ({ id: b.id, state: "requested" })))
-        const started: string[] = []
-        await provisionPass(c(), { env: ON, config: CFG, deps: { start: async (_c, b) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } } } })
-        expect(started).toHaveLength(0)
+        expect(out).toMatchObject({ claimed: 1, applied: 1, dead_lettered: 0 })
+        expect(f.calls).toHaveLength(1)
       })
 
       it("re-emitting the same fact never adds a row, and the business mapping is written once", async () => {
@@ -331,7 +330,7 @@ medusaIntegrationTestRunner({
         }
 
         it("an incomplete profile is not sent: the business waits and says which fields are missing (nothing is invented)", async () => {
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const calls: any[] = []
           const out = await provisionPass(c(), { env: ON, config: CFG, deps: { start: startOk(calls) } })
           expect(out).toMatchObject({ considered: 1, waiting_profile: 1, started: 0 })
@@ -345,7 +344,7 @@ medusaIntegrationTestRunner({
 
         it("requested to ready: starts with the profile snapshot, polls the agent steps, verifies the site binding, then seeds master data", async () => {
           await setErpProfile(t.A.tenant.id, complete)
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const calls: any[] = []
           const steps: ProvisionOutcome[] = [
             { kind: "state", state: "db_ready", error: null, status: 200 },
@@ -379,7 +378,7 @@ medusaIntegrationTestRunner({
 
         it("a step that reports an error is continued with backoff, and after the limit the business is failed until retry_failed asks again", async () => {
           await setErpProfile(t.A.tenant.id, complete)
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const calls: any[] = []
           const deps = { start: startOk(calls, { kind: "state", state: "registered", error: "step_failed", status: 202 }), status: async () => ({ kind: "state" as const, state: "registered" as const, error: "step_failed", status: 200 }), site, seed: noSeed }
           let now = new Date()
@@ -403,7 +402,7 @@ medusaIntegrationTestRunner({
 
         it("a permanent refusal (the agent's 422 for an unsupported market) fails at once; a retryable one backs off", async () => {
           await setErpProfile(t.A.tenant.id, complete)
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const now = new Date()
           await provisionPass(c(), { env: ON, config: CFG, now, deps: { start: async () => ({ kind: "retryable", reason: "http_502", status: 502 }) } })
           let biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
@@ -433,7 +432,7 @@ medusaIntegrationTestRunner({
           // No ledger requested yet: the catalogue is not pushed.
           expect(await emitProductMaster(c(), p.id, { env: ON })).toEqual([{ status: "skipped", reason: "no_ledger_requested" }])
           expect(await rows()).toHaveLength(0)
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const [first] = (await emitProductMaster(c(), p.id, { env: ON })) as any[]
           expect(first.status).toBe("created")
           const variantId = p.variants[0].id
@@ -452,7 +451,7 @@ medusaIntegrationTestRunner({
         })
 
         it("profile.updated: the first one after provisioning is version 2, an unchanged profile adds nothing", async () => {
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           // Without registration number and city the snapshot cannot be built: kept as a dead letter, not invented.
           const bad = (await emitProfileMaster(c(), t.A.tenant.id, { env: ON })) as any
           expect(bad.row).toMatchObject({ status: "failed_permanent", last_error_reason: "invalid_input" })
@@ -498,7 +497,7 @@ medusaIntegrationTestRunner({
           const link: any = c().resolve(ContainerRegistrationKeys.LINK)
           const [p] = await productSvc.createProducts([{ title: "Seeded", variants: [{ title: "Default variant", sku: "SYN-S-1" }] }])
           await link.create({ [TENANT_MODULE]: { foulad_tenant_id: t.A.tenant.id }, [Modules.PRODUCT]: { product_id: p.id } })
-          await ensureErpBusiness(c(), t.A.tenant.id)
+          await ledger(t.A.tenant.id)
           const first = await seedMasterData(c(), t.A.tenant.id, ON)
           expect(first.products).toBe(1)
           const n = (await rows()).length
@@ -563,7 +562,7 @@ medusaIntegrationTestRunner({
       it("catch-up sweep: re-enqueues order, capture, refund and cancellation facts whose subscriber enqueue failed, without duplicates", async () => {
         const order = await realOrder(t.A)
         const noise = await realOrder(t.B)
-        await ensureErpBusiness(c(), t.A.tenant.id)
+        await ledger(t.A.tenant.id)
         await ready(t.A.tenant.id)
         await capturedPayment(order.id, "pay_sweep1")
         await refundRow("pay_sweep1", "refund_sweep1", 4.995)
@@ -595,7 +594,7 @@ medusaIntegrationTestRunner({
 
       it("catch-up sweep: a canceled order that was invoiced gets its credit note", async () => {
         const order = await realOrder(t.A)
-        await ensureErpBusiness(c(), t.A.tenant.id)
+        await ledger(t.A.tenant.id)
         expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).invoices).toBe(1)
         await pg().raw(`update "order" set status = 'canceled', canceled_at = now() where id = ?`, [order.id])
         expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).cancellations).toBe(1)
@@ -614,7 +613,7 @@ medusaIntegrationTestRunner({
         }])
         await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at) values ('payses_dep', 'bhd', 3, '{"value":"3","precision":20}', 'pp_system_default', '{}', '{}', 'authorized', ?, now(), now())`, [pc.id])
         await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values ('pay_dep1', 3, '{"value":"3","precision":20}', 'bhd', 'pp_system_default', '{}', ?, 'payses_dep', now(), now(), now())`, [pc.id])
-        await ensureErpBusiness(c(), t.A.tenant.id)
+        await ledger(t.A.tenant.id)
         expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).payments).toBe(1)
         const d = await byId("pay_pay_dep1:deposit")
         expect(d).toMatchObject({ type: "deposit.received", status: "pending", depends_on: [] })

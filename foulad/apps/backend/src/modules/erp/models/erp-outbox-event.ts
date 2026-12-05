@@ -6,7 +6,9 @@ import { model } from "@medusajs/framework/utils"
  *
  * Status: pending (waiting for delivery or a retry) -> sent (claimed by the delivery job; a lease in next_attempt_at)
  * -> applied (the ERP answered 2xx with a document name, stored in erp_document) | failed_permanent (dead letter:
- * a permanent refusal, kept for platform admins and for accounting.retry_failed). A row is never deleted by the job.
+ * a permanent refusal, kept for platform admins and for accounting.retry_failed) | skipped (never sent, by design: a fact of an order
+ * placed before the business's books started, reason `pre_ledger`; counted in accounting.sync_status, not a failure).
+ * A row is never deleted by the job.
  * `payload` is the adapter event; it may hold a customer's display name, so it is never logged.
  */
 export const ErpOutboxEvent = model
@@ -28,7 +30,7 @@ export const ErpOutboxEvent = model
     actor_type: model.enum(["user", "ai", "system"]).default("system"),
     actor_id: model.text().nullable(),
     correlation_id: model.text().nullable(),
-    status: model.enum(["pending", "sent", "applied", "failed_permanent"]).default("pending"),
+    status: model.enum(["pending", "sent", "applied", "failed_permanent", "skipped"]).default("pending"),
     attempts: model.number().default(0),
     next_attempt_at: model.dateTime(),
     last_error_reason: model.text().nullable(),

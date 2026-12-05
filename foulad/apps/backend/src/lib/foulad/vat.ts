@@ -80,6 +80,8 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   if (!rows?.length) throw new FouladError("not_found", "Business not found")
   const previous = vatRegistrationOf(t)
   const next = vatRegistrationOf({ settings: { vat } })
+  // The ledger's profile carries the VAT registration: a waiting ledger is checked at once (best effort).
+  await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "profile_updated")
   // changed: the caller starts recalcAfterVatChange once the change is recorded (route: after the audit).
   return { previous, vat: next, changed: previous.registered !== next.registered }
 }

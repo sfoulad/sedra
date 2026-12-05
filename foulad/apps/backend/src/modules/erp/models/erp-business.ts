@@ -14,6 +14,21 @@ export const ErpBusiness = model
     state: model.enum(["requested", "provisioning", "ready", "suspended", "failed"]).default("requested"),
     requested_at: model.dateTime(),
     state_changed_at: model.dateTime(),
+    /**
+     * When this business's books begin: the moment its ledger was requested (or, for a ledger requested by a fact, that
+     * fact's own time). Facts of orders placed before it are never posted (no history is replayed): their money events are
+     * recorded as skipped with reason pre_ledger. Null on ledgers requested before this field existed: no cut-off, they
+     * keep receiving everything (existing rows are never rewritten).
+     */
+    books_start_at: model.dateTime().nullable(),
+    /** When provisioning was first started at ERP (the hourly start budget counts these). */
+    provision_started_at: model.dateTime().nullable(),
+    /**
+     * The accounting setup state (waiting_for_details | failed) the merchant was last notified about, and that inbox item's action
+     * reference: one notification per state transition, resolved when the state moves on (lib/foulad/erp/notice.ts).
+     */
+    setup_notice_state: model.text().nullable(),
+    setup_notice_ref: model.text().nullable(),
     /** The ERP site's company name, read from ERP's status endpoint once the site is active (informational: the endpoint resolves the company itself). */
     erp_company: model.text().nullable(),
     /** The ERP provisioning agent's step (requested, db_ready, registered, configured, active), as last reported. */

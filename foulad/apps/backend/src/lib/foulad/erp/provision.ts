@@ -1,10 +1,11 @@
 import { ERP_MODULE } from "../../../modules/erp"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { erpBusinessOf, ensureErpBusiness, safeReason } from "./business"
+import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
-import { erpEligible, erpSyncEnabled, planAllowsErp } from "./outbox"
+import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness } from "./outbox"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 /**
  * Business provisioning for the ERP ledger (PR #10: sedra-erp-provisioner and the provisioning agent). Core asks, ERP
@@ -19,22 +20,52 @@ import { erpEligible, erpSyncEnabled, planAllowsErp } from "./outbox"
  *   a step that reports an error is continued by POSTing again (idempotent), with backoff; after PROVISION_MAX_FAILURES
  *   failed passes the business is `failed` (visible in accounting.sync_status; accounting.retry_failed requests it again).
  *
- * The merchant profile is the snapshot Core owns (business profile, VAT registration, tenant). Required by ERP and not held
- * by Core for every business: commercial registration number, city. A business without them is not sent anything: it stays
- * `requested` and reports `profile_incomplete:<fields>`; a test business can supply them in `settings.erp_profile`.
- * Only Bahrain and BHD are accepted by ERP (anything else is a 422 there). The logo is not sent.
+ * The merchant profile is the snapshot Core owns (business profile and its verified identity, VAT registration, tenant and
+ * the structured branch address, see address.ts). Required by ERP: legal name, commercial registration number, street line,
+ * city (and the VAT number of a VAT-registered business). A business without them is not sent anything: it stays `requested`
+ * and reports `profile_incomplete:<fields>`, which accounting.setup_status tells the merchant in plain words; it is checked
+ * again every PROFILE_WAIT_MS and at once when the merchant saves the missing detail (nudgeProvisioning). A test business can
+ * supply them in `settings.erp_profile`. Only Bahrain and BHD are accepted by ERP (anything else is a 422 there). The logo is
+ * not sent.
+ *
+ * ERP's provisioner is limited (150 businesses in total, 30 creations per hour, one at a time). Core therefore starts at most
+ * PROVISION_STARTS_PER_PASS per pass, PROVISION_STARTS_PER_HOUR per hour and keeps PROVISION_MAX_CONCURRENT in flight; when the
+ * provisioner answers that it is full (client.ts, kind capacity) nothing more is started for CAPACITY_PAUSE_MS, the business is
+ * NOT counted as failed (it stays queued, the merchant sees "setting up") and the platform sees `capacity` in the job heartbeat.
  */
 export const PROVISION_MAX_FAILURES = 8
 export const PROVISION_BACKOFF_BASE_MS = 60_000
 export const PROVISION_BACKOFF_MAX_MS = 30 * 60_000
-const PROFILE_WAIT_MS = 15 * 60_000
+export const PROFILE_WAIT_MS = 15 * 60_000
 const POLL_MS = 20_000
+/** Start budget under the provisioner's limits (30 creations per hour, one at a time). */
+export const PROVISION_STARTS_PER_PASS = 1
+export const PROVISION_STARTS_PER_HOUR = 20
+export const PROVISION_MAX_CONCURRENT = 3
+export const CAPACITY_PAUSE_MS = 30 * 60_000
+export const RATE_LIMIT_PAUSE_MS = 10 * 60_000
+/** Ledger requests (rows) the backfill creates per sweep pass (every 10 minutes): well under the provisioner's hourly limit. */
+export const BACKFILL_PER_PASS = 3
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
 
-export type ProvisionSummary = { skipped?: string; considered: number; started: number; polled: number; ready: number; waiting_profile: number; failed: number }
+export type ProvisionSummary = { skipped?: string; considered: number; started: number; polled: number; ready: number; waiting_profile: number; failed: number; capacity: number; deferred: number; capacity_blocked?: "business_limit_reached" | "rate_limited" }
+
+/** In-process pause after the provisioner reported it is full or rate limiting: no start is attempted until then. */
+let capacityBlock: { until: number; reason: "business_limit_reached" | "rate_limited" } | null = null
+export const resetProvisionCapacityBlock = () => { capacityBlock = null }
 
 export const provisionBackoffMs = (failures: number) => Math.min(PROVISION_BACKOFF_MAX_MS, PROVISION_BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1))
+
+/** Starts still allowed in this pass: per pass, per hour (rows started in the last hour) and in flight (state provisioning). */
+async function startBudget(c: any, now: Date, perPass: number) {
+  const hourAgo = new Date(now.getTime() - 3_600_000)
+  const [lastHour, inFlight] = await Promise.all([
+    svc(c).listErpBusinesses({ provision_started_at: { $gte: hourAgo } }, { take: 200, select: ["id"] }),
+    svc(c).listErpBusinesses({ state: "provisioning" }, { take: 200, select: ["id"] }),
+  ])
+  return { left: Math.max(0, Math.min(perPass, PROVISION_STARTS_PER_HOUR - lastHour.length, PROVISION_MAX_CONCURRENT - inFlight.length)) }
+}
 
 export type ProvisionDeps = {
   start?: (cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>) => Promise<ProvisionOutcome>
@@ -44,32 +75,40 @@ export type ProvisionDeps = {
 }
 
 /** One pass over the businesses that are requested or provisioning. Never throws for one business's failure. */
-export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; config?: ErpGatewayConfig | null; deps?: ProvisionDeps } = {}): Promise<ProvisionSummary> {
+export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; startsPerPass?: number; config?: ErpGatewayConfig | null; deps?: ProvisionDeps } = {}): Promise<ProvisionSummary> {
   const env = opts.env ?? process.env
-  const out: ProvisionSummary = { considered: 0, started: 0, polled: 0, ready: 0, waiting_profile: 0, failed: 0 }
+  const out: ProvisionSummary = { considered: 0, started: 0, polled: 0, ready: 0, waiting_profile: 0, failed: 0, capacity: 0, deferred: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
   const cfg = opts.config === undefined ? erpGatewayConfig(env) : opts.config
   if (!cfg) return { ...out, skipped: "not_configured" }
   const now = opts.now ?? new Date()
-  const rows = await svc(c).listErpBusinesses({ state: ["requested", "provisioning"] }, { take: opts.limit ?? 10, order: { requested_at: "ASC" } })
+  // Only rows that are due: a row waiting for a profile detail or a backoff must not crowd out the others.
+  const rows = await svc(c).listErpBusinesses(
+    { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
+    { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
+  if (capacityBlock && capacityBlock.until <= now.getTime()) capacityBlock = null
+  const budget = await startBudget(c, now, opts.startsPerPass ?? PROVISION_STARTS_PER_PASS)
   for (const biz of rows) {
-    if (biz.provision_next_at && new Date(biz.provision_next_at) > now) continue
     out.considered += 1
     try {
-      const r = await provisionOne(c, biz, cfg, now, env, opts.deps ?? {})
+      // A start is a creation at ERP: it needs budget (per pass, per hour, in flight) and no active pause. Polling never does.
+      const r = await provisionOne(c, biz, cfg, now, env, opts.deps ?? {}, { canStart: () => !capacityBlock && budget.left > 0, spendStart: () => { budget.left -= 1 } })
       out[r] += 1
+      // The merchant is told once when setup needs them (waiting_for_details, failed) and the item is cleared when it moves on.
+      await require("./notice").syncSetupNotice(c, biz.tenant_id, env, now)
     } catch {
       c.resolve?.("logger")?.warn?.(`[erp] provisioning pass failed for ${biz.erp_business_id}`)
     }
   }
+  if (capacityBlock) out.capacity_blocked = capacityBlock.reason
   return out
 }
 
-type Step = "started" | "polled" | "ready" | "waiting_profile" | "failed"
+type Step = "started" | "polled" | "ready" | "waiting_profile" | "failed" | "capacity" | "deferred"
 
-async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, env: NodeJS.ProcessEnv, deps: ProvisionDeps): Promise<Step> {
+async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, env: NodeJS.ProcessEnv, deps: ProvisionDeps, hooks: { canStart: () => boolean; spendStart: () => void } = { canStart: () => true, spendStart: () => undefined }): Promise<Step> {
   const gate = await erpEligible(c, biz.tenant_id, env)
-  // Flag off or no longer a test business: nothing is sent; the row waits as it is (a non-test business never provisions).
+  // Flag off: nothing is sent; the row waits as it is. A business with a ledger row is always eligible (outbox.ts erpEligible).
   if (!gate.ok) return "waiting_profile"
   const start = deps.start ?? ((cf, b, p) => provisionBusiness(cf, b, p))
   const status = deps.status ?? ((cf, b) => provisionStatus(cf, b))
@@ -89,20 +128,25 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     // ERP forgot it (status 404): start again.
     if (outcome.kind === "not_started") {
       if (!built.ok) return failure(c, biz, now, "profile_incomplete", null)
+      if (!hooks.canStart()) return "deferred"
+      hooks.spendStart()
       outcome = await start(cfg, biz.erp_business_id, built.profile)
       started = true
     }
   } else {
     if (!built.ok) return "waiting_profile"
+    if (!hooks.canStart()) return "deferred"
+    hooks.spendStart()
     outcome = await start(cfg, biz.erp_business_id, built.profile)
     started = true
   }
+  if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"))
 
   if (outcome.kind === "state" && !outcome.error) {
     if (outcome.state !== "active") {
       await svc(c).updateErpBusinesses({
         id: biz.id, state: "provisioning", erp_step: outcome.state, state_changed_at: biz.state === "provisioning" ? biz.state_changed_at : now,
-        last_error_reason: null, provision_next_at: new Date(now.getTime() + POLL_MS),
+        last_error_reason: null, provision_next_at: new Date(now.getTime() + POLL_MS), ...(biz.provision_started_at ? {} : { provision_started_at: now }),
       })
       return started ? "started" : "polled"
     }
@@ -110,6 +154,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     if (s.kind === "ok") {
       await svc(c).updateErpBusinesses({
         id: biz.id, state: "ready", erp_step: "active", erp_company: s.status.company, state_changed_at: now, last_error_reason: null, provision_attempts: 0, provision_next_at: null,
+        ...(biz.provision_started_at ? {} : { provision_started_at: now }),
       })
       // From here on events flow. Seed the current master data (profile first: ERP applied version 1 while provisioning).
       try {
@@ -127,6 +172,19 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
   return failure(c, biz, now, outcome.reason, biz.erp_step ?? null)
 }
 
+/**
+ * The provisioner is full or rate limiting. The business is not failed and its attempts are not counted: it keeps its place
+ * in the queue and is tried again after the pause. No further start happens meanwhile (in-process pause), and the platform sees
+ * the reason in the job heartbeat (`capacity_blocked`) and on the row (`provision:business_limit_reached`).
+ */
+async function capacityHit(c: any, biz: any, now: Date, reason: "business_limit_reached" | "rate_limited", log: any): Promise<Step> {
+  const pause = reason === "business_limit_reached" ? CAPACITY_PAUSE_MS : RATE_LIMIT_PAUSE_MS
+  capacityBlock = { until: now.getTime() + pause, reason }
+  await svc(c).updateErpBusinesses({ id: biz.id, last_error_reason: safeReason(`provision:${reason}`), provision_next_at: new Date(now.getTime() + pause) })
+  log?.warn?.(`[erp] provisioner ${reason}; no more ledgers are started until ${new Date(now.getTime() + pause).toISOString()}`)
+  return "capacity"
+}
+
 async function failure(c: any, biz: any, now: Date, reason: string, step: string | null, permanent = false): Promise<Step> {
   const attempts = (biz.provision_attempts ?? 0) + 1
   const dead = permanent || attempts >= PROVISION_MAX_FAILURES
@@ -138,22 +196,77 @@ async function failure(c: any, biz: any, now: Date, reason: string, step: string
 }
 
 /**
- * The trigger for test businesses that opt in (`settings.test_business` and `settings.erp_profile.auto_provision === true`)
- * before they have any financial fact: creates the ERP row (state requested). Real merchants are never touched.
+ * Asks for a ledger (idempotent: one ERP row per tenant, ensureErpBusiness). The business must be eligible (erpEligible: erp_sync
+ * on, plan feature, Bahrain/BHD, live merchant, auto-provisioning switch). A test business asks only when it opted in
+ * (`settings.erp_profile.auto_provision`), exactly as before, so QA businesses never use the provisioner's limited capacity.
+ * Never throws: the callers are hooks of unrelated flows (business creation, plan change).
+ */
+export type LedgerRequestResult = { status: "requested" | "exists" | "skipped"; reason?: string }
+export async function requestLedger(c: any, tenantId: string, trigger: "business_created" | "plan_changed" | "backfill" | "profile_updated", env: NodeJS.ProcessEnv = process.env): Promise<LedgerRequestResult> {
+  try {
+    if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+    if (await erpBusinessOf(c, tenantId)) return { status: "exists" }
+    const gate = await erpEligible(c, tenantId, env)
+    if (!gate.ok) return { status: "skipped", reason: gate.reason }
+    if (isErpTestBusiness(gate.tenant)) {
+      const s = typeof gate.tenant.settings === "string" ? safeParse(gate.tenant.settings) : gate.tenant.settings
+      if (s?.erp_profile?.auto_provision !== true) return { status: "skipped", reason: "test_business_not_opted_in" }
+    }
+    await ensureErpBusiness(c, tenantId)
+    await auditRequested(c, tenantId, trigger)
+    return { status: "requested" }
+  } catch {
+    try { c.resolve?.("logger")?.warn?.(`[erp] ledger request failed (${trigger})`) } catch { /* logging never fails */ }
+    return { status: "skipped", reason: "error" }
+  }
+}
+
+/** The request in the audit log (system actor, ids only): the merchant's setup is transparent and traceable. */
+async function auditRequested(c: any, tenantId: string, trigger: string) {
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: "system", actor_id: "system", tenant_id: tenantId, capability: "accounting.setup", action_class: "write", status: "success", channel: "system",
+      input_redacted: { trigger }, result_summary: { requested: true }, idempotency_key: `erp-ledger-requested:${tenantId}`, duration_ms: 0,
+    })
+  } catch {
+    c.resolve?.("logger")?.warn?.("[erp] could not audit the ledger request")
+  }
+}
+
+/**
+ * The background backfill and the test opt-in trigger (called by the sweep): requests a ledger for every eligible business that
+ * has none. Real merchants are throttled (BACKFILL_PER_PASS rows per pass; the provisioner's own limits are applied again at
+ * start time in provisionPass). Only eligible businesses are touched; an existing row is never changed or deleted.
  */
 export async function requestAutoProvisioning(c: any, env: NodeJS.ProcessEnv = process.env, opts: { limit?: number } = {}) {
-  if (!erpSyncEnabled(env)) return { requested: 0 }
-  const tenants: any[] = await c.resolve(TENANT_MODULE).listTenants({}, { take: opts.limit ?? 500 })
-  let requested = 0
-  for (const t of tenants) {
-    const s = typeof t.settings === "string" ? safeParse(t.settings) : t.settings
-    if (s?.test_business !== true || s?.erp_profile?.auto_provision !== true) continue
-    if (await erpBusinessOf(c, t.id)) continue
-    if (!(await planAllowsErp(c, t.id))) continue
-    await ensureErpBusiness(c, t.id)
-    requested += 1
+  if (!erpSyncEnabled(env)) return { requested: 0, waiting: 0 }
+  const have = new Set<string>()
+  for (let skip = 0; ; skip += 500) {
+    const page: any[] = await svc(c).listErpBusinesses({}, { take: 500, skip, select: ["id", "tenant_id"], order: { requested_at: "ASC" } })
+    for (const b of page) have.add(b.tenant_id)
+    if (page.length < 500) break
   }
-  return { requested }
+  const cap = opts.limit ?? BACKFILL_PER_PASS
+  let requested = 0
+  let live = 0
+  let waiting = 0
+  for (let skip = 0; ; skip += 200) {
+    const tenants: any[] = await c.resolve(TENANT_MODULE).listTenants({}, { take: 200, skip, order: { created_at: "ASC" } })
+    for (const t of tenants) {
+      if (have.has(t.id)) continue
+      const test = isErpTestBusiness(t)
+      // Cheap pre-filters: the full gate (plan, switch) runs in requestLedger.
+      if (!test && (!isLiveMerchant(t) || !isBahrainBhdBusiness(t) || !erpAutoProvisionEnabled(env))) continue
+      if (!test && live >= cap) { waiting += 1; continue }
+      const r = await requestLedger(c, t.id, "backfill", env)
+      if (r.status === "requested") {
+        requested += 1
+        if (!test) live += 1
+      }
+    }
+    if (tenants.length < 200) break
+  }
+  return { requested, waiting }
 }
 
 const safeParse = (s: string) => {

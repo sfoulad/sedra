@@ -5,6 +5,7 @@ import { TenantScope } from "../scope"
 import { resolveProfile } from "../business-profile"
 import { vatRegistrationOf } from "../vat"
 import { erpBusinessOf } from "./business"
+import { branchAddressOf } from "./address"
 import {
   buildCustomerEvent, buildDeliveryItemEvent, contentHash, buildProductEvent, buildProfile, customerEventId, productEventId, profileEventId, DELIVERY_SKU,
   type Built, type ErpEventType, type ProfileInput,
@@ -115,12 +116,15 @@ export async function profileInputOf(c: any, tenantId: string, tenant?: any): Pr
   const t = tenant ?? (await c.resolve(TENANT_MODULE).retrieveTenant(tenantId))
   const p = await resolveProfile(c, tenantId, { tenant: t })
   const addr = p.registered_address.value ?? p.contact.address.value ?? null
+  // The city and, when the profile has no address text, the street line come from the structured branch address a person
+  // set (address.ts). A source that is not there stays null: the merchant is asked for it (setup status), nothing is invented.
+  const branch = await branchAddressOf(c, tenantId)
   return {
     tenant: { name: t.name, settings: typeof t.settings === "string" ? JSON.parse(t.settings) : t.settings },
     vat: vatRegistrationOf(t),
     names: { legal_en: p.legal_name.value?.en ?? null, legal_ar: p.legal_name.value?.ar ?? null, trading_en: p.trading_name.value?.en ?? null, trading_ar: p.trading_name.value?.ar ?? null },
     cr_number: p.cr_number.value ?? null,
-    address: { line1: addr?.en ?? addr?.ar ?? null, city: null, po_box: null },
+    address: { line1: addr?.en ?? addr?.ar ?? branch?.line1 ?? null, city: branch?.city ?? null, po_box: null },
     phone: p.contact.phone.value ?? null,
     email: p.contact.email.value ?? null,
   }

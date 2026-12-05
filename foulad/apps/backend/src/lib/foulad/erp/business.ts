@@ -47,13 +47,15 @@ export function onErpProvisioningRequested(hook: RequestedHook) {
  * concurrent creator loses on the unique index and reads the winner's row. Hooks run only for the creating call and
  * never fail the caller (a failed hook is resumed by the next request through the stored state).
  */
-export async function ensureErpBusiness(c: any, tenantId: string): Promise<any> {
+export async function ensureErpBusiness(c: any, tenantId: string, opts: { booksStartAt?: Date | null } = {}): Promise<any> {
   const found = await erpBusinessOf(c, tenantId)
   if (found) return found
   const now = new Date()
+  // The books start when the ledger is requested (or at the time of the fact that requested it): see pre-ledger rules in outbox.ts.
+  const booksStartAt = opts.booksStartAt && opts.booksStartAt.getTime() <= now.getTime() ? opts.booksStartAt : now
   let row: any
   try {
-    row = await svc(c).createErpBusinesses({ tenant_id: tenantId, erp_business_id: erpBusinessId(tenantId), state: "requested", requested_at: now, state_changed_at: now })
+    row = await svc(c).createErpBusinesses({ tenant_id: tenantId, erp_business_id: erpBusinessId(tenantId), state: "requested", requested_at: now, state_changed_at: now, books_start_at: booksStartAt })
   } catch (e) {
     const again = await erpBusinessOf(c, tenantId)
     if (again) return again
@@ -67,6 +69,49 @@ export async function ensureErpBusiness(c: any, tenantId: string): Promise<any> 
     }
   }
   return row
+}
+
+/**
+ * ERP accepts Bahrain and BHD only (anything else is a 422 there). A business is a Bahrain business when its registration
+ * country (settings.onboarding.country, written by self-service registration) is Bahrain; a business created without a
+ * registration (the platform default) is Bahrain when its timezone is Asia/Bahrain. Its currency must be BHD.
+ */
+export function isBahrainBhdBusiness(tenant: any): boolean {
+  let s = tenant?.settings
+  if (typeof s === "string") {
+    try { s = JSON.parse(s) } catch { s = null }
+  }
+  const country = typeof s?.onboarding?.country === "string" ? s.onboarding.country.toLowerCase() : null
+  const bahrain = country ? country === "bh" : String(tenant?.timezone ?? "") === "Asia/Bahrain"
+  return bahrain && String(tenant?.default_currency_code ?? "").toLowerCase() === "bhd"
+}
+
+const settingsOf = (t: any): Record<string, any> => {
+  let s = t?.settings
+  if (typeof s === "string") {
+    try { s = JSON.parse(s) } catch { s = null }
+  }
+  return s && typeof s === "object" ? s : {}
+}
+
+/**
+ * A live merchant: an active business that is not seeded demo data (`settings.demo_data` is false: written by self-service
+ * registration and by the admin "convert to merchant" action) and not a test business or a `qa-` look-alike. Only a live
+ * merchant gets a NEW ledger by itself; a demo or QA business never uses a ledger of the platform's limited capacity.
+ */
+export function isLiveMerchant(tenant: any): boolean {
+  if (!tenant || tenant.status === "suspended") return false
+  if (settingsOf(tenant).test_business === true || /^qa-/.test(String(tenant.handle ?? ""))) return false
+  return settingsOf(tenant).demo_data === false
+}
+
+/**
+ * True when an order was placed before this business's books started: its facts are not posted (pre_ledger). A ledger
+ * with no `books_start_at` (requested before the field existed) has no cut-off. Tenant-scoped by the business row.
+ */
+export function placedBeforeBooks(biz: { books_start_at?: Date | string | null } | null | undefined, orderCreatedAt: Date | string | null | undefined): boolean {
+  if (!biz?.books_start_at || !orderCreatedAt) return false
+  return new Date(orderCreatedAt).getTime() < new Date(biz.books_start_at).getTime()
 }
 
 /** Allowed transitions. The same state again is a no-op (idempotent). "failed" can be requested again (resume). */

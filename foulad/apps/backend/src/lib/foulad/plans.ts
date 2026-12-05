@@ -48,6 +48,8 @@ export async function assignPlan(c: C, tenantId: string, code: string, opts: { v
   const [account] = await billing.listBillingAccounts({ tenant_id: tenantId }, { take: 1 })
   if (account && account.plan_code !== plan.code) await billing.updateBillingAccounts({ id: account.id, plan_code: plan.code })
   invalidateModuleGate(tenantId)
+  // A plan that includes accounting asks for the business's ledger at once (idempotent, best effort, never fails the plan change).
+  await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "plan_changed")
   return plan
 }
 
@@ -74,6 +76,7 @@ export async function migratePlanVersion(c: C, code: string, b: { to_version?: n
     if (b.from_version !== undefined && from !== b.from_version) continue
     await writeTenantSettingKeys(c, t.id, { plan_code: code, plan_version: target.version })
     invalidateModuleGate(t.id)
+    await require("./erp/hooks").afterMerchantDetailsChanged(c, t.id, "plan_changed")
     moved.push({ tenant_id: t.id, from_version: from })
   }
   return { plan_code: code, to_version: target.version, moved: moved.length, businesses: moved, skipped }

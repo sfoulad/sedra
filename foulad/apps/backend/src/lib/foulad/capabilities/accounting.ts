@@ -4,6 +4,7 @@ import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
+import { erpSetupStatus } from "../erp/setup"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -26,6 +27,19 @@ defineCapability({
   feature: "erp_sync",
   input: z.object({}).strict(),
   handler: async (ctx) => erpSyncStatus(ctx.container, ctx.tenantId!),
+})
+
+defineCapability({
+  name: "accounting.setup_status",
+  title: "Accounting setup status",
+  description: "Where the business's accounting setup stands, in the merchant's words. Accounting is set up automatically in the background for eligible businesses (a Bahrain business trading in BHD whose plan includes accounting); this never needs a request. state: not_eligible (reason not_in_plan, not_bahrain, paused or not_available), waiting_for_details (missing lists each detail the ledger needs, such as the commercial registration number or a branch address with block, road and building, with where to complete it; it is picked up automatically within minutes of saving), setting_up (nothing is needed), ready (books_start_at is the date the books begin: earlier sales are not imported, and counted as skipped_pre_ledger), failed (retry with accounting.retry_failed, which a manager approves) or suspended. Titles and messages are in English and Arabic. Contains no ledger identifiers, hosts or secrets. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  feature: "erp_sync",
+  input: z.object({}).strict(),
+  handler: async (ctx) => erpSetupStatus(ctx.container, ctx.tenantId!),
 })
 
 defineCapability({

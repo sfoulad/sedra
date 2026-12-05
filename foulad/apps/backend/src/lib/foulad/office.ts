@@ -32,7 +32,7 @@ export type Specialist = {
 const BEHAVIOUR: Record<SpecialistKey, Pick<Specialist, "kinds" | "attention_kinds" | "notification_types">> = {
   manager: { kinds: ["briefing", "review"], attention_kinds: ["domain_issue", "subscription_issue", "marketplace_application"], notification_types: ["business_review", "application", "onboarding"] },
   sales: { kinds: ["general", "fulfilment"], attention_kinds: ["unfulfilled_orders", "upcoming_bookings"], notification_types: ["order", "booking", "customer_request"] },
-  finance: { kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: [] },
+  finance: { kinds: ["report"], attention_kinds: ["awaiting_offline_payment", "pending_payments"], notification_types: ["accounting_setup"] },
   inventory: { kinds: ["general"], attention_kinds: ["out_of_stock", "low_stock"], notification_types: [] },
   marketing: { kinds: ["general", "report"], attention_kinds: [], notification_types: [] },
   support: { kinds: ["general"], attention_kinds: [], notification_types: ["customer_request"] },

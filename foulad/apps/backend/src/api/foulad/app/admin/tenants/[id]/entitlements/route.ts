@@ -42,6 +42,8 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
     if (existing.length) await svc.deleteEntitlementOverrides(existing.map((o: any) => o.id))
   }
   invalidateModuleGate(t.id)
+  // An override or plan that grants features.erp_accounting asks for the ledger at once (idempotent, best effort).
+  await require("../../../../../../../lib/foulad/erp/hooks").afterMerchantDetailsChanged(req.scope, t.id, "plan_changed")
   const result = await entitlementsOf(req.scope, t.id)
   const warnings = b.override && !catalogKeys().has(b.override.key) ? [{ code: "unknown_entitlement_key", key: b.override.key, message: "This key is not in the entitlement catalog and has no effect" }] : []
   const [plan] = result.plan ? await svc.listPlans({ code: result.plan.code, version: result.plan.version }, { take: 1 }) : []

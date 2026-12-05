@@ -13,8 +13,8 @@ caller, over a private, signed connection.
 ## Rules
 
 - **Availability:** behind the platform switch `erp_sync`. While it is off the two capabilities are not listed by
-  `GET /sedra/app/capabilities` and an invoke is refused. Today only test businesses (`settings.test_business`) get a
-  ledger; real merchant activation is not approved, so the app must render "not set up" (`provisioning.state: "none"`)
+  `GET /sedra/app/capabilities` and an invoke is refused. Eligible businesses (Bahrain, BHD, plan includes accounting; see accounting-setup.md) and test businesses get a
+  ledger; real merchant activation was approved on 2026-12-05; a business without a ledger still renders "not set up" (`provisioning.state: "none"`)
   as the normal state.
 - **Who:** managers and owners of the business (platform admins act as owner). Vendor seats and operators never see it.
 - **No customer data** is returned: counts, states, reason codes and event ids only.
@@ -30,7 +30,7 @@ The app shows accounting sync only when all of these hold; otherwise it hides th
 | Gate | Where it is decided | Today |
 | --- | --- | --- |
 | Platform switch `erp_sync` (on by default; kill switch `SEDRA_DISABLE_ERP_SYNC`) | Core; capabilities unlisted and refused while off | on |
-| Business is a test business (`settings.test_business`) | Core; only test businesses get a ledger | QA businesses only |
+| Business is eligible (plan, Bahrain/BHD, live) or a test business | Core; see accounting-setup.md | Eligible businesses and QA businesses |
 | Ledger `provisioning.state = ready` | Core sweep and provisioning | per business |
 | Real merchant activation | owner approval against the documented operational gates | **not approved** |
 | Live payments | separate gates (payments contract) | **off** |
