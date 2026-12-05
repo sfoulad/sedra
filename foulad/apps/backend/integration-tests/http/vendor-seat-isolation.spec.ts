@@ -209,11 +209,21 @@ medusaIntegrationTestRunner({
         expect(exp.data.entitlements.plan).toBeNull()
         expect(exp.data.entitlements).toHaveProperty("features")
         expect(exp.data.entitlements).toHaveProperty("limits")
-        expect(JSON.stringify(exp.data)).not.toMatch(/price|billing|invoice|subscription|payment_method|past_due/i)
+        // Permission names (for example invoices.issue, the merchant's own sales documents) are listed only as denied to
+        // the seat; everything else in the response carries no subscription, pricing, billing or payment information.
+        const { permissions: seatPermissions, ...rest } = exp.data
+        expect(JSON.stringify(rest)).not.toMatch(/price|billing|invoice|subscription|payment_method|past_due/i)
+        for (const [key, p] of Object.entries<any>(seatPermissions ?? {})) {
+          expect({ key, allowed: p.allowed, source: p.source }).toEqual({ key, allowed: false, source: "vendor_seat" })
+        }
         expect((await api.get(`/sedra/app/businesses/${handle}/experience`, hm)).data.entitlements).toHaveProperty("plan")
         const cfg: any = await run(seatA(), "tenant.config.get", {})
         expect(cfg.data.settings.payment_providers).toEqual([])
-        expect(JSON.stringify(cfg.data)).not.toMatch(/billing|invoice|subscription|payment_method/i)
+        const { your_permissions: cfgPermissions, ...cfgRest } = cfg.data
+        expect(JSON.stringify(cfgRest)).not.toMatch(/billing|invoice|subscription|payment_method/i)
+        for (const [key, p] of Object.entries<any>(cfgPermissions ?? {})) {
+          expect({ key, allowed: p.allowed, source: p.source }).toEqual({ key, allowed: false, source: "vendor_seat" })
+        }
 
         // The vendor's dashboard stays available and carries no sales figures.
         const dash = await api.get(`/sedra/app/businesses/${handle}/dashboard`, hv)
