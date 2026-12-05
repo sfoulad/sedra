@@ -68,7 +68,7 @@ Rules for clients:
   `capability_definitions` entry: `available`, `beta` or `coming`. `coming`: `availability: planned`. `beta`:
   `availability: preview`, or a key Sedra records but does not enforce yet (`enforcement: recorded` or `planned`, for
   example `features.remove_branding`). `available`: built and enforced (for example `features.website_publishing`).
-  `beta: true` is the boolean form of `label: "beta"`; show a Beta label for it. Existing fields are unchanged.
+  `beta: true` is the boolean form of `label: "beta"`; show a Beta label for it. A built and enforced key can be labelled beta by an explicit `beta: true` on its definition (`features.invoices_full`, `banking`, `vat_reports`, `quotations`, `purchasing`, 2026-12-05: `availability: available`, `label: beta`, `included` true for plans that leave them unset). Existing fields are unchanged.
 - `self_service: false` (Enterprise): no price and no trial; show `contact` when present, otherwise the general
   contact route.
 - `trial.available`: a trial can be offered for this package. Eligibility for a specific business (one trial per
