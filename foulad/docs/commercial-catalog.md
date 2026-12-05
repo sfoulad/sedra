@@ -24,11 +24,24 @@ Enforcement: `enforced` = the platform refuses use beyond the plan. `recorded` =
 | `features.website_publishing` | feature | Website publishing (نشر الموقع) | available | enforced | Publish the business website to customers. |
 | `features.custom_domains` | feature | Custom website domains (نطاقات مخصصة للموقع) | available | enforced | Connect the business's own domain (for example shop.example.com) to its Sedra website. Requires: features.website_publishing. |
 | `features.marketplace_participation` | feature | Sell on marketplaces (البيع في الأسواق) | available | enforced | Apply to Sedra Marketplace or another marketplace and list selected products and services. |
-| `features.ai_integrations` | feature | AI and integrations (الذكاء الاصطناعي والتكاملات) | available | recorded | Connect AI agents and API integrations (Agent API, MCP). |
+| `features.ai_integrations` | feature | External AI and MCP (الذكاء الاصطناعي الخارجي وMCP) | available | enforced | Every API-client call (MCP, Agent API) and every new AI connection or business credential needs it; refused with `not_in_plan`, nothing deleted. Unset in a plan = included. |
+| `features.remove_branding` | feature | Remove Sedra branding (إزالة علامة سيدرا) | available | recorded | Hide the Sedra mark on the website and documents. Requires: features.website_publishing. |
+| `features.erp_accounting` | feature | ERP accounting (المحاسبة) | available | enforced | Needed for a new accounting ledger; an existing ledger keeps receiving every financial record. Unset = included. |
+| `features.expenses` | feature | Expenses (المصروفات) | available | enforced | Recording, correcting, deleting expenses; reads stay available. Unset = included. |
+| `features.invoices_full`, `banking`, `quotations`, `installments`, `purchasing`, `fixed_assets`, `budgets`, `cost_centers`, `multi_currency_accounting` | feature | ERP capabilities | planned | planned | Configurable on plans now; enforced when each capability ships. Require: features.erp_accounting. |
 | `features.advanced_reporting` | feature | Advanced reports (تقارير متقدمة) | available | recorded | Extended sales, channel and finance reports. |
 | `limits.staff` | limit | Team members (أعضاء الفريق) | available | enforced | People who can sign in to manage the business (members plus pending invitations; marketplace vendor seats excluded). Unset means unlimited. |
 | `limits.locations` | limit | Locations (المواقع) | available | enforced | Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited. |
 | `limits.stores` | limit | Storefronts (واجهات المتجر) | available | enforced | Storefronts per business (one website per business today; 0 = the plan includes no storefront and publishing is refused). Unset means unlimited. |
+
+## Plan versions (pinned)
+
+A business is pinned to the plan version it was assigned (`settings.plan_code`, `settings.plan_version`). A new plan
+version, or retiring the pinned one, never changes an existing business. Moving businesses to another version is the
+audited `POST /sedra/app/admin/plans/{code}/migrate { to_version?, from_version?, tenant_ids?, reason }`.
+`POST /sedra/app/admin/tenants/{id}/entitlements` takes an optional `plan_version`. The billing account's `plan_code` is
+a copy that the same writer keeps in step. Plan refusals use `403 forbidden` with `details.reason: not_in_plan`,
+`details.feature` and `details.plan`.
 
 ## Business modules (what a module unlocks)
 

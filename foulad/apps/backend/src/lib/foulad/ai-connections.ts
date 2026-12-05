@@ -34,6 +34,7 @@ export const normalizeCode = (s: string) => String(s ?? "").toUpperCase().replac
 const CODE_TTL_MS = 10 * 60_000
 
 export async function createConnection(c: C, actor: Actor, tenantId: string, b: { name?: string; access: Access; expires_in_days?: number }) {
+  await require("./business-modules").assertFeature(c, tenantId, "ai_integrations", "External AI and integrations are not included in this business's plan")
   const a = ACCESS[b.access]
   const r = await issueApiClient(c, actor, { name: b.name || "AI assistant", kind: "ai_assistant", preset: a.preset as any, tenants: [{ tenant: tenantId, role: a.role as any }], expires_in_days: b.expires_in_days ?? 90 })
   // The issued key is discarded: the connection has no usable key until the code is redeemed.

@@ -325,7 +325,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const myPhone = await activePhone(c, actor.id)
     const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
     const settings = {
-      ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
+      ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, plan_version: fp.plan.version, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
     }
     await tenants.updateTenants({ id: tenant.id, settings })

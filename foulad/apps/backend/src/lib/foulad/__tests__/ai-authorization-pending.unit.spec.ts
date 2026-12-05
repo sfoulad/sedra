@@ -1,3 +1,4 @@
+import { NO_PLANS } from "./plan-fakes"
 jest.mock("../push", () => ({ notifyUsers: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("../tenant-access", () => ({ tenantFor: jest.fn(async () => ({ id: "ten_a", handle: "foulad-store", name: "Foulad Store", status: "active" })), assertStaffPhone: jest.fn(async () => undefined) }))
 jest.mock("../api-clients", () => {
@@ -34,6 +35,7 @@ function fakeContainer() {
   const page = (rows: any[], o: any = {}) => rows.slice(o.skip ?? 0, o.take === undefined ? undefined : (o.skip ?? 0) + o.take)
   const tenants = {
     listTenantMembers: jest.fn(async (f: any, o?: any) => page(members.filter((m) => match(m, f)), o)),
+    retrieveTenant: jest.fn(async (id: string) => ({ id, settings: {} })),
     listApiClients: jest.fn(async (f: any, o?: any) => page(clients.filter((c) => match(c, f)), o)),
     updateApiClients: jest.fn(async (u: any) => Object.assign(clients.find((c) => c.id === u.id)!, u)),
     deleteTenantMembers: jest.fn(async () => undefined),
@@ -62,7 +64,7 @@ function fakeContainer() {
     members.push({ id: `mem_${id}`, tenant_id: b.tenants[0].tenant, actor_type: "api_client", actor_id: id, role: b.tenants[0].role })
     return { token: s.token, api_client: { id, expires_at } }
   })
-  const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : null) }
+  const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === "foulad_business" ? NO_PLANS : k === AGENT_GOVERNANCE_MODULE ? audit : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : null) }
   return { container, clients, members, audit, hooks }
 }
 

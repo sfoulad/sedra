@@ -27,7 +27,7 @@ defineCapability({
   name: "finance.expenses.create",
   title: "Record a business expense",
   description: "Records a business expense (inventory purchase, rent, salaries, utilities, marketing, delivery, fees, equipment or other) in the business currency with its date (YYYY-MM-DD, not in the future), payment method (cash, bank_transfer, card, other), optional supplier, description and receipt (PNG, JPEG or PDF, at most 2 MB). Amounts use the currency's decimals (BHD 3). Expenses appear in finance.expenses.summary and as expenses_total and net_before_tax in the sales report. AI assistants can only PROPOSE it: nothing is recorded until an authorized person approves it in the Sedra app (recorded under that person's name).",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true, planFeature: "expenses",
   input: z.object({
     date: DateStr,
     amount: z.number().positive().max(100_000_000),
@@ -46,7 +46,7 @@ defineCapability({
   name: "finance.expenses.update",
   title: "Correct a business expense",
   description: "Corrects a recorded expense (date, amount, category, payment method, supplier, description, or adds a receipt). Every change is kept in the expense history with the previous and new values and who made it. Send if_revision (the expense's revision) to refuse the change if someone else edited it meanwhile (409 revision_conflict). AI assistants can only PROPOSE it; a person approves it in the Sedra app.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true, planFeature: "expenses",
   input: z.object({
     id: Id,
     if_revision: z.number().int().min(1).optional(),
@@ -71,7 +71,7 @@ defineCapability({
   name: "finance.expenses.delete",
   title: "Delete a business expense",
   description: "Deletes an expense recorded by mistake. It is removed from lists and reports, but kept with its history (who deleted it, when and why). AI assistants can only PROPOSE it; a person approves it in the Sedra app.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true, planFeature: "expenses",
   input: z.object({ id: Id, reason: z.string().trim().max(500).optional() }).strict(),
   preview: async (_ctx, i) => ({ will_delete: i.id, reason: i.reason ?? null }),
   handler: async (ctx, i) => writeResult(ctx, await deleteExpense(ctx, i.id, i.reason)),

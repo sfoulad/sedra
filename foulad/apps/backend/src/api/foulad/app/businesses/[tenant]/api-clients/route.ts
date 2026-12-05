@@ -1,3 +1,4 @@
+import { assertFeature } from "../../../../../../lib/foulad/business-modules"
 import { z } from "zod"
 import { appRoute } from "../../../_route"
 import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
@@ -26,6 +27,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
 /** POST /sedra/app/businesses/:tenant/api-clients { name, kind, preset, scopes?, role, expires_in_days } — the token is in this response only. */
 export const POST = appRoute({ limit: 20, body: IssueForBusiness }, async (req, b: z.infer<typeof IssueForBusiness>, ctx) => {
   const t = await ownerOf(req, ctx)
+  await assertFeature(req.scope, t.id, "ai_integrations", "External AI and integrations are not included in this business's plan")
   const { role, ...rest } = b
   const r = await issueApiClient(req.scope, ctx!.actor, { ...rest, tenants: [{ tenant: t.id, role }] } as any)
   await audit(req.scope, ctx!.actor, t.id, "api_clients.issue", "sensitive", { name: b.name, kind: b.kind, preset: b.preset, role }, { id: r.api_client.id, key_prefix: r.api_client.key_prefix })
