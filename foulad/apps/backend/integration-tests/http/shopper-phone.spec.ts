@@ -15,6 +15,8 @@ import { updatePhoneSmsSettings } from "../../src/lib/foulad/shopper-phone/setti
 import { issueSession } from "../../src/lib/foulad/app-auth"
 
 jest.setTimeout(180 * 1000)
+// Written for the pre-v2 path (flag unset meant off). Sign-in-first is the default since 2026-12-05; pin the opt-out so this suite keeps testing what it tested.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 /**
  * Shopper phone sign-in on real Postgres (ADR 0018). Firebase is never called: Identity Toolkit and App Check are

@@ -11,6 +11,8 @@ import { provisionTenant as provision, SANDBOX_PROVIDER_ID } from "../../src/lib
 import { OfferSchema } from "../../src/lib/foulad/commercial-catalogue"
 
 jest.setTimeout(240 * 1000)
+// Written for the pre-v2 path (flag unset meant off). Sign-in-first is the default since 2026-12-05; pin the opt-out so this suite keeps testing what it tested.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 /**
  * Package usage limits on real Postgres: products (concurrent creates cannot pass the limit), monthly orders (counting
