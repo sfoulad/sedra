@@ -12,7 +12,7 @@ import { prorate } from "./proration"
 import { getProvider } from "./providers"
 import { applyResolved, load, subscriptionView, withTenantLock, type ChangeInput, type ChangeResult } from "./service"
 import {
-  assertTapUsable, chargeSavedMethod, isChargeId, refundCharge, retrieveCharge, savedMethodOf, TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, TAP_RETRY_TOLERANCE_MS, tapWebhookHashValid, TapTransportError, verifyCharge,
+  assertTapUsable, chargeSavedMethod, isChargeId, isNotCapturedCharge, refundCharge, retrieveCharge, savedMethodOf, TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, TAP_RETRY_TOLERANCE_MS, tapWebhookHashValid, TapTransportError, verifyCharge,
   type TapInvoice, type TapPaymentMethod,
 } from "./tap-billing"
 import type { Cycle, SubscriptionEvent, SubscriptionEventType } from "./types"
@@ -147,9 +147,18 @@ export async function settleLocked(c: C, invoiceRow: any, charge: any, now: Date
   const inv = await adminInvoice(c, invoiceRow.id)
   let replayed = false
   if (inv.status === "paid") {
-    if (inv.payment_reference !== charge.id) return { result: "duplicate_payment", reason: "invoice_already_paid_by_another_charge", refund: await refundStray(c, inv, charge, "duplicate_payment") }
+    if (inv.payment_reference !== charge.id) {
+      const refund = await refundStray(c, inv, charge, "duplicate_payment")
+      // The duplicate was never booked as received: book its receipt and refund as a net-zero pair, traceable to the charge (refunds.ts).
+      if (refund === "issued") await require("./refunds").recordStrayRefundLocked(c, inv.id, charge, now)
+      return { result: "duplicate_payment", reason: "invoice_already_paid_by_another_charge", refund }
+    }
     replayed = true
-  } else if (inv.status !== "open") return { result: "invoice_not_open", reason: inv.status, refund: await refundStray(c, inv, charge, `invoice_${inv.status}`) }
+  } else if (inv.status !== "open") {
+    const refund = await refundStray(c, inv, charge, `invoice_${inv.status}`)
+    if (refund === "issued") await require("./refunds").recordStrayRefundLocked(c, inv.id, charge, now)
+    return { result: "invoice_not_open", reason: inv.status, refund }
+  }
   if (!replayed) await recordProviderPayment(c, inv.id, { method: "tap", reference: String(charge.id), provider: "tap", fee: { amount: null, estimate_rate: TAP_BILLING_FEE_RATE } }, ACTOR)
   await svc(c).updateBillingInvoices({ id: inv.id, provider_charge_id: String(charge.id), next_attempt_at: null })
 
@@ -435,6 +444,12 @@ export async function handleTapWebhook(c: C, headers: Record<string, any>, body:
   return withTenantLock(c, row.tenant_id, async () => {
     // A charge Tap reports as reversed (a chargeback) takes the money back: reversal, credit note, and the paid period ends (refunds.ts).
     const refunds = require("./refunds")
+    // Tap documents no chargeback status for a charge (tap-billing.ts TAP_CHARGE_REVERSAL_STATUSES is empty): a paid charge that now
+    // reads as not captured is flagged for a person to check in Tap, never booked automatically.
+    if (isNotCapturedCharge(charge) && row.status === "paid" && row.payment_reference === String(charge.id)) {
+      await raiseAlert(c, `sub-charge-status-changed:${charge.id}:${String(charge.status).toUpperCase()}`, row.tenant_id, "paid_charge_not_captured", { charge_id: charge.id, invoice_id: row.id, status: charge.status })
+      return { received: true, result: "needs_review", reason: "paid_charge_not_captured", tenant_id: row.tenant_id, invoice_id: row.id }
+    }
     if (refunds.isChargeReversed(charge)) return { received: true, ...(await refunds.reverseChargedInvoiceLocked(c, row.id, charge, now)), tenant_id: row.tenant_id, invoice_id: row.id }
     const r = await settleLocked(c, await adminInvoice(c, row.id), charge, now)
     return { received: true, ...r, tenant_id: row.tenant_id, invoice_id: row.id }

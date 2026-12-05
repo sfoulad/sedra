@@ -274,9 +274,29 @@ another body is `409 idempotency_conflict`.
   transport has no refund list call, so the idempotent reference is the guard. A decline never marks the row failed when the refund
   turns out to exist, and a decline that says the charge is already refunded keeps the row pending (`failure_reason:
   possibly_already_refunded`, amount held) for the verified refund webhook to settle.
-- **Stray charges reverse the books.** A capture refunded because its plan was not applied gets a credit note, a reversing ledger
-  entry and `refunded_total` through the same settle path, once per charge (`foulad_billing_refund` keyed `stray:<charge>`); it never
-  ends a paid period, and Tap's refund notification for it is a replay.
+- **Stray charges reverse the books.** Every automatic refund of a stray charge gets exactly one credit note and one reversing
+  ledger entry through the same settle path, once per charge (`foulad_billing_refund` keyed `stray:<charge>`); it never ends a paid
+  period, and Tap's refund notification for it is a replay.
+  - *Plan not applied* (the charge paid the invoice and was booked): credit note, `kind: refund` entry and `refunded_total`, net zero.
+  - *Duplicate payment, or a capture on a void or not-open invoice* (the charge was never booked as received): the receipt is booked
+    first as a ledger `adjustment` (+amount, `reference` = the charge id) and then reversed by the `kind: refund` entry (-amount), so
+    the ledger nets to zero and both entries trace to the charge. One credit note (negative, in the invoice's currency, 3 decimals for
+    BHD) names the invoice the charge was meant for. The invoice's own payment, `refunded_total` and refundable amount are untouched
+    (only refunds of the charge that paid an invoice hold its amount).
+  - Refund after a later renewal: books against the refunded invoice only; it ends the paid period only when that invoice is the latest paid one.
+- **Tap's refund `reason`** is one of `duplicate`, `fraudulent`, `requested_by_customer` (https://developers.tap.company/reference/create-a-refund).
+  Core sends `requested_by_customer` (`duplicate` for a duplicate payment); the admin's free text goes to `metadata.sedra_reason` and our row.
+- **Timeouts and the sweep.** A transport timeout, abort, network failure or 5xx is a `TapTransportError`: the row stays `pending` with
+  its amount held (`503 tap_unavailable`). The retry (same Idempotency-Key) or the daily job's sweep (`reconcilePendingRefunds`, run by
+  `advanceSubscriptions` and the QA clock) sends the same `reference.idempotent` again, so Tap returns the original refund; a refund
+  with a provider id is re-read and settled. Webhook, retry and sweep can run together: settling is idempotent under the business lock,
+  one credit note and one ledger entry.
+- **Refunds stuck in review.** `GET /sedra/app/admin/billing/refunds?status&needs_review=true&tenant_id&invoice_id&limit` lists
+  refunds (`needs_review` is true for a pending refund with a `failure_reason`, such as `possibly_already_refunded`).
+  `POST /sedra/app/admin/billing/refunds/{id}/close { outcome: succeeded | failed, note }` (platform admins, audited
+  `admin.billing.refund.close`, no Tap call) closes one after the admin checked Tap's portal: `succeeded` posts the books through the
+  settle path (provider status `manual_close: <note>`), `failed` releases the held amount. The same outcome again is a replay;
+  another is `409 refund_not_pending`; an unflagged refund is `409 refund_not_in_review`.
 - Records: `foulad_billing_refund`; a **credit note** (an invoice of `kind: credit_note`, `status: paid`, negative subtotal, tax
   and total, `credit_for_invoice_id`, number `SDR-TCN-00001` from one global sequence); a reversing ledger entry (`kind: refund`,
   negative amount). The fee is adjusted only when Tap reports `fee_refunded_amount`. The invoice gains `refunded_total` and
@@ -287,10 +307,35 @@ another body is `409 idempotency_conflict`.
 - **Webhook.** A Tap refund notification (hashstring verified, then re-read) is reconciled idempotently: our pending refund is
   settled, and a refund made in Tap's dashboard is recorded as `source: provider_refund` (same credit note, ledger and
   entitlement rules). A refund whose own metadata names another business is `403 tenant_mismatch`.
-- **Chargeback.** A charge Tap reports with status `REVERSED` (`TAP_CHARGE_REVERSAL_STATUSES`; assumed from Tap's status words,
-  confirm against the Tap sandbox) is treated as a full refund of that invoice (`source: chargeback`, no Tap call).
+- **Chargeback.** See "Chargebacks" below: Tap documents no chargeback status or webhook, so a platform admin records the outcome.
 - **AI and merchants.** There is no refund capability: refunds are a platform-administrator operation on the route above
   only. Merchants never refund their own subscription fees, and AI assistants cannot request one.
+
+## Chargebacks
+
+What Tap documents (read 2026-12-05): the charge `status` values are `INITIATED`, `ABANDONED`, `CANCELLED`, `FAILED`, `DECLINED`,
+`RESTRICTED`, `CAPTURED`, `VOID`, `TIMEDOUT`, `UNKNOWN` (https://developers.tap.company/reference/charges). There is **no `REVERSED` or
+`DISPUTED` status** and **no dispute or chargeback webhook** (https://developers.tap.company/docs/webhook lists charge, authorize and
+refund notifications only). Disputes appear only in Tap's payout files (optional sheets `Refund`, `Dispute`, `Dispute_Release`; "disputes
+reduce the payment amount", a release increases it: https://developers.tap.company/reference/webhook-api) and in the CSV of
+`POST /v2/disputes/download` (https://developers.tap.company/reference/download-disputes; its status values and lifecycle are not defined).
+Tap's test cards page (https://developers.tap.company/reference/testing-cards) has no dispute simulation.
+
+Consequences in Core:
+
+- `TAP_CHARGE_REVERSAL_STATUSES` is empty: no charge status is ever read as a chargeback (a `REVERSED` or `DISPUTED` word is just a failed
+  verification). `VOID` is an authorization void, not a dispute.
+- A **paid** invoice whose charge now reads `ABANDONED`, `CANCELLED`, `FAILED`, `DECLINED`, `RESTRICTED`, `VOID` or `TIMEDOUT` is flagged:
+  alert `billing.subscription.paid_charge_not_captured` (audit log, `failed`, once per charge and status), webhook answer `result:
+  needs_review`. Nothing is booked automatically.
+- **Lost dispute**: `POST /sedra/app/admin/billing/chargebacks { charge_id, outcome: "lost" }` (platform admins, audited
+  `admin.billing.chargeback.record`, no Tap call, idempotent per charge) records `source: chargeback` for the remaining amount: one credit
+  note, one reversing ledger entry, the paid period ends when it is the latest. The admin takes the charge id from Tap's payout file or dispute download.
+- **Dispute won** (Tap's `Dispute_Release`): `outcome: "won"` returns the funds: one ledger `adjustment` (+amount, `reference`
+  `dispute_release:<charge>`), the chargeback's credit note is voided, `refunded_total` is recomputed, the refund row's `provider_status`
+  becomes `DISPUTE_RELEASED` (its amount no longer holds the invoice). It does **not** reinstate the plan: an admin does that on purpose.
+- Open point for the Tap sandbox run (acceptance step k): whether Tap can simulate a dispute at all and where it would show it. Until
+  that evidence exists the chargeback path is a documented manual process.
 
 ## Provider-specific pricing
 
@@ -311,7 +356,7 @@ operation (documented exemption).
 
 ## Sandbox acceptance
 
-`tools/e2e/subscription-tap-sandbox-acceptance.mjs` runs steps a-i serially on **qa-shop only** (never Foulad Store, Midad Store
+`tools/e2e/subscription-tap-sandbox-acceptance.mjs` runs steps a-k serially on **qa-shop only** (never Foulad Store, Midad Store
 or Sedra Marketplace) and refuses unless the subscription GET reports `charging_live: false` and Tap is sandbox. Prerequisites:
 the target has `SEDRA_BILLING_TAP_SECRET_KEY` (a Tap sandbox key) and `SEDRA_BILLING_TAP_MODE=sandbox`; Save Card is enabled
 on the Tap account by the Tap account manager (otherwise renewal steps skip); a reserved QA identity that owns qa-shop
@@ -330,6 +375,57 @@ assumed) and, for the expired-grace run, `--grace-expiry` with a card that saves
 platform admin session" (manual: call the refund route and read the credit note in `GET billing`). Only the daily job's clock is
 controllable; change requests use the server clock, so prorations after time travel are asserted for shape, not day count.
 
+### Run
+
+Preconditions (see "What the owner must provide" below): the target backend has a Tap **sandbox** key and `SEDRA_BILLING_TAP_MODE=sandbox`;
+`SUBSCRIPTION_CHARGING_LIVE` stays false (the script refuses otherwise); the Tap webhook URL is registered; Save Card is enabled by Tap.
+
+1. Check the script offline (no network, no secrets): `cd foulad/tools/e2e && node --test subscription-tap-sandbox-acceptance.test.mjs` and
+   `node subscription-tap-sandbox-acceptance.mjs --dry-run`.
+2. Check the target: `GET /sedra/app/businesses/qa-shop/subscription` must show `charging_live: false`, `mode: sandbox` and the Tap provider
+   `available: true, live: false`. The script stops with exit 2 and a message otherwise.
+3. Export the run environment (names only; values come from the owner's secret store, never a file in the repo):
+   `TARGET_URL`, `ALLOW_DEMO_MUTATIONS=1` (any non-local host), `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`, `QA_EMAIL`, `SECRETS` (seeded
+   platform-admin session file, steps f and k), `TAP_TEST_CARD`, `TAP_TEST_EXPIRY`, `TAP_TEST_CVC` (a card from Tap's testing page),
+   optional `TAP_DECLINE_CARD`, `TAP_RENEWAL_DECLINE_CARD`, `RETURN_URL`, `EVIDENCE_DIR`.
+4. Run, from `foulad/tools/e2e`, serially and once per target:
+   `node subscription-tap-sandbox-acceptance.mjs` (all steps, order a c d b f g h e i j k). Add `--manual-payment` when the Tap hosted page
+   cannot be driven (a person pays with the Tap test card; the script waits). Add a second run with `--steps=e --grace-expiry` once a
+   renewal-decline card exists. Exit codes: 0 no FAIL (SKIPs listed), 1 a FAIL, 2 refused or misconfigured, 3 blocked (manual action).
+5. Evidence (all under `EVIDENCE_DIR`, default `qa/evidence`, no secrets or payment links):
+   - `subscription-tap-sandbox-<step>-<run>.json` per step: a creation, c upgrade, d downgrade, b renewal, f refund (including three concurrent
+     requests with one key giving one refund and at most one credit note, and the over-refund, missing-key and owner-refused checks),
+     g duplicate protection, h cancellation, e failed payment and recovery, i invoices;
+   - step `j`: Tap returned the **same charge** and the **same refund** for a repeated `reference.idempotent` (the QA probe
+     `POST .../subscription/qa/idempotency-probe`, which sends Tap's sandbox the same request twice; run `--steps=f,j` to include the refund);
+   - step `k`: how Tap reported a chargeback. It needs the operator's observation (`TAP_CHARGEBACK_CHARGE_ID`, `TAP_CHARGEBACK_OUTCOME`,
+     `TAP_CHARGEBACK_SIGNAL`); without them it SKIPs and prints the manual steps (ask the Tap account manager whether a sandbox dispute can be
+     simulated, where it shows, and the exact status word);
+   - `subscription-tap-sandbox-summary-<run>.json`: per piece of evidence, `PASS | FAIL | SKIP | BLOCKED | NOT_RUN`, plus
+     `journeys_and_idempotency_pass` and `chargeback_pending_manual`.
+6. Hand the evidence directory to the gate reviewer. Flipping charging live is a separate owner decision and is not part of this run.
+
+### What the owner must provide or switch on
+
+No value is ever put in the repository, a ticket or a chat; secrets go into the target's secret store.
+
+| What | Where it is set | Who sets it |
+| --- | --- | --- |
+| Tap **sandbox** secret key (`sk_test_...`) as `SEDRA_BILLING_TAP_SECRET_KEY` on the target backend | the target's secret environment (Core deployment secrets) | owner (key from the Tap dashboard, test mode) |
+| `SEDRA_BILLING_TAP_MODE=sandbox` | the target's environment | owner or Core operator |
+| Save Card / payment agreement enabled on Sedra's Tap merchant account (needed for saved cards, merchant-initiated renewals and upgrades) | Tap's side | Tap account manager, requested by the owner |
+| Webhook URL registered for charge and refund notifications: `https://<target>/sedra/billing/webhooks/tap` (Core also sends it as `post.url` on each charge and refund) | Tap dashboard (and nothing in Core) | owner |
+| Tap test card number, expiry and CVC for success (from Tap's testing page) as `TAP_TEST_CARD`, `TAP_TEST_EXPIRY`, `TAP_TEST_CVC` | the environment of the person or CI job running the script | owner or QA runner |
+| Tap declining test card as `TAP_DECLINE_CARD` (failed payment and recovery) | same | owner or QA runner |
+| A card that saves but declines merchant-initiated charges as `TAP_RENEWAL_DECLINE_CARD` (expired grace run) | same; the card comes from the Tap account manager | Tap account manager, then the QA runner |
+| QA sign-in: `DEV_AUTH_SECRET` (or `QA_AUTH_SECRET_FILE`) enabled on the target, `QA_EMAIL` of the identity that owns qa-shop | the target's environment and the runner's environment | Core operator and QA runner |
+| Seeded platform-admin session file as `SECRETS` (steps f and k) | the runner's environment | Core operator |
+| `ALLOW_DEMO_MUTATIONS=1` for a non-local target | the runner's environment | QA runner |
+| Playwright with Chromium for the hosted page (otherwise `--manual-payment`) | the runner's machine | QA runner |
+| Chargeback evidence: whether the Tap sandbox can simulate a dispute and how it shows (`TAP_CHARGEBACK_CHARGE_ID`, `TAP_CHARGEBACK_OUTCOME`, `TAP_CHARGEBACK_SIGNAL`) | Tap's side, then the runner's environment | Tap account manager, then the owner |
+| Tap payout file access (Dispute and Dispute_Release sheets) for live chargeback handling | Tap dashboard | owner |
+| `SUBSCRIPTION_CHARGING_LIVE` and a live key: **not part of this run**; flipping them is the owner's separate decision after the evidence is accepted | Core code constant and live secrets | owner |
+
 ### Refund and QA reason codes
 
 | `details.reason` | Status | Meaning |
@@ -341,6 +437,9 @@ controllable; change requests use the server clock, so prorations after time tra
 | `platform_admin_required` | 403 | the refund capability ran without a platform administrator |
 | `qa_only` | 403 | QA time control outside a sandbox QA business or without owner-in-QA or platform admin |
 | `invoice_settled` | 409 | admin void: the charge was captured, the invoice was settled instead |
+| `refund_not_pending` / `refund_not_in_review` / `refund_not_found` | 409 / 409 / 404 | closing a refund: already settled or failed, not flagged for review, unknown id |
+| `chargeback_not_recorded` / `charge_not_found` | 409 / 404 | recording a won dispute without a recorded loss, or no paid Tap invoice for the charge |
+| `probe_refund_invalid` | 409 | the QA idempotency probe needs a succeeded admin refund of this business |
 
 ## Data
 

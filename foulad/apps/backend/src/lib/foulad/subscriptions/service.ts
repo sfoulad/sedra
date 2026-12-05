@@ -158,7 +158,8 @@ export const advanceTenant = (c: C, tenantId: string, now: Date) => withTenantLo
 export async function advanceSubscriptions(c: C, now: Date) {
   const rows: any[] = await svc(c).listBillingAccounts({ provider: ["sandbox", "apple", "tap", "manual"], status: ["trialing", "active", "past_due"] }, { take: 10000 })
   const reconciled = await require("./tap-flow").reconcileHostedCharges(c, now)
-  const result = { reconciled, checked: rows.length, advanced: 0, charged: 0, charge_failed: 0, transitions: {} as Record<string, number>, failed: [] as Array<{ tenant_id: string; error: string }> }
+  const refunds = await require("./refunds").reconcilePendingRefunds(c, now)
+  const result = { reconciled, refunds, checked: rows.length, advanced: 0, charged: 0, charge_failed: 0, transitions: {} as Record<string, number>, failed: [] as Array<{ tenant_id: string; error: string }> }
   for (const a of rows) {
     const boundary = [a.trial_ends_at, a.current_period_end, a.grace_ends_at].some((d) => d && new Date(d) <= now)
     const tapRetry = a.provider === "tap" && a.status === "past_due"
