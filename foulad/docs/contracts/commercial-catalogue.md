@@ -85,11 +85,13 @@ on an older version keep it (pinned versions).
 
 - Packages are plan versions with `classification: commercial` and an `offer`.
 - `POST /sedra/app/admin/plans` with `offer` creates a new version. Prices, trial, grace, terms and internal settings
-  change only this way.
+  change only this way. A new version created without an `offer` copies the previous one as hidden (`public: false`), so
+  it is published only when an administrator sets `public: true`.
 - `PATCH /sedra/app/admin/plans/{code}/offer { changes, reason }` changes the presentation of the newest active
   version in place. The keys it accepts are `public`, `available_for_new`, `sort`, `display_name`, `description`,
-  `tagline`, `highlighted` and `contact`. Any other key returns `400` with `details.reason: new_version_required`.
-  Each change is audited as `admin.plans.offer`.
+  `tagline`, `highlighted` and `contact`. Only the keys sent change; every other key keeps its value. Any other key
+  returns `400` with `details.reason: new_version_required`. Each change is audited as `admin.plans.offer`, with the
+  values before and after. `contact.url` must be `https://`.
 - The launch configuration (Start, Pro, Growth, Enterprise) is created once at deploy if no package with that code
   exists (`seed-commercial-packages`). It never changes:
   - a configured package;

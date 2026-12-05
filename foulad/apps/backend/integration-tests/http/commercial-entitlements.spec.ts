@@ -5,11 +5,11 @@ import { BUSINESS_MODULE } from "../../src/modules/business"
 import { BILLING_MODULE } from "../../src/modules/billing"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
-import { entitlementsOf, invalidateModuleGate } from "../../src/lib/foulad/business-modules"
+import { cachedEntitlements, entitlementsOf, invalidateModuleGate } from "../../src/lib/foulad/business-modules"
 import { assignPlan, migratePlanVersion, resolvePlan } from "../../src/lib/foulad/plans"
 import { ensureAccount, updateAccount } from "../../src/lib/foulad/billing"
 import { createConnection } from "../../src/lib/foulad/ai-connections"
-import { erpEligible } from "../../src/lib/foulad/erp/outbox"
+import { erpEligible, planAllowsErp } from "../../src/lib/foulad/erp/outbox"
 import { ensureErpBusiness } from "../../src/lib/foulad/erp/business"
 import { writeTenantSettingKeys } from "../../src/lib/foulad/tenant-settings"
 import { pinPlanVersions } from "../../src/migration-scripts/pin-plan-versions"
@@ -128,6 +128,40 @@ medusaIntegrationTestRunner({
         expect(await erpEligible(c, shop.tenant.id, env)).toMatchObject({ ok: false, reason: "not_in_plan" })
         await ensureErpBusiness(c, shop.tenant.id)
         expect((await erpEligible(c, shop.tenant.id, env)).ok).toBe(true)
+      })
+
+      it("external AI on capabilities without a business: refused when no business of the credential includes it; comparisons skip excluded businesses", async () => {
+        const c = getContainer()
+        const other = await provisionTenant(c, { handle: `ce-other-${Date.now()}`, name: "Other", currency_code: "bhd" } as any)
+        await newVersion("ce-noai", { ai_integrations: false })
+        await assignPlan(c, shop.tenant.id, "ce-noai")
+        const call = (actor: any, capability: string) => invokeCapability(c, actor, { capability, input: {}, idempotency_key: `it-ce-tl-${++n}-${Date.now()}` } as any, { channel: "mcp" }) as Promise<any>
+        for (const cap of ["platform.whoami", "tenants.list", "reports.compare_businesses"]) {
+          const r = await call(agent(), cap)
+          expect(r.error).toMatchObject({ code: "forbidden", details: { reason: "not_in_plan", feature: "ai_integrations" } })
+        }
+        // A credential that also serves an included business keeps working, and never sees the excluded one's figures.
+        const both = { ...agent(), memberships: { [shop.tenant.id]: "manager" as const, [other.tenant.id]: "manager" as const } }
+        const r = await call(both, "reports.compare_businesses")
+        expect(r.ok).toBe(true)
+        const handles = r.data.businesses.map((b: any) => b.tenant)
+        expect(handles).toContain(other.tenant.handle)
+        expect(handles).not.toContain("ce-shop")
+      })
+
+      it("ERP accounting: new ledgers read the plan fresh, not through the gate cache", async () => {
+        const c = getContainer()
+        await newVersion("ce-erp", { erp_accounting: true })
+        await assignPlan(c, shop.tenant.id, "ce-erp")
+        expect((await cachedEntitlements(c, shop.tenant.id)).features.erp_accounting).toBe(true)
+        // Another replica downgrades: this process's cache still says included.
+        await newVersion("ce-erp-off", { erp_accounting: false })
+        await writeTenantSettingKeys(c, shop.tenant.id, { plan_code: "ce-erp-off", plan_version: 1 })
+        expect((await cachedEntitlements(c, shop.tenant.id)).features.erp_accounting).toBe(true)
+        expect(await planAllowsErp(c, shop.tenant.id)).toBe(false)
+        // An existing ledger is still never cut off.
+        await ensureErpBusiness(c, shop.tenant.id)
+        expect(await planAllowsErp(c, shop.tenant.id)).toBe(true)
       })
 
       it("backfill pins every business to the version it resolves to today", async () => {
