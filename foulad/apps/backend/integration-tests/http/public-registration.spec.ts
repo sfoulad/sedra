@@ -59,8 +59,8 @@ medusaIntegrationTestRunner({
         expect(r.status).toBe("provisioned")
         const [m] = await c.resolve(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: actor.id, role: "owner" }, { take: 1 })
         const [t] = await c.resolve(TENANT_MODULE).listTenants({ id: m.tenant_id }, { take: 1 })
-        expect(t.settings).toMatchObject({ plan_code: "start", onboarding: { self_service: true, free_plan: true } })
-        expect(t.settings.test_business).toBeUndefined()
+        expect(t.settings as any).toMatchObject({ plan_code: "start", onboarding: { self_service: true, free_plan: true } })
+        expect((t.settings as any)?.test_business).toBeUndefined()
         const mods = await c.resolve(BUSINESS_MODULE).listBusinessModules({ tenant_id: t.id, status: "enabled" }, { take: 50 })
         expect(mods.map((x: any) => x.module_id).sort()).toEqual(["commerce.physical", "reservations"])
         // Verification still applies to transacting (regulated operations): a new self-service business may not sell yet.
