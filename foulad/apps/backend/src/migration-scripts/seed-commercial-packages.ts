@@ -13,7 +13,7 @@ import { OfferSchema } from "../lib/foulad/commercial-catalogue"
  */
 const yes = true, no = false
 const ACC = (pro: boolean, growth: boolean) => ({
-  erp_accounting: pro, expenses: pro, invoices_full: pro, banking: pro, quotations: pro, installments: pro, purchasing: pro,
+  erp_accounting: pro, expenses: pro, invoices_full: pro, banking: pro, quotations: pro, installments: pro, purchasing: pro, vat_reports: pro,
   fixed_assets: growth, budgets: growth, cost_centers: growth, multi_currency_accounting: growth, advanced_reporting: growth,
 })
 const feat = (pro: boolean, growth: boolean) => ({
