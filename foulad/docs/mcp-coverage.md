@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 261 merchant capabilities; 234 available to AI (36 only as approvals or proposals); 27 people only.
+Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or proposals); 27 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -107,6 +107,7 @@ Totals: 261 merchant capabilities; 234 available to AI (36 only as approvals or 
 | domains | `domains.add` | yes (`POST domains`) | yes | yes | owner | dry_run + idempotency | - | - |
 | domains | `domains.check` | yes (`POST domains/[id]/check`) | yes | yes | manager | dry_run + idempotency | - | - |
 | domains | `domains.list` | yes (`GET domains`) | yes | yes | viewer | - | - | merchant-ai |
+| finance | `finance.bank.clear` | yes (`POST finance/bank-clearances`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
 | finance | `finance.expenses.create` | yes (`POST finance/expenses`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.expenses.delete` | yes (`DELETE finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.expenses.get` | yes (`GET finance/expenses/[id]`) | yes | yes | manager | - | - | - |
@@ -116,6 +117,9 @@ Totals: 261 merchant capabilities; 234 available to AI (36 only as approvals or 
 | finance | `finance.erp_report` | yes (`GET finance/reports/[report]`) | yes | yes | manager | - | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
+| finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
+| finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | erp-purchasing |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
@@ -290,6 +294,7 @@ Totals: 261 merchant capabilities; 234 available to AI (36 only as approvals or 
 | `POST api-clients/[id]/reject` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `GET storefront-key` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST subscription/qa/advance` | QA time control for the subscription acceptance suite: QA test businesses in sandbox mode, owner in a QA session or platform admin only; never a business operation. |
+| `POST subscription/qa/idempotency-probe` | QA check for the subscription acceptance suite (does Tap honour reference.idempotent): QA test businesses in sandbox mode, owner in a QA session or platform admin only; never a business operation. |
 | `POST domains/[id]/primary` | Changing the primary domain or removing a domain affects the live website address; owner action in the Sedra app. |
 | `POST domains/[id]/remove` | Changing the primary domain or removing a domain affects the live website address; owner action in the Sedra app. |
 | `GET experience` | Sedra app screen configuration; not a business operation. |

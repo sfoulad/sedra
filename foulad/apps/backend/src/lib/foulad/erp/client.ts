@@ -102,7 +102,7 @@ export function signedHeaders(cfg: Pick<ErpGatewayConfig, "keyId" | "secret">, m
  *    would refuse anyway. The event goes to the dead letter.
  */
 export type ErpOutcome =
-  | { kind: "applied"; document: string; status: number; duplicate: boolean }
+  | { kind: "applied"; document: string; status: number; duplicate: boolean; /** The `quotation` block ERP returns with quotation events (ERP-computed totals and status). */ result?: Record<string, unknown> }
   | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
   | { kind: "retryable"; reason: string; status: number | null }
   | { kind: "permanent"; reason: string; status: number | null }
@@ -128,7 +128,8 @@ export function classifyResponse(status: number, body: any): ErpOutcome {
   const m = unwrap(body)
   if (status >= 200 && status < 300) {
     const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
-    return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true } : { kind: "retryable", reason: "missing_document_name", status }
+    const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
+    return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
   if (status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
@@ -253,14 +254,15 @@ export async function provisionStatus(cfg: ErpGatewayConfig, business: string, o
   return fromTransport(await transport(cfg, "GET", PROVISION_STATUS_PATH, business, Buffer.alloc(0), opts), classifyProvision)
 }
 
-export type ErpSiteStatus = { business_id: string; company: string | null; currency: string | null; schema: boolean; profile_version: number | null }
+export type ErpSiteStatus = { business_id: string; company: string | null; currency: string | null; schema: boolean; profile_version: number | null; /** Present once ERP reports what it supports (sedra-erp quotations proposal). */ event_types?: string[]; capabilities?: string[] }
 /** GET sedra_erp.api.status: proves the site is bound to this business (business_id must equal the signed one). */
 export async function siteStatus(cfg: ErpGatewayConfig, business: string, opts: ErpSendOptions = {}): Promise<{ kind: "ok"; status: ErpSiteStatus } | { kind: "not_ready"; reason: string; status: number | null } | { kind: "retryable"; reason: string; status: number | null }> {
   const t = await transport(cfg, "GET", STATUS_PATH, business, Buffer.alloc(0), opts)
   if (t.kind !== "response") return { kind: t.kind === "permanent" ? "not_ready" : "retryable", reason: t.reason, status: null }
   const m = unwrap(t.body)
   if (t.status === 200 && m?.ok === true && m.business_id === business) {
-    return { kind: "ok", status: { business_id: m.business_id, company: typeof m.company === "string" ? m.company.slice(0, 140) : null, currency: typeof m.currency === "string" ? m.currency : null, schema: m.schema === true, profile_version: Number.isInteger(m.profile_version) ? m.profile_version : null } }
+    return { kind: "ok", status: { business_id: m.business_id, company: typeof m.company === "string" ? m.company.slice(0, 140) : null, currency: typeof m.currency === "string" ? m.currency : null, schema: m.schema === true, profile_version: Number.isInteger(m.profile_version) ? m.profile_version : null,
+      ...(Array.isArray(m.event_types) ? { event_types: m.event_types.filter((x: unknown) => typeof x === "string").slice(0, 100) } : {}), ...(Array.isArray(m.capabilities) ? { capabilities: m.capabilities.filter((x: unknown) => typeof x === "string").slice(0, 50) } : {}) } }
   }
   if (t.status === 404 || t.status === 403) return { kind: "not_ready", reason: `http_${t.status}`, status: t.status }
   return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
@@ -361,7 +363,11 @@ export type ErpDocumentResult =
  */
 export async function erpDocument(cfg: ErpGatewayConfig, business: string, eventId: string, kind: ErpDocumentKind, language: "en" | "ar", opts: ErpSendOptions = {}): Promise<ErpDocumentResult> {
   if (!ID_RE.test(eventId) || !["invoice", "credit_note", "receipt"].includes(kind) || !["en", "ar"].includes(language)) return { kind: "invalid", detail: "request", status: 422 }
-  const t = await transport(cfg, "POST", DOCUMENT_PATH, business, Buffer.from(JSON.stringify({ event_id: eventId, kind, language }), "utf8"), opts)
+  return classifyDocument(await transport(cfg, "POST", DOCUMENT_PATH, business, Buffer.from(JSON.stringify({ event_id: eventId, kind, language }), "utf8"), opts), language)
+}
+
+/** Maps the transport result of a document call (shared by invoices and quotations). */
+function classifyDocument(t: Transport, language: "en" | "ar"): ErpDocumentResult {
   if (t.kind !== "response") return t
   const m = unwrap(t.body)
   if (t.status === 200 && m?.ok === true && typeof m.pdf_base64 === "string" && typeof m.sha256 === "string") {
@@ -375,4 +381,31 @@ export async function erpDocument(cfg: ErpGatewayConfig, business: string, event
   if (t.status === 422) return { kind: "invalid", detail: typeof m?.detail === "string" ? m.detail.slice(0, 200) : null, status: 422 }
   if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
   return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+/** One Sedra quotation as ERP holds it (the `quotation` block of sedra_erp quotations.shape_state). Money is decimal strings, computed by ERP. */
+export type ErpQuotationState = {
+  quotation_id: string | null; document: string; version: number; status: "draft" | "sent" | "converted" | "lost" | "expired" | "cancelled"; erp_status: string | null; docstatus: number
+  currency: string | null; date: string; valid_until: string | null; net_total: string; vat_total: string; grand_total: string
+  lines: { sku: string | null; description: string | null; qty: string; price: string; amount: string }[]; taxes: { description: string | null; amount: string }[]; order_id: string | null; invoice: string | null
+}
+export type ReconcileQuotationsResult = { kind: "ok"; quotations: Record<string, ErpQuotationState>; missing: string[] } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+/** POST sedra_erp.api.reconcile with `quotation_ids` (1 to 200 Sedra quotation ids): ERP's current number, status and computed totals. Read-only. */
+export async function reconcileQuotations(cfg: ErpGatewayConfig, business: string, quotationIds: string[], opts: ErpSendOptions = {}): Promise<ReconcileQuotationsResult> {
+  const ids = [...new Set(quotationIds)].slice(0, 200)
+  if (!ids.length) return { kind: "ok", quotations: {}, missing: [] }
+  const t = await transport(cfg, "POST", RECONCILE_PATH, business, Buffer.from(JSON.stringify({ quotation_ids: ids }), "utf8"), opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && m.quotations && typeof m.quotations === "object") return { kind: "ok", quotations: m.quotations, missing: Array.isArray(m.missing_quotations) ? m.missing_quotations : [] }
+  // An ERP that predates quotations rejects the unknown key (or the empty event_ids) with 422.
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+/** POST sedra_erp.api.document with kind "quotation": the PDF of a SENT quotation, once per language (same once-only rule as invoices). */
+export async function erpQuotationDocument(cfg: ErpGatewayConfig, business: string, quotationId: string, language: "en" | "ar", opts: ErpSendOptions = {}): Promise<ErpDocumentResult> {
+  if (!SHORT_RE.test(quotationId) || !["en", "ar"].includes(language)) return { kind: "invalid", detail: "request", status: 422 }
+  return classifyDocument(await transport(cfg, "POST", DOCUMENT_PATH, business, Buffer.from(JSON.stringify({ quotation_id: quotationId, kind: "quotation", language }), "utf8"), opts), language)
 }
