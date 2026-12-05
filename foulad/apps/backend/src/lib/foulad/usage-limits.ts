@@ -156,16 +156,37 @@ export async function assertCartOrderAllowance(c: C, cartId: string, o: { atComp
 }
 
 /**
- * limits.monthly_reservations for a new booking (every channel), called inside the booking transaction after a
- * per-business advisory lock, so concurrent holds cannot pass the limit. Online channels (the shopper's own device) get
- * the checkout overflow and a message without plan details; staff channels get the plan message.
+ * limits.monthly_reservations for a new booking (every channel), in two parts so the booking transaction never needs a
+ * second database connection while it holds a lock:
+ * 1. `reservationAllowance` (before the transaction): plan limit, period and overflow. `null` when the limit is unset,
+ *    and then no lock is taken at all.
+ * 2. `enforceReservationAllowance` (inside the transaction): a per-business advisory lock, then one count on the
+ *    transaction's own connection. Concurrent holds cannot pass the limit.
+ * Online channels (the shopper's own device) get the checkout overflow and a message without plan details; staff
+ * channels get the plan message.
  */
-export async function assertReservationAllowance(c: C, trx: any, tenantId: string, online: boolean) {
-  await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:usage:monthly_reservations:${tenantId}`])
-  try {
-    await assertUsage(c, tenantId, "monthly_reservations", { overflow: online })
-  } catch (e: any) {
-    if (!online || e?.details?.reason !== "plan_limit_reached") throw e
+export type ReservationAllowance = { tenantId: string; online: boolean; limit: number; extra: number; period: { start: Date; end: Date }; plan: string | null }
+
+export async function reservationAllowance(c: C, tenantId: string, online: boolean): Promise<ReservationAllowance | null> {
+  const ent = await entitlementsOf(c, tenantId)
+  const limit = ent.limits.monthly_reservations
+  if (limit === undefined || limit === null) return null
+  const period = await billingPeriod(c, tenantId)
+  const extra = online ? await overflowOf(c, tenantId) : 0
+  return { tenantId, online, limit, extra, period: { start: period.start, end: period.end }, plan: ent.plan?.code ?? null }
+}
+
+export async function enforceReservationAllowance(trx: any, a: ReservationAllowance | null) {
+  if (!a) return
+  await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:usage:monthly_reservations:${a.tenantId}`])
+  const used = n(await trx.raw(
+    `select count(*)::int as n from foulad_booking where tenant_id = ? and deleted_at is null and status <> 'expired' and rescheduled_from_id is null and created_at >= ? and created_at < ?`,
+    [a.tenantId, a.period.start, a.period.end]))
+  if (used + 1 <= a.limit + a.extra) return
+  if (a.online) {
     throw new FouladError("forbidden", SHOPPER_BOOKING_MESSAGE, { reason: "capacity_reached", code: "store_unavailable", channel: "booking" }, { en: SHOPPER_BOOKING_MESSAGE, ar: SHOPPER_BOOKING_MESSAGE_AR })
   }
+  throw new FouladError("forbidden", MESSAGES.monthly_reservations, {
+    reason: "plan_limit_reached", limit_key: "limits.monthly_reservations", limit: a.limit, used, plan: a.plan, period_end: a.period.end.toISOString(),
+  })
 }

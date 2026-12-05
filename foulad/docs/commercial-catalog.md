@@ -55,7 +55,7 @@ everyone else; an exception is a custom allowance on the business.
 | --- | --- | --- | --- |
 | products | products of the business that are not deleted, any status (draft, published, archived) | variants, deleted products | `catalog.products.create` (every channel), under a per-business lock |
 | monthly_orders | orders in the business's own sales channels created in the period, cancelled included | draft orders, open carts | `orders.create` (no overflow, locked); shopper checkout before a payment session is created and at completion for carts with no online payment session (checkout overflow) |
-| monthly_reservations | bookings created in the period, cancelled and no-show included | expired holds, the replacement booking of a reschedule | every new booking (`createHold`), under a per-business advisory lock; online channels get the overflow |
+| monthly_reservations | bookings created in the period, cancelled and no-show included | expired holds, the replacement booking of a reschedule | every new booking (`createHold`): the limit is read before the booking transaction; inside it, a per-business advisory lock and one count on the transaction's own connection (no lock when the limit is unset); online channels get the overflow |
 
 - **Period:** the billing account's current period when it has one that contains now; otherwise the calendar month in
   Bahrain time (UTC+3). Counters are computed from records, so they reset with the period.

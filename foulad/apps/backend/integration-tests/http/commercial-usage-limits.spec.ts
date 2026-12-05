@@ -1,12 +1,13 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { provisionTenant } from "../../src/lib/foulad/provision"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 import { BOOKING_MODULE } from "../../src/modules/booking"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { assignPlan } from "../../src/lib/foulad/plans"
 import { invalidateModuleGate } from "../../src/lib/foulad/business-modules"
-import { assertCartOrderAllowance, assertReservationAllowance, assertUsage, calendarMonthBahrain, countUsage, usageSnapshot } from "../../src/lib/foulad/usage-limits"
+import { assertCartOrderAllowance, assertUsage, calendarMonthBahrain, countUsage, usageSnapshot } from "../../src/lib/foulad/usage-limits"
+import { createHold } from "../../src/lib/foulad/booking/engine"
+import { provisionTenant as provision, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { OfferSchema } from "../../src/lib/foulad/commercial-catalogue"
 
 jest.setTimeout(240 * 1000)
@@ -19,7 +20,7 @@ jest.setTimeout(240 * 1000)
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME || undefined,
   env: {},
-  testSuite: ({ getContainer }) => {
+  testSuite: ({ api, getContainer }) => {
     describe("commercial usage limits", () => {
       let shop: any
       const owner = () => ({ type: "user" as const, id: "user_it_ul_owner", scopes: "*" as const, platformAdmin: false, memberships: { [shop.tenant.id]: "owner" as const } })
@@ -42,7 +43,7 @@ medusaIntegrationTestRunner({
       })
 
       beforeEach(async () => {
-        shop = await provisionTenant(getContainer(), { handle: `ul-shop-${Date.now()}`, name: "Usage Shop", currency_code: "bhd" } as any)
+        shop = await provision(getContainer(), { handle: `ul-shop-${Date.now()}`, name: "Usage Shop", currency_code: "bhd" } as any)
       })
 
       it("products: refuses past the limit, concurrent creates cannot pass it, nothing is deleted", async () => {
@@ -87,25 +88,109 @@ medusaIntegrationTestRunner({
         expect(snap.period.source).toBe("calendar_month")
       })
 
-      it("monthly reservations: expired holds and reschedules do not count; the lock serialises concurrent holds", async () => {
+      it("monthly orders over HTTP: a payment session is refused before it is created; an online session is never refused at completion", async () => {
         const c = getContainer()
-        await plan({ monthly_reservations: 3 }, 0)
+        const qa = await provision(c, { handle: `qa-ul-${Date.now()}`, name: "QA Usage Shop", currency_code: "bhd" } as any)
+        const h = { headers: { "x-publishable-api-key": qa.publishable_key }, validateStatus: () => true }
+        const qaOwner = { type: "user" as const, id: "user_it_ul_qa", scopes: "*" as const, platformAdmin: false, memberships: { [qa.tenant.id]: "owner" as const } }
+        const made: any = await invokeCapability(c, qaOwner, { capability: "catalog.products.create", tenant: qa.tenant.handle, input: { title: "Mug", status: "published", variants: [{ price: 3.5, initial_stock: 20 }] }, idempotency_key: `it-ul-qa-${Date.now()}` }, { channel: "app" })
+        expect(made.ok).toBe(true)
+        const { data: [p] } = await c.resolve("query").graph({ entity: "product", fields: ["variants.id"], filters: { id: made.data.id } })
+        const cartWithCollection = async () => {
+          const cart = await api.post("/store/carts", { region_id: qa.region_id, email: "shopper@sedra-it.invalid", items: [{ variant_id: p.variants[0].id, quantity: 1 }] }, h)
+          expect(cart.status).toBe(200)
+          const pc = await api.post("/store/payment-collections", { cart_id: cart.data.cart.id }, h)
+          expect(pc.status).toBe(200)
+          return { cartId: cart.data.cart.id as string, pcId: pc.data.payment_collection.id as string }
+        }
+        const sessions = async (pcId: string) => (await c.resolve("query").graph({ entity: "payment_collection", fields: ["payment_sessions.id"], filters: { id: pcId } })).data[0].payment_sessions ?? []
+        const setPlan = async (limit: number | null) => {
+          const code = `ul-qa-${Date.now()}-${++n}`
+          await (c.resolve(BUSINESS_MODULE) as any).createPlans({ code, name: code, version: 1, status: "active", classification: "commercial", entitlements: { modules: { "commerce.physical": true }, features: {}, limits: limit === null ? {} : { monthly_orders: limit } }, prices: null, offer: OfferSchema.parse({ internal: { checkout_overflow: 0 } }) })
+          await assignPlan(c, qa.tenant.id, code)
+          invalidateModuleGate(qa.tenant.id)
+        }
+        const orderAt = () => c.resolve(Modules.ORDER).createOrders([{ email: "ul@example.com", currency_code: "bhd", sales_channel_id: qa.sales_channel_id, region_id: qa.region_id, status: "pending", items: [{ title: "x", quantity: 1, unit_price: 1 }] } as any])
+
+        // Under the limit: an online (sandbox) payment session opens.
+        await setPlan(1)
+        const early = await cartWithCollection()
+        const opened = await api.post(`/store/payment-collections/${early.pcId}/payment-sessions`, { provider_id: SANDBOX_PROVIDER_ID, data: { scenario: "success" } }, h)
+        expect(opened.status).toBe(200)
+        expect(await sessions(early.pcId)).toHaveLength(1)
+
+        // The limit is reached meanwhile.
+        await orderAt()
+        expect(await countUsage(c, qa.tenant.id, "monthly_orders")).toBe(1)
+
+        // A new checkout is refused before any payment session exists (no gateway is reached).
+        const late = await cartWithCollection()
+        const refused = await api.post(`/store/payment-collections/${late.pcId}/payment-sessions`, { provider_id: SANDBOX_PROVIDER_ID, data: { scenario: "success" } }, h)
+        expect(refused.status).toBe(403)
+        expect(refused.data.error ?? refused.data).toMatchObject({ details: { reason: "capacity_reached", code: "store_unavailable", channel: "checkout" } })
+        expect(JSON.stringify(refused.data)).not.toMatch(/limit_key|plan_limit|"used"/)
+        expect(await sessions(late.pcId)).toHaveLength(0)
+
+        // The cart that already has an online session is not refused at completion, at or over the limit.
+        await expect(assertCartOrderAllowance(c, early.cartId, { atCompletion: true })).resolves.toBeUndefined()
+        await orderAt()
+        await expect(assertCartOrderAllowance(c, early.cartId, { atCompletion: true })).resolves.toBeUndefined()
+        const done = await api.post(`/store/carts/${early.cartId}/complete`, {}, h)
+        const reasonOf = (r: any) => (r.data?.error ?? r.data)?.details?.reason
+        expect(reasonOf(done)).not.toBe("capacity_reached")
+        // A cart without an online session is refused at completion (offline methods, free carts).
+        const offline = await api.post(`/store/carts/${late.cartId}/complete`, {}, h)
+        expect(offline.status).toBe(403)
+        expect(reasonOf(offline)).toBe("capacity_reached")
+      })
+
+      it("monthly reservations through createHold: expired holds and reschedules do not count; parallel holds beyond the pool size neither stall nor pass the limit", async () => {
+        const c = getContainer()
+        const t = shop.tenant.id
+        await plan({ monthly_reservations: 4 }, 0)
         await booking("confirmed")
         await booking("cancelled")
         await booking("expired")
         await booking("confirmed", { rescheduled_from_id: "bkg_prev" })
-        expect(await countUsage(c, shop.tenant.id, "monthly_reservations")).toBe(2)
-        const knex = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-        const attempt = () => knex.transaction(async (trx: any) => {
-          await assertReservationAllowance(c, trx, shop.tenant.id, false)
-          await booking("hold")
-        }).then(() => "ok", (e: any) => e?.details?.reason)
-        const results = await Promise.all([attempt(), attempt(), attempt()])
-        expect(results.filter((r) => r === "ok")).toHaveLength(1)
-        expect(results.filter((r) => r === "plan_limit_reached")).toHaveLength(2)
-        // Online channel: shopper message, no plan details.
-        const online = await knex.transaction((trx: any) => assertReservationAllowance(c, trx, shop.tenant.id, true)).catch((x: any) => x)
-        expect(online).toMatchObject({ details: { reason: "capacity_reached", code: "store_unavailable", channel: "booking" } })
+        expect(await countUsage(c, t, "monthly_reservations")).toBe(2)
+
+        const bk = c.resolve(BOOKING_MODULE) as any
+        const loc = await bk.createBookingLocations({ tenant_id: t, name: "Main", timezone: "Asia/Bahrain" })
+        const staff = await bk.createBookingStaffs({ tenant_id: t, display_name: "Staff", location_ids: [loc.id] })
+        const svc = await bk.createBookingServices({ tenant_id: t, name: "Session", price: 0, currency_code: "bhd", duration_min: 30, min_notice_min: 0, max_advance_days: 30, slot_interval_min: 30, location_ids: [loc.id] })
+        const rules: any[] = []
+        for (let weekday = 0; weekday < 7; weekday++) {
+          rules.push({ tenant_id: t, owner_type: "location", owner_id: loc.id, weekday, start_time: "00:00", end_time: "24:00" })
+          rules.push({ tenant_id: t, owner_type: "staff", owner_id: staff.id, location_id: loc.id, weekday, start_time: "00:00", end_time: "24:00" })
+        }
+        await bk.createBookingRules(rules)
+
+        // A connection pool smaller than the number of parallel holds: a hold that needed a second connection while it
+        // held the reservation lock would stall here until the acquire timeout.
+        const real = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+        const small = require("knex")({ client: "pg", connection: real.client.config.connection, pool: { min: 0, max: 2, acquireTimeoutMillis: 8000 } })
+        const container = { resolve: (k: string, o?: any) => (k === ContainerRegistrationKeys.PG_CONNECTION ? small : c.resolve(k, o)) }
+        const base = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 2, 6, 0))
+        const hold = (i: number, channel = "app") => createHold({ container, tenantId: t }, {
+          serviceId: svc.id, locationId: loc.id, startsAt: new Date(base.getTime() + i * 60 * 60 * 1000), channel,
+          ...(channel === "app" ? { staffRecorded: true, guest: { name: "Walk-in", phone: "+15555550123" }, createdBy: "user:user_it_ul_owner" } : { customerId: "cus_it_ul", createdBy: "customer:cus_it_ul" }),
+        }).then(() => "ok", (e: any) => e?.details?.reason ?? e?.message)
+        try {
+          const started = Date.now()
+          const results = await Promise.all(Array.from({ length: 6 }, (_, i) => hold(i)))
+          expect(Date.now() - started).toBeLessThan(8000)
+          expect(results.filter((r) => r === "ok")).toHaveLength(2)
+          expect(results.filter((r) => r === "plan_limit_reached")).toHaveLength(4)
+          expect(await countUsage(c, t, "monthly_reservations")).toBe(4)
+          // Online channel: the shopper message, no plan details.
+          const online = await hold(10, "website")
+          expect(online).toBe("capacity_reached")
+          // Unset limit: no lock and no limit.
+          await plan({}, 0)
+          expect(await hold(11)).toBe("ok")
+        } finally {
+          await small.destroy()
+        }
       })
 
       it("billing month is the calendar month in Bahrain time", () => {
