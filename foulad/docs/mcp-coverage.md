@@ -291,6 +291,7 @@ Totals: 263 merchant capabilities; 236 available to AI (39 only as approvals or 
 | `POST api-clients/[id]/approve` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST api-clients/[id]/reject` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `GET storefront-key` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
+| `POST subscription/qa/advance` | QA time control for the subscription acceptance suite: QA test businesses in sandbox mode, owner in a QA session or platform admin only; never a business operation. |
 | `POST domains/[id]/primary` | Changing the primary domain or removing a domain affects the live website address; owner action in the Sedra app. |
 | `POST domains/[id]/remove` | Changing the primary domain or removing a domain affects the live website address; owner action in the Sedra app. |
 | `GET experience` | Sedra app screen configuration; not a business operation. |

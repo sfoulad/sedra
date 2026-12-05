@@ -535,7 +535,8 @@ medusaIntegrationTestRunner({
       it("capabilities: owner changes and cancels with approval for AI, a manager only reads, another business is isolated", async () => {
         const got = await run(manager(), "subscription.get", {})
         expect(got.ok).toBe(true)
-        expect(got.data).toMatchObject({ charging_live: false, available_providers: [{ id: "tap" }, { id: "apple" }, { id: "sandbox" }, { id: "manual" }] })
+        expect(got.data).toMatchObject({ charging_live: false, available_providers: [{ id: "tap" }, { id: "sandbox" }, { id: "manual" }] })
+        expect((got.data.available_providers as any[]).some((p) => p.id === "apple")).toBe(false)
 
         const denied = await run(manager(), "subscription.change", { plan_code: "pro", cycle: "monthly" })
         expect(denied.ok).toBe(false)
