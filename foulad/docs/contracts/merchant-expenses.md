@@ -167,11 +167,19 @@ Input VAT is judged by the business's VAT registration **on the expense date** (
   `effective_to` is allowed only with `registered: false` (the date a registration ended, inclusive) and must not be
   before `effective_from`; otherwise `400 invalid_input / invalid_effective_date` or `effective_to_requires_deregistration`.
 - **Rule:** an expense may carry `vat_amount` only when the business was registered on its `date`: `effective_from <= date`
-  and (no `effective_to` or `date <= effective_to`). A registration recorded without dates (before these fields existed)
-  counts for every date, so owners should record the real `effective_from`. A business that has never been registered
-  has no registration on any date.
+  and (no `effective_to` or `date <= effective_to`). Owner decision 2026-12-05: a registration without a recorded
+  `effective_from` (including those recorded before the field existed) is not assumed for any date and no date is
+  invented; VAT on an expense is refused with `vat_effective_from_required` until the owner records the real date
+  (charging VAT at checkout is unaffected: it follows `registered`). A business that has never been registered has no
+  registration on any date.
+- **Reconciliation flags:** `GET` and `POST …/vat` also return `needs_effective_from` (a registration without its date)
+  and `expenses_to_review` (expenses that carry VAT on a date the registration does not cover; all VAT expenses while the
+  date is unknown). Existing expenses are never changed by a registration change: they are counted for the owner to
+  review and correct (remove the VAT or fix the date).
 - **Refusals** (`400 invalid_input`, on create, update and in the approval preview):
   - `vat_not_registered`: the business has no registration at all (unchanged).
+  - `vat_effective_from_required`: it is registered but the date the registration took effect is not recorded.
+    `details`: `expense_date`, `effective_from: null`, `effective_to`, `registration_state: "effective_from_unknown"`.
   - `vat_not_registered_on_date`: it has, but not on the expense date. `details`: `expense_date`, `effective_from`,
     `effective_to` (either may be `null`) and `registration_state` (`before_effective_from` or `after_effective_to`).
     The user message says to remove the VAT or correct the date.

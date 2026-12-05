@@ -54,20 +54,22 @@ export function vatWindowOf(t: any): VatWindow {
   return { effective_from: validDate(o.effective_from) ? o.effective_from : null, effective_to: validDate(o.effective_to) ? o.effective_to : null }
 }
 
-export type VatStatusOn = VatWindow & { registered: boolean; reason: null | "never_registered" | "before_effective_from" | "after_effective_to" }
+export type VatStatusOn = VatWindow & { registered: boolean; reason: null | "never_registered" | "before_effective_from" | "after_effective_to" | "effective_from_unknown" }
 
 /**
- * Whether the business was VAT registered ON a calendar date (an expense's or transaction's date), not today. A
- * registration with no effective dates (recorded before they existed) applies to every date. A business that is no
- * longer registered but recorded `effective_to` was registered up to and including that date; with no `effective_to`
- * it is treated as never registered.
+ * Whether the business was VAT registered ON a calendar date (an expense's or transaction's date), not today. Owner
+ * decision 2026-12-05: a registration whose effective date was never recorded is NOT assumed for any past date and no
+ * date is invented: such a date is `effective_from_unknown` (not registered for input VAT) until the merchant records
+ * the real `effective_from`. A business that is no longer registered but recorded `effective_to` was registered up to
+ * and including that date; with no `effective_to` it is treated as never registered.
  */
 export function vatStatusOn(t: any, date: string): VatStatusOn {
   const w = vatWindowOf(t)
   const v = settingsOf(t).vat
   const flagged = !!v && typeof v === "object" && v.registered === true
   if (!flagged && !w.effective_to) return { ...w, registered: false, reason: "never_registered" }
-  if (w.effective_from && date < w.effective_from) return { ...w, registered: false, reason: "before_effective_from" }
+  if (!w.effective_from) return { ...w, registered: false, reason: "effective_from_unknown" }
+  if (date < w.effective_from) return { ...w, registered: false, reason: "before_effective_from" }
   if (w.effective_to && date > w.effective_to) return { ...w, registered: false, reason: "after_effective_to" }
   return { ...w, registered: true, reason: null }
 }
@@ -128,6 +130,24 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   const next = vatRegistrationOf({ settings: { vat } })
   // changed: the caller starts recalcAfterVatChange once the change is recorded (route: after the audit).
   return { previous, vat: next, window, changed: previous.registered !== next.registered }
+}
+
+/**
+ * What the merchant still has to settle about VAT dates (read-only, tenant-scoped): `needs_effective_from` when a
+ * registration (current, or ended with effective_to) has no recorded effective_from; `expenses_to_review` counts the
+ * business's expenses that carry VAT on a date the registration does not cover (all VAT expenses while the date is
+ * unknown). Existing records are never changed: they are flagged for the merchant to review.
+ */
+export async function vatReconciliationOf(c: any, t: any): Promise<{ needs_effective_from: boolean; expenses_to_review: number }> {
+  const w = vatWindowOf(t)
+  const v = settingsOf(t).vat
+  const flagged = !!v && typeof v === "object" && v.registered === true
+  const needs = (flagged || !!w.effective_to) && !w.effective_from
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select count(*)::int as n from foulad_expense where tenant_id = ? and deleted_at is null and vat_amount is not null
+        and (?::text is null or expense_date < ? or (?::text is not null and expense_date > ?))`,
+    [t.id, w.effective_from, w.effective_from, w.effective_to, w.effective_to])
+  return { needs_effective_from: needs, expenses_to_review: rows[0]?.n ?? 0 }
 }
 
 /** The Bahrain tax region's provider (null when there is none). */

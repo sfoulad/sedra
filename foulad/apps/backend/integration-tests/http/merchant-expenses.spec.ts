@@ -8,7 +8,7 @@ import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { localDate } from "../../src/lib/foulad/expenses"
-import { setVatRegistration } from "../../src/lib/foulad/vat"
+import { setVatRegistration, vatReconciliationOf } from "../../src/lib/foulad/vat"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 jest.setTimeout(240 * 1000)
@@ -111,7 +111,7 @@ medusaIntegrationTestRunner({
         const plain = await run(owner(), "finance.expenses.create", { ...gross, amount: 5 })
         expect(plain.data.expense).toMatchObject({ amount: "5.000", vat_amount: null, net_amount: "5.000", supplier_vat_number: null, document_number: null, source: "manual" })
 
-        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345" }, "user_it_exp_owner")
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345", effective_from: "2020-01-01" }, "user_it_exp_owner")
 
         const made = await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1.05, supplier_vat_number: "1234 5678 9012 345", document_number: " SUP-77 " })
         expect(made.ok).toBe(true)
@@ -159,7 +159,7 @@ medusaIntegrationTestRunner({
       it("amount and vat_amount accept a decimal string as well as a number; extra decimals are refused, never rounded", async () => {
         // A separate actor: the pipeline limits writes per actor (30 a minute), and the other tests share the owner above.
         const strOwner = () => ({ ...owner(), id: "user_it_exp_string_owner" })
-        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345" }, "user_it_exp_owner")
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345", effective_from: "2020-01-01" }, "user_it_exp_owner")
         const base = { date: today(), category: "equipment", payment_method: "card" }
         const asString = await run(strOwner(), "finance.expenses.create", { ...base, amount: "11.550", vat_amount: "1.050" })
         const asNumber = await run(strOwner(), "finance.expenses.create", { ...base, amount: 11.55, vat_amount: 1.05 })
@@ -226,6 +226,26 @@ medusaIntegrationTestRunner({
         expect(pv.changes).toEqual({ vat_amount: { from: "1.050", to: "1.200" } })
         expect(pv.before).toMatchObject({ vat_amount: "1.050", cost_amount: "10.500" })
         expect(pv.after).toMatchObject({ vat_amount: "1.200", cost_amount: "10.350" })
+      })
+
+      it("a registration without its real effective date is never assumed; existing VAT expenses outside the registration are flagged, not changed", async () => {
+        const c = getContainer()
+        const legacyOwner = () => ({ ...owner(), id: "user_it_exp_legacy_owner" })
+        const tenantNow = async () => (c.resolve(TENANT_MODULE) as any).retrieveTenant(shop.tenant.id)
+        await setVatRegistration(c, shop.tenant.id, { registered: true, number: "123456789012345", effective_from: "2026-10-01" }, "user_it_exp_owner")
+        const kept: any = await run(legacyOwner(), "finance.expenses.create", { amount: "11.550", category: "rent", payment_method: "cash", date: today(), vat_amount: "1.050" })
+        expect(kept.ok).toBe(true)
+        // Registered without a date (as before the field existed): no date is assumed, VAT on expenses waits for it.
+        await setVatRegistration(c, shop.tenant.id, { registered: true, number: "123456789012345" }, "user_it_exp_owner")
+        const refused: any = await run(legacyOwner(), "finance.expenses.create", { amount: "2.100", category: "rent", payment_method: "cash", date: today(), vat_amount: "0.100" })
+        expect(refused.error).toMatchObject({ code: "invalid_input", details: { reason: "vat_effective_from_required" } })
+        expect(await vatReconciliationOf(c, await tenantNow())).toEqual({ needs_effective_from: true, expenses_to_review: 1 })
+        // The real date is later than an existing VAT expense: that expense is flagged for review and left as it was.
+        const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)
+        await setVatRegistration(c, shop.tenant.id, { registered: true, number: "123456789012345", effective_from: tomorrow }, "user_it_exp_owner")
+        expect(await vatReconciliationOf(c, await tenantNow())).toEqual({ needs_effective_from: false, expenses_to_review: 1 })
+        const again: any = await run(legacyOwner(), "finance.expenses.get", { id: kept.data.expense.id })
+        expect(again.data.expense).toMatchObject({ vat_amount: "1.050", amount: "11.550" })
       })
 
       it("replays the same idempotency key instead of recording twice", async () => {

@@ -252,7 +252,7 @@ describe("input VAT on expenses (finance S0)", () => {
   })
 
   it("preview shows the VAT that will be recorded and validates it", async () => {
-    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { effective_from: "2020-01-01", registered: true, number: "123456789012345" } } }) }) }
     const unreg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: {} }) }) }
     const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: 11, vat_amount: 1, supplier_vat_number: "1234 5678 9012 345", document_number: " S-77 " })
     expect(p.will_record).toMatchObject({ amount: "11.000", vat_amount: "1.000", supplier_vat_number: "123456789012345", document_number: "S-77" })
@@ -306,7 +306,7 @@ describe("decimal strings as amounts (parsed exactly, never rounded)", () => {
     expect(update.input.safeParse({ id: "exp_1", amount: 12.345, vat_amount: null }).success).toBe(true)
   })
   it("preview shows the exact string amount that would be recorded", async () => {
-    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { effective_from: "2020-01-01", registered: true, number: "123456789012345" } } }) }) }
     const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.55", vat_amount: "1.05" })
     expect(p.will_record).toMatchObject({ amount: "11.550", vat_amount: "1.050" })
     await expect(previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.5555" })).rejects.toMatchObject({ details: { reason: "too_many_decimals" } })

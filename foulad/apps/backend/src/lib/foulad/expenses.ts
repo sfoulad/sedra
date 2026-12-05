@@ -132,6 +132,12 @@ export function assertVatEligibleOn(t: any, date: string) {
     throw new FouladError("invalid_input", "VAT can be recorded only for a VAT-registered business", { reason: "vat_not_registered" },
       { en: "VAT can be recorded only after the business records its VAT registration", ar: "لا يمكن تسجيل ضريبة القيمة المضافة إلا بعد تسجيل النشاط في الضريبة" })
   }
+  if (st.reason === "effective_from_unknown") {
+    throw new FouladError("invalid_input", "Record the date the VAT registration took effect before recording VAT on expenses",
+      { reason: "vat_effective_from_required", expense_date: date, effective_from: null, effective_to: st.effective_to, registration_state: st.reason },
+      { en: "Add the date your VAT registration took effect (in VAT settings) before recording VAT on an expense. Sedra does not assume a date.",
+        ar: "أضف تاريخ سريان تسجيلك في ضريبة القيمة المضافة (في إعدادات الضريبة) قبل تسجيل الضريبة على مصروف. لا تفترض سيدرا أي تاريخ." })
+  }
   const msg = st.reason === "before_effective_from"
     ? `The business was not VAT registered on ${date} (registration effective from ${st.effective_from})`
     : `The business was no longer VAT registered on ${date} (registration ended ${st.effective_to})`

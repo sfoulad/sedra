@@ -1,6 +1,6 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { getCapability } from "../capabilities"
-import { createExpense, expenseView, previewExpense, previewExpenseUpdate, updateExpense, withExpenses, expenseSummary } from "../expenses"
+import { assertVatEligibleOn, createExpense, expenseView, previewExpense, previewExpenseUpdate, updateExpense, withExpenses, expenseSummary } from "../expenses"
 import { setVatRegistration, vatStatusOn, vatWindowOf } from "../vat"
 import { TENANT_MODULE } from "../../../modules/tenant"
 
@@ -10,14 +10,18 @@ import { TENANT_MODULE } from "../../../modules/tenant"
  */
 
 const reg = (vat: any) => ({ id: "ten_a", handle: "shop", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat } })
-const R = { registered: true, number: "123456789012345" }
+const R = { registered: true, number: "123456789012345", effective_from: "2020-01-01" }
+/** A registration recorded before effective dates existed (no effective_from). */
+const LEGACY = { registered: true, number: "123456789012345" }
 const manager = { type: "user" as const, id: "usr_m", scopes: "*" as const, platformAdmin: false, memberships: { ten_a: "manager" as const } }
 const tenantContainer = (t: any, extra: any = {}) => ({ resolve: () => ({ retrieveTenant: async () => t, ...extra }) })
 const reasonOf = async (p: Promise<unknown>) => { try { await p } catch (e: any) { return e.toJSON() } return null }
 
 describe("VAT registration status on a date", () => {
-  it("legacy registration without dates counts for every date; never registered counts for none", () => {
-    expect(vatStatusOn(reg(R), "2020-01-01")).toMatchObject({ registered: true, reason: null })
+  it("a registration without a recorded effective date is not assumed for any date; never registered counts for none", () => {
+    expect(vatStatusOn(reg(LEGACY), "2020-01-01")).toMatchObject({ registered: false, reason: "effective_from_unknown", effective_from: null })
+    expect(vatStatusOn(reg(LEGACY), "2026-12-05")).toMatchObject({ registered: false, reason: "effective_from_unknown" })
+    expect(() => assertVatEligibleOn(reg(LEGACY), "2026-12-05")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "vat_effective_from_required" }) }))
     expect(vatStatusOn(reg(undefined), "2026-11-01")).toMatchObject({ registered: false, reason: "never_registered" })
     expect(vatStatusOn(reg({ registered: false, number: null }), "2026-11-01")).toMatchObject({ registered: false, reason: "never_registered" })
   })
