@@ -1115,7 +1115,11 @@
             "profile.updated",
             "purchase.invoiced",
             "purchase.paid",
-            "bank.cleared"
+            "bank.cleared",
+            "quotation.upserted",
+            "quotation.sent",
+            "quotation.lost",
+            "quotation.converted"
           ],
           "mappedType": "enum"
         },
