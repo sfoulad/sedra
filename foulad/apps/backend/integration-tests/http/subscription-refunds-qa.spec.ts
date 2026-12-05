@@ -16,6 +16,7 @@ import { QA_SESSION_PROVIDER } from "../../src/lib/foulad/qa-auth"
 import { advanceSubscriptions, changeSubscription, subscriptionView } from "../../src/lib/foulad/subscriptions/service"
 import { handleTapWebhook, reconcileHostedCharges } from "../../src/lib/foulad/subscriptions/tap-flow"
 import { closeRefund, listRefunds, reconcilePendingRefunds, recordChargeback, requestRefund } from "../../src/lib/foulad/subscriptions/refunds"
+import { platformOverview, subscriptionsReport } from "../../src/lib/foulad/reporting"
 import { qaAdvanceBusiness, qaIdempotencyProbe } from "../../src/lib/foulad/subscriptions/qa-advance"
 import { setTapBillingTransport, TapTransportError } from "../../src/lib/foulad/subscriptions/tap-billing"
 import { tapHashString } from "../../src/lib/foulad/gateways/tap"
@@ -40,7 +41,7 @@ function fakeTap() {
   const refundByIdem = new Map<string, string>()
   const calls: Array<{ method: string; path: string; body?: any }> = []
   let seq = 0
-  const state = { refundStatus: "REFUNDED", feeRefund: null as string | null, down: false, mitStatus: "CAPTURED", alreadyRefunded: false, loseRefundAnswer: false, replayDeclines: false }
+  const state = { refundStatus: "REFUNDED", feeRefund: null as string | null, down: false, mitStatus: "CAPTURED", alreadyRefunded: false, loseRefundAnswer: false, replayDeclines: false, declineRefunds: false, ignoreIdempotent: false }
   const transport = async (r: { method: string; path: string; body?: any; secret_key: string }) => {
     calls.push({ method: r.method, path: r.path, body: r.body })
     if (state.down) throw new TapTransportError("down")
@@ -48,7 +49,7 @@ function fakeTap() {
     if (r.method === "POST" && r.path === "/v2/charges") {
       const b = r.body
       const prior = byIdem.get(b.reference.idempotent)
-      if (prior) return { status: 200, ok: true, json: charges.get(prior) }
+      if (prior && !state.ignoreIdempotent) return { status: 200, ok: true, json: charges.get(prior) }
       const id = `chg_${++seq}`
       const merchantInitiated = b.customer_initiated === false
       const ch: any = {
@@ -62,9 +63,10 @@ function fakeTap() {
     if (r.method === "POST" && r.path === "/v2/refunds") {
       const b = r.body
       if (!charges.has(b.charge_id)) return { status: 404, ok: false, json: { errors: [{ description: "charge not found" }] } }
+      if (state.declineRefunds) return { status: 400, ok: false, json: { errors: [{ description: "Refund is not allowed right now" }] } }
       if (state.alreadyRefunded) return { status: 400, ok: false, json: { errors: [{ description: "Charge is already refunded" }] } }
       const idem = b.reference?.idempotent
-      if (idem && refundByIdem.has(idem)) {
+      if (idem && refundByIdem.has(idem) && !state.ignoreIdempotent) {
         // Tap answers a repeated idempotent reference with the original refund; with replayDeclines it declines the repeat instead.
         if (state.replayDeclines) return { status: 400, ok: false, json: { errors: [{ description: "Charge is already refunded" }] } }
         return { status: 200, ok: true, json: refunds.get(refundByIdem.get(idem)!) }
@@ -121,7 +123,7 @@ medusaIntegrationTestRunner({
       const owner = () => ({ type: "user" as const, id: "user_it_ref_owner", scopes: "*" as const, platformAdmin: false, memberships: { [shop.tenant.id]: "owner" as const } })
       const run = (actor: any, capability: string, input: any, tenant = shop.tenant.handle, channel: "app" | "mcp" = "app") =>
         invokeCapability(c(), actor, { capability, tenant, input, idempotency_key: `it-ref-${++n}-${Date.now()}` }, { channel }) as Promise<any>
-      const refund = (invoiceId: string, body: { amount?: string; reason?: string; end_subscription?: boolean }, key = `refund-key-${++n}-${Date.now()}`, now = at(1)) =>
+      const refund = (invoiceId: string, body: { amount?: string; reason?: string; end_subscription?: boolean; charge_id?: string }, key = `refund-key-${++n}-${Date.now()}`, now = at(1)) =>
         requestRefund(c(), invoiceId, { reason: "customer asked", end_subscription: false, ...body }, { key, actor: "user:admin_it", now })
 
       /** Pro monthly through a hosted Tap page paid by the customer (a saved card is left). Returns the paid invoice and the charge. */
@@ -820,7 +822,8 @@ medusaIntegrationTestRunner({
           const rev = await refundLedger(inv.id)
           expect(rev).toEqual([expect.objectContaining({ amount: `-${inv.total}`, currency_code: "bhd" })])
           const entries = (await ledger()).filter((e: any) => e.invoice_id === inv.id)
-          expect(entries.filter((e: any) => e.kind === "adjustment")).toEqual([expect.objectContaining({ amount: inv.total, reference: dup.id })])
+          expect(entries.filter((e: any) => e.kind === "overpayment")).toEqual([expect.objectContaining({ amount: inv.total, reference: dup.id })])
+          expect(entries.filter((e: any) => e.kind === "adjustment")).toHaveLength(0)
           expect(entries.filter((e: any) => e.kind === "invoice_paid")).toHaveLength(1)
           expect(entries.reduce((a: number, e: any) => a + Number(e.amount), 0)).toBeCloseTo(Number(inv.total), 6) // only the real payment remains
           const row = (await refundRows()).find((x: any) => x.idempotency_key === `stray:${dup.id}`)
@@ -841,6 +844,138 @@ medusaIntegrationTestRunner({
           expect(await refundLedger(inv.id)).toHaveLength(2)
         })
 
+        /** The ledger of one invoice as [kind, amount, reference] triples, oldest first. */
+        const book = async (invId: string) => (await ledger()).filter((e: any) => e.invoice_id === invId).sort((a: any, b: any) => +new Date(a.occurred_at) - +new Date(b.occurred_at) || (a.kind === "overpayment" ? -1 : 1)).map((e: any) => [e.kind, e.amount, e.reference])
+        const reportCollected = async () => ((await subscriptionsReport(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).revenue.collected.find((x: any) => x.currency_code === "bhd")?.amount
+        const overviewRefunds = async () => ((await platformOverview(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).by_currency.find((x: any) => x.currency_code === "bhd")
+        /** A second successful charge for an invoice that is already paid, whose automatic refund Tap declines (so it is still unreturned). */
+        const unreturnedDuplicate = async () => {
+          const { inv, ch } = await subscribePro()
+          const dup: any = { ...ch, id: "chg_dupadmin", reference: { ...ch.reference, idempotent: "dupadmin" } }
+          tap.charges.set(dup.id, dup)
+          tap.state.declineRefunds = true
+          const w = tap.chargeHook(dup)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(1))).toMatchObject({ result: "duplicate_payment", refund: "failed" })
+          tap.state.declineRefunds = false
+          return { inv, ch, dup }
+        }
+        const original = async (invId: string) => { const i = (await invoices({ id: invId }))[0]; return { number: i.number, total: i.total, tax: i.tax, subtotal: i.subtotal, status: i.status, payment_reference: i.payment_reference, refunded_total: i.refunded_total, paid_at: +new Date(i.paid_at) } }
+
+        it("overpayment: the duplicate is booked as an overpayment receipt and its refund reverses that receipt; the original invoice is untouched and collected revenue stays the one payment", async () => {
+          const { inv, ch } = await subscribePro()
+          const before = await original(inv.id)
+          const dup: any = { ...ch, id: "chg_dupreport", reference: { ...ch.reference, idempotent: "dupreport" } }
+          tap.charges.set(dup.id, dup)
+          const w = tap.chargeHook(dup)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(1))).toMatchObject({ result: "duplicate_payment", refund: "issued" })
+          expect(await book(inv.id)).toEqual([["invoice_paid", inv.total, ch.id], ["overpayment", inv.total, dup.id], ["refund", `-${inv.total}`, expect.any(String)]])
+          expect(await original(inv.id)).toEqual(before)
+          expect(await creditNotes()).toHaveLength(0)
+          expect(await reportCollected()).toBe(inv.total)
+          // A returned overpayment is not a revenue refund: the platform overview shows no refund, and a real refund shows as a positive amount that is deducted.
+          expect(await overviewRefunds()).toMatchObject({ refunds_and_credits: "0.000" })
+          await refund(inv.id, { amount: "1.000" }, "overview-partial")
+          const ov = await overviewRefunds()
+          expect(ov.refunds_and_credits).toBe("1.000")
+          expect(Number(ov.net_platform_revenue)).toBeCloseTo(Number(ov.gross_platform_revenue) - 1, 6)
+        })
+
+        it("admin refund: a normal partial refund still nets the report; returning an overpayment by charge_id books the pair, never a credit note, and leaves the invoice as it was", async () => {
+          const { inv, ch, dup } = await unreturnedDuplicate()
+          const before = await original(inv.id)
+          // The invoice's own refundable amount is not reduced by an unreturned stray, and the stray cannot be reached through the invoice's own charge.
+          const r = await refund(inv.id, { charge_id: dup.id, reason: "return the duplicate payment" }, "return-dup-key-1")
+          expect(r).toMatchObject({ replayed: false, credit_note: null, refund: { status: "succeeded", amount: inv.total, credit_note_id: null, subscription_ended: false } })
+          expect((await refundRows()).find((x: any) => x.id === r.refund.id)).toMatchObject({ provider_charge_id: dup.id, source: "admin" })
+          const posted = [...tap.refunds.values()].filter((x: any) => x.charge_id === dup.id)
+          expect(posted).toHaveLength(1)
+          expect(posted[0]).toMatchObject({ charge_id: dup.id, reason: "duplicate" })
+          expect(await book(inv.id)).toEqual([["invoice_paid", inv.total, ch.id], ["overpayment", inv.total, dup.id], ["refund", `-${inv.total}`, posted[0].id]])
+          expect(await original(inv.id)).toEqual(before)
+          expect(await creditNotes()).toHaveLength(0)
+          expect(await reportCollected()).toBe(inv.total)
+          expect((await subscriptionView(c(), shop.tenant.id, at(2))).plan.code).toBe("pro")
+          // Same key replays; another key finds nothing left to return; Tap saw one refund.
+          expect(await refund(inv.id, { charge_id: dup.id, reason: "return the duplicate payment" }, "return-dup-key-1")).toMatchObject({ replayed: true })
+          await expect(refund(inv.id, { charge_id: dup.id, reason: "again" }, "return-dup-key-2")).rejects.toMatchObject({ details: { reason: "nothing_to_refund" } })
+          expect([...tap.refunds.values()]).toHaveLength(1)
+          // The invoice's own charge is refunded through the normal path (that one is a credit note, and nets the report).
+          await refund(inv.id, { amount: "1.000" }, "partial-after-dup")
+          expect(await creditNotes()).toHaveLength(1)
+          expect(await reportCollected()).toBe(fmt(Number(inv.total) - 1))
+        })
+
+        it("admin refund by charge_id is refused unless the charge is a captured, unapplied charge of THIS invoice", async () => {
+          const { inv, ch, dup } = await unreturnedDuplicate()
+          const err = (body: any, key: string) => refund(inv.id, { reason: "return it", ...body }, key).catch((e: any) => `${e.code}:${e.details?.reason}`)
+          expect(await err({ charge_id: ch.id }, "cid-key-0001")).toBe("conflict:charge_pays_invoice")
+          expect(await err({ charge_id: dup.id, amount: "1.000" }, "cid-key-0002")).toBe("invalid_input:charge_return_is_whole")
+          expect(await err({ charge_id: dup.id, end_subscription: true }, "cid-key-0003")).toBe("invalid_input:charge_return_is_whole")
+          expect(await err({ charge_id: "chg_unknown" }, "cid-key-0004")).toBe("conflict:charge_not_refundable")
+          const other: any = { ...dup, id: "chg_other", metadata: { ...dup.metadata, invoice_id: "binv_other" } }
+          tap.charges.set(other.id, other)
+          expect(await err({ charge_id: other.id }, "cid-key-0005")).toBe("conflict:charge_not_refundable")
+          const pending: any = { ...dup, id: "chg_notcaptured", status: "INITIATED" }
+          tap.charges.set(pending.id, pending)
+          expect(await err({ charge_id: pending.id }, "cid-key-0006")).toBe("conflict:charge_not_refundable")
+          expect((await refundRows()).filter((x: any) => x.source === "admin")).toHaveLength(0)
+          expect([...tap.refunds.values()]).toHaveLength(0)
+        })
+
+        it("a refund Tap says is already done is parked for review; closing it as succeeded books the overpayment pair and no credit note", async () => {
+          const { inv, dup } = await unreturnedDuplicate()
+          tap.state.alreadyRefunded = true
+          const r = await refund(inv.id, { charge_id: dup.id, reason: "return the duplicate payment" }, "return-dup-key-3")
+          expect(r.refund).toMatchObject({ status: "pending", failure_reason: "possibly_already_refunded" })
+          expect(await book(inv.id)).toHaveLength(1)
+          const closed = await closeRefund(c(), r.refund.id, { outcome: "succeeded", note: "checked in the Tap dashboard" }, { actor: "user:admin_it", now: at(2) })
+          expect(closed.refund).toMatchObject({ status: "succeeded", credit_note_id: null })
+          expect((await book(inv.id)).map((e: any) => e[0])).toEqual(["invoice_paid", "overpayment", "refund"])
+          expect(await creditNotes()).toHaveLength(0)
+          expect((await original(inv.id)).refunded_total).toBe("0")
+        })
+
+        it("the daily sweep finishes a stray refund row left pending: overpayment pair, no credit note, invoice unchanged", async () => {
+          const { inv, ch } = await subscribePro()
+          const before = await original(inv.id)
+          const dup: any = { ...ch, id: "chg_dupsweep" }
+          tap.charges.set(dup.id, dup)
+          const row = await billing().createBillingRefunds({
+            tenant_id: shop.tenant.id, invoice_id: inv.id, account_id: inv.account_id, provider: "tap", mode: "sandbox", source: "provider_refund", provider_refund_id: `stray:${dup.id}`, provider_charge_id: dup.id,
+            currency_code: "bhd", amount: inv.total, reason: "Charge refunded in full: duplicate payment", status: "pending", end_subscription: false, idempotency_key: `stray:${dup.id}`, request_hash: `stray:${dup.id}`, requested_by: "system:tap-billing",
+          })
+          expect(await reconcilePendingRefunds(c(), at(3))).toMatchObject({ settled: 1, pending: 0, failed: 0 })
+          expect((await refundRows()).find((x: any) => x.id === row.id)).toMatchObject({ status: "succeeded", credit_note_id: null })
+          expect(await book(inv.id)).toEqual([["invoice_paid", inv.total, ch.id], ["overpayment", inv.total, dup.id], ["refund", `-${inv.total}`, `stray:${dup.id}`]])
+          expect(await original(inv.id)).toEqual(before)
+          expect(await creditNotes()).toHaveLength(0)
+          expect(await reconcilePendingRefunds(c(), at(4))).toMatchObject({ checked: 0 })
+          expect(await book(inv.id)).toHaveLength(3)
+        })
+
+        it("an admin return and a later webhook redelivery of the same duplicate charge never refund it twice", async () => {
+          const { inv, dup } = await unreturnedDuplicate()
+          await refund(inv.id, { charge_id: dup.id, reason: "return the duplicate payment" }, "return-dup-key-4")
+          const w = tap.chargeHook(dup)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(2))).toMatchObject({ result: "duplicate_payment" })
+          expect([...tap.refunds.values()].filter((x: any) => x.charge_id === dup.id)).toHaveLength(1)
+          expect((await book(inv.id)).filter((e: any) => e[0] === "refund")).toHaveLength(1)
+          expect(await creditNotes()).toHaveLength(0)
+        })
+
+        it("a second, different Tap refund object for a refund we already hold is flagged, never swallowed as a replay", async () => {
+          const { inv, ch } = await subscribePro()
+          const r = await refund(inv.id, { amount: "1.000" })
+          const extra = tap.portalRefund(ch.id, 1)
+          ;(extra as any).reference = { merchant: r.refund.id, idempotent: r.refund.id }
+          ;(extra as any).metadata = { refund_id: r.refund.id, tenant_id: shop.tenant.id }
+          const w = tap.refundHook(extra)
+          expect(await handleTapWebhook(c(), w.headers, w.body, at(2))).toMatchObject({ result: "needs_review", reason: "tap_created_second_refund" })
+          expect(await creditNotes()).toHaveLength(1)
+          const gov = c().resolve(AGENT_GOVERNANCE_MODULE) as any
+          expect((await gov.listAuditLogs({ capability: "billing.subscription.tap_second_refund" }, { take: 5 })).length).toBe(1)
+        })
+
         it("a capture on a void invoice is refunded and booked as a net-zero pair on that invoice, without a credit note", async () => {
           const a = (await billing().listBillingAccounts({ tenant_id: shop.tenant.id }, { take: 1 }))[0]
           await billing().updateBillingAccounts({ id: a.id, trials_used: { ...(a.trials_used ?? {}), pro: "2026-01-01T00:00:00.000Z" } })
@@ -855,6 +990,8 @@ medusaIntegrationTestRunner({
           expect(await refundLedger(open.id)).toEqual([expect.objectContaining({ amount: `-${open.total}`, currency_code: "bhd" })])
           const net = (await ledger()).filter((e: any) => e.invoice_id === open.id).reduce((x: number, e: any) => x + Number(e.amount), 0)
           expect(net).toBeCloseTo(0, 6)
+          expect((await ledger()).filter((e: any) => e.invoice_id === open.id).map((e: any) => e.kind).sort()).toEqual(["overpayment", "refund"])
+          expect((await invoices({ id: open.id }))[0]).toMatchObject({ status: "void", number: open.number, total: open.total })
           await handleTapWebhook(c(), w.headers, w.body, at(22))
           expect(await refundLedger(open.id)).toHaveLength(1)
           expect(await creditNotes()).toHaveLength(0)
@@ -977,13 +1114,26 @@ medusaIntegrationTestRunner({
           const posts = () => tap.calls.filter((x) => x.method === "POST" && x.path === "/v2/refunds").length
           const before = posts()
           const out: any = await qaIdempotencyProbe(c(), adminActor(), await tenantOf(qa), { refund_id: r.refund.id })
-          expect(out.charge).toMatchObject({ same: true })
-          expect(out.refund).toMatchObject({ same: true, ours: r.refund.provider_refund_id })
+          expect(out.charge).toMatchObject({ same: true, verdict: "same_id" })
+          expect(out.refund).toMatchObject({ same: true, verdict: "same_id", ours: r.refund.provider_refund_id })
+          expect(JSON.stringify(out)).not.toContain(KEY)
           expect(posts()).toBe(before + 1)
           expect(tap.refunds.size).toBe(1)
           // Not for a real business, and only for a succeeded admin refund of this business.
           expect(await code(qaIdempotencyProbe(c(), adminActor(), await tenantOf(shop), {}))).toBe("forbidden:qa_only")
           expect(await code(qaIdempotencyProbe(c(), adminActor(), await tenantOf(qa), { refund_id: "bref_nope" }))).toBe("conflict:probe_refund_invalid")
+        })
+
+        it("the probe records new_id (and raises an alert) when Tap does not honour the reference, so the evidence is never a false PASS", async () => {
+          const { inv } = await subscribePro(qa, T0)
+          const r = await requestRefund(c(), inv.id, { amount: "1.000", reason: "probe", end_subscription: false }, { key: "probe-refund-key2", actor: "user:admin_it", now: at(1) })
+          tap.state.ignoreIdempotent = true
+          const out: any = await qaIdempotencyProbe(c(), adminActor(), await tenantOf(qa), { refund_id: r.refund.id })
+          expect(out.charge).toMatchObject({ same: false, verdict: "new_id" })
+          expect(out.refund).toMatchObject({ same: false, verdict: "new_id", ours: r.refund.provider_refund_id })
+          expect(out.refund.tap_returned).not.toBe(out.refund.ours)
+          const gov = c().resolve(AGENT_GOVERNANCE_MODULE) as any
+          expect((await gov.listAuditLogs({ capability: "billing.subscription.tap_ignored_idempotent_reference" }, { take: 5 })).length).toBe(1)
         })
 
         it("is refused with qa_only for real businesses, other callers and non-sandbox accounts", async () => {

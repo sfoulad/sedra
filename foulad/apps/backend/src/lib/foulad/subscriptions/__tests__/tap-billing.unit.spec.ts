@@ -4,7 +4,7 @@ import { tapHashString } from "../../gateways/tap"
 import { SUBSCRIPTION_CHARGING_LIVE } from "../charging-guard"
 import { prorate } from "../proration"
 import {
-  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, isAllowedReturnUrl, isChargeId, refundCharge, retrieveCharge, savedMethodOf, tapUsableNow, setTapBillingTransport, TapTransportError, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
+  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, createTapRefund, probeChargeIdempotency, probeRefundIdempotency, isAllowedReturnUrl, isChargeId, refundCharge, retrieveCharge, savedMethodOf, tapUsableNow, setTapBillingTransport, TapTransportError, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
 } from "../tap-billing"
 
 const KEY = "sk_test_" + "k".repeat(20)
@@ -270,5 +270,62 @@ describe("tap refunds and reversals", () => {
     const before = calls.length
     await expect(createTapRefund({ charge_id: "chg_1", amount: "1.000", currency_code: "bhd", reason: "x", refund_id: "b", tenant_id: "t", invoice_id: "i", webhook_url: "u" })).rejects.toMatchObject({ details: { reason: "subscription_charging_not_enabled" } })
     expect(calls.length).toBe(before)
+  })
+})
+
+/** A stand-in for Tap's documented idempotency (https://developers.tap.company/reference/create-a-charge and create-a-refund: the same reference.idempotent returns the first response, no new object). */
+function idempotentTap(honour: boolean) {
+  const seen = new Map<string, any>()
+  const sent: any[] = []
+  let seq = 0
+  const transport = async (r: any) => {
+    sent.push(r)
+    if (r.method !== "POST") return { status: 404, ok: false, json: {} }
+    const key = `${r.path}:${r.body?.reference?.idempotent}`
+    if (honour && seen.has(key)) return { status: 200, ok: true, json: seen.get(key) }
+    const json = r.path === "/v2/refunds" ? { id: `re_${++seq}`, status: "REFUNDED" } : { id: `chg_${++seq}`, transaction: { url: "https://tap.test/p" } }
+    seen.set(key, json)
+    return { status: 200, ok: true, json }
+  }
+  return { transport, sent }
+}
+
+describe("idempotency references on every Tap money request (QA evidence)", () => {
+  beforeEach(() => { Object.assign(process.env, SANDBOX) })
+  afterEach(() => { setTapBillingTransport(); delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY })
+  const o = { return_url: "https://sedra.one/r", webhook_url: "https://sedra.one/w", payer: "card" as const, customer: {} }
+  const pm = { kind: "card" as const, auto_renew_supported: true, tap_customer_id: "cus_1", tap_card_id: "card_1", tap_agreement_id: "agr_1" }
+
+  it("a hosted charge carries a stable per-invoice reference.idempotent; renewals one per invoice and attempt", async () => {
+    const t = idempotentTap(true); setTapBillingTransport(t.transport as any)
+    await createHostedCharge(inv, o); await createHostedCharge(inv, o); await createHostedCharge({ ...inv, id: "binv_2" }, o)
+    const keys = t.sent.map((x) => x.body.reference.idempotent)
+    expect(keys).toEqual(["sub_binv_1_hosted", "sub_binv_1_hosted", "sub_binv_2_hosted"])
+    t.sent.length = 0
+    await chargeSavedMethod(inv, pm, 1, { webhook_url: "w" }); await chargeSavedMethod(inv, pm, 1, { webhook_url: "w" }); await chargeSavedMethod(inv, pm, 2, { webhook_url: "w" })
+    expect(t.sent.filter((x) => x.path === "/v2/charges").map((x) => x.body.reference.idempotent)).toEqual(["sub_binv_1_1", "sub_binv_1_1", "sub_binv_1_2"])
+  })
+  it("a refund carries our refund row id as reference.idempotent and a documented Tap reason (duplicate for an overpayment)", async () => {
+    const t = idempotentTap(true); setTapBillingTransport(t.transport as any)
+    const r = { charge_id: "chg_9", amount: "9.900", currency_code: "bhd", reason: "free text", refund_id: "bref_1", tenant_id: "ten_1", invoice_id: "binv_1", webhook_url: "w" }
+    await createTapRefund(r); await createTapRefund({ ...r, tap_reason: "duplicate" })
+    expect(t.sent.map((x) => [x.body.reference.idempotent, x.body.reason])).toEqual([["bref_1", "requested_by_customer"], ["bref_1", "duplicate"]])
+    expect(JSON.stringify(t.sent.map((x) => x.body))).not.toContain(KEY)
+  })
+  it("the charge probe reports same_id when Tap honours the reference and new_id when it does not", async () => {
+    setTapBillingTransport(idempotentTap(true).transport as any)
+    expect(await probeChargeIdempotency("qaprobe_a")).toMatchObject({ same: true, verdict: "same_id" })
+    setTapBillingTransport(idempotentTap(false).transport as any)
+    const bad = await probeChargeIdempotency("qaprobe_b")
+    expect(bad).toMatchObject({ same: false, verdict: "new_id" })
+    expect(bad.first).not.toBe(bad.second)
+  })
+  it("the refund probe re-sends the same refund request and reports same_id or new_id", async () => {
+    const row = { charge_id: "chg_9", amount: "1.000", currency_code: "bhd", reason: "probe", refund_id: "bref_7", tenant_id: "ten_1", invoice_id: "binv_1", webhook_url: "w" }
+    const ok = idempotentTap(true); setTapBillingTransport(ok.transport as any)
+    await createTapRefund(row)
+    expect(await probeRefundIdempotency(row, "re_1")).toMatchObject({ ours: "re_1", tap_returned: "re_1", same: true, verdict: "same_id" })
+    const bad = idempotentTap(false); setTapBillingTransport(bad.transport as any)
+    expect(await probeRefundIdempotency(row, "re_0")).toMatchObject({ same: false, verdict: "new_id", tap_returned: "re_1" })
   })
 })

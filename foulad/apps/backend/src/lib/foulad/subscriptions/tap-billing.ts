@@ -264,11 +264,11 @@ export const isNotCapturedCharge = (charge: any) => TAP_CHARGE_NOT_CAPTURED_STAT
 export const isReversedCharge = (charge: any) => TAP_CHARGE_REVERSAL_STATUSES.includes(String(charge?.status ?? "").trim().toUpperCase())
 
 /** POST /v2/refunds { charge_id, amount, currency, reason }. Refunds the captured charge; `reference.merchant` and `reference.idempotent` are our refund row id, so a retry after a lost answer cannot create a second refund (Tap has no refund list call in this transport, so the idempotent reference is the guard). */
-export async function createTapRefund(r: { charge_id: string; amount: string; currency_code: string; reason: string; refund_id: string; tenant_id: string; invoice_id: string; webhook_url: string }) {
+export async function createTapRefund(r: { charge_id: string; amount: string; currency_code: string; reason: string; refund_id: string; tenant_id: string; invoice_id: string; webhook_url: string; tap_reason?: "duplicate" | "requested_by_customer" }) {
   const body = {
     charge_id: r.charge_id, amount: Number(fixed(Number(r.amount), r.currency_code)), currency: r.currency_code.toUpperCase(),
     // Tap documents `reason` as one of duplicate, fraudulent, requested_by_customer (https://developers.tap.company/reference/create-a-refund); our free text goes in metadata.
-    reason: "requested_by_customer", description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
+    reason: r.tap_reason ?? "requested_by_customer", description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
     reference: { merchant: r.refund_id, idempotent: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id, sedra_reason: r.reason.slice(0, 100) }, post: { url: r.webhook_url },
   }
   const j = await call("POST", "/v2/refunds", body)
@@ -294,10 +294,18 @@ export function reportedFeeRefund(refund: any): string | null {
  * `reference.idempotent` and reports whether Tap answered with the same charge. Nothing is paid; the charge belongs to no invoice, so
  * its webhooks are ignored. Same for a refund request: re-sends the refund a row already made and reports whether Tap returned the original.
  */
-export async function probeChargeIdempotency(probeId: string): Promise<{ first: string; second: string; same: boolean }> {
+export async function probeChargeIdempotency(probeId: string): Promise<{ first: string; second: string; same: boolean; verdict: "same_id" | "new_id" }> {
   const inv: TapInvoice = { id: probeId, number: probeId, tenant_id: "qa-probe", account_id: "qa-probe", total: "0.100", currency_code: "bhd" }
   const o = { return_url: "https://sedra.one/app/billing", webhook_url: "https://sedra.one/sedra/billing/webhooks/tap", payer: "card" as const, customer: { first_name: "QA probe" }, description: `Sedra QA idempotency probe ${probeId}` }
   const a = await createHostedCharge(inv, o)
   const b = await createHostedCharge(inv, o)
-  return { first: a.charge_id, second: b.charge_id, same: a.charge_id === b.charge_id }
+  const same = a.charge_id === b.charge_id
+  return { first: a.charge_id, second: b.charge_id, same, verdict: same ? "same_id" : "new_id" }
+}
+
+/** QA evidence only: re-sends the refund request a succeeded refund row already made (same `reference.idempotent`) and reports whether Tap returned that refund (`same_id`) or created another (`new_id`). Ids only, never the reference. */
+export async function probeRefundIdempotency(req: Parameters<typeof createTapRefund>[0], ours: string): Promise<{ ours: string; tap_returned: string; same: boolean; verdict: "same_id" | "new_id" }> {
+  const again = await createTapRefund(req)
+  const same = again.refund_id === ours
+  return { ours, tap_returned: again.refund_id, same, verdict: same ? "same_id" : "new_id" }
 }
