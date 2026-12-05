@@ -66,6 +66,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "DELETE finance/expenses/[id]": { capability: "finance.expenses.delete" }, "GET finance/expenses/[id]/attachment": { exempt: EX.receipt },
   "POST finance/purchases": { capability: "finance.purchases.invoice" }, "POST finance/purchases/payments": { capability: "finance.purchases.pay" },
   "POST finance/bank-clearances": { capability: "finance.bank.clear" }, "GET finance/purchasing/status": { capability: "finance.purchases.status" },
+  "GET finance/invoices": { capability: "finance.invoices.list" }, "GET finance/invoices/[id]": { capability: "finance.invoices.get" }, "GET finance/invoices/[id]/document": { capability: "finance.invoices.document_link" },
   "GET finance/reports/[report]": { capability: "finance.erp_report" },
   "GET reports/marketplace": { capability: "finance.marketplace" }, "GET reports/sales": { capability: "finance.sales_report" }, "GET reports/transactions": { capability: "finance.transactions" },
   "GET sales-channels": { capability: "business.sales_channels" },
