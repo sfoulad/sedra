@@ -123,6 +123,11 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   recent_auth_required: { en: "Please sign in again, then try again", ar: "يرجى تسجيل الدخول مرة أخرى، ثم المحاولة مجددًا" },
   phone_flow_required: { en: "Update the app to sign in with your phone", ar: "حدّث التطبيق لتسجيل الدخول برقم هاتفك" },
   step_up_required: { en: "Confirm it is you with your email, Google or Apple first", ar: "أكّد هويتك أولًا عبر بريدك الإلكتروني أو Google أو Apple" },
+  // Subscription lifecycle (commercial engine slice B, docs/contracts/subscriptions.md).
+  subscription_charging_not_enabled: { en: "Sedra does not charge for subscriptions yet. You can still choose a package and start a trial", ar: "لا تحصّل سيدرا رسوم الاشتراكات بعد. يمكنك اختيار باقة وبدء فترة تجريبية" },
+  contact_sales_required: { en: "This package is arranged with Sedra. Contact us to get it", ar: "هذه الباقة يتم الاتفاق عليها مع سيدرا. تواصل معنا للحصول عليها" },
+  plan_not_available: { en: "This package is not available", ar: "هذه الباقة غير متاحة" },
+  nothing_to_cancel: { en: "There is no paid subscription or trial to cancel", ar: "لا يوجد اشتراك مدفوع أو فترة تجريبية لإلغائها" },
   email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },
 }
 

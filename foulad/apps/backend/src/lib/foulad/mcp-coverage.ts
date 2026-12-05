@@ -28,6 +28,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   // ADR 0015: owner consent for console-issued credentials (people only, never MCP).
   "GET api-clients/requests": { exempt: EX.credentials }, "POST api-clients/[id]/approve": { exempt: EX.credentials }, "POST api-clients/[id]/reject": { exempt: EX.credentials },
   "GET storefront-key": { exempt: EX.credentials },
+  "GET subscription": { capability: "subscription.get" }, "POST subscription/change": { capability: "subscription.change" }, "POST subscription/cancel": { capability: "subscription.cancel" },
   "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
   "PATCH customers/[id]": { capability: "customers.notes.update" }, "POST customers/[id]": { capability: "customers.notes.update" },

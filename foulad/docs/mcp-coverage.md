@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or proposals); 26 people only.
+Totals: 259 merchant capabilities; 232 available to AI (36 only as approvals or proposals); 27 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -123,6 +123,7 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
 | inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
+| marketplace | `marketplace.participants.approve` | yes (invoke) | yes | no (exempt) | manager | AI: approval, runs as the approving person | Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app. | - |
 | marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check |
 | marketplace | `marketplace.vendor_orders.list` | yes (invoke) | yes | yes | viewer | - | - | app, purchase-journey |
 | marketplace | `marketplace.vendors.list` | yes (`GET marketplace/operator/listings`, `GET marketplace/operator/participants`) | yes | yes | manager | - | - | app, compat-check |
@@ -209,7 +210,7 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | payments | `payments.accounts.list` | yes (`GET payments/accounts`, `GET payments/accounts/[id]/events`) | yes | yes | manager | - | - | gateways-sandbox, payments |
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
-| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | owner (AI: manager seat) | AI: approval decided by an owner, runs as that owner; bank details never from AI; dry_run + idempotency | - | merchant-ai, offline-payments |
+| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments |
 | payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments |
@@ -231,6 +232,9 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | storefront | `storefront.content.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
 | storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures |
+| subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | - |
+| subscription | `subscription.change` | yes (`POST subscription/change`) | yes | proposal | owner | AI: approval, runs as the approving person | - | - |
+| subscription | `subscription.get` | yes (`GET subscription`) | yes | yes | manager | - | - | - |
 | team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | app, booking, core, mcp, mcp-oauth, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, payments, qa-credentials-reissue, qa-fixtures |
 | team | `team.invitations.list` | yes (invoke) | yes | no (exempt) | owner | - | Team membership and permissions are changed by people only (privilege escalation). | - |
 | team | `team.invitations.revoke` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | - |
@@ -241,7 +245,7 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | team | `team.permissions.set` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | merchant-ai, offline-payments |
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks |
-| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
+| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, website-editing |
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | - |
@@ -260,7 +264,7 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app |
 | website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, website-editing |
-| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | website-editing |
+| website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | app, website-editing |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 | workforce | `workforce.runs.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 | workforce | `workforce.skills.configure` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Which specialist skills run, and how, is the merchant's decision in the Sedra app; assistants read them with workforce.skills.list. | workforce-acceptance-production |
@@ -290,6 +294,7 @@ Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or 
 | `POST marketplace/operator/participants/[id]/decide` | Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app. |
 | `POST marketplace/operator/participants/[id]/suspend` | Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app. |
 | `POST modules/[module]` | Switching business features on or off is an owner decision in the Sedra app. |
+| `GET payment-providers` | Static gateway catalog and form metadata for the Sedra app connect form; no business data. |
 | `POST payments/accounts` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `POST payments/accounts/[id]` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |
 | `POST payments/accounts/[id]/disable` | Payment gateway credentials and activation are owner actions in the Sedra app; secrets never reach AI. |

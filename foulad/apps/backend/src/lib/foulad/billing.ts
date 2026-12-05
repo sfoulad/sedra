@@ -41,10 +41,13 @@ export async function ensureAccount(c: C, tenantId: string) {
   })
 }
 
-const invoiceView = (i: any) => ({
+export const invoiceView = (i: any) => ({
   id: i.id, number: i.number, period: i.period, status: i.status, mode: i.mode, currency_code: i.currency_code, lines: i.lines,
   subtotal: i.subtotal, tax: i.tax, total: i.total, issued_at: i.issued_at, due_at: i.due_at, paid_at: i.paid_at,
   payment_method: i.payment_method, voided_at: i.voided_at, created_at: i.created_at,
+  // Additive (subscription billing through a provider).
+  provider: i.provider ?? null, kind: i.kind ?? null, fee_source: i.fee_source ?? null, fee_rate: i.fee_rate ?? null, fee_amount: i.fee_amount ?? null, net_amount: i.net_amount ?? null,
+  payment_url: i.payment_url ?? null,
 })
 
 export async function billingOverview(c: C, tenantId: string) {
@@ -97,31 +100,51 @@ const periodBounds = (p: string, cycle: string) => {
   return { start, end }
 }
 
-/** Creates the period's draft invoice from the plan price. Idempotent per business and period. */
-export async function createInvoice(c: C, tenantId: string, period: string, actor: string) {
+/**
+ * Subscription billing options for `createInvoice` (additive; omitted = the original behaviour).
+ *  - plan / cycle: invoice this plan and cycle instead of the business's current ones (a renewal into a scheduled plan, a purchase);
+ *  - service: the exact service window (a renewal's real period) instead of the calendar bounds of `period`;
+ *  - period_key: the uniqueness key when it is not just `period` (a proration charge inside an already invoiced month);
+ *  - line: a custom single line (a prorated upgrade), amounts as decimal strings;
+ *  - force: invoice a business whose account is complimentary (a free business buying a package);
+ *  - kind / provider: recorded on the invoice.
+ */
+export type InvoiceOpts = {
+  plan?: any; cycle?: "monthly" | "yearly"; service?: { start: Date; end: Date }; period_key?: string
+  line?: { description: string; amount: string }; force?: boolean; kind?: string; provider?: string
+}
+
+/**
+ * Creates the period's draft invoice from the plan price. Idempotent per business and period (one non-void invoice per
+ * account and period key: the database refuses a second one).
+ */
+export async function createInvoice(c: C, tenantId: string, period: string, actor: string, opts: InvoiceOpts = {}) {
   if (!PERIOD.test(period)) throw new FouladError("invalid_input", "period must be YYYY-MM")
+  const key = opts.period_key ?? period
   const a = await ensureAccount(c, tenantId)
-  const [existing] = await svc(c).listBillingInvoices({ tenant_id: tenantId, period, status: { $ne: "void" } }, { take: 1 })
+  const [existing] = await svc(c).listBillingInvoices({ tenant_id: tenantId, period: key, status: { $ne: "void" } }, { take: 1 })
   if (existing) return { invoice: invoiceView(existing), replayed: true }
-  if (["complimentary", "cancelled"].includes(a.status)) throw new FouladError("conflict", `This business is ${a.status}; nothing to invoice`, { reason: a.status })
+  if (!opts.force && ["complimentary", "cancelled"].includes(a.status)) throw new FouladError("conflict", `This business is ${a.status}; nothing to invoice`, { reason: a.status })
   const tenant = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-  const plan = await planFor(c, tenant)
-  const price = priceOf(plan, a.cycle, a.currency_code)
+  const plan = opts.plan ?? (await planFor(c, tenant))
+  const cycle = opts.cycle ?? a.cycle
+  const price = opts.line ? fmtMoney(opts.line.amount, a.currency_code) : priceOf(plan, cycle, a.currency_code)
   if (!plan || !price) throw new FouladError("conflict", "The business's plan has no price for its billing cycle and currency", { reason: "no_price" })
   const rate = String(process.env.SEDRA_BILLING_TAX_RATE ?? "0")
   const tax = fmtMoney(MathBN.div(MathBN.mult(price, rate), 100), a.currency_code)
-  const { start, end } = periodBounds(period, a.cycle)
-  const seq = (await svc(c).listBillingInvoices({ period }, { take: 10000, withDeleted: true })).length + 1
+  const { start, end } = opts.service ?? periodBounds(period, cycle)
+  const seq = (await svc(c).listBillingInvoices({ period: key }, { take: 10000, withDeleted: true })).length + 1
   const inv = await svc(c).createBillingInvoices({
-    tenant_id: tenantId, account_id: a.id, number: `SDR-${a.mode === "sandbox" ? "T" : ""}${period.replace("-", "")}-${String(seq).padStart(4, "0")}`,
-    period, status: "draft", mode: a.mode, currency_code: a.currency_code,
-    lines: [{ description: `${plan.name} (${a.cycle}, ${period})`, plan_code: plan.code, plan_version: plan.version, quantity: 1, unit_amount: price, amount: price, service_start: start.toISOString(), service_end: end.toISOString() }],
+    tenant_id: tenantId, account_id: a.id, number: `SDR-${a.mode === "sandbox" ? "T" : ""}${key.replace(/[^0-9A-Za-z]/g, "")}-${String(seq).padStart(4, "0")}`,
+    period: key, status: "draft", mode: a.mode, currency_code: a.currency_code,
+    lines: [{ description: opts.line?.description ?? `${plan.name} (${cycle}, ${period})`, plan_code: plan.code, plan_version: plan.version, cycle, quantity: 1, unit_amount: price, amount: price, service_start: start.toISOString(), service_end: end.toISOString() }],
     subtotal: price, tax, total: fmtMoney(MathBN.add(price, tax), a.currency_code), created_by: actor,
+    ...(opts.kind ? { kind: opts.kind } : {}), ...(opts.provider ? { provider: opts.provider } : {}),
   })
   return { invoice: invoiceView(inv), replayed: false }
 }
 
-async function adminInvoice(c: C, id: string) {
+export async function adminInvoice(c: C, id: string) {
   const [i] = await svc(c).listBillingInvoices({ id }, { take: 1 })
   if (!i) throw new FouladError("not_found", "Invoice not found")
   return i
@@ -152,6 +175,69 @@ export async function markPaid(c: C, id: string, b: { method: "sandbox" | "bank_
   return invoiceView(u)
 }
 
+/**
+ * Records a provider payment of an open invoice (Tap): the invoice becomes paid with the provider's charge id as the
+ * payment reference, and the platform ledger gets the entry with the provider's processing fee. Tap's charge response carries
+ * no fee, so a Tap payment records an ESTIMATE (`fee.estimate_rate` x total, fee_source "estimated", fee_rate recorded);
+ * `fee.amount` (fee_source "provider") exists for a fee known at payment time. `applyProviderFee` replaces an estimate
+ * when the actual fee arrives from the payout report or a manual import. Exact decimals in the currency's precision, no float: fee_amount + net_amount = total. Subscription revenue
+ * lives only here (foulad_billing_*), never in merchant payment or finance tables. Idempotent: an invoice that is already
+ * paid with the same reference is returned unchanged. It does not touch the billing account: the lifecycle does.
+ */
+export async function recordProviderPayment(c: C, id: string, b: { method: string; reference: string; provider: string; fee: { amount?: string | null; estimate_rate: string } }, actor: string) {
+  const i = await adminInvoice(c, id)
+  if (i.status === "paid" && i.payment_reference === b.reference) return { invoice: invoiceView(i), replayed: true }
+  if (i.status !== "open") throw new FouladError("conflict", `Invoice is ${i.status}`, { reason: "invalid_state" })
+  const now = new Date()
+  const actual = b.fee.amount !== undefined && b.fee.amount !== null
+  const fees = feeParts(i, actual ? { amount: b.fee.amount! } : { rate: b.fee.estimate_rate })
+  const u = await svc(c).updateBillingInvoices({ id, status: "paid", paid_at: now, payment_method: b.method, payment_reference: b.reference, provider: b.provider, ...fees })
+  await svc(c).createBillingLedgerEntries({ tenant_id: i.tenant_id, invoice_id: i.id, kind: "invoice_paid", mode: i.mode, currency_code: i.currency_code, amount: i.total, reference: b.reference, actor, provider: b.provider, ...fees, occurred_at: now })
+  return { invoice: invoiceView(u), replayed: false }
+}
+
+/**
+ * The fee reconciliation input: rows of { charge_id, fee_amount } from Tap's payout report or a manual import. Idempotent
+ * per charge id (importing the same file twice changes nothing). Returns a result per row; unknown charges are reported,
+ * not an error.
+ */
+export async function importProviderFees(c: C, rows: Array<{ charge_id: string; fee_amount: string }>) {
+  const results: Array<{ charge_id: string; result: "updated" | "unchanged" | "not_found" | "invalid" }> = []
+  for (const r of rows) {
+    try { results.push({ charge_id: r.charge_id, result: (await applyProviderFee(c, r.charge_id, r.fee_amount)).result }) }
+    catch (e: any) { if (e instanceof FouladError && e.details && (e.details as any).reason === "invalid_fee") results.push({ charge_id: r.charge_id, result: "invalid" }); else throw e }
+  }
+  return { rows: results, updated: results.filter((x) => x.result === "updated").length }
+}
+
+function feeParts(i: any, f: { amount: string } | { rate: string }) {
+  const total = MathBN.convert(i.total)
+  const raw = "amount" in f ? f.amount : MathBN.mult(i.total, f.rate)
+  const fee = fmtMoney(raw, i.currency_code)
+  if (MathBN.lt(fee, 0) || MathBN.gt(fee, total)) throw new FouladError("invalid_input", "A fee must be between zero and the invoice total", { reason: "invalid_fee" })
+  return {
+    fee_source: "amount" in f ? "provider" : "estimated", fee_rate: "rate" in f ? f.rate : null,
+    fee_amount: fee, net_amount: fmtMoney(MathBN.sub(i.total, fee), i.currency_code),
+  }
+}
+
+/**
+ * Replaces a charge's estimated fee with the provider's actual fee (payout report or manual import), keyed by
+ * the charge id: idempotent (the same fee again changes nothing; a corrected provider fee replaces the earlier one). Only
+ * the fee fields of the paid invoice and its ledger entry change, never the amounts or anything else (the ledger is
+ * otherwise append-only). Returns what it did.
+ */
+export async function applyProviderFee(c: C, chargeId: string, fee: string): Promise<{ result: "updated" | "unchanged" | "not_found" }> {
+  const [i] = await svc(c).listBillingInvoices({ payment_reference: chargeId, status: "paid" }, { take: 1 })
+  if (!i) return { result: "not_found" }
+  const next = feeParts(i, { amount: fee })
+  if (i.fee_source === "provider" && i.fee_amount === next.fee_amount) return { result: "unchanged" }
+  await svc(c).updateBillingInvoices({ id: i.id, ...next })
+  const entries = await svc(c).listBillingLedgerEntries({ invoice_id: i.id, kind: "invoice_paid", reference: chargeId }, { take: 5 })
+  for (const e of entries) await svc(c).updateBillingLedgerEntries({ id: e.id, ...next })
+  return { result: "updated" }
+}
+
 export async function voidInvoice(c: C, id: string) {
   const i = await adminInvoice(c, id)
   if (!["draft", "open"].includes(i.status)) throw new FouladError("conflict", "Only draft or open invoices can be voided; paid invoices need a credit note", { reason: "invalid_state" })
@@ -168,12 +254,20 @@ export async function platformRevenue(c: C, o: { from: Date; to: Date }) {
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
     // A test business's ledger is never Sedra revenue, even in live mode: it is reported with the sandbox entries.
     `select case when b.mode = 'live' and not exists (select 1 from foulad_tenant tx where tx.id = b.tenant_id and ${testBusinessSql("tx")}) then 'live' else 'sandbox' end as mode,
-            b.currency_code, count(*)::int as entries, sum(b.amount::numeric)::text as amount
+            b.currency_code, count(*)::int as entries, sum(b.amount::numeric)::text as amount,
+            sum(case when b.fee_source = 'provider' then b.fee_amount::numeric else 0 end)::text as fee_actual,
+            sum(case when b.fee_source = 'estimated' then b.fee_amount::numeric else 0 end)::text as fee_estimated,
+            sum(coalesce(b.net_amount::numeric, b.amount::numeric))::text as net_amount
        from foulad_billing_ledger b
       where b.deleted_at is null and b.occurred_at >= ? and b.occurred_at < ?
       group by 1, 2 order by 1, 2`,
     [o.from.toISOString(), o.to.toISOString()]
   )
-  const fmt = (r: any) => ({ currency_code: r.currency_code, entries: r.entries, amount: fmtMoney(r.amount, r.currency_code) })
+  // Additive: provider fees (Tap) split into the actual fees and the estimated ones, and the net after them. `fees_are_estimated` is true while any fee in the row is still an estimate.
+  const fmt = (r: any) => ({
+    currency_code: r.currency_code, entries: r.entries, amount: fmtMoney(r.amount, r.currency_code),
+    fee_actual: fmtMoney(r.fee_actual ?? 0, r.currency_code), fee_estimated: fmtMoney(r.fee_estimated ?? 0, r.currency_code), net_amount: fmtMoney(r.net_amount ?? r.amount, r.currency_code),
+    fees_are_estimated: Number(r.fee_estimated ?? 0) > 0,
+  })
   return { live: rows.filter((r: any) => r.mode === "live").map(fmt), sandbox_test: rows.filter((r: any) => r.mode === "sandbox").map(fmt) }
 }
