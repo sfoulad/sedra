@@ -200,3 +200,43 @@ describe("proration", () => {
     expect(p.amount).toBe("0.097") // 0.1 x 29 / 30 = 0.09666...
   })
 })
+
+describe("tap refunds and reversals", () => {
+  const { tapRefundState, isReversedCharge, reportedFeeRefund, createTapRefund, retrieveTapRefund, TAP_CHARGE_REVERSAL_STATUSES } = require("../tap-billing")
+  afterEach(() => { setTapBillingTransport(); delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY })
+
+  it("maps Tap's refund status words; an unknown word stays pending", () => {
+    expect(tapRefundState("REFUNDED")).toBe("succeeded")
+    expect(tapRefundState("succeeded")).toBe("succeeded")
+    for (const s of ["FAILED", "DECLINED", "CANCELLED", "REJECTED"]) expect(tapRefundState(s)).toBe("failed")
+    for (const s of ["PENDING", "INITIATED", "SOMETHING_NEW", undefined]) expect(tapRefundState(s)).toBe("pending")
+  })
+  it("a reversed charge is recognised only by the listed statuses; documented and unknown statuses are not", () => {
+    expect(TAP_CHARGE_REVERSAL_STATUSES).toEqual(["REVERSED"])
+    expect(isReversedCharge({ status: "reversed" })).toBe(true)
+    for (const s of ["CAPTURED", "VOID", "FAILED", "DISPUTED", "UNKNOWN", undefined]) expect(isReversedCharge({ status: s })).toBe(false)
+  })
+  it("reads a fee refund only when Tap reports one", () => {
+    expect(reportedFeeRefund({ fee_refunded_amount: "0.250" })).toBe("0.250")
+    expect(reportedFeeRefund({ fee_refunded_amount: "-1" })).toBeNull()
+    expect(reportedFeeRefund({})).toBeNull()
+  })
+  it("POST /v2/refunds carries charge_id, amount, currency and reason through the injectable transport; the live path is refused first", async () => {
+    process.env.SEDRA_BILLING_TAP_MODE = "sandbox"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = KEY
+    const calls: any[] = []
+    setTapBillingTransport((async (r: any) => { calls.push(r); return r.method === "POST" ? { status: 200, ok: true, json: { id: "re_1" } } : { status: 200, ok: true, json: { id: "re_1", status: "REFUNDED" } } }) as any)
+    const out = await createTapRefund({ charge_id: "chg_1", amount: "4.500", currency_code: "bhd", reason: "requested_by_customer", refund_id: "bref_1", tenant_id: "ten_1", invoice_id: "binv_1", webhook_url: "https://api.test/hook" })
+    expect(out).toEqual({ refund_id: "re_1" })
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/v2/refunds", body: { charge_id: "chg_1", amount: 4.5, currency: "BHD", reason: "requested_by_customer", reference: { merchant: "bref_1" } } })
+    expect((await retrieveTapRefund("re_1")).status).toBe("REFUNDED")
+    expect(calls[1]).toMatchObject({ method: "GET", path: "/v2/refunds/re_1" })
+    // A different id than asked for is refused.
+    setTapBillingTransport((async () => ({ status: 200, ok: true, json: { id: "re_other" } })) as any)
+    await expect(retrieveTapRefund("re_1")).rejects.toMatchObject({ details: { reason: "refund_mismatch" } })
+    // Live mode never reaches the transport.
+    process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "k".repeat(20)
+    const before = calls.length
+    await expect(createTapRefund({ charge_id: "chg_1", amount: "1.000", currency_code: "bhd", reason: "x", refund_id: "b", tenant_id: "t", invoice_id: "i", webhook_url: "u" })).rejects.toMatchObject({ details: { reason: "subscription_charging_not_enabled" } })
+    expect(calls.length).toBe(before)
+  })
+})

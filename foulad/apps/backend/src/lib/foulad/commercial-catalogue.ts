@@ -21,6 +21,25 @@ const Contact = z.object({ url: z.string().url().max(300).regex(/^https:\/\//, "
 /** Presentation keys can be changed on the current version in place; everything else is part of the version. */
 export const PRESENTATION_KEYS = ["public", "available_for_new", "sort", "display_name", "description", "tagline", "highlighted", "contact"] as const
 
+const Decimal = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/)
+const ProductId = z.string().regex(/^[A-Za-z0-9._-]{3,120}$/)
+/**
+ * A price for one billing provider that differs from the default (Tap and web) price, for example Apple In-App Purchase
+ * where Apple's commission is priced in. `product_ids` are that provider's own product identifiers, mapped back to the
+ * plan and cycle by the adapter (no table lives in code). Optional, absent by default; nothing is published for a provider
+ * until the owner enables it (subscriptions/provider-pricing.ts).
+ */
+export const ProviderPriceSchema = z.object({
+  currency_code: z.string().regex(/^[a-z]{3}$/).default("bhd"),
+  monthly: Decimal.optional(),
+  yearly: Decimal.optional(),
+  product_ids: z.object({ monthly: ProductId.optional(), yearly: ProductId.optional() }).strict().default({}),
+}).strict().superRefine((v, ctx) => {
+  if (v.monthly === undefined && v.yearly === undefined) ctx.addIssue({ code: "custom", message: "A provider price needs a monthly or a yearly price" })
+  for (const k of ["monthly", "yearly"] as const) if (v[k] !== undefined && !v.product_ids[k]) ctx.addIssue({ code: "custom", message: `A ${k} price needs product_ids.${k}`, path: ["product_ids", k] })
+})
+export type ProviderPrice = z.infer<typeof ProviderPriceSchema>
+
 export const OfferSchema = z.object({
   public: z.boolean().default(false),
   available_for_new: z.boolean().default(true),
@@ -34,6 +53,8 @@ export const OfferSchema = z.object({
   contact: Contact.optional(),
   trial_days: z.number().int().min(0).max(90).default(0),
   grace_days: z.number().int().min(0).max(60).default(7),
+  /** Optional prices per billing provider other than Tap (the default price). Part of the plan version, not a presentation key. */
+  provider_prices: z.object({ apple: ProviderPriceSchema.optional() }).strict().optional(),
   /** Public commercial terms. Tiers are labels shown to customers, not enforced keys. */
   terms: z.object({
     marketplace_commission_percent: z.string().regex(/^\d{1,2}(\.\d{1,2})?$/).nullable().optional(),
@@ -104,6 +125,8 @@ export function releaseLabel(d: { availability: string; enforcement?: string }) 
  * with `included`; planned keys are listed with `availability: planned` so a page can show "coming soon".
  */
 export function packageView(plan: any, offer: Offer, currency: string) {
+  // Only providers that are enabled right now publish their prices; Apple is off until the owner enables it.
+  const providerPrices = require("./subscriptions/provider-pricing").publishedProviderPrices(offer, currency)
   const ent = plan.entitlements ?? {}
   const cur = currency.toLowerCase()
   const p = plan.prices?.[cur]
@@ -136,6 +159,7 @@ export function packageView(plan: any, offer: Offer, currency: string) {
     contact: offer.contact_sales ? offer.contact ?? null : null,
     currency_code: cur,
     prices: self && p ? { monthly: money(p.monthly), yearly: money(p.yearly) } : null,
+    ...(self && providerPrices ? { provider_prices: providerPrices } : {}),
     free: self && p ? money(p.monthly) !== null && Number(p.monthly) === 0 && (p.yearly === undefined || Number(p.yearly) === 0) : false,
     trial: { available: self && offer.trial_days > 0, days: self ? offer.trial_days : 0 },
     grace_days: offer.grace_days,

@@ -27,6 +27,8 @@ export interface PurchaseOptions {
   /** Sandbox only: a unique id for the synthesized event (default: random). */
   event_id?: string
   /** Tap: the open invoice to pay and where Tap sends the payer back and notifies. */
+  /** Apple: product id -> plan and cycle, built from the commercial catalogue (provider-pricing.ts). */
+  products?: Record<string, { plan_code: string; cycle: Cycle }>
   invoice?: {
     id: string; number: string; tenant_id: string; account_id: string; total: string; currency_code: string
     payer: "card" | "benefit"; return_url: string; webhook_url: string; customer: { first_name?: string; email?: string }
@@ -51,7 +53,7 @@ export interface BillingProvider<V = unknown> {
    * nothing to the subscription (it is acknowledged and ignored). Throws on an invalid signature or hash, or on a
    * live event while charging is not enabled.
    */
-  normalizeEvent(raw: unknown, verifier: V): Promise<SubscriptionEvent | null>
+  normalizeEvent(raw: unknown, verifier: V, ctx?: { products?: Record<string, { plan_code: string; cycle: Cycle }> }): Promise<SubscriptionEvent | null>
 }
 
 const iso = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "ISO 8601 date-time")
