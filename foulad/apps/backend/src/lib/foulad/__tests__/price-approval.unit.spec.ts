@@ -20,6 +20,7 @@ const MONEY_FIELD = /(^|_)(price|prices|amount|amounts|value|values|fee|fees|dep
 
 /** Documented exemptions: capabilities whose money-named input never changes what customers pay. */
 const PRICE_EXEMPT: Record<string, string> = {
+  "finance.quotations.save": "A draft quotation binds nothing and charges nobody; its prices reach a customer only through finance.quotations.send, which always needs a person's approval for API clients.",
   "memory.objectives.save": "Business Workspace objectives: baseline, target and current values are KPI figures (for example monthly sales) that are recorded and reported, never charged to customers; an assistant's objective stays proposed until a person activates it.",
 }
 
