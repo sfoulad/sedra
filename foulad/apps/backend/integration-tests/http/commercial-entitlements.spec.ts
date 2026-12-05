@@ -120,7 +120,7 @@ medusaIntegrationTestRunner({
 
       it("ERP accounting: no new ledger without it; an existing ledger is never cut off", async () => {
         const c = getContainer()
-        const env = { ...process.env, SEDRA_ERP_SYNC: "1" }
+        const env = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" }
         await writeTenantSettingKeys(c, shop.tenant.id, { test_business: true })
         await newVersion("ce-noerp", { erp_accounting: false })
         await assignPlan(c, shop.tenant.id, "ce-noerp")

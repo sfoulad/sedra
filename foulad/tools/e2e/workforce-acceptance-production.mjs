@@ -13,7 +13,7 @@
  *      QA_EMAIL (a reserved QA identity with manager or owner role on the business), TENANT (default qa-shop),
  *      REPORT (default ./workforce-acceptance-report.json), RESOLVE=0 to skip the two resolution writes,
  *      KEEP_ENABLED=0 to switch the skills off again at the end (default: leave them on, so the schedule keeps running).
- * Requires the release flag SEDRA_LIVING_WORKFORCE on the server.
+ * Requires the Living Workforce to be on (the default; SEDRA_DISABLE_LIVING_WORKFORCE must not be set on the server).
  */
 import fs from "fs"
 

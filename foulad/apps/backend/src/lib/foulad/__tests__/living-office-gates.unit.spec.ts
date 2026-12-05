@@ -10,9 +10,9 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { getCapability } from "../capabilities"
 
 /**
- * Living Office gates (owner decision 2026-12-03): a platform gate re-checked automatically for each build, a
- * persistent per-business activation that survives deploys, any business on the office list served (real or test),
- * and the paid-AI gates kept separate. Fakes only: no Claude call.
+ * Living Office gates (owner directive 2026-12-05, enable by default): a platform gate re-checked automatically for
+ * each build and the office kill switch; no per-business activation, so every non-suspended business is served (real
+ * or test); the paid-AI gates kept separate. Fakes only: no Claude call.
  */
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-12-03T08:00:00Z" }, apple_confirmed_at: "2026-12-03T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-12-03T09:00:00Z" }
 const gate = (sha: string, passed = true) => ({ sha, passed, checked_at: "2026-12-03T08:00:00Z" })
@@ -25,7 +25,7 @@ const tenants: Record<string, any> = {
 const containerOf = (store: any, extra: Record<string, any> = {}) => ({
   resolve: (k: string) => {
     if (k === "sedraAiLedgerStore") return store
-    if (k === TENANT_MODULE) return { retrieveTenant: async (id: string) => { if (!tenants[id]) throw new Error("not found"); return tenants[id] } }
+    if (k === TENANT_MODULE) return { retrieveTenant: async (id: string) => { if (!tenants[id]) throw new Error("not found"); return tenants[id] }, listTenants: async () => Object.values(tenants) }
     if (k in extra) return extra[k]
     throw new Error(`not registered: ${k}`)
   },
@@ -34,42 +34,37 @@ const ctlOf = (o: Partial<Control> = {}) => ({
   enabled: true, allowed_tenants: [], period_credit_usd_e4: 100_000, tenant_ceiling_usd_e4: 20_000, run_ceiling_usd_e4: 5_000, office_build_gate: gate("abc1234"),
   office_activations: { ten_real: ACTIVE, ten_qa: ACTIVE, ten_sus: ACTIVE }, ...o,
 }) as Partial<Control>
-const env = (sha = "abc1234") => ({ SEDRA_LIVING_OFFICE: "1", SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: sha })
+const env = (sha = "abc1234") => ({ SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: sha })
 const req = (): RunRequest => ({ purpose: "office_assignment", route: "default", effort: "medium", system: "s", tools: [], messages: [{ role: "user", text: "hi" }], max_output_tokens: 100, trigger: { type: "person", id: "u" } })
 
-describe("living office: per-business activation", () => {
-  it("serves a real business that has a persistent activation, and not one without it, nor a suspended or unknown one", async () => {
+describe("living office: availability without per-business approval", () => {
+  it("serves every active business (real or test) once the build gate passes, and not a suspended or unknown one", async () => {
     const c = containerOf(new MemoryLedgerStore(ctlOf()))
     expect(await officeEnabled({ container: c, tenantId: "ten_real" }, env())).toBe(true) // a real business, not a test business
     expect(await officeEnabled({ container: c, tenantId: "ten_qa" }, env())).toBe(true)
-    expect(await officeEnabled({ container: c, tenantId: "ten_off" }, env())).toBe(false) // active but not on the list (no record)
+    expect(await officeEnabled({ container: c, tenantId: "ten_off" }, env())).toBe(true) // no activation record needed
     expect(await officeEnabled({ container: c, tenantId: "ten_sus" }, env())).toBe(false)
     expect(await officeEnabled({ container: c, tenantId: "ten_unknown" }, env())).toBe(false)
-    expect(await officeEnabled({ container: c, tenantId: "ten_real" }, { ...env(), SEDRA_LIVING_OFFICE: undefined })).toBe(false)
-    expect((await servedTenants(c, env())).sort()).toEqual(["ten_qa", "ten_real"])
+    expect(await officeEnabled({ container: c, tenantId: "ten_real" }, { ...env(), SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false) // kill switch
+    expect(await officeEnabled({ container: c, tenantId: "ten_real" }, { ...env(), SEDRA_LIVING_OFFICE: undefined })).toBe(true) // old enable variable is not needed
+    expect((await servedTenants(c, env())).sort()).toEqual(["ten_off", "ten_qa", "ten_real"]) // never the suspended one
+    expect(await servedTenants(c, { ...env(), SEDRA_DISABLE_LIVING_OFFICE: "1" })).toEqual([])
   })
 
-  it("explicit deactivation removes only that business", async () => {
-    const { ten_real: _gone, ...rest } = ctlOf().office_activations as any
-    const c = containerOf(new MemoryLedgerStore(ctlOf({ office_activations: rest })))
-    expect(await officeEnabled({ container: c, tenantId: "ten_real" }, env())).toBe(false)
-    expect(await officeEnabled({ container: c, tenantId: "ten_qa" }, env())).toBe(true)
-  })
-
-  it("an incomplete record serves nobody: every step is required", async () => {
-    for (const k of ["apple_confirmed_at", "owner_approved_at", "owner_approved_by"]) {
-      const c = containerOf(new MemoryLedgerStore(ctlOf({ office_activations: { ten_real: { ...ACTIVE, [k]: null } } })))
-      expect(await officeEnabled({ container: c, tenantId: "ten_real" }, env())).toBe(false)
-    }
-    expect(await officeEnabled({ container: containerOf(new MemoryLedgerStore(ctlOf({ office_activations: { ten_real: { ...ACTIVE, core_checks: null } } }))), tenantId: "ten_real" }, env())).toBe(false)
+  it("serves a business with no activation record at all, and legacy partial records no longer matter", async () => {
+    const none = containerOf(new MemoryLedgerStore(ctlOf({ office_activations: {} })))
+    expect(await officeEnabled({ container: none, tenantId: "ten_real" }, env())).toBe(true)
+    expect(await officeEnabled({ container: none, tenantId: "ten_sus" }, env())).toBe(false) // suspension still wins
+    const partial = containerOf(new MemoryLedgerStore(ctlOf({ office_activations: { ten_real: { ...ACTIVE, owner_approved_at: null, apple_confirmed_at: null, core_checks: null } } })))
+    expect(await officeEnabled({ container: partial, tenantId: "ten_real" }, env())).toBe(true)
   })
 })
 
 describe("living office: platform build gate", () => {
   it("a deploy keeps activations when the new build's checks pass; a failing, missing or unknown build serves nobody", async () => {
     const served = (g: any, sha: string | undefined) => servedTenants(containerOf(new MemoryLedgerStore(ctlOf({ office_build_gate: g }))), { ...env(), FOULAD_BUILD_SHA: sha })
-    expect((await served(gate("abc1234"), "abc1234")).length).toBe(2)
-    expect((await served(gate("fedcba9"), "fedcba9")).length).toBe(2) // new SHA, its checks passed: still active, no human step
+    expect((await served(gate("abc1234"), "abc1234")).length).toBe(3)
+    expect((await served(gate("fedcba9"), "fedcba9")).length).toBe(3) // new SHA, its checks passed: still active, no human step
     expect(await served(gate("abc1234"), "fedcba9")).toEqual([]) // the new build has not been checked yet
     expect(await served(gate("fedcba9", false), "fedcba9")).toEqual([]) // its checks failed
     expect(await served(null, "fedcba9")).toEqual([])
@@ -104,8 +99,8 @@ describe("living office: platform build gate", () => {
 describe("living office and paid AI stay separate", () => {
   const t = { platform_committed_usd_e4: 0, tenant_committed_usd_e4: 0 }
 
-  it("activating the office does not by itself allow AI spend: the AI allow-list, credits and ceilings still decide", async () => {
-    const officeOnly = { ...CLOSED, ...ctlOf() } as Control // activated for the office, AI allow-list empty
+  it("the office being served does not by itself allow AI spend: the AI allow-list, credits and ceilings still decide", async () => {
+    const officeOnly = { ...CLOSED, ...ctlOf() } as Control // office served, AI allow-list empty
     expect(await officeEnabled({ container: containerOf(new MemoryLedgerStore(officeOnly)), tenantId: "ten_real" }, env())).toBe(true)
     expect(admit(officeOnly, REAL, t, 1, env())).toEqual({ ok: false, reason: "not_allowed" })
     const fetchFn = jest.fn()
@@ -120,9 +115,11 @@ describe("living office and paid AI stay separate", () => {
     expect(admit({ ...officeOnly, allowed_tenants: ["ten_real"] } as Control, REAL, t, 6_000, env())).toMatchObject({ reason: "run_ceiling" })
   })
 
-  it("on the AI allow-list is not enough without the office, and a failing build gate stops AI as well", () => {
+  it("on the AI allow-list is not enough without the office: a failing or missing build gate and the office kill switch stop AI as well", () => {
     const base = { ...CLOSED, ...ctlOf() } as Control
-    expect(admit({ ...base, allowed_tenants: ["ten_off"] } as Control, { id: "ten_off" }, t, 1, env())).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit({ ...base, allowed_tenants: ["ten_off"] } as Control, { id: "ten_off" }, t, 1, env())).toEqual({ ok: true }) // no per-business approval any more
+    expect(admit({ ...base, allowed_tenants: ["ten_off"] } as Control, { id: "ten_off" }, t, 1, { ...env(), SEDRA_DISABLE_LIVING_OFFICE: "1" })).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit({ ...base, allowed_tenants: ["ten_off"], office_build_gate: null } as Control, { id: "ten_off" }, t, 1, env())).toEqual({ ok: false, reason: "not_activated" })
     expect(admit({ ...base, allowed_tenants: ["ten_real"], office_build_gate: gate("abc1234", false) } as Control, REAL, t, 1, env())).toEqual({ ok: false, reason: "not_activated" })
   })
 })
@@ -131,6 +128,7 @@ describe("ai.routing_policy: cloud for real businesses", () => {
   const saved = { ...process.env }
   afterEach(() => { process.env = { ...saved } })
   const route = async (tenantId: string, control: Partial<Control>, e: Record<string, string> = env()) => {
+    delete process.env.SEDRA_DISABLE_LIVING_OFFICE // the kill switch must not leak between routes in one test
     Object.assign(process.env, e)
     if (!("SEDRA_NATIVE_AI" in e)) delete process.env.SEDRA_NATIVE_AI
     const c = containerOf(new MemoryLedgerStore(control))
@@ -148,10 +146,12 @@ describe("ai.routing_policy: cloud for real businesses", () => {
     const { SEDRA_NATIVE_AI: _omit, ...noAi } = env()
     expect(await route("ten_real", listed(), noAi)).toMatchObject({ path: "deterministic", cloud: { eligible: false, reason: "disabled_by_environment" } })
   })
-  it("stays deterministic without verified credits, without a served office, when suspended, or without ceilings", async () => {
+  it("stays deterministic without verified credits, without a served office (gate closed or kill switch), when suspended, or without ceilings", async () => {
     expect((await route("ten_real", listed({ period_credit_usd_e4: undefined }))).cloud.reason).toBe("credits_unverified")
     expect((await route("ten_real", listed({ office_build_gate: gate("other") }))).path).toBe("deterministic")
-    expect((await route("ten_real", listed({ office_activations: {} }))).cloud.reason).toBe("not_activated")
+    expect((await route("ten_real", listed({ office_build_gate: gate("other") }))).cloud.reason).toBe("not_activated")
+    expect((await route("ten_real", listed(), { ...env(), SEDRA_DISABLE_LIVING_OFFICE: "1" })).cloud.reason).toBe("not_activated")
+    expect(await route("ten_real", listed({ office_activations: {} }))).toMatchObject({ path: "cloud" }) // no per-business record needed
     expect((await route("ten_sus", listed({ allowed_tenants: ["ten_sus"] }))).path).toBe("deterministic")
     expect((await route("ten_real", listed({ tenant_ceiling_usd_e4: 0 }))).cloud.reason).toBe("ai_budget_exhausted")
   })

@@ -29,8 +29,8 @@ medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ getContainer }) => {
     describe("Core to ERP outbox", () => {
-      const ON = { ...process.env, SEDRA_ERP_SYNC: "1" } as NodeJS.ProcessEnv
-      const OFF = { ...process.env, SEDRA_ERP_SYNC: "" } as NodeJS.ProcessEnv
+      const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+      const OFF = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "1" } as NodeJS.ProcessEnv
       const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
       const SYSTEM: ErpActor = { type: "system", id: null, correlation_id: null }
       const t: Record<string, any> = {}
@@ -532,8 +532,8 @@ medusaIntegrationTestRunner({
         pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_erp_staff', 'succeeded', now(), now())`, [id, amount, JSON.stringify({ value: String(amount), precision: 20 }), paymentId])
 
       it("emits order.invoiced from a real order through the subscriber, with the actor from the order", async () => {
-        const prev = process.env.SEDRA_ERP_SYNC
-        process.env.SEDRA_ERP_SYNC = "1"
+        const prev = process.env.SEDRA_DISABLE_ERP_SYNC
+        delete process.env.SEDRA_DISABLE_ERP_SYNC
         try {
           const order = await realOrder(t.A, { email: "shopper@example.com" })
           await erpOrderInvoiced({ event: { name: "order.placed", data: { id: order.id } }, container: c() } as any)
@@ -555,8 +555,8 @@ medusaIntegrationTestRunner({
           await erpOrderInvoiced({ event: { name: "order.placed", data: { id: real.id } }, container: c() } as any)
           expect(await rows({ tenant_id: t.REAL.tenant.id })).toHaveLength(0)
         } finally {
-          if (prev === undefined) delete process.env.SEDRA_ERP_SYNC
-          else process.env.SEDRA_ERP_SYNC = prev
+          if (prev === undefined) delete process.env.SEDRA_DISABLE_ERP_SYNC
+          else process.env.SEDRA_DISABLE_ERP_SYNC = prev
         }
       })
 

@@ -1,25 +1,25 @@
 /**
- * Release flags for functionality that is not finished: unset means off. With every flag unset an ordinary business
- * sees no new capability, scope or background work (owner's standing rule; living-office-contracts.md §10).
- * - SEDRA_BUSINESS_WORKSPACE: the Business Workspace capabilities (memory.*), the memory:read / memory:write scopes,
- *   and the workspace housekeeping job.
- * - SEDRA_LIVING_OFFICE: the Living Office capabilities (office.*, except the specialist personalisation already on
- *   main), its commerce-event subscriber and lifecycle job. Even when set, a business is served only after its
- *   activation (native-ai/control.ts officeActivated).
- * - SEDRA_CAMPAIGNS: the Commerce Calendar and campaign capabilities (calendar.*, campaigns.*), their app routes, the
- *   campaign overlay in /store/sedra/site and the sedra-campaigns job. No AI cost.
- * - SEDRA_LIVING_WORKFORCE: the Living Workforce engine (workforce.* capabilities, its job and event subscriber). Even
- *   when set, a skill runs for a business only after a manager enables it (workforce.skills.configure).
- * - SEDRA_ERP_SYNC: the Core to ERP financial event outbox (ADR 0021): its subscribers, delivery job and the
- *   accounting.* capabilities. Even when set, only businesses with settings.test_business === true are emitted until
- *   the owner approves real merchants (lib/foulad/erp/outbox.ts erpEligible).
+ * Release switches. Owner directive 2026-12-05 (enable by default): every implemented feature is on by default for
+ * eligible businesses; unfinished parts are labelled Beta instead of being hidden. Each switch is only an emergency
+ * kill switch: `SEDRA_DISABLE_<NAME>=1` turns the feature off for the deployment. The older enable variables
+ * (SEDRA_BUSINESS_WORKSPACE, SEDRA_LIVING_OFFICE, SEDRA_CAMPAIGNS, SEDRA_LIVING_WORKFORCE, SEDRA_ERP_SYNC) are ignored.
+ * - business_workspace: Business Workspace capabilities (memory.*), the memory scopes and the housekeeping job.
+ * - living_office: Living Office capabilities (office.*), its commerce-event subscriber and lifecycle job. Served while
+ *   the automatic platform build gate passes (native-ai/control.ts officeActivated).
+ * - campaigns: Commerce Calendar and campaigns (calendar.*, campaigns.*), their routes, the storefront overlay and job.
+ * - living_workforce: Living Workforce engine (workforce.*, its job and subscriber). Each skill still runs only after a
+ *   manager of the business enables it: that is the merchant's choice, not a platform gate.
+ * - erp_sync: Core to ERP financial event outbox (ADR 0021) and accounting.*. Real merchants stay excluded by the
+ *   financial activation gate in lib/foulad/erp/outbox.ts erpEligible, which this switch does not change.
+ * Feature access is still decided by authentication, tenant isolation, roles, plan entitlements and spend ceilings.
  */
 export type FeatureFlag = "business_workspace" | "living_office" | "campaigns" | "living_workforce" | "erp_sync"
 
-const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_BUSINESS_WORKSPACE", living_office: "SEDRA_LIVING_OFFICE", campaigns: "SEDRA_CAMPAIGNS", living_workforce: "SEDRA_LIVING_WORKFORCE", erp_sync: "SEDRA_ERP_SYNC" }
+const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_DISABLE_BUSINESS_WORKSPACE", living_office: "SEDRA_DISABLE_LIVING_OFFICE", campaigns: "SEDRA_DISABLE_CAMPAIGNS", living_workforce: "SEDRA_DISABLE_LIVING_WORKFORCE", erp_sync: "SEDRA_DISABLE_ERP_SYNC" }
 
+/** On unless its kill switch is set (`SEDRA_DISABLE_<NAME>=1|true|on|yes`). */
 export function featureEnabled(f: FeatureFlag, env: NodeJS.ProcessEnv = process.env): boolean {
-  return /^(1|true|on|yes)$/i.test(String(env[ENV[f]] ?? "").trim())
+  return !/^(1|true|on|yes)$/i.test(String(env[ENV[f]] ?? "").trim())
 }
 
 export const featureEnv = (f: FeatureFlag) => ENV[f]

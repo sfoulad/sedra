@@ -9,7 +9,7 @@ import { ClaudeProvider, fromClaudeResponse, liveCallBlocked, toClaudeRequest } 
  * Native AI execution with the fake provider only (owner rule: credits are for product intelligence; tests never
  * call a model). Amounts in usd_e4 (10000 = $1.00).
  */
-const ENV = { SEDRA_NATIVE_AI: "enabled", SEDRA_LIVING_OFFICE: "1", FOULAD_BUILD_SHA: "abc1234" }
+const ENV = { SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: "abc1234" }
 const TEST_BIZ = { id: "ten_a", is_test_business: true }
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
 const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
@@ -33,7 +33,7 @@ describe("native AI: budget rules (owner parameters)", () => {
     expect(effectiveCap({ ...CLOSED, period_credit_usd_e4: null })).toBeNull() // never assumed
   })
 
-  it("closed by default: environment, runtime switch, allow-list, activation and verified credits are all required", () => {
+  it("closed by default: environment, runtime switch, allow-list, an open office (build gate, no kill switch) and verified credits are all required", () => {
     const t = { platform_committed_usd_e4: 0, tenant_committed_usd_e4: 0 }
     expect(admit(CLOSED, TEST_BIZ, t, 1, {})).toEqual({ ok: false, reason: "disabled_by_environment" })
     expect(admit(CLOSED, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "disabled" })
@@ -41,7 +41,10 @@ describe("native AI: budget rules (owner parameters)", () => {
     // 2026-12-03: an explicit allow-list of businesses (up to MAX_ALLOWED_TENANTS); a longer list is misconfigured and allows nobody.
     expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: ["ten_a", "ten_b"] }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true })
     expect(admit({ ...CLOSED, ...OPEN, allowed_tenants: Array.from({ length: MAX_ALLOWED_TENANTS + 1 }, (_, n) => (n ? `ten_${n}` : "ten_a")) }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
-    expect(admit({ ...CLOSED, ...OPEN, office_activations: {} }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit({ ...CLOSED, ...OPEN, office_activations: {} }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true }) // no per-business approval any more
+    expect(admit({ ...CLOSED, ...OPEN, office_build_gate: null }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" }) // build gate closed
+    expect(admit({ ...CLOSED, ...OPEN, office_build_gate: { ...OPEN.office_build_gate, passed: false } as any }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit({ ...CLOSED, ...OPEN }, TEST_BIZ, t, 1, { ...ENV, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toEqual({ ok: false, reason: "not_activated" }) // office kill switch
     expect(admit({ ...CLOSED, ...OPEN, period_credit_usd_e4: null }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: false, reason: "credits_unverified" })
     expect(admit({ ...CLOSED, ...OPEN }, TEST_BIZ, t, 1, ENV)).toEqual({ ok: true })
   })

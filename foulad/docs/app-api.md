@@ -231,7 +231,7 @@ Recording a manual or pay-at-location payment ("mark paid") is not available: it
 
 ## Commerce Calendar and campaigns (D5, additive 2026-12-01, behind `SEDRA_CAMPAIGNS`)
 
-Release flag `SEDRA_CAMPAIGNS` (unset = off). While it is off every route below answers 403 `feature_disabled`,
+On by default (owner directive 2026-12-05). Kill switch `SEDRA_DISABLE_CAMPAIGNS=1`: while it is set every route below answers 403 `feature_disabled`,
 the capabilities are not listed and `GET /store/sedra/site` has no `campaign` field. Paths are under
 `/sedra/app/businesses/{tenant}/` (the `/foulad` aliases behave identically). Writes take `idempotency_key` (one
 UUID per user action) and `dry_run`; errors use the standard envelope with `details.reason`.

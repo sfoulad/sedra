@@ -17,10 +17,10 @@ jest.setTimeout(300 * 1000)
  * Living Workforce engine on real Postgres, through the capability pipeline: for each wave-1 skill the full lifecycle
  * (trigger, permissions, execution, result, notification or task, escalation, resolution, re-arm, audit evidence),
  * dry runs vs persisted runs, exactly-once under parallel workers, retry with backoff, crash recovery, cross-specialist
- * ownership, least privilege, tenant isolation and the release flag.
+ * ownership, least privilege, tenant isolation and the kill switch.
  */
-process.env.SEDRA_LIVING_WORKFORCE = "true"
-process.env.SEDRA_BUSINESS_WORKSPACE = "true"
+delete process.env.SEDRA_DISABLE_LIVING_WORKFORCE // on by default (owner directive 2026-12-05)
+delete process.env.SEDRA_DISABLE_BUSINESS_WORKSPACE
 
 // Test-only skills (registered once) for retries and cross-specialist ownership.
 let failures = 0
@@ -440,12 +440,12 @@ medusaIntegrationTestRunner({
         const ai = { type: "api_client" as const, id: "apic_test", scopes: ["memory:write", "operations:read"] as any, platformAdmin: false, memberships: { [ctx.shop.id]: "owner" as const } }
         expect((await invoke(getContainer(), ai, { capability: "workforce.skills.run", tenant: ctx.shop.id, input: { skill_key: "inventory.stock_watch" }, idempotency_key: "it-wf-ai-1" }, { channel: "mcp" })).error?.code).toBe("forbidden")
 
-        process.env.SEDRA_LIVING_WORKFORCE = ""
+        process.env.SEDRA_DISABLE_LIVING_WORKFORCE = "1"
         try {
           expect(await tick(getContainer())).toEqual({ skipped: "living_workforce_disabled" })
           expect((await call(person(ctx.ownerId, "owner"), "workforce.specialists.status", {})).error).toMatchObject({ code: "forbidden", details: { reason: "feature_disabled" } })
         } finally {
-          process.env.SEDRA_LIVING_WORKFORCE = "true"
+          delete process.env.SEDRA_DISABLE_LIVING_WORKFORCE
         }
       })
     })

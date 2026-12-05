@@ -234,9 +234,10 @@ describe("helpers", () => {
     expect(backoffMs(40, () => 0)).toBe(ERP_BACKOFF_MAX_MS)
     expect(backoffMs(1, () => 1)).toBe(1.2 * ERP_BACKOFF_BASE_MS)
   })
-  it("is off unless SEDRA_ERP_SYNC is set", () => {
-    expect(erpSyncEnabled({})).toBe(false)
-    expect(erpSyncEnabled({ SEDRA_ERP_SYNC: "0" })).toBe(false)
-    expect(erpSyncEnabled({ SEDRA_ERP_SYNC: "1" })).toBe(true)
+  it("is on by default and off only with SEDRA_DISABLE_ERP_SYNC", () => {
+    expect(erpSyncEnabled({})).toBe(true)
+    expect(erpSyncEnabled({ SEDRA_DISABLE_ERP_SYNC: "0" })).toBe(true)
+    expect(erpSyncEnabled({ SEDRA_DISABLE_ERP_SYNC: "1" })).toBe(false)
+    expect(erpSyncEnabled({ SEDRA_ERP_SYNC: "0" })).toBe(true)
   })
 })

@@ -88,9 +88,10 @@ describe("schedules, deadlines, escalation and retries", () => {
     expect([1, 2, 3, 4].map(backoffMs)).toEqual([60_000, 300_000, 900_000, 900_000])
     expect(ENGINE.MAX_ATTEMPTS).toBe(3)
   })
-  it("release flag: unset means off", () => {
-    expect(workforceEnabled({})).toBe(false)
-    expect(workforceEnabled({ SEDRA_LIVING_WORKFORCE: "true" })).toBe(true)
+  it("release switch: on by default, off with the kill switch (old enable variable ignored)", () => {
+    expect(workforceEnabled({})).toBe(true)
+    expect(workforceEnabled({ SEDRA_DISABLE_LIVING_WORKFORCE: "true" })).toBe(false)
+    expect(workforceEnabled({ SEDRA_DISABLE_LIVING_WORKFORCE: "off" })).toBe(true)
   })
 })
 

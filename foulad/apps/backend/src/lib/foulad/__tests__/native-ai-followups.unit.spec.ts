@@ -12,7 +12,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
  */
 const SHA = "abc1234"
 const OWNER = "user_owner"
-const ENV = { SEDRA_LIVING_OFFICE: "1", SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: SHA, SEDRA_OWNER_ACTOR_IDS: OWNER }
+const ENV = { SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: SHA, SEDRA_OWNER_ACTOR_IDS: OWNER }
 const saved = { ...process.env }
 beforeEach(() => { Object.assign(process.env, ENV) })
 afterEach(() => { process.env = { ...saved } })
@@ -73,8 +73,13 @@ describe("N1: one owner approval per business, one Apple confirmation for all", 
     expect(appleMinBuild({})).toBe(11)
     // Only the owner approves, as before.
     await expect(setControl(c, "user_admin", { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "owner_only" } })
-    // A control-level confirmation alone does not activate a business without the owner's approval.
-    expect(officeActivated({ office_build_gate: { sha: SHA, passed: true, checked_at: "x" }, apple_confirmation: { build: "11", confirmed_at: "x", confirmed_by: "a" }, office_activations: { ten_a: { core_checks: { passed_at: "x" } } } }, "ten_a", ENV)).toBe(false)
+    // Owner directive 2026-12-05: availability no longer needs the owner's approval or Apple's confirmation, only the
+    // passing build gate and an unset kill switch; a closed gate or the kill switch still serves nobody.
+    const noApprovals = { apple_confirmation: { build: "11", confirmed_at: "x", confirmed_by: "a" }, office_activations: { ten_a: { core_checks: { passed_at: "x" } } } }
+    expect(officeActivated({ ...noApprovals, office_build_gate: { sha: SHA, passed: true, checked_at: "x" } }, "ten_a", ENV)).toBe(true)
+    expect(officeActivated({ office_activations: {}, office_build_gate: { sha: SHA, passed: true, checked_at: "x" } }, "ten_a", ENV)).toBe(true)
+    expect(officeActivated({ ...noApprovals, office_build_gate: { sha: SHA, passed: false, checked_at: "x" } }, "ten_a", ENV)).toBe(false)
+    expect(officeActivated({ ...noApprovals, office_build_gate: { sha: SHA, passed: true, checked_at: "x" } }, "ten_a", { ...ENV, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false)
   })
 
   it("an approval whose Core checks fail activates nothing", async () => {
