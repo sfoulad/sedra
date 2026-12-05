@@ -1,0 +1,7 @@
+Finance wrappers on the ERP outbox: purchasing and bank clearing writes (Beta).
+
+- New contract `docs/contracts/erp-purchasing.md`. App API (additive, also under `/foulad/app/...`): `POST /sedra/app/businesses/{tenant}/finance/purchases` (supplier bill, `purchase.invoiced`), `POST .../finance/purchases/payments` (supplier payment, `purchase.paid`), `POST .../finance/bank-clearances` (`bank.cleared`) and `GET .../finance/purchasing/status`. Capabilities `finance.purchases.invoice`, `finance.purchases.pay`, `finance.bank.clear` (AI proposes, a person approves; runs as the approver) and `finance.purchases.status`, all with MCP parity.
+- Core stays a thin layer: it mirrors ERP's event validation (bad input is 422 `unprocessable` / `erp_contract_violation` and nothing is enqueued), requires an active ERP binding (409 `conflict` / `erp_not_active`, nothing enqueued) and an idempotency key, then enqueues one event in the existing ERP outbox. No supplier ledger, bill, balance or statement is stored in Core; status is the outbox row.
+- New error code `unprocessable` (HTTP 422), additive. `accounting.retry_failed` accepts the new event id shapes (`pur_`, `ppay_`, `bnk_`).
+- Permission: until PR 256 lands the existing `expenses.record` gates these writes (marked `PR256: switch to purchasing.manage` / `banking.manage` in the code).
+- Not included here: the outbox `type` column is a database enum without these three types (a migration is needed; see the contract).

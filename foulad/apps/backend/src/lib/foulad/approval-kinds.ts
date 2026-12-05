@@ -49,6 +49,9 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "marketplace.participants.approve": { en: "A business applied to sell in the marketplace: review and admit it", ar: "نشاط تجاري طلب البيع في السوق: راجعه ووافق على انضمامه" },
   "subscription.change": { en: "Change the Sedra package or billing cycle: review and approve", ar: "تغيير باقة سيدرا أو دورة الفوترة: راجع ووافق" },
   "subscription.cancel": { en: "Cancel the Sedra subscription at the end of the period: review and approve", ar: "إلغاء اشتراك سيدرا في نهاية الفترة: راجع ووافق" },
+  "finance.purchases.invoice": { en: "Proposed supplier bill: review and record it yourself", ar: "فاتورة مورد مقترحة: راجعها وسجّلها بنفسك" },
+  "finance.purchases.pay": { en: "Proposed supplier payment: review and record it yourself", ar: "دفعة مورد مقترحة: راجعها وسجّلها بنفسك" },
+  "finance.bank.clear": { en: "Proposed bank clearance: review and approve", ar: "تسوية بنكية مقترحة: راجعها ووافق عليها" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

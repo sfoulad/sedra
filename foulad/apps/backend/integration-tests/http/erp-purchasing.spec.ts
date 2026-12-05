@@ -1,0 +1,252 @@
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { issueSession } from "../../src/lib/foulad/app-auth"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { generateSecret } from "../../src/lib/foulad/keys"
+import { ALL_SCOPES } from "../../src/lib/foulad/authz"
+import { TENANT_MODULE } from "../../src/modules/tenant"
+import { ERP_MODULE } from "../../src/modules/erp"
+import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
+import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { purchasingStatus } from "../../src/lib/foulad/erp/purchasing"
+
+jest.setTimeout(240 * 1000)
+
+/**
+ * Purchasing and bank clearing writes through the ERP outbox, on real Postgres with a fake gateway (a stub sender and a fake
+ * fetch; no ERP is ever contacted): 409 erp_not_active without a binding, 422 for input ERP would refuse, idempotency, bill
+ * ownership, AI proposals that run as the approver, permissions, status (pending, applied, failed with a reason) and routes.
+ */
+medusaIntegrationTestRunner({
+  dbName: process.env.SEDRA_IT_DB_NAME || undefined,
+  env: {},
+  testSuite: ({ api, getContainer }) => {
+    describe("ERP purchasing and bank clearing", () => {
+      const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
+      const t: Record<string, any> = {}
+      let aiToken: string
+      let n = 0
+      const c = () => getContainer()
+      const erp = () => c().resolve(ERP_MODULE) as any
+      const rows = async (filter: any = {}) => erp().listErpOutboxEvents(filter, { take: 200 })
+      const who = (id: string, tenant: string, role: any) => ({ type: "user" as const, id, scopes: "*" as const, platformAdmin: false, memberships: { [tenant]: role } })
+      const owner = () => who("user_it_pur_owner", t.A.tenant.id, "owner")
+      const viewer = () => who("user_it_pur_viewer", t.A.tenant.id, "viewer")
+      const ownerB = () => who("user_it_pur_owner_b", t.B.tenant.id, "owner")
+      const ownerReal = () => who("user_it_pur_owner_r", t.REAL.tenant.id, "owner")
+      const run = (actor: any, capability: string, input: any, opts: { key?: string; dry_run?: boolean; tenant: string }) =>
+        invokeCapability(c(), actor, { capability, tenant: opts.tenant, input, idempotency_key: opts.key ?? `it-pur-${++n}-${Date.now()}`, dry_run: opts.dry_run }, { channel: "test" } as any)
+      const A = (cap: string, input: any, o: any = {}) => run(owner(), cap, input, { tenant: "pur-a", ...o })
+      const bill = (over: any = {}) => ({ date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }], ...over })
+
+      beforeEach(async () => {
+        const mk = async (handle: string, flagged: boolean) => {
+          const r = await provisionTenant(c(), { handle, name: handle })
+          if (flagged) await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
+          return r
+        }
+        t.A = await mk("pur-a", true)
+        t.B = await mk("pur-b", true)
+        t.REAL = await mk("pur-real", false)
+        const svc: any = c().resolve(TENANT_MODULE)
+        const s = generateSecret("fos_ai")
+        const client = await svc.createApiClients({ name: "pur-agent", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes: ALL_SCOPES.filter((x) => x !== "payments:sensitive") } })
+        await svc.createTenantMembers({ tenant_id: t.A.tenant.id, actor_type: "api_client", actor_id: client.id, role: "manager" })
+        aiToken = s.token
+      })
+
+      it("a business without an active ERP binding: writes are 409 erp_not_active, nothing is enqueued, reads are an explicit empty state", async () => {
+        for (const [cap, input] of [["finance.purchases.invoice", bill()], ["finance.purchases.pay", { date: "2026-12-06", purchase_event_id: "pur_0123456789abcdef01234567:invoiced", amount: "1" }], ["finance.bank.clear", { date: "2026-12-06", items: ["pay_order_1:captured"] }]] as const) {
+          const r: any = await run(ownerReal(), cap, input, { tenant: "pur-real" })
+          expect(r.error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active", why: "not_test_business" } })
+        }
+        const dry: any = await run(ownerReal(), "finance.purchases.invoice", bill(), { tenant: "pur-real", dry_run: true })
+        expect(dry.error.details.reason).toBe("erp_not_active")
+        expect(await rows()).toHaveLength(0)
+        expect(await erp().listErpBusinesses({}, { take: 5 })).toHaveLength(0)
+        const st: any = await run(ownerReal(), "finance.purchases.status", {}, { tenant: "pur-real" })
+        expect(st.data).toEqual({ available: false, reason: "erp_not_active", why: "not_test_business", beta: true, events: [], count: 0 })
+        const off: any = await purchasingStatus(c(), t.A.tenant.id, {}, { env: { ...process.env, SEDRA_DISABLE_ERP_SYNC: "1" } })
+        expect(off).toMatchObject({ available: false, reason: "erp_not_active", why: "disabled" })
+      })
+
+      it("records a bill, pays it and clears it; the outbox holds the events in dependency order", async () => {
+        const inv: any = await A("finance.purchases.invoice", bill())
+        expect(inv.ok).toBe(true)
+        expect(inv.data).toMatchObject({ type: "purchase.invoiced", state: "pending", duplicate: false, bill_no: "INV-77", lines: 1, beta: true })
+        const billId = inv.data.event_id
+        expect(billId).toMatch(/^pur_[0-9a-f]{24}:invoiced$/)
+        const [row] = await rows({ event_id: billId })
+        expect(row).toMatchObject({ tenant_id: t.A.tenant.id, type: "purchase.invoiced", status: "pending", actor_type: "user", actor_id: "user_it_pur_owner" })
+        expect(row.payload).toMatchObject({ supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", vat: true, lines: [{ sku: "SYN-WIDGET", qty: 2, price: 1.25 }] })
+
+        const pay: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: billId, amount: "1.250", paid_from: "cash" })
+        expect(pay.data).toMatchObject({ type: "purchase.paid", state: "pending", waits_for: [billId], amount: "1.250", paid_from: "cash" })
+        const clr: any = await A("finance.bank.clear", { date: "2026-12-07", items: [pay.data.event_id] })
+        expect(clr.data).toMatchObject({ type: "bank.cleared", waits_for: [pay.data.event_id], items: 1 })
+
+        // Delivery order follows depends_on: one pass sends only the bill.
+        await ensureErpBusiness(c(), t.A.tenant.id)
+        await setErpProvisioningState(c(), t.A.tenant.id, "ready")
+        const sent: string[] = []
+        const send: Sender = async (_cfg, _b, req) => { sent.push(String(req.event.type)); return { kind: "applied", document: `ACC-${sent.length}`, status: 200, duplicate: false } }
+        await deliverDue(c(), { env: process.env, config: CFG, send })
+        expect(sent).toEqual(["purchase.invoiced"])
+        await deliverDue(c(), { env: process.env, config: CFG, send })
+        await deliverDue(c(), { env: process.env, config: CFG, send })
+        expect(sent).toEqual(["purchase.invoiced", "purchase.paid", "bank.cleared"])
+        const st: any = (await A("finance.purchases.status", {})).data
+        expect(st).toMatchObject({ available: true, beta: true, count: 3 })
+        expect(st.events.map((e: any) => [e.type, e.state, e.erp_document])).toEqual(expect.arrayContaining([["purchase.invoiced", "applied", "ACC-1"], ["purchase.paid", "applied", "ACC-2"], ["bank.cleared", "applied", "ACC-3"]]))
+        expect((await A("finance.purchases.status", { type: "purchase.paid" })).data.count).toBe(1)
+        expect((await A("finance.purchases.status", { state: "pending" })).data.count).toBe(0)
+      })
+
+      it("is idempotent: the same key returns the same event, a changed request under the same key is refused", async () => {
+        const first: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-key-0001" })
+        const again: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-key-0001" })
+        expect(again.status).toBe("replayed")
+        expect(again.data.event_id).toBe(first.data.event_id)
+        const changed: any = await A("finance.purchases.invoice", bill({ bill_no: "INV-78" }), { key: "it-pur-key-0001" })
+        expect(changed.error.code).toBe("idempotency_conflict")
+        // A different key is a different bill.
+        const other: any = await A("finance.purchases.invoice", bill(), { key: "it-pur-key-0002" })
+        expect(other.data.event_id).not.toBe(first.data.event_id)
+        expect(await rows()).toHaveLength(2)
+      })
+
+      it("input ERP would refuse is 422 and nothing is enqueued", async () => {
+        const bad: any[] = [
+          await A("finance.purchases.invoice", bill({ lines: [{ sku: "A", qty: "1", price: "1.2345" }] })),
+          await A("finance.purchases.invoice", bill({ date: "2026-02-30" })),
+          await A("finance.purchases.invoice", bill({ supplier_id: "no spaces" })),
+          await A("finance.purchases.invoice", bill({ lines: [] })),
+          await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: "pur_0123456789abcdef01234567:invoiced", amount: "0" }),
+          await A("finance.bank.clear", { date: "2026-12-06", items: [] }),
+        ]
+        for (const r of bad) expect(r.error).toMatchObject({ code: "unprocessable", details: { reason: "erp_contract_violation" } })
+        expect(await rows()).toHaveLength(0)
+      })
+
+      it("a payment needs this business's own bill; bank items must be this business's own payments", async () => {
+        const mine: any = await A("finance.purchases.invoice", bill())
+        const theirs: any = await run(ownerB(), "finance.purchases.invoice", bill(), { tenant: "pur-b" })
+        const ghost: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: "pur_ffffffffffffffffffffffff:invoiced", amount: "1" })
+        expect(ghost.error).toMatchObject({ code: "not_found", details: { reason: "bill_not_found" } })
+        const foreign: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: theirs.data.event_id, amount: "1" })
+        expect(foreign.error).toMatchObject({ code: "not_found", details: { reason: "bill_not_found" } })
+        // A bill is not a payment, and another business's payment is unknown here.
+        const payB: any = await run(ownerB(), "finance.purchases.pay", { date: "2026-12-06", purchase_event_id: theirs.data.event_id, amount: "1" }, { tenant: "pur-b" })
+        const notClearable: any = await A("finance.bank.clear", { date: "2026-12-07", items: [mine.data.event_id] })
+        expect(notClearable.error).toMatchObject({ code: "unprocessable", details: { reason: "not_clearable" } })
+        const unknown: any = await A("finance.bank.clear", { date: "2026-12-07", items: [payB.data.event_id] })
+        expect(unknown.error).toMatchObject({ code: "unprocessable", details: { reason: "unknown_items", items: [payB.data.event_id] } })
+        expect((await rows({ tenant_id: t.A.tenant.id })).map((r: any) => r.type)).toEqual(["purchase.invoiced"])
+      })
+
+      it("status shows a failed event with its reason and a retryable one as pending; verify uses the read-only reconcile with a fake fetch", async () => {
+        const inv: any = await A("finance.purchases.invoice", bill())
+        await ensureErpBusiness(c(), t.A.tenant.id)
+        await setErpProvisioningState(c(), t.A.tenant.id, "ready")
+        await deliverDue(c(), { env: process.env, config: CFG, send: async () => ({ kind: "permanent", reason: "http_422", status: 422 }) })
+        const failed: any = (await A("finance.purchases.status", { event_id: inv.data.event_id })).data
+        expect(failed.events[0]).toMatchObject({ state: "failed", failure_reason: "http_422", erp_document: null })
+        // The bill is dead: paying it is refused until it is fixed.
+        const pay: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: inv.data.event_id, amount: "1" })
+        expect(pay.error).toMatchObject({ code: "conflict", details: { reason: "bill_failed" } })
+        const inv2: any = await A("finance.purchases.invoice", bill({ bill_no: "INV-79" }))
+        await deliverDue(c(), { env: process.env, config: CFG, send: async () => ({ kind: "retryable", reason: "http_503", status: 503 }) })
+        const pend: any = (await A("finance.purchases.status", { event_id: inv2.data.event_id })).data
+        expect(pend.events[0]).toMatchObject({ state: "pending", retry_reason: "http_503" })
+
+        const fetchImpl: any = async () => ({ status: 200, text: async () => JSON.stringify({ ok: true, found: { [inv2.data.event_id]: { doctype: "Purchase Invoice", document: "ACC-PINV-1", docstatus: 1, outstanding: 2.5 } }, missing: [inv.data.event_id] }) })
+        const v: any = await purchasingStatus(c(), t.A.tenant.id, { verify: true }, { cfg: CFG, send: { fetchImpl } })
+        expect(v.erp_check).toEqual({ state: "checked" })
+        expect(v.events.find((e: any) => e.event_id === inv2.data.event_id).erp).toEqual({ found: true, document: "ACC-PINV-1", doctype: "Purchase Invoice", docstatus: 1, outstanding: "2.500" })
+        expect(v.events.find((e: any) => e.event_id === inv.data.event_id).erp).toEqual({ found: false })
+        const down: any = await purchasingStatus(c(), t.A.tenant.id, { verify: true }, { cfg: CFG, send: { fetchImpl: async () => ({ status: 503, text: async () => "{}" }) as any } })
+        expect(down).toMatchObject({ available: true, erp_check: { state: "unavailable", reason: "http_503" } })
+        expect(((await purchasingStatus(c(), t.A.tenant.id, { verify: true }, { cfg: null })) as any).erp_check).toEqual({ state: "unavailable", reason: "gateway_not_configured" })
+      })
+
+      it("an AI assistant only proposes; the approved record runs as the approver; viewers cannot record", async () => {
+        const ai = (cap: string, body: any) => api.post(`/foulad/agent/invoke/${cap}`, body, { headers: { authorization: `Bearer ${aiToken}` }, validateStatus: () => true })
+        const p = await ai("finance.purchases.invoice", { tenant: "pur-a", idempotency_key: "it-pur-ai-0001", input: bill() })
+        expect(p.status).toBe(202)
+        expect(p.data.status).toBe("pending_approval")
+        expect(await rows()).toHaveLength(0)
+        const decided: any = await decideApproval(c(), owner(), p.data.approval_id, "approve")
+        expect(decided.status).toBe("executed")
+        const [row] = await rows()
+        expect(row).toMatchObject({ type: "purchase.invoiced", actor_type: "user", actor_id: "user_it_pur_owner", status: "pending" })
+        // Same for a payment and a clearance proposal.
+        const pp = await ai("finance.purchases.pay", { tenant: "pur-a", idempotency_key: "it-pur-ai-0002", input: { date: "2026-12-06", purchase_event_id: row.event_id, amount: "2.500" } })
+        expect(pp.data.status).toBe("pending_approval")
+        // A proposal is validated like a direct call: items that are not this business's payments are refused (422), nothing is proposed.
+        const unknown = await ai("finance.bank.clear", { tenant: "pur-a", idempotency_key: "it-pur-ai-0004", input: { date: "2026-12-07", items: ["pay_order_1:captured"] } })
+        expect(unknown.status).toBe(422)
+        const direct: any = await A("finance.purchases.pay", { date: "2026-12-06", purchase_event_id: row.event_id, amount: "0.500" })
+        const pc = await ai("finance.bank.clear", { tenant: "pur-a", idempotency_key: "it-pur-ai-0003", input: { date: "2026-12-07", items: [direct.data.event_id] } })
+        expect(pc.data.status).toBe("pending_approval")
+        expect(await rows()).toHaveLength(2)
+        // The AI can read status.
+        expect((await ai("finance.purchases.status", { tenant: "pur-a", input: {} })).status).toBe(200)
+        // A viewer has neither the permission nor the role.
+        const v: any = await run(viewer(), "finance.purchases.invoice", bill({ bill_no: "INV-V" }), { tenant: "pur-a" })
+        expect(v.error.code).toMatch(/forbidden/)
+        // An approved proposal for a business that lost its binding is refused (nothing enqueued).
+        await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: t.A.tenant.id, settings: { test_business: false } })
+        const late: any = await decideApproval(c(), owner(), pp.data.approval_id, "approve")
+        expect(JSON.stringify(late)).toMatch(/erp_not_active/)
+        expect(await rows()).toHaveLength(2)
+      })
+
+      it("app routes: sedra and foulad paths, idempotency header, 409, 422, status", async () => {
+        const user = async (email: string) => ((await createUsersWorkflow(c()).run({ input: { users: [{ email }] } as any })).result as any)[0].id as string
+        const mgr = await user("pur-manager@example.test")
+        const op = await user("pur-operator@example.test")
+        const tenants: any = c().resolve(TENANT_MODULE)
+        await tenants.createTenantMembers([
+          { tenant_id: t.A.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
+          { tenant_id: t.A.tenant.id, actor_type: "user", actor_id: op, role: "operator" },
+          { tenant_id: t.REAL.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
+        ])
+        const tok = (await issueSession(c(), mgr, "email")).access_token
+        const opTok = (await issueSession(c(), op, "email")).access_token
+        const H = (token: string, extra: any = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
+        const base = "/sedra/app/businesses/pur-a"
+        const made = await api.post(`${base}/finance/purchases`, bill(), H(tok, { "idempotency-key": "it-pur-app-0001" }))
+        expect(made.status).toBe(200)
+        expect(made.data).toMatchObject({ type: "purchase.invoiced", state: "pending", bill_no: "INV-77" })
+        const replay = await api.post(`/foulad/app/businesses/pur-a/finance/purchases`, bill(), H(tok, { "idempotency-key": "it-pur-app-0001" }))
+        expect(replay.status).toBe(200)
+        expect(replay.data.event_id).toBe(made.data.event_id)
+        expect((await api.post(`${base}/finance/purchases`, bill({ bill_no: "INV-2" }), H(tok))).status).toBe(400) // no Idempotency-Key
+        const bad = await api.post(`${base}/finance/purchases/payments`, { date: "2026-12-06", purchase_event_id: made.data.event_id, amount: "1.2345" }, H(tok, { "idempotency-key": "it-pur-app-0002" }))
+        expect(bad.status).toBe(422)
+        expect(bad.data.error).toMatchObject({ code: "unprocessable", details: { reason: "erp_contract_violation" } })
+        const paid = await api.post(`${base}/finance/purchases/payments`, { date: "2026-12-06", purchase_event_id: made.data.event_id, amount: "1.250" }, H(tok, { "idempotency-key": "it-pur-app-0003" }))
+        expect(paid.status).toBe(200)
+        const cleared = await api.post(`${base}/finance/bank-clearances`, { date: "2026-12-07", items: [paid.data.event_id] }, H(tok, { "idempotency-key": "it-pur-app-0004" }))
+        expect(cleared.status).toBe(200)
+        const st = await api.get(`${base}/finance/purchasing/status?type=bank.cleared`, H(tok))
+        expect(st.status).toBe(200)
+        expect(st.data).toMatchObject({ available: true, count: 1 })
+        // Without a binding: 409 on writes, 200 empty state on reads.
+        const real = "/sedra/app/businesses/pur-real"
+        const w = await api.post(`${real}/finance/purchases`, bill(), H(tok, { "idempotency-key": "it-pur-app-0005" }))
+        expect(w.status).toBe(409)
+        expect(w.data.error.details.reason).toBe("erp_not_active")
+        const r = await api.get(`${real}/finance/purchasing/status`, H(tok))
+        expect(r.status).toBe(200)
+        expect(r.data).toMatchObject({ available: false, reason: "erp_not_active", events: [] })
+        // An operator without the permission cannot record.
+        expect((await api.post(`${base}/finance/purchases`, bill({ bill_no: "INV-O" }), H(opTok, { "idempotency-key": "it-pur-app-0006" }))).status).toBe(403)
+        // Another business's member cannot reach this business.
+        expect((await api.get(`/sedra/app/businesses/pur-b/finance/purchasing/status`, H(opTok))).status).toBe(403)
+      })
+    })
+  },
+})

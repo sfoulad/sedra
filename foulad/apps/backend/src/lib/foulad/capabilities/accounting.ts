@@ -12,7 +12,7 @@ import { erpBusinessOf } from "../erp/business"
  * gets an approval request that a manager or owner decides in the Sedra app.
  */
 // Deterministic ERP event ids (lib/foulad/erp/events.ts): <prefix>_<source id>:<fact or version>, e.g. ord_order_01..:invoiced, ref_..:refunded, prd_..:v2.
-const eventId = z.string().min(8).max(96).regex(/^(ord|pay|ret|ref|psp|cb|prd|cus|prof)_[A-Za-z0-9_.-]+:(invoiced|captured|cancelled|returned|refunded|deposit|settled|opened|v[0-9]{1,9})$/)
+const eventId = z.string().min(8).max(96).regex(/^(ord|pay|ret|ref|psp|cb|prd|cus|prof|pur|ppay|bnk)_[A-Za-z0-9_.-]+:(invoiced|captured|cancelled|returned|refunded|deposit|settled|opened|paid|cleared|v[0-9]{1,9})$/)
 
 defineCapability({
   name: "accounting.sync_status",
