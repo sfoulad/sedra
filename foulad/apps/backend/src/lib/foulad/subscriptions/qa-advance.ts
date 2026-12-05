@@ -5,8 +5,8 @@ import { FouladError } from "../errors"
 import type { Actor } from "../authz"
 import { isQaScopedBusiness } from "../qa-scope"
 import { advanceLocked, withTenantLock } from "./service"
-import { reconcilePendingRefunds } from "./refunds"
-import { assertTapUsable, createTapRefund, probeChargeIdempotency } from "./tap-billing"
+import { reconcilePendingRefunds, tapReasonOf } from "./refunds"
+import { assertTapUsable, probeChargeIdempotency, probeRefundIdempotency } from "./tap-billing"
 import { reconcileHostedCharges, renewTapAccountLocked } from "./tap-flow"
 
 /**
@@ -72,8 +72,10 @@ export async function qaIdempotencyProbe(c: any, actor: Actor, tenant: { id: str
   if (input.refund_id) {
     const row = (await c.resolve(BILLING_MODULE).listBillingRefunds({ id: input.refund_id, tenant_id: tenant.id }, { take: 1 }))[0]
     if (!row || row.source !== "admin" || row.status !== "succeeded" || !row.provider_refund_id) throw new FouladError("conflict", "The refund must be a succeeded admin refund of this business", { reason: "probe_refund_invalid" })
-    const again = await createTapRefund({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: `${PUBLIC_API()}/sedra/billing/webhooks/tap` })
-    out.refund = { ours: row.provider_refund_id, tap_returned: again.refund_id, same: again.refund_id === row.provider_refund_id }
+    const inv = (await c.resolve(BILLING_MODULE).listBillingInvoices({ id: row.invoice_id }, { take: 1 }))[0]
+    out.refund = await probeRefundIdempotency({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: `${PUBLIC_API()}/sedra/billing/webhooks/tap`, tap_reason: tapReasonOf(row, inv) }, row.provider_refund_id)
+    // A second refund object means Tap did NOT honour the reference: that is real (sandbox) money returned twice, so it is recorded as an alert for review.
+    if ((out.refund as any).verdict === "new_id") await require("./tap-flow").raiseAlert(c, `sub-probe-duplicate-refund:${row.id}:${(out.refund as any).tap_returned}`, tenant.id, "tap_ignored_idempotent_reference", { refund_id: row.id, ours: row.provider_refund_id, tap_returned: (out.refund as any).tap_returned })
   }
   return out
 }

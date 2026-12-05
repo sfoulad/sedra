@@ -13,7 +13,11 @@
  *   f admin refund (credit note, Tap refund status; needs a platform admin session)
  *   g duplicate protection (idempotency replay, advance twice, two concurrent changes)
  *   h cancellation at period end                                      i invoice generation and numbering
- *   j Tap honours reference.idempotent (same charge, same refund; QA probe)   k chargeback (manual signal; see below)
+ *   j Tap honours reference.idempotent: a duplicated charge request AND a duplicated refund request with the same reference are sent
+ *     to Tap sandbox and the ids Tap returns are recorded (same_id or new_id). Needs the refund of step f in the same run (--steps=f,j).
+ *   k chargeback (manual signal; see below)
+ * Refuses (exit 2) to do a real run unless SEDRA_BILLING_TAP_MODE=sandbox is set in this environment (a declaration of intent; the
+ * target's own sandbox mode is verified too). Neither that variable's neighbours (keys) nor any idempotency reference is read or printed.
  * Each check prints PASS / FAIL / SKIP; each step writes a JSON evidence file under EVIDENCE_DIR (default qa/evidence).
  * Exit codes: 0 no FAIL (SKIPs are listed, never counted as passes), 1 a FAIL, 2 refused or misconfigured, 3 blocked
  * (a manual action is needed; the instructions are printed). Evidence never contains tokens or hosted payment links.
@@ -77,7 +81,7 @@ export const milli = (s) => {
 }
 export const fromMilli = (v) => `${v < 0n ? "-" : ""}${(v < 0n ? -v : v) / 1000n}.${String((v < 0n ? -v : v) % 1000n).padStart(3, "0")}`
 
-const evidenceRedact = (v) => JSON.parse(JSON.stringify(v ?? null, (k, x) => (/token|secret|authorization|payment_url|^url$|password/i.test(k) ? "[redacted]" : x)))
+const evidenceRedact = (v) => JSON.parse(JSON.stringify(v ?? null, (k, x) => (/token|secret|authorization|payment_url|^url$|password|idempot|(^|_)key$/i.test(k) ? "[redacted]" : x)))
 
 let selected
 try { selected = selectSteps(opt("steps")) } catch (e) { console.error(e.message); process.exit(2) }
@@ -92,6 +96,7 @@ if (flag("dry-run")) {
 }
 
 // ---- real run -------------------------------------------------------------------------------------------------------
+if (process.env.SEDRA_BILLING_TAP_MODE !== "sandbox") { console.error("Refusing: set SEDRA_BILLING_TAP_MODE=sandbox. This suite sends requests to Tap's sandbox only and never runs against live billing."); process.exit(2) }
 const BASE = (process.env.TARGET_URL || process.env.BASE_URL || process.env.BASE || "").replace(/\/$/, "")
 const die = (m, code = 2) => { console.error(m); process.exit(code) }
 if (!BASE) die("Set TARGET_URL (the backend under test).")
@@ -173,7 +178,7 @@ function stepRun(id) {
       const file = path.join(EVIDENCE_DIR, `subscription-tap-sandbox-${id}-${RUN}.json`)
       fs.writeFileSync(file, JSON.stringify(ev, null, 1))
       console.log(`${ev.status === "FAIL" ? "FAIL" : ev.status === "SKIP" ? "SKIP" : ev.status === "BLOCKED" ? "BLOCKED" : "PASS"} step ${id} (${def.title}) evidence: ${file}`)
-      results.push({ step: id, status: ev.status, file })
+      results.push({ step: id, status: ev.status, file, ...(id === "j" ? { data: ev.data } : {}) })
     },
   }
   return api
@@ -477,14 +482,24 @@ const handlers = {
 
   async j(r) {
     const probe = (body) => http("POST", `${T}/subscription/qa/idempotency-probe`, { token: owner, body })
+    // Both halves are sent in one probe call: the SAME hosted-charge request twice, and the SAME refund request again (same reference.idempotent
+    // as the admin refund of step f). Core sends the references; this script never sees or prints them, only the ids Tap returns.
     const res = await probe(shared.refundId ? { refund_id: shared.refundId } : {})
     if (!r.check("the QA probe answers", res.status === 200, { status: res.status, reason: reasonOf(res) })) return
-    r.ev.data.charge = res.json?.charge && { same: res.json.charge.same, first: res.json.charge.first, second: res.json.charge.second }
-    r.check("Tap returns the same charge for a repeated reference.idempotent on POST /v2/charges", res.json?.charge?.same === true, r.ev.data.charge)
-    if (res.json?.refund) {
-      r.ev.data.refund = res.json.refund
-      r.check("Tap returns the same refund for a repeated reference.idempotent on POST /v2/refunds", res.json.refund.same === true, res.json.refund)
-    } else r.skip("refund idempotency at Tap", "needs a succeeded admin refund from step f in the same run (run f and j together: --steps=f,j)")
+    const verdictOf = (v) => (v?.verdict === "same_id" || v?.verdict === "new_id" ? v.verdict : v?.same === true ? "same_id" : v?.same === false ? "new_id" : "unknown")
+    const c = res.json?.charge
+    r.ev.data.charge = c && { verdict: verdictOf(c), first: c.first, second: c.second }
+    console.log(`INFO j: duplicated charge request, Tap returned ${r.ev.data.charge?.verdict}`)
+    r.check("Tap returns the SAME charge id for a duplicated POST /v2/charges with one reference.idempotent (same_id, not new_id)", verdictOf(c) === "same_id", r.ev.data.charge)
+    if (!res.json?.refund) {
+      r.finish("BLOCKED")
+      throw new Blocked("The duplicated-refund half of step j needs a succeeded admin refund of qa-shop from step f in the same run. Run --steps=f,j (the charge half above was recorded).")
+    }
+    const f = res.json.refund
+    r.ev.data.refund = { verdict: verdictOf(f), ours: f.ours, tap_returned: f.tap_returned }
+    console.log(`INFO j: duplicated refund request, Tap returned ${r.ev.data.refund.verdict}`)
+    r.check("Tap returns the SAME refund id for a duplicated POST /v2/refunds with one reference.idempotent (same_id, not new_id)", verdictOf(f) === "same_id", r.ev.data.refund)
+    r.ev.data.note = "same_id = Tap answered the repeat with the first object (documented behaviour); new_id = Tap created another object, which Core records as an alert (tap_ignored_idempotent_reference) and the run FAILS."
   },
 
   async k(r) {
@@ -536,10 +551,12 @@ for (const def of selected) {
   await sleep(500)
 }
 // The evidence the charging-live gate needs, listed by what it proves (no secrets, no links).
+const jData = results.find((x) => x.step === "j")?.data
 const statusOf = (id) => results.find((x) => x.step === id)?.status ?? "NOT_RUN"
 const evidence = {
   journeys: Object.fromEntries(["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((id) => [id, statusOf(id)])),
   tap_honours_reference_idempotent: statusOf("j"),
+  idempotency_verdicts: { charge: jData?.charge?.verdict ?? null, refund: jData?.refund?.verdict ?? null },
   chargeback_signal: statusOf("k"),
 }
 const required = [...Object.values(evidence.journeys), evidence.tap_honours_reference_idempotent]
