@@ -1,7 +1,7 @@
 import { erpContractViolation } from "../erp/events"
 import { getCapability } from "../registry"
 import "../capabilities/purchasing"
-import { duplicateBillOf, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf } from "../erp/purchasing"
+import { duplicateBillOf, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf, listClearableItems, shapeClearable, encodeClearableCursor, decodeClearableCursor } from "../erp/purchasing"
 
 /** Purchasing and bank clearing events: the Core mirror of ERP's events.py rules (purchase.invoiced, purchase.paid, bank.cleared). */
 const bill = { date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }] }
@@ -125,5 +125,47 @@ describe("schema limits match the contract (200 lines, 200 items)", () => {
     expect(parse("finance.purchases.invoice", inv(201))).toBe(false)
     expect(parse("finance.bank.clear", { date: "2026-12-07", items: Array.from({ length: 200 }, (_, i) => id(i)) })).toBe(true)
     expect(parse("finance.bank.clear", { date: "2026-12-07", items: Array.from({ length: 201 }, (_, i) => id(i)) })).toBe(false)
+  })
+})
+
+describe("finance.bank.clearable", () => {
+  const cap = () => getCapability("finance.bank.clearable")!
+  const parse = (input: any) => cap().input.safeParse(input)
+  it("is a tenant-scoped read for managers over reports:read that returns untrusted content", () => {
+    expect(cap()).toMatchObject({ action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true })
+    expect(cap().minRole).toBe(getCapability("finance.purchases.status")!.minRole)
+    expect(cap().humanApproval).toBeFalsy()
+  })
+  it("validates filters strictly: cleared boolean, ISO dates, limit up to 200", () => {
+    expect(parse({}).success).toBe(true)
+    expect(parse({ cleared: true, from: "2026-12-01", to: "2026-12-31", limit: 200, cursor: "abc" }).success).toBe(true)
+    for (const bad of [{ limit: 201 }, { limit: 0 }, { from: "01/12/2026" }, { to: "2026-12-1" }, { cleared: "maybe" }, { tenant_id: "x" }, { cursor: "x".repeat(300) }]) expect(parse(bad).success).toBe(false)
+  })
+  it("cursors round-trip and anything else is refused", () => {
+    const c = encodeClearableCursor("2026-12-05 10:00:00.123456+00", "erpo_01")
+    expect(decodeClearableCursor(c)).toEqual({ at: "2026-12-05 10:00:00.123456+00", id: "erpo_01" })
+    for (const bad of ["not-a-cursor", "", Buffer.from("{}").toString("base64url"), Buffer.from("x|y").toString("base64url")]) expect(() => decodeClearableCursor(bad)).toThrow()
+  })
+  const row = (over: any = {}) => ({ event_id: "pay_1:captured", type: "payment.captured", status: "pending", payload: { date: "2026-12-01", amount: 12.5, customer_name: "Aisha" }, cleared_by_event_id: null, cleared_on: null, ...over })
+  it("shapes an item: decimal string amount, BHD, party, state and the clearable flag", () => {
+    expect(shapeClearable(row())).toEqual({ event_id: "pay_1:captured", type: "payment.captured", amount: "12.500", currency: "BHD", date: "2026-12-01", party: "Aisha", state: "pending", cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null })
+    expect(shapeClearable(row({ payload: { date: "2026-12-01", amount: 1 } }))).toMatchObject({ party: null })
+    expect(shapeClearable(row({ payload: { date: "2026-12-01", amount: 1, customer_name: "  " } }))).toMatchObject({ party: null })
+    expect(shapeClearable(row({ payload: {} }))).toMatchObject({ amount: null, date: null })
+    expect(shapeClearable(row({ status: "applied" }))).toMatchObject({ state: "applied", clearable: true })
+    expect(shapeClearable(row({ status: "failed_permanent" }))).toMatchObject({ state: "failed", clearable: false, reason: "item_failed", cleared: false })
+    expect(shapeClearable(row({ cleared_by_event_id: "bnk_1:cleared", cleared_on: "2026-12-08" }))).toMatchObject({ cleared: true, cleared_on: "2026-12-08", cleared_by_event_id: "bnk_1:cleared", clearable: false, reason: "already_cleared" })
+    expect(shapeClearable(row({ status: "failed_permanent", cleared_by_event_id: "bnk_1:cleared", cleared_on: "2026-12-08" }))).toMatchObject({ clearable: false, reason: "already_cleared" })
+    expect(shapeClearable(row({ supplier: "Gulf Supplies WLL", type: "purchase.paid", payload: { date: "2026-12-06", amount: 1.25 } }))).toMatchObject({ party: "Gulf Supplies WLL", amount: "1.250" })
+  })
+  it("every query is scoped to the tenant and ignores failed clearances", async () => {
+    const seen: any[] = []
+    const db = { raw: async (q: string, p: any[]) => { seen.push({ q, p }); return { rows: [] } } }
+    const c = { resolve: () => db }
+    await listClearableItems(c, "ten_1", { cleared: false, limit: 25 }, { env: {}, gate: { ok: true } } as any)
+    expect(seen.length).toBeGreaterThan(0)
+    for (const { q, p } of seen) { expect(q).toMatch(/tenant_id = \?/); expect(p).toContain("ten_1") }
+    expect(seen.map((x) => x.q).join(" ")).toMatch(/b\.tenant_id = o\.tenant_id/)
+    expect(seen.map((x) => x.q).join(" ")).toMatch(/b\.status in \('pending', 'sent', 'applied'\)/)
   })
 })
