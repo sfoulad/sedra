@@ -1,8 +1,12 @@
+import { BILLING_MODULE } from "../../../modules/billing"
+import { PUBLIC_API } from "../gateway-runtime"
 import { ensureAccount } from "../billing"
 import { FouladError } from "../errors"
 import type { Actor } from "../authz"
 import { isQaScopedBusiness } from "../qa-scope"
 import { advanceLocked, withTenantLock } from "./service"
+import { reconcilePendingRefunds } from "./refunds"
+import { assertTapUsable, createTapRefund, probeChargeIdempotency } from "./tap-billing"
 import { reconcileHostedCharges, renewTapAccountLocked } from "./tap-flow"
 
 /**
@@ -41,6 +45,7 @@ export async function qaAdvanceBusiness(c: any, actor: Actor, tenant: { id: stri
   const tenantId = tenant.id
   // Exactly the daily job's steps (service.ts advanceSubscriptions), for this one business.
   const reconciled = await reconcileHostedCharges(c, now, tenantId)
+  const refunds = await reconcilePendingRefunds(c, now, tenantId)
   const managed = !!account.provider && ["trialing", "active", "past_due"].includes(account.status)
   const done = managed
     ? await withTenantLock(c, tenantId, async () => {
@@ -48,5 +53,27 @@ export async function qaAdvanceBusiness(c: any, actor: Actor, tenant: { id: stri
         return { tap, adv: await advanceLocked(c, tenantId, now) }
       })
     : { tap: { charged: false, failed: false }, adv: { transitions: [] as string[] } }
-  return { now: now.toISOString(), tenant_id: tenantId, managed, reconciled, charged: done.tap.charged, charge_failed: done.tap.failed, transitions: done.adv.transitions }
+  return { now: now.toISOString(), tenant_id: tenantId, managed, reconciled, refunds, charged: done.tap.charged, charge_failed: done.tap.failed, transitions: done.adv.transitions }
+}
+
+/**
+ * QA ONLY (same guard as the clock): the evidence that Tap honours `reference.idempotent`, which Core's retry design depends on.
+ *  - charges: the same hosted-charge request twice must give the same charge id;
+ *  - refunds: if `refund_id` names a succeeded admin refund of this business, the same refund request is sent again and Tap must return the
+ *    refund Core already holds (no second refund).
+ * Sandbox Tap only (assertTapUsable refuses live). The answer carries ids only, never links or keys.
+ */
+export async function qaIdempotencyProbe(c: any, actor: Actor, tenant: { id: string; handle?: string | null; settings?: unknown } | null, input: { refund_id?: string }) {
+  assertQaClockAllowedIn(actor, tenant)
+  const account = await ensureAccount(c, tenant.id)
+  if (account.mode !== "sandbox") throw qaOnly("mode")
+  if (assertTapUsable().mode !== "sandbox") throw qaOnly("mode")
+  const out: Record<string, unknown> = { tenant_id: tenant.id, charge: await probeChargeIdempotency(`qaprobe_${Date.now().toString(36)}`) }
+  if (input.refund_id) {
+    const row = (await c.resolve(BILLING_MODULE).listBillingRefunds({ id: input.refund_id, tenant_id: tenant.id }, { take: 1 }))[0]
+    if (!row || row.source !== "admin" || row.status !== "succeeded" || !row.provider_refund_id) throw new FouladError("conflict", "The refund must be a succeeded admin refund of this business", { reason: "probe_refund_invalid" })
+    const again = await createTapRefund({ charge_id: row.provider_charge_id, amount: row.amount, currency_code: row.currency_code, reason: row.reason, refund_id: row.id, tenant_id: row.tenant_id, invoice_id: row.invoice_id, webhook_url: `${PUBLIC_API()}/sedra/billing/webhooks/tap` })
+    out.refund = { ours: row.provider_refund_id, tap_returned: again.refund_id, same: again.refund_id === row.provider_refund_id }
+  }
+  return out
 }

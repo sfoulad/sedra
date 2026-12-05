@@ -827,7 +827,10 @@
             "chargeback.opened",
             "customer.upserted",
             "product.upserted",
-            "profile.updated"
+            "profile.updated",
+            "purchase.invoiced",
+            "purchase.paid",
+            "bank.cleared"
           ],
           "mappedType": "enum"
         },
