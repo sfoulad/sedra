@@ -12,7 +12,9 @@ import { applySubscriptionEvent, advanceSubscriptions, cancelSubscription, chang
 import { handleTapWebhook } from "../../src/lib/foulad/subscriptions/tap-flow"
 import { setTapBillingTransport, tapWebhookHashValid } from "../../src/lib/foulad/subscriptions/tap-billing"
 import { tapHashString } from "../../src/lib/foulad/gateways/tap"
-import { SUBSCRIPTION_CHARGING_LIVE } from "../../src/lib/foulad/subscriptions/charging-guard"
+import { SUBSCRIPTION_CHARGING_LIVE, setChargingLiveOverrideForTests } from "../../src/lib/foulad/subscriptions/charging-guard"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
+import { createInvoice } from "../../src/lib/foulad/billing"
 
 jest.setTimeout(240 * 1000)
 
@@ -31,7 +33,8 @@ function fakeTap() {
   const byIdem = new Map<string, string>()
   const calls: Array<{ method: string; path: string; body?: any }> = []
   let seq = 0
-  const state = { decline: false, down: false, mismatchAmount: false }
+  const state = { decline: false, down: false, mismatchAmount: false, pending: false, refundDown: false }
+  const refunds = new Map<string, any>()
   const transport = async (r: { method: string; path: string; body?: any; secret_key: string }) => {
     calls.push({ method: r.method, path: r.path, body: r.body })
     if (state.down) throw new (require("../../src/lib/foulad/subscriptions/tap-billing").TapTransportError)("down")
@@ -45,13 +48,21 @@ function fakeTap() {
       const merchantInitiated = b.customer_initiated === false
       const ch: any = {
         id, object: "charge", live_mode: false, amount: b.amount, currency: b.currency, metadata: b.metadata, reference: b.reference, customer_initiated: b.customer_initiated,
-        status: merchantInitiated ? (state.decline ? "DECLINED" : "CAPTURED") : "INITIATED", transaction: { url: `https://tap.test/pay/${id}`, created: "1765357200000" },
+        status: merchantInitiated ? (state.pending ? "PENDING" : state.decline ? "DECLINED" : "CAPTURED") : "INITIATED", transaction: { url: `https://tap.test/pay/${id}`, created: "1765357200000" },
         customer: merchantInitiated ? b.customer : undefined, payment_agreement: merchantInitiated ? b.payment_agreement : undefined,
         source: { payment_method: "VISA" },
       }
       if (merchantInitiated && state.mismatchAmount) ch.amount = Number(b.amount) + 1
       charges.set(id, ch); byIdem.set(b.reference.idempotent, id)
       return { status: 200, ok: true, json: ch }
+    }
+    if (r.method === "POST" && r.path === "/v2/refunds") {
+      if (state.refundDown) return { status: 400, ok: false, json: { errors: [{ description: "refund refused" }] } }
+      const prior = refunds.get(r.body.reference.idempotent)
+      if (prior) return { status: 200, ok: true, json: prior }
+      const rf = { id: `re_${++seq}`, status: "PENDING", charge_id: r.body.charge_id, amount: r.body.amount, currency: r.body.currency, reference: r.body.reference }
+      refunds.set(r.body.reference.idempotent, rf)
+      return { status: 200, ok: true, json: rf }
     }
     const m = /^\/v2\/charges\/(.+)$/.exec(r.path)
     if (r.method === "GET" && m) return charges.has(m[1]) ? { status: 200, ok: true, json: charges.get(m[1]) } : { status: 404, ok: false, json: { errors: [{ description: "not found" }] } }
@@ -72,7 +83,9 @@ function fakeTap() {
     return { headers: { hashstring }, body }
   }
   const saved = () => [...charges.values()].filter((c) => c.customer_initiated === false)
-  return { transport, charges, calls, state, pay, webhook, saved }
+  /** A merchant-initiated charge that was PENDING at first ends up captured or declined. */
+  const settle = (id: string, status: "CAPTURED" | "DECLINED") => { charges.get(id).status = status }
+  return { transport, charges, calls, state, pay, webhook, saved, refunds, settle }
 }
 
 /**
@@ -116,6 +129,8 @@ medusaIntegrationTestRunner({
         process.env.SEDRA_BILLING_TAP_MODE = "sandbox"
         process.env.SEDRA_BILLING_TAP_SECRET_KEY = KEY
       })
+      afterEach(() => setChargingLiveOverrideForTests(null))
+      const alerts = async (chargeId: string) => (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ idempotency_key: `sub-charge-alert:${chargeId}` }, { take: 5 })
       afterAll(() => {
         delete process.env.SEDRA_BILLING_TAP_MODE
         delete process.env.SEDRA_BILLING_TAP_SECRET_KEY
@@ -520,7 +535,8 @@ medusaIntegrationTestRunner({
       it("capabilities: owner changes and cancels with approval for AI, a manager only reads, another business is isolated", async () => {
         const got = await run(manager(), "subscription.get", {})
         expect(got.ok).toBe(true)
-        expect(got.data).toMatchObject({ charging_live: false, available_providers: [{ id: "tap" }, { id: "apple" }, { id: "sandbox" }, { id: "manual" }] })
+        expect(got.data).toMatchObject({ charging_live: false, available_providers: [{ id: "tap" }, { id: "sandbox" }, { id: "manual" }] })
+        expect((got.data.available_providers as any[]).some((p) => p.id === "apple")).toBe(false)
 
         const denied = await run(manager(), "subscription.change", { plan_code: "pro", cycle: "monthly" })
         expect(denied.ok).toBe(false)
@@ -555,6 +571,247 @@ medusaIntegrationTestRunner({
           const r = await run(stranger, cap, input, shop.tenant.handle)
           expect(r.ok).toBe(false)
         }
+      })
+
+      /* ---------------------------------------------------------------- B1: nothing is charged twice while one is pending */
+
+      it("a pending renewal charge is read back, never charged again, and settles when Tap captures it", async () => {
+        await subscribePro()
+        const end = new Date((await subscriptionView(c(), shop.tenant.id, T0)).current_period_end!)
+        tap.state.pending = true
+        const r1 = await advanceSubscriptions(c(), end)
+        expect(r1).toMatchObject({ charged: 0, charge_failed: 0 })
+        expect(tap.saved()).toHaveLength(1)
+        for (const t of [at(0, end), new Date(end.getTime() + 3_600_000), at(0.5, end), at(2, end), at(5, end)]) await advanceSubscriptions(c(), t)
+        expect(tap.saved()).toHaveLength(1) // still one charge, one token
+        expect(tap.calls.filter((x) => x.path === "/v2/tokens")).toHaveLength(1)
+        expect((await invoices({ kind: "renewal" }))[0]).toMatchObject({ status: "open", attempts: 1 })
+        tap.settle(tap.saved()[0].id, "CAPTURED")
+        const done = await advanceSubscriptions(c(), at(5.1, end))
+        expect(done.charged).toBe(1)
+        expect(tap.saved()).toHaveLength(1)
+        expect(await subscriptionView(c(), shop.tenant.id, at(5.1, end))).toMatchObject({ plan: { code: "pro" }, status: "active" })
+        expect((await invoices({ kind: "renewal" }))[0]).toMatchObject({ status: "paid", payment_reference: tap.saved()[0].id })
+      })
+
+      it("a pending renewal charge that Tap then declines is counted once and retried on its day, not at once", async () => {
+        await subscribePro()
+        const end = new Date((await subscriptionView(c(), shop.tenant.id, T0)).current_period_end!)
+        tap.state.pending = true
+        await advanceSubscriptions(c(), end)
+        tap.settle(tap.saved()[0].id, "DECLINED")
+        tap.state.pending = false
+        const r = await advanceSubscriptions(c(), at(0.2, end))
+        expect(r.charge_failed).toBe(1)
+        expect(tap.saved()).toHaveLength(1) // no immediate second attempt
+        expect(await subscriptionView(c(), shop.tenant.id, at(0.2, end))).toMatchObject({ status: "past_due" })
+        expect((await invoices({ kind: "renewal" }))[0]).toMatchObject({ attempts: 1 })
+        await advanceSubscriptions(c(), at(0.5, end))
+        expect(tap.saved()).toHaveLength(1)
+        await advanceSubscriptions(c(), at(1.1, end)) // the retry day (relative to the first failure)
+        expect(tap.saved()).toHaveLength(2)
+        expect(await subscriptionView(c(), shop.tenant.id, at(1.1, end))).toMatchObject({ plan: { code: "pro" }, status: "active" })
+      })
+
+      it("an upgrade submitted twice while its charge is pending makes one charge and offers no hosted page", async () => {
+        await subscribePro()
+        tap.state.pending = true
+        const day = at(10)
+        const first = await changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "up-a", now: day })
+        expect(first.change).toMatchObject({ action: "payment_pending", effective: "requires_purchase" })
+        expect(first.change.instruction).toBeUndefined()
+        const [second, third] = await Promise.all([
+          changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "up-b", now: at(10.01) }),
+          changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "up-c", now: at(10.02) }),
+        ])
+        expect([second.change.action, third.change.action]).toEqual(["payment_pending", "payment_pending"])
+        expect(tap.saved()).toHaveLength(1)
+        expect(tap.calls.filter((x) => x.path === "/v2/charges" && x.body.customer_initiated === true)).toHaveLength(1) // only the first purchase's hosted charge
+        expect(await subscriptionView(c(), shop.tenant.id, day)).toMatchObject({ plan: { code: "pro" } })
+        // Another plan while the charge is pending is refused: the invoice is not voided under it.
+        const other = await changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "yearly" }, { key: "up-d", now: at(10.03) }).catch((e) => e)
+        expect(other?.details?.reason).toBe("payment_in_progress")
+        expect(await invoices({ kind: "proration", status: "void" })).toHaveLength(0)
+        // Tap captures it: the next request settles it and the plan changes, still with one charge.
+        tap.settle(tap.saved()[0].id, "CAPTURED")
+        const done = await changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "up-e", now: at(10.04) })
+        expect(done.change).toMatchObject({ action: "upgraded" })
+        expect(done.plan.code).toBe("growth")
+        expect(tap.saved()).toHaveLength(1)
+      })
+
+      it("a capture that lands on an invoice already paid by another charge raises an alert and is refunded, not a silent 200", async () => {
+        const first = await subscribePro()
+        const [inv] = await invoices()
+        // A second captured charge for the same invoice (a double payment).
+        const dup: any = { ...first, id: "chg_dup1", reference: { ...first.reference, idempotent: "dup" } }
+        tap.charges.set(dup.id, dup)
+        const w = tap.webhook(dup)
+        const r = await handleTapWebhook(c(), w.headers, w.body, T0)
+        expect(r).toMatchObject({ result: "duplicate_payment", refund: "issued" })
+        expect([...tap.refunds.values()]).toHaveLength(1)
+        expect([...tap.refunds.values()][0]).toMatchObject({ charge_id: "chg_dup1", amount: 9.9, currency: "BHD" })
+        const rows = await alerts("chg_dup1")
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ status: "failed", tenant_id: shop.tenant.id, capability: "billing.subscription.charge_not_applied" })
+        // The first payment is untouched, a replay neither re-alerts nor refunds twice.
+        await handleTapWebhook(c(), w.headers, w.body, T0)
+        expect(await alerts("chg_dup1")).toHaveLength(1)
+        expect([...tap.refunds.values()]).toHaveLength(1)
+        expect((await invoices())[0]).toMatchObject({ id: inv.id, status: "paid", payment_reference: first.id })
+        expect(await subscriptionView(c(), shop.tenant.id, T0)).toMatchObject({ plan: { code: "pro" }, status: "active" })
+      })
+
+      it("a late capture on a voided invoice is alerted and refunded; a refund Tap refuses is alerted too", async () => {
+        const a = await account()
+        await billing().updateBillingAccounts({ id: a.id, trials_used: { pro: "2026-01-01T00:00:00.000Z", growth: "2026-01-01T00:00:00.000Z" } })
+        const first = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: "v1", now: T0 })
+        const oldCharge = (first.change.instruction as any).charge_id
+        // The customer abandons the page and picks another plan: the unpaid hosted invoice is voided.
+        await changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "v2", now: at(0.1) })
+        expect(await invoices({ status: "void" })).toHaveLength(1)
+        // ...then the first page is paid after all.
+        const late = tap.pay(oldCharge)
+        const w = tap.webhook(late)
+        tap.state.refundDown = true
+        const r1 = await handleTapWebhook(c(), w.headers, w.body, at(0.2))
+        expect(r1).toMatchObject({ result: "invoice_not_open", refund: "failed" })
+        expect(await alerts(oldCharge)).toHaveLength(1)
+        expect(await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ idempotency_key: `sub-charge-refund-failed:${oldCharge}` }, { take: 5 })).toHaveLength(1)
+        tap.state.refundDown = false
+        const r2 = await handleTapWebhook(c(), w.headers, w.body, at(0.3)) // Tap redelivers: the refund is retried
+        expect(r2).toMatchObject({ result: "invoice_not_open", refund: "issued" })
+        expect([...tap.refunds.values()]).toHaveLength(1)
+        expect((await subscriptionView(c(), shop.tenant.id, at(0.3))).plan.code).not.toBe("pro")
+        expect(await invoices({ status: "paid" })).toHaveLength(0)
+      })
+
+      it("a stale hosted invoice whose charge is captured is settled by the job, never voided", async () => {
+        const a = await account()
+        await billing().updateBillingAccounts({ id: a.id, trials_used: { pro: "2026-01-01T00:00:00.000Z" } })
+        const r = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: "stale", now: T0 })
+        tap.pay((r.change.instruction as any).charge_id) // paid, but the webhook never arrived
+        const run1 = await advanceSubscriptions(c(), at(8))
+        expect(run1.reconciled).toMatchObject({ settled: 1, voided: 0 })
+        expect(await invoices({ status: "void" })).toHaveLength(0)
+        expect((await subscriptionView(c(), shop.tenant.id, at(8))).plan.code).toBe("pro")
+      })
+
+      /* ---------------------------------------------------------------- N2, N4, O1, O2 */
+
+      it("N2: an upgrade from past_due is a new purchase at the full price, never free, and replaces the unpaid renewal", async () => {
+        await subscribePro()
+        const end = new Date((await subscriptionView(c(), shop.tenant.id, T0)).current_period_end!)
+        tap.state.decline = true
+        await advanceSubscriptions(c(), end)
+        expect((await subscriptionView(c(), shop.tenant.id, end)).status).toBe("past_due")
+        const day = at(2, end)
+        const up = await changeSubscription(c(), shop.tenant.id, { plan_code: "growth", cycle: "monthly" }, { key: "pd-up", now: day })
+        expect(up.plan.code).toBe("pro") // nothing applied before it is paid
+        expect(up.change).toMatchObject({ action: "purchase_started", effective: "requires_purchase" })
+        const purchase = (await invoices({ status: "open" })).filter((i: any) => i.kind !== "renewal")
+        expect(purchase).toHaveLength(1)
+        expect(purchase[0]).toMatchObject({ kind: "initial", total: "24.900" })
+        expect(await invoices({ kind: "renewal", status: "void" })).toHaveLength(1)
+        const ch = tap.pay((up.change.instruction as any).charge_id)
+        const w = tap.webhook(ch)
+        expect(await handleTapWebhook(c(), w.headers, w.body, day)).toMatchObject({ result: "paid" })
+        const v = await subscriptionView(c(), shop.tenant.id, day)
+        expect(v).toMatchObject({ plan: { code: "growth" }, status: "active", grace_ends_at: null })
+        expect(v.current_period_start).toBe(day.toISOString())
+      })
+
+      it("N4: renewal invoices live in their own period namespace, so a legacy calendar-month invoice cannot block one", async () => {
+        await subscribePro()
+        const end = new Date((await subscriptionView(c(), shop.tenant.id, T0)).current_period_end!)
+        const ym = end.toISOString().slice(0, 7)
+        const legacy = await createInvoice(c(), shop.tenant.id, ym, "test", { force: true })
+        expect(legacy.invoice.period).toBe(ym)
+        const r = await advanceSubscriptions(c(), end)
+        expect(r.charged).toBe(1)
+        const renewal = await invoices({ kind: "renewal" })
+        expect(renewal).toHaveLength(1)
+        expect(renewal[0]).toMatchObject({ period: `${ym}-r`, status: "paid" })
+        expect((await invoices({ period: ym }))[0]).toMatchObject({ id: legacy.invoice.id, status: "draft" })
+      })
+
+      it("O1: a malformed charge id never reaches Tap, from the webhook or anywhere else", async () => {
+        const body: any = { id: "chg_1/../../v2/refunds", amount: 1, currency: "BHD", status: "CAPTURED", transaction: { created: "1" } }
+        const hashstring = crypto.createHmac("sha256", KEY).update(tapHashString(body)).digest("hex")
+        const before = tap.calls.length
+        await expect(handleTapWebhook(c(), { hashstring }, body, T0)).rejects.toMatchObject({ details: { reason: "invalid_charge_id" } })
+        expect(tap.calls.length).toBe(before)
+      })
+
+      it("O2: return_url must be a Sedra address", async () => {
+        const a = await account()
+        await billing().updateBillingAccounts({ id: a.id, trials_used: { pro: "2026-01-01T00:00:00.000Z" } })
+        for (const bad of ["https://evil.example/pay", "http://sedra.one/x", "https://sedra.one.evil.example/x", "https://notsedra.one/x", "https://user:pw@sedra.one/x"]) {
+          const e = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly", return_url: bad }, { key: `ru-${bad}`, now: T0 }).catch((x) => x)
+          expect(e?.details?.reason).toBe("invalid_return_url")
+        }
+        expect(tap.calls).toHaveLength(0)
+        const ok = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly", return_url: "https://app.sedra.one/billing/done" }, { key: "ru-ok", now: T0 })
+        expect(ok.change.action).toBe("purchase_started")
+        expect(tap.calls.find((x) => x.path === "/v2/charges")!.body.redirect.url).toBe("https://app.sedra.one/billing/done")
+      })
+
+      /* ---------------------------------------------------------------- B2: the sandbox after the guard flips */
+
+      it("B2: once charging is live the sandbox is not selectable, not listed, and not a default; unavailable providers are refused", async () => {
+        const a = await account()
+        await billing().updateBillingAccounts({ id: a.id, trials_used: { pro: "2026-01-01T00:00:00.000Z" } })
+        setChargingLiveOverrideForTests(true)
+        const view = await subscriptionView(c(), shop.tenant.id, T0)
+        expect(view.charging_live).toBe(true)
+        expect(view.available_providers.find((p: any) => p.id === "sandbox")).toMatchObject({ available: false })
+        for (const provider of ["sandbox", "apple", "manual"] as const) {
+          const e = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly", provider }, { key: `live-${provider}`, now: T0 }).catch((x) => x)
+          expect(e?.details?.reason).toBe("provider_not_available")
+        }
+        const ev = await applySubscriptionEvent(c(), { provider: "sandbox", provider_event_id: "sb-live", tenant_id: shop.tenant.id, provider_subscription_id: "sandbox:x", type: "purchased", plan_code: "pro", cycle: "monthly", occurred_at: T0.toISOString() }, { now: T0 }).catch((x) => x)
+        expect(ev?.details?.reason).toBe("provider_not_available")
+        expect((await subscriptionView(c(), shop.tenant.id, T0)).plan.code).not.toBe("pro")
+        // The default is Tap (still sandbox mode here), never the sandbox provider.
+        const r = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: "live-default", now: T0 })
+        expect(r.change.action).toBe("purchase_started")
+        // Without a usable Tap there is no default at all: nothing falls back to the sandbox.
+        delete process.env.SEDRA_BILLING_TAP_MODE
+        try {
+          const e = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: "live-none", now: T0 }).catch((x) => x)
+          expect(e?.details?.reason).toBeDefined()
+          expect((await subscriptionView(c(), shop.tenant.id, T0)).plan.code).not.toBe("pro")
+        } finally { process.env.SEDRA_BILLING_TAP_MODE = "sandbox" }
+      })
+
+      it("B2: when the guard flips, sandbox subscriptions end at their period end on Start with no data removed; Tap-paid businesses are untouched", async () => {
+        const a = await account()
+        await billing().updateBillingAccounts({ id: a.id, trials_used: { pro: "2026-01-01T00:00:00.000Z" } })
+        const sb = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly", provider: "sandbox" }, { key: "sb", now: T0 })
+        expect(sb).toMatchObject({ plan: { code: "pro" }, status: "active", provider: "sandbox" })
+        expect((await run(owner(), "catalog.products.create", { title: "Keep me", variants: [{ title: "Default", price: 1 }] })).ok).toBe(true)
+        const end = new Date(sb.current_period_end!)
+
+        const paidShop = await provisionTenant(c(), { handle: `sub-paid-${Date.now()}`, name: "Paid", currency_code: "bhd" } as any)
+        const keep = shop; shop = paidShop
+        await ensureAccount(c(), paidShop.tenant.id)
+        await subscribePro()
+        shop = keep
+
+        // While charging is off a sandbox subscription still renews in sandbox.
+        expect((await advanceSubscriptions(c(), end)).transitions).toMatchObject({ sandbox_renewed: 1 })
+        setChargingLiveOverrideForTests(true)
+        const end2 = new Date((await subscriptionView(c(), shop.tenant.id, end)).current_period_end!)
+        expect((await advanceSubscriptions(c(), at(-1, end2))).transitions.sandbox_ended).toBeUndefined() // before the period end nothing changes
+        expect((await subscriptionView(c(), shop.tenant.id, at(-1, end2))).plan.code).toBe("pro")
+        const flipped = await advanceSubscriptions(c(), end2)
+        expect(flipped.transitions.sandbox_ended).toBe(1)
+        expect(await subscriptionView(c(), shop.tenant.id, end2)).toMatchObject({ plan: { code: "start" }, status: "complimentary" })
+        expect(await countUsage(c(), shop.tenant.id, "products")).toBe(1) // nothing deleted
+        expect((await run(owner(), "catalog.products.search", {})).ok).toBe(true)
+        // The business that paid through Tap is not touched by the flip.
+        expect((await subscriptionView(c(), paidShop.tenant.id, end2)).plan.code).toBe("pro")
+        expect((await subscriptionView(c(), paidShop.tenant.id, end2)).provider).toBe("tap")
       })
 
       /* ---------------------------------------------------------------- the charging guard */

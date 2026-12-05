@@ -10,7 +10,9 @@ import { FouladError } from "../errors"
 import { assignPlan, resolvePlan } from "../plans"
 import { getPolicy } from "../onboarding/policy"
 import { assertChargingAllowed, isChargingLive } from "./charging-guard"
-import { tapSandboxReady } from "./tap-billing"
+import { isAllowedReturnUrl, tapUsableNow } from "./tap-billing"
+import { availableProviders as providerList } from "./providers"
+import { appleProductTable, providerPricing } from "./provider-pricing"
 import { advance, applyEvent, cancel, hasPaidAccess, requestChange, normalizeState, type Applied, type LifecycleContext, type Refused } from "./lifecycle"
 import { availableProviders, getProvider, SubscriptionEventSchema } from "./providers"
 import type { PurchaseInstruction } from "./providers"
@@ -52,7 +54,7 @@ export async function buildContext(c: C, now: Date, currency: string, codes: Arr
   const free = policy.free_plan_code ?? "start"
   const facts = new Map<string, PlanFacts | undefined>()
   for (const code of new Set([free, ...codes].filter((x): x is string => !!x))) facts.set(code, await planFacts(c, code, currency))
-  return { now, free_plan_code: free, plan: (code) => facts.get(code) }
+  return { now, free_plan_code: free, plan: (code) => facts.get(code), charging_live: isChargingLive() }
 }
 
 const stateOf = (a: any, planCode: string): SubState => ({
@@ -197,6 +199,8 @@ export async function applySubscriptionEvent(c: C, input: SubscriptionEvent, opt
   const ev = parsed.data as SubscriptionEvent
   // Real money is never applied while production charging is off: nothing is changed and nothing is recorded.
   if (ev.live === true) assertChargingAllowed(`A ${ev.provider} live subscription event`)
+  // The internal sandbox moves no money and is not a provider once real charging is live.
+  if (ev.provider === "sandbox" && isChargingLive()) throw new FouladError("forbidden", "The sandbox provider is not available", { reason: "provider_not_available", provider: "sandbox" })
 
   const prior = await findEvent(c, ev.provider, ev.provider_event_id)
   if (prior) return { ...(prior.result as any), replayed: true }
@@ -259,10 +263,20 @@ export type ChangeResult = Awaited<ReturnType<typeof subscriptionView>> & {
 
 const effectiveOf = (action: string) => (action === "scheduled" ? "period_end" : action === "noop" ? "none" : "now")
 
-/** Tap when it is ready in sandbox, else the internal sandbox provider; a business with a paid subscription stays with its provider. */
+/**
+ * Tap when it is usable, else the internal sandbox provider (only while real charging is off); a business with a paid
+ * subscription stays with its provider. Once charging is live the sandbox is never a default.
+ */
 function defaultProvider(state: SubState, ctx: LifecycleContext): ProviderId {
-  if (hasPaidAccess(state, ctx) && state.provider) return state.provider
-  return tapSandboxReady() ? "tap" : "sandbox"
+  if (hasPaidAccess(state, ctx) && state.provider && (state.provider !== "sandbox" || !isChargingLive())) return state.provider
+  return tapUsableNow() ? "tap" : "sandbox"
+}
+
+/** A client-chosen provider must be available right now: the sandbox disappears when charging goes live. */
+function assertProviderSelectable(id: ProviderId) {
+  if (isChargingLive() && id === "sandbox") throw new FouladError("forbidden", "The sandbox provider is not available", { reason: "provider_not_available", provider: id })
+  // While charging is off the real-money providers are refused by the guard itself (subscription_charging_not_enabled).
+  if (isChargingLive() && !providerList().find((p) => p.id === id)?.available) throw new FouladError("forbidden", "This payment provider is not available", { reason: "provider_not_available", provider: id })
 }
 
 /**
@@ -277,6 +291,7 @@ function defaultProvider(state: SubState, ctx: LifecycleContext): ProviderId {
  */
 export async function changeSubscription(c: C, tenantId: string, input: ChangeInput, opts: { key?: string; now?: Date } = {}): Promise<ChangeResult> {
   const now = opts.now ?? new Date()
+  if (input.return_url !== undefined && !isAllowedReturnUrl(input.return_url)) throw new FouladError("invalid_input", "return_url must be a Sedra address", { reason: "invalid_return_url" })
   const appId = opts.key ? `app:${tenantId}:${opts.key}` : null
   return withTenantLock(c, tenantId, async () => {
     if (appId) {
@@ -290,6 +305,7 @@ export async function changeSubscription(c: C, tenantId: string, input: ChangeIn
     const r = requestChange(loaded.state, { plan_code: input.plan_code, cycle: input.cycle }, loaded.ctx)
     if (!r.ok) throw refusal(r)
     const providerId = input.provider ?? defaultProvider(loaded.state, loaded.ctx)
+    if (r.action === "pay") assertProviderSelectable(providerId)
 
     if (r.action === "pay") {
       const direction = r.direction === "upgrade" ? "upgrade" : "new"
@@ -301,7 +317,7 @@ export async function changeSubscription(c: C, tenantId: string, input: ChangeIn
         }
         return done
       }
-      const instruction = await getProvider(providerId).startPurchase({ tenant_id: tenantId }, { code: input.plan_code }, input.cycle, { now, direction, event_id: opts.key ? `${tenantId}:${opts.key}` : undefined })
+      const instruction = await getProvider(providerId).startPurchase({ tenant_id: tenantId }, { code: input.plan_code }, input.cycle, { now, direction, event_id: opts.key ? `${tenantId}:${opts.key}` : undefined, ...(providerId === "apple" ? { products: await appleProductTable(c) } : {}) })
       if (instruction.kind !== "applied") return { ...(await subscriptionView(c, tenantId, now)), change: { action: "purchase_started", effective: "requires_purchase", instruction } }
       const applied = await applyResolved(c, tenantId, instruction.event, now)
       if (applied.outcome === "refused") throw new FouladError("forbidden", "The change was refused", { reason: applied.reason })
@@ -380,6 +396,6 @@ export async function subscriptionView(c: C, tenantId: string, now = new Date())
     auto_renews: pm?.auto_renew_supported === true && !s.cancel_at_period_end && hasPaidAccess(s, ctx),
     open_invoice: openInvoice ? { id: openInvoice.id, number: openInvoice.number, kind: openInvoice.kind, total: openInvoice.total, currency_code: openInvoice.currency_code, due_at: openInvoice.due_at, payment_url: openInvoice.payment_url ?? null } : null,
     charging_live: isChargingLive(),
-    available_providers: availableProviders(),
+    available_providers: availableProviders(await providerPricing(c, account.currency_code ?? "bhd")),
   }
 }

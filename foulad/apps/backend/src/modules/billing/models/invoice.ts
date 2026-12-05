@@ -24,7 +24,10 @@ export const BillingInvoice = model
     created_by: model.text().nullable(),
     // Subscription billing through a provider (docs/contracts/subscriptions.md). All additive.
     provider: model.text().nullable(),
-    /** initial purchase, renewal, or proration (an upgrade's charge for the rest of the period). */
+    /**
+     * initial purchase, renewal, proration (an upgrade's charge for the rest of the period), upgrade_new_period, or
+     * credit_note (a refund: negative amounts, `credit_for_invoice_id` names the invoice it credits).
+     */
     kind: model.text().nullable(),
     /**
      * The provider's processing fee on the paid amount, exact decimal strings: fee_amount + net_amount = total.
@@ -42,5 +45,9 @@ export const BillingInvoice = model
     /** The provider charge of the latest attempt, and the hosted pay link for a customer-initiated payment. */
     provider_charge_id: model.text().nullable(),
     payment_url: model.text().nullable(),
+    /** A credit note only: the paid invoice it credits (docs/contracts/subscriptions.md "Refunds and credit notes"). */
+    credit_for_invoice_id: model.text().nullable(),
+    /** Sum of the succeeded refunds and chargebacks of this paid invoice (exact decimal string); "0" when none. */
+    refunded_total: model.text().default("0"),
   })
   .indexes([{ on: ["tenant_id", "period"], unique: true, where: "deleted_at IS NULL AND status <> 'void'" }])

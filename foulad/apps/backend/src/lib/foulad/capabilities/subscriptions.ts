@@ -1,5 +1,7 @@
 import { z } from "zod"
+import { FouladError } from "../errors"
 import { defineCapability } from "../registry"
+import { requestRefund } from "../subscriptions/refunds"
 import { cancelSubscription, changeSubscription, previewChange, subscriptionView } from "../subscriptions/service"
 
 /**
@@ -40,3 +42,4 @@ defineCapability({
   preview: async () => ({ will_do: "cancel_at_period_end", deletes_nothing: true }),
   handler: async (ctx) => cancelSubscription(ctx.container, ctx.tenantId!, { key: ctx.idempotencyKey ?? undefined }),
 })
+
