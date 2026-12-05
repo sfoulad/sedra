@@ -98,7 +98,7 @@ const addLegacy = () => {
   world.passwords["sara@gmail.com"] = "old-password"
 }
 
-beforeEach(() => { world = fresh(); memKv.clear(); delete process.env[FLAG] })
+beforeEach(() => { world = fresh(); memKv.clear(); process.env[FLAG] = "0" })
 
 describe("customer session: 30 days rolling, 90 days maximum", () => {
   it("flag off: Medusa's configured lifetime, no limit applied", () => {

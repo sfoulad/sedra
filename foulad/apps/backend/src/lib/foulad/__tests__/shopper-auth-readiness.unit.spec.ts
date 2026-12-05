@@ -60,13 +60,16 @@ describe("availability: Core reports operational, test-only or off", () => {
     for (const m of ["email", "apple", "google"] as const) expect(s[m]).toMatchObject({ status: "off", reason: "not_configured" })
     expect(offeredSignInMethods(PROD_TODAY)).toEqual({ email: false, apple: false, google: false, phone: false })
   })
-  it("a configured method stays test_only (awaiting_validation) until the owner's production switch", () => {
-    expect(customerAuthStatus({ ...PROD, ...GOOGLE }).google).toMatchObject({ available: true, production: false, reason: "awaiting_validation" })
-    expect(customerAuthStatus({ ...PROD, ...GOOGLE, SEDRA_GOOGLE_PRODUCTION: "1" }).google.status).toBe("production")
-    expect(customerAuthStatus({ ...PROD, ...APPLE }).apple.reason).toBe("awaiting_validation")
-    expect(customerAuthStatus({ ...PROD, ...APPLE, SEDRA_APPLE_PRODUCTION: "1" }).apple.status).toBe("production")
-    expect(customerAuthStatus({ ...PROD, ...RESEND }).email.reason).toBe("awaiting_validation")
-    expect(customerAuthStatus({ ...PROD, ...RESEND, SEDRA_EMAIL_PRODUCTION: "1" }).email.status).toBe("production")
+  it("enable by default: a configured email, Google or Apple is production without any owner switch; the old switches are ignored", () => {
+    expect(customerAuthStatus({ ...PROD, ...GOOGLE }).google).toMatchObject({ available: true, production: true, status: "production" })
+    expect(customerAuthStatus({ ...PROD, ...GOOGLE }).google.reason).toBeUndefined()
+    expect(customerAuthStatus({ ...PROD, ...APPLE }).apple).toMatchObject({ available: true, production: true, status: "production" })
+    expect(customerAuthStatus({ ...PROD, ...RESEND }).email).toMatchObject({ available: true, production: true, status: "production" })
+    for (const v of ["0", "1"]) {
+      expect(customerAuthStatus({ ...PROD, ...GOOGLE, SEDRA_GOOGLE_PRODUCTION: v }).google.status).toBe("production")
+      expect(customerAuthStatus({ ...PROD, ...APPLE, SEDRA_APPLE_PRODUCTION: v }).apple.status).toBe("production")
+      expect(customerAuthStatus({ ...PROD, ...RESEND, SEDRA_EMAIL_PRODUCTION: v }).email.status).toBe("production")
+    }
     // Phone (ADR 0018): the owner's switch is not enough; Core's server key and the platform admin's SMS activation
     // (with limits above zero) are needed too.
     expect(customerAuthStatus({ ...PROD, ...PHONE, SEDRA_PHONE_PRODUCTION: "1" }, null).phone).toMatchObject({ status: "test_only", reason: "sms_not_activated" })
@@ -74,9 +77,10 @@ describe("availability: Core reports operational, test-only or off", () => {
     expect(customerAuthStatus({ ...PROD, ...PHONE, ...SMS_KEY, SEDRA_PHONE_PRODUCTION: "1" }, SMS_ON).phone.status).toBe("test_only")
     setKeyLockdownForTests("locked", SMS_KEY)
     try { expect(customerAuthStatus({ ...PROD, ...PHONE, ...SMS_KEY, SEDRA_PHONE_PRODUCTION: "1" }, SMS_ON).phone.status).toBe("production") } finally { setKeyLockdownForTests(null) }
-    // A switch without configuration does nothing.
-    expect(customerAuthStatus({ ...PROD, SEDRA_GOOGLE_PRODUCTION: "1", SEDRA_EMAIL_PRODUCTION: "1" })).toMatchObject({ google: { status: "off" }, email: { status: "off" } })
-    expect(customerAuthStatus({ ...PROD, ...GOOGLE, GOOGLE_AUDIENCES: "ios", SEDRA_GOOGLE_PRODUCTION: "1" }).google.status).toBe("off")
+    // No configuration, no method (the old switches change nothing); a client id missing from the audience list is off.
+    expect(customerAuthStatus({ ...PROD, SEDRA_GOOGLE_PRODUCTION: "1", SEDRA_EMAIL_PRODUCTION: "1" })).toMatchObject({ google: { status: "off", reason: "not_configured" }, email: { status: "off" } })
+    expect(customerAuthStatus({ ...PROD, ...APPLE, APPLE_AUDIENCES: "com.sedra.app" }).apple).toMatchObject({ status: "off", reason: "not_configured" })
+    expect(customerAuthStatus({ ...PROD, ...GOOGLE, GOOGLE_AUDIENCES: "ios" }).google.status).toBe("off")
   })
   it("local development offers test-only methods (logged email codes), production never does", () => {
     expect(customerAuthStatus(LOCAL).email).toMatchObject({ available: true, production: false, reason: "development_log_only" })

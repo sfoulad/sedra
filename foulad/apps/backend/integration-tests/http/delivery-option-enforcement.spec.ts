@@ -12,6 +12,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
+// This suite is about delivery options on a guest cart, the legacy path: sign-in-first is the default now, so pin the opt-out.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 /**
  * Core enforces that a cart's delivery option may still be used, on real Postgres: when it is added

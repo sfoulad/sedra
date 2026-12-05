@@ -29,6 +29,8 @@ const CUSTOMERS: Record<string, any> = {
   cus_test: { id: "cus_test", email: "buyer@example.com", metadata: {} }, // reserved address (production rule)
   cus_real: { id: "cus_real", email: "real.person@gmail.com", metadata: {} },
 }
+// The guest hold below is the legacy path (a guest reaching the QA identity rule): pin the opt-out; sign-in-first is the default now.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 const saved = process.env.NODE_ENV
 afterAll(() => { (process.env as any).NODE_ENV = saved })
 

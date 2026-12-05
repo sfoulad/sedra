@@ -131,12 +131,12 @@ describe("the QA request context (qa mode)", () => {
     expect(await qaLinkBusiness(container(), link())).toBeNull()
     TENANTS.test.settings = { test_business: true }
   })
-  it("the middleware runs the request inside the context in qa and on modes (production runs 1), never when off", async () => {
+  it("the middleware runs the request inside the context in qa and on modes (production runs 1), never when opted out (0)", async () => {
     const seen = async (headers: Record<string, string>) => { let v: boolean | null = null; await qaContextMiddleware(req(headers), {} as any, () => { v = inQaContext() }); return v }
     expect(await seen({ "x-publishable-api-key": PK_TEST })).toBe(true)
     expect(await seen({ "x-publishable-api-key": PK_REAL })).toBe(false)
     process.env[FLAG] = "1"; expect(await seen({ "x-publishable-api-key": PK_TEST })).toBe(true)
-    delete process.env[FLAG]; expect(await seen({ "x-publishable-api-key": PK_TEST })).toBe(false)
+    process.env[FLAG] = "0"; expect(await seen({ "x-publishable-api-key": PK_TEST })).toBe(false)
   })
   it("condition 2 under mode on: only a flagged test business's key or a signed, unexpired link sets it; a key alone grants nothing at a real business", async () => {
     const seen = async (headers: Record<string, string>) => { let v: boolean | null = null; await qaContextMiddleware(req(headers), {} as any, () => { v = inQaContext() }); return v }

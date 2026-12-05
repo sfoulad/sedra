@@ -64,8 +64,11 @@ Rules for clients:
 - Money is a decimal string in the currency's precision (BHD: 3 decimals). Never do arithmetic in floating point.
 - `limits`: `null` means unlimited. Keys can be added; show unknown keys using `capability_definitions`.
 - `capabilities`: every catalogue key with `included`. `availability: planned` means "coming soon"; do not sell it
-  as available. `beta: true` (`availability: preview`) is built and usable but not yet production-proven: show it with
-  a Beta label (added 2026-12-05, additive).
+  as available. `label` (additive, 2026-12-05) is the one answer for the badge, on every capability and every
+  `capability_definitions` entry: `available`, `beta` or `coming`. `coming`: `availability: planned`. `beta`:
+  `availability: preview`, or a key Sedra records but does not enforce yet (`enforcement: recorded` or `planned`, for
+  example `features.remove_branding`). `available`: built and enforced (for example `features.website_publishing`).
+  `beta: true` is the boolean form of `label: "beta"`; show a Beta label for it. Existing fields are unchanged.
 - `self_service: false` (Enterprise): no price and no trial; show `contact` when present, otherwise the general
   contact route.
 - `trial.available`: a trial can be offered for this package. Eligibility for a specific business (one trial per

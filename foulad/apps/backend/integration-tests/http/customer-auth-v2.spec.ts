@@ -48,7 +48,21 @@ medusaIntegrationTestRunner({
       expect(r.data.error.user_message.ar).toEqual(expect.any(String))
     }
 
-    describe("flag off (default): unchanged", () => {
+    describe("sign-in-first is the default (switch unset)", () => {
+      it("providers announce customer_auth_v2=true and a guest cart is refused", async () => {
+        delete process.env[FLAG]
+        const r = await api.get("/sedra/customer/auth/providers", { validateStatus: () => true })
+        expect(r.status).toBe(200)
+        expect(r.data.customer_auth_v2).toBe(true)
+        // Refused, never opened to a guest: 401 sign_in_required, or 403 sign_in_unavailable while no method is live here.
+        const g = await api.post(`/store/carts/${cartId}/complete`, {}, store)
+        expect([401, 403]).toContain(g.status)
+        expect(JSON.stringify(g.data)).toMatch(/sign_in_(required|unavailable)/)
+      })
+    })
+
+    describe("explicit opt-out (SEDRA_CUSTOMER_AUTH_V2=0): legacy behaviour unchanged", () => {
+      beforeEach(() => { process.env[FLAG] = "0" })
       it("providers announce customer_auth_v2=false", async () => {
         const r = await api.get("/sedra/customer/auth/providers", { validateStatus: () => true })
         expect(r.status).toBe(200)

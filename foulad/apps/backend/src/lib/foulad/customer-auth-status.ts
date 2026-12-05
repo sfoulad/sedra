@@ -11,13 +11,13 @@ import { keyLockdown } from "./shopper-phone/key-probe"
  * Per method:
  * - `available`: Core accepts this method in this deployment (the same answer as the legacy booleans of
  *   GET /sedra/customer/auth/providers, which stay unchanged for existing clients).
- * - `production`: configured AND confirmed by the owner's switch after validation. False while the method only
- *   works for test identities (logged email codes, Firebase test numbers) or awaits validation.
+ * - `production`: configured and Core's own validation passes (enable by default, owner directive 2026-12-05: no
+ *   separate approval switch for email, Google or Apple). False while the method only works for test identities
+ *   (logged email codes, Firebase test numbers). Phone keeps its SMS safeguards (ADR 0018).
  * - `status`: "production" | "test_only" | "off" (one word for clients and dashboards).
  * - `proves`: what a successful sign-in verifies about the person: "email" (email code; Google or Apple only when
  *   the provider is authoritative for the address, see the provider linking policy) or "phone".
- * - `reason` (only when not production): "not_configured", "awaiting_validation" (configured, the owner's production
- *   switch SEDRA_EMAIL_PRODUCTION / SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION is not 1), "test_numbers_only"
+ * - `reason` (only when not production): "not_configured", "test_numbers_only"
  *   (phone without SEDRA_PHONE_PRODUCTION), "sms_not_activated" (phone with SEDRA_PHONE_PRODUCTION, but the platform
  *   admin's SMS activation is off, a daily or monthly SMS limit is 0, the SMS circuit breaker is open, or the server
  *   key FIREBASE_AUTH_SERVER_API_KEY that Core sends SMS with, or the reCAPTCHA site key Core assesses with
@@ -55,13 +55,14 @@ export function customerAuthStatus(env: Env = process.env, sms: PhoneSmsSnapshot
   const phone = !!env.FIREBASE_PROJECT_ID && env.CUSTOMER_PHONE_SIGNIN === "1"
   // Phone: SEDRA_PHONE_PRODUCTION is a project-level fact (Blaze plan, real-device test done), shared with merchant
   // phone verification.
-  // Owner confirmation switches: a configured method is production only after its security and end-to-end validation
-  // passed and the owner set the switch (owner decision 2026-11-30: nothing active before validation).
+  // Email, Apple and Google are production once configured and validated above (the audience must list the client id);
+  // the former SEDRA_EMAIL_PRODUCTION / SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION switches are ignored
+  // (enable by default, owner directive 2026-12-05). Phone keeps the project-level switch and the SMS safeguards.
   const on = (k: string) => env[k] === "1"
   const out: Record<ShopperMethod, MethodStatus> = {
-    email: make(email, emailReal && on("SEDRA_EMAIL_PRODUCTION"), "email", emailReal ? "awaiting_validation" : "development_log_only"),
-    apple: make(apple, apple && on("SEDRA_APPLE_PRODUCTION"), "email", "awaiting_validation"),
-    google: make(google, google && on("SEDRA_GOOGLE_PRODUCTION"), "email", "awaiting_validation"),
+    email: make(email, emailReal, "email", "development_log_only"),
+    apple: make(apple, apple, "email", "not_configured"),
+    google: make(google, google, "email", "not_configured"),
     // Phone production (ADR 0018): the owner's switch AND the platform admin's SMS activation within limits AND the
     // server key Core sends SMS with. Core is the only sender of real SMS.
     phone: make(phone, phone && on("SEDRA_PHONE_PRODUCTION") && !!env.FIREBASE_AUTH_SERVER_API_KEY && !!env.SEDRA_PHONE_RECAPTCHA_SITE_KEY && (env.SEDRA_STOREFRONT_IP_SECRET ?? "").length >= 32 && smsActivated(sms) && keyLockdown(env).status === "locked", "phone", on("SEDRA_PHONE_PRODUCTION") ? "sms_not_activated" : "test_numbers_only"),

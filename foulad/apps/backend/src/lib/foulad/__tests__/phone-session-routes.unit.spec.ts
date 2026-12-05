@@ -16,6 +16,8 @@ jest.mock("../scope", () => ({ TenantScope: {} }))
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { PHONE_GATED, PHONE_REDACTED } from "../../../api/middlewares"
 import { phoneSessionCartRedaction, phoneSessionCutoff, phoneSessionGuard } from "../step-up"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const API = path.join(__dirname, "../../../api")
 const SECRET = "s".repeat(32)
