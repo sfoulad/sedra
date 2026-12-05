@@ -6,13 +6,14 @@
  *
  *   node subscription-tap-sandbox-acceptance.mjs [--dry-run] [--steps=a,b,...] [--grace-expiry] [--manual-payment]
  *
- * Steps (run in a coherent order, not alphabetical: a c d b f g h e i):
+ * Steps (run in a coherent order, not alphabetical: a c d b f g h e i j k):
  *   a creation (pro monthly, Tap hosted page, Tap public TEST card)   b renewal by a merchant-initiated charge
  *   c upgrade to growth (immediate, prorated)                         d downgrade to pro (scheduled, then applied)
  *   e failed payments (decline card; --grace-expiry for the expired-grace run)
  *   f admin refund (credit note, Tap refund status; needs a platform admin session)
  *   g duplicate protection (idempotency replay, advance twice, two concurrent changes)
  *   h cancellation at period end                                      i invoice generation and numbering
+ *   j Tap honours reference.idempotent (same charge, same refund; QA probe)   k chargeback (manual signal; see below)
  * Each check prints PASS / FAIL / SKIP; each step writes a JSON evidence file under EVIDENCE_DIR (default qa/evidence).
  * Exit codes: 0 no FAIL (SKIPs are listed, never counted as passes), 1 a FAIL, 2 refused or misconfigured, 3 blocked
  * (a manual action is needed; the instructions are printed). Evidence never contains tokens or hosted payment links.
@@ -21,10 +22,18 @@
  * use the server clock. After time travel a real-time change sees `now` before the new period start, so a proration is
  * computed on the full period. Steps assert shape and idempotence, not the day count, and say so in their evidence.
  *
+ * Evidence for the charging-live gate (EVIDENCE_DIR, no secrets): one JSON per step (journeys a-i), subscription-tap-sandbox-j-*.json
+ * (Tap returns the same charge and the same refund for a repeated reference.idempotent) and subscription-tap-sandbox-k-*.json (how Tap
+ * reported a chargeback), plus subscription-tap-sandbox-summary-*.json, which lists each required piece of evidence and its status.
+ * Chargeback: Tap documents no dispute charge status and no dispute webhook (docs/contracts/subscriptions.md "Chargebacks"); a sandbox
+ * cannot be assumed to simulate one. Step k therefore needs the operator to supply what Tap actually showed (TAP_CHARGEBACK_*), else it SKIPs with the manual steps.
+ *
  * Env: TARGET_URL (or BASE_URL; ALLOW_DEMO_MUTATIONS=1 is required for any non-local host), DEV_AUTH_SECRET or
  *      QA_AUTH_SECRET_FILE, QA_EMAIL (a reserved QA identity that owns qa-shop), TENANT (must be qa-shop),
  *      SECRETS (seeded platform-admin session file, for step f), RETURN_URL (optional hosted-page return),
  *      EVIDENCE_DIR, TAP_TEST_CARD / TAP_TEST_EXPIRY / TAP_TEST_CVC (required: Tap's published sandbox test card from Tap's docs),
+ *      TAP_CHARGEBACK_CHARGE_ID (a qa-shop charge id Tap disputed), TAP_CHARGEBACK_OUTCOME (lost|won), TAP_CHARGEBACK_SIGNAL (one line:
+ *      where and how Tap reported it, e.g. "payout file, Dispute sheet"), for step k; none is assumed,
  *      TAP_DECLINE_CARD (a declining Tap test card, for step e; none is assumed), TAP_RENEWAL_DECLINE_CARD (a card
  *      that saves but declines merchant-initiated charges, only if the Tap account manager supplied one).
  * Runbook: docs/contracts/subscriptions.md, "Sandbox acceptance".
@@ -42,6 +51,8 @@ export const STEPS = [
   { id: "h", order: 7, title: "Cancellation: cancel at period end, advance, Start", needs: ["owner"] },
   { id: "e", order: 8, title: "Failed payments: decline, past_due, grace, retries, recovery; --grace-expiry for the fallback", needs: ["owner", "browser", "decline_card"] },
   { id: "i", order: 9, title: "Invoice generation: numbering, totals, credit note", needs: ["owner"] },
+  { id: "j", order: 10, title: "Idempotency at Tap: the same reference.idempotent returns the same charge and the same refund", needs: ["owner", "qa_probe"] },
+  { id: "k", order: 11, title: "Chargeback: how Tap reported it, and Core's books for it (manual signal)", needs: ["platform_admin", "tap_dispute"] },
 ]
 
 const argv = process.argv.slice(2)
@@ -228,6 +239,7 @@ const countsOf = async () => {
 const newest = (invoices, pred) => invoices.filter(pred).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0] ?? null
 const invSummary = (i) => i && ({ id: i.id, number: i.number, kind: i.kind, status: i.status, provider: i.provider, total: i.total, currency_code: i.currency_code, fee_source: i.fee_source, fee_amount: i.fee_amount, net_amount: i.net_amount, refunded_total: i.refunded_total, refund_status: i.refund_status })
 const planOf = (s) => s?.plan?.code
+const shared = { refundId: null }
 
 // ---- steps ----------------------------------------------------------------------------------------------------------
 const handlers = {
@@ -321,6 +333,7 @@ const handlers = {
     r.check("refund is accepted", res.status === 200 || res.status === 201, { status: res.status, reason: reasonOf(res) })
     const rf = res.json?.refund
     r.ev.data.refund = evidenceRedact({ id: rf?.id, status: rf?.status, provider_status: rf?.provider_status, amount: rf?.amount, source: rf?.source })
+    if (rf?.status === "succeeded") shared.refundId = rf.id
     r.check("Tap reports a refund status", ["succeeded", "pending"].includes(rf?.status) && !!rf?.provider_status, { status: rf?.status, provider_status: rf?.provider_status })
     if (rf?.status === "succeeded") {
       const cn = res.json?.credit_note
@@ -341,6 +354,11 @@ const handlers = {
     r.check("the same key sent three times concurrently yields one refund", burst.every((b) => b.status < 500) && ids.size === 1, { statuses: burst.map((b) => b.status), refunds: [...ids] })
     const notesAfter = (await getInvoices()).filter((i) => i.kind === "credit_note").length
     r.check("it wrote at most one more credit note", notesAfter - notesBefore <= 1, { before: notesBefore, after: notesAfter })
+    const provIds = new Set(burst.filter((b) => b.status < 300).map((b) => b.json?.refund?.provider_refund_id).filter(Boolean))
+    r.check("every answer names the same Tap refund (one refund at Tap)", provIds.size <= 1, { distinct_provider_refunds: provIds.size })
+    r.ev.data.refund_burst = { statuses: burst.map((b) => b.status), distinct_refunds: ids.size, distinct_provider_refunds: provIds.size }
+    const review = await http("GET", `/sedra/app/admin/billing/refunds?needs_review=true&invoice_id=${inv.id}`, { token: tok })
+    r.check("no refund of this invoice is stuck in review", review.status === 200 && (review.json?.refunds ?? []).length === 0, { status: review.status, stuck: (review.json?.refunds ?? []).length })
     const over = await call({ amount: fromMilli(total + 1000n), reason: "QA sandbox acceptance: over-refund must be refused", end_subscription: false }, `${key}-over`)
     r.check("a refund above the paid amount is refused", over.status === 409 && reasonOf(over) === "refund_exceeds_paid", { status: over.status, reason: reasonOf(over) })
     const noKey = await http("POST", `/sedra/app/admin/billing/invoices/${inv.id}/refund`, { token: tok, body: { reason: "QA missing key", end_subscription: false } })
@@ -456,6 +474,52 @@ const handlers = {
     const paid = invoices.filter((i) => i.status === "paid" && i.kind !== "credit_note" && i.provider === "tap")
     r.check("every paid Tap invoice records fee and net", paid.every((i) => !!i.fee_amount && !!i.net_amount), paid.map(invSummary))
   },
+
+  async j(r) {
+    const probe = (body) => http("POST", `${T}/subscription/qa/idempotency-probe`, { token: owner, body })
+    const res = await probe(shared.refundId ? { refund_id: shared.refundId } : {})
+    if (!r.check("the QA probe answers", res.status === 200, { status: res.status, reason: reasonOf(res) })) return
+    r.ev.data.charge = res.json?.charge && { same: res.json.charge.same, first: res.json.charge.first, second: res.json.charge.second }
+    r.check("Tap returns the same charge for a repeated reference.idempotent on POST /v2/charges", res.json?.charge?.same === true, r.ev.data.charge)
+    if (res.json?.refund) {
+      r.ev.data.refund = res.json.refund
+      r.check("Tap returns the same refund for a repeated reference.idempotent on POST /v2/refunds", res.json.refund.same === true, res.json.refund)
+    } else r.skip("refund idempotency at Tap", "needs a succeeded admin refund from step f in the same run (run f and j together: --steps=f,j)")
+  },
+
+  async k(r) {
+    r.ev.data.tap_documented = {
+      charge_statuses: ["INITIATED", "ABANDONED", "CANCELLED", "FAILED", "DECLINED", "RESTRICTED", "CAPTURED", "VOID", "TIMEDOUT", "UNKNOWN"],
+      dispute_charge_status: null, dispute_webhook: null,
+      dispute_signal: "payout file sheets Dispute and Dispute_Release; POST /v2/disputes/download (CSV)",
+      docs: ["https://developers.tap.company/reference/charges", "https://developers.tap.company/docs/webhook", "https://developers.tap.company/reference/webhook-api", "https://developers.tap.company/reference/download-disputes"],
+    }
+    const chargeId = process.env.TAP_CHARGEBACK_CHARGE_ID, outcome = process.env.TAP_CHARGEBACK_OUTCOME, signal = process.env.TAP_CHARGEBACK_SIGNAL
+    if (!chargeId || !signal || !["lost", "won"].includes(outcome ?? "")) {
+      r.ev.data.manual = [
+        "In the Tap sandbox, ask the Tap account manager whether a dispute can be simulated on a qa-shop test charge; Tap's public docs describe no way to do so.",
+        "If Tap raises or simulates one, note where it showed (webhook body, charge status, payout file Dispute / Dispute_Release sheet, POST /v2/disputes/download) and copy the exact status word.",
+        "Re-run: TAP_CHARGEBACK_CHARGE_ID=<chg_...> TAP_CHARGEBACK_OUTCOME=lost|won TAP_CHARGEBACK_SIGNAL='<where and how Tap showed it>' node subscription-tap-sandbox-acceptance.mjs --steps=k",
+        "If Tap cannot simulate one, record that answer in the evidence note and keep chargebacks as a documented manual process (admin POST /sedra/app/admin/billing/chargebacks from the payout file).",
+      ]
+      r.skip("chargeback signal and books", "manual: no TAP_CHARGEBACK_CHARGE_ID / OUTCOME / SIGNAL supplied; the Tap sandbox is not assumed to simulate a chargeback")
+      return
+    }
+    const tok = await adminSession()
+    if (!tok) { r.skip("chargeback books", "needs a platform admin session (set SECRETS)"); return }
+    r.ev.data.signal = String(signal).slice(0, 300)
+    r.ev.data.outcome = outcome
+    const before = await getInvoices()
+    const res = await http("POST", `/sedra/app/admin/billing/chargebacks`, { token: tok, body: { charge_id: chargeId, outcome } })
+    r.check("Core records the dispute outcome", res.status === 200 && ["succeeded", "released", "replayed"].includes(res.json?.result), { status: res.status, result: res.json?.result, reason: reasonOf(res) })
+    const after = await getInvoices()
+    const notes = after.filter((i) => i.kind === "credit_note" && !before.some((b) => b.id === i.id))
+    r.ev.data.new_credit_notes = notes.map(invSummary)
+    if (outcome === "lost") r.check("a lost dispute books one credit note and the paid period ends", res.json?.result === "replayed" || notes.length === 1, { new_credit_notes: notes.length })
+    else r.check("a won dispute voids the chargeback credit note and returns the funds", after.filter((i) => i.kind === "credit_note" && i.status === "void").length >= 1, { voided: after.filter((i) => i.kind === "credit_note" && i.status === "void").length })
+    const again = await http("POST", `/sedra/app/admin/billing/chargebacks`, { token: tok, body: { charge_id: chargeId, outcome } })
+    r.check("recording it again changes nothing", again.status === 200 && (again.json?.result === "replayed" || again.json?.replayed === true), { result: again.json?.result })
+  },
 }
 
 // ---- run (serial) ---------------------------------------------------------------------------------------------------
@@ -471,6 +535,18 @@ for (const def of selected) {
   }
   await sleep(500)
 }
-const summary = { run: RUN, base: BASE, tenant: TENANT, results, fails, blocked }
+// The evidence the charging-live gate needs, listed by what it proves (no secrets, no links).
+const statusOf = (id) => results.find((x) => x.step === id)?.status ?? "NOT_RUN"
+const evidence = {
+  journeys: Object.fromEntries(["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((id) => [id, statusOf(id)])),
+  tap_honours_reference_idempotent: statusOf("j"),
+  chargeback_signal: statusOf("k"),
+}
+const required = [...Object.values(evidence.journeys), evidence.tap_honours_reference_idempotent]
+const summary = { run: RUN, base: BASE, tenant: TENANT, results, fails, blocked, evidence, journeys_and_idempotency_pass: required.every((v) => v === "PASS"), chargeback_pending_manual: evidence.chargeback_signal !== "PASS" }
+try {
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true })
+  fs.writeFileSync(path.join(EVIDENCE_DIR, `subscription-tap-sandbox-summary-${RUN}.json`), JSON.stringify({ ...summary, finished_at: new Date().toISOString() }, null, 1))
+} catch { /* the console summary below is the fallback */ }
 console.log(JSON.stringify({ ...summary, results: results.map((x) => `${x.step}:${x.status}`) }))
 process.exit(blocked ? 3 : fails ? 1 : 0)

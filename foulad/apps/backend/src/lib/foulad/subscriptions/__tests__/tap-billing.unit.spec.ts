@@ -4,7 +4,7 @@ import { tapHashString } from "../../gateways/tap"
 import { SUBSCRIPTION_CHARGING_LIVE } from "../charging-guard"
 import { prorate } from "../proration"
 import {
-  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, isAllowedReturnUrl, isChargeId, refundCharge, retrieveCharge, savedMethodOf, tapUsableNow, setTapBillingTransport, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
+  TAP_BILLING_FEE_RATE, TAP_RETRY_DAYS, assertTapUsable, chargeSavedMethod, createHostedCharge, isAllowedReturnUrl, isChargeId, refundCharge, retrieveCharge, savedMethodOf, tapUsableNow, setTapBillingTransport, TapTransportError, tapBillingConfig, tapSandboxReady, tapWebhookHashValid, verifyCharge,
 } from "../tap-billing"
 
 const KEY = "sk_test_" + "k".repeat(20)
@@ -211,10 +211,42 @@ describe("tap refunds and reversals", () => {
     for (const s of ["FAILED", "DECLINED", "CANCELLED", "REJECTED"]) expect(tapRefundState(s)).toBe("failed")
     for (const s of ["PENDING", "INITIATED", "SOMETHING_NEW", undefined]) expect(tapRefundState(s)).toBe("pending")
   })
-  it("a reversed charge is recognised only by the listed statuses; documented and unknown statuses are not", () => {
-    expect(TAP_CHARGE_REVERSAL_STATUSES).toEqual(["REVERSED"])
-    expect(isReversedCharge({ status: "reversed" })).toBe(true)
-    for (const s of ["CAPTURED", "VOID", "FAILED", "DISPUTED", "UNKNOWN", undefined]) expect(isReversedCharge({ status: s })).toBe(false)
+  it("Tap documents no chargeback charge status: nothing is a reversal, and every documented status is known", () => {
+    // https://developers.tap.company/reference/charges lists INITIATED, ABANDONED, CANCELLED, FAILED, DECLINED, RESTRICTED, CAPTURED, VOID, TIMEDOUT, UNKNOWN.
+    expect(TAP_CHARGE_REVERSAL_STATUSES).toEqual([])
+    for (const s of ["INITIATED", "ABANDONED", "CANCELLED", "FAILED", "DECLINED", "RESTRICTED", "CAPTURED", "VOID", "TIMEDOUT", "UNKNOWN", "REVERSED", "DISPUTED", undefined]) expect(isReversedCharge({ status: s })).toBe(false)
+    const { isNotCapturedCharge } = require("../tap-billing")
+    for (const s of ["voided", "CAPTURED", "INITIATED", "UNKNOWN", undefined]) expect(isNotCapturedCharge({ status: s })).toBe(false)
+    for (const s of ["VOID", "declined", "FAILED", "CANCELLED", "TIMEDOUT"]) expect(isNotCapturedCharge({ status: s })).toBe(true)
+  })
+  it("sends only a documented refund reason and keeps our free text in metadata", async () => {
+    process.env.SEDRA_BILLING_TAP_MODE = "sandbox"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = KEY
+    const calls: any[] = []
+    setTapBillingTransport((async (r: any) => { calls.push(r); return { status: 200, ok: true, json: { id: "re_1" } } }) as any)
+    await createTapRefund({ charge_id: "chg_1", amount: "1.000", currency_code: "bhd", reason: "customer asked nicely", refund_id: "bref_1", tenant_id: "t", invoice_id: "i", webhook_url: "u" })
+    expect(calls[0].body.reason).toBe("requested_by_customer")
+    expect(calls[0].body.metadata.sedra_reason).toBe("customer asked nicely")
+    expect(calls[0].body.reference).toEqual({ merchant: "bref_1", idempotent: "bref_1" })
+    await refundCharge("chg_2", 2, "bhd", "duplicate_payment")
+    expect(calls[1].body.reason).toBe("duplicate")
+    await refundCharge("chg_3", 2, "bhd", "plan_not_applied_start")
+    expect(calls[2].body.reason).toBe("requested_by_customer")
+  })
+  it("the default transport turns a timeout, an abort, a network failure and a 5xx into TapTransportError (outcome unknown), and a 4xx into a decline", async () => {
+    process.env.SEDRA_BILLING_TAP_MODE = "sandbox"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = KEY
+    setTapBillingTransport() // the real default transport; global fetch is replaced, so nothing leaves the process
+    const real = globalThis.fetch
+    const args = { charge_id: "chg_1", amount: "1.000", currency_code: "bhd", reason: "r r r", refund_id: "bref_1", tenant_id: "t", invoice_id: "i", webhook_url: "u" }
+    try {
+      for (const err of [Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }), Object.assign(new Error("aborted"), { name: "AbortError" }), new TypeError("fetch failed")]) {
+        globalThis.fetch = (async () => { throw err }) as any
+        await expect(createTapRefund(args)).rejects.toBeInstanceOf(TapTransportError)
+      }
+      globalThis.fetch = (async () => new Response("{}", { status: 503 })) as any
+      await expect(createTapRefund(args)).rejects.toBeInstanceOf(TapTransportError)
+      globalThis.fetch = (async () => new Response(JSON.stringify({ errors: [{ description: "bad" }] }), { status: 400, headers: { "content-type": "application/json" } })) as any
+      await expect(createTapRefund(args)).rejects.toMatchObject({ details: { reason: "tap_declined" } })
+    } finally { globalThis.fetch = real }
   })
   it("reads a fee refund only when Tap reports one", () => {
     expect(reportedFeeRefund({ fee_refunded_amount: "0.250" })).toBe("0.250")
