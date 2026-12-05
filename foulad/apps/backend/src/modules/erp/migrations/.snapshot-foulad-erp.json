@@ -827,7 +827,11 @@
             "chargeback.opened",
             "customer.upserted",
             "product.upserted",
-            "profile.updated"
+            "profile.updated",
+            "quotation.upserted",
+            "quotation.sent",
+            "quotation.lost",
+            "quotation.converted"
           ],
           "mappedType": "enum"
         },
