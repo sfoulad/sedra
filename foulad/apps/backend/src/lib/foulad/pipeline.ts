@@ -11,7 +11,7 @@ import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
-import { activeModules, moduleOfCapability } from "./business-modules"
+import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { resolveNotificationActions } from "./notification-meta"
@@ -150,6 +150,17 @@ export async function invoke(
       }
       if (t.status !== "active" && cap.action !== "read") {
         return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" }), "denied")
+      }
+      // Plan gates (commercial engine): external AI and API clients need features.ai_integrations for every call; a
+      // capability's planFeature gates its writes. Nothing is deleted; the request is refused with the feature name.
+      if (actor.type === "api_client" || (cap.planFeature && cap.action !== "read")) {
+        const ent = await cachedEntitlements(container, t.id)
+        if (actor.type === "api_client" && ent.features.ai_integrations !== true) {
+          return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations", plan: ent.plan?.code ?? null }), "denied")
+        }
+        if (cap.planFeature && cap.action !== "read" && ent.features[cap.planFeature] !== true) {
+          return await fail(new FouladError("forbidden", "This is not included in this business's plan", { reason: "not_in_plan", feature: cap.planFeature, plan: ent.plan?.code ?? null }), "denied")
+        }
       }
       // Module gate: a capability that belongs to a business module needs that module enabled AND entitled.
       const mod = moduleOfCapability(cap.name)

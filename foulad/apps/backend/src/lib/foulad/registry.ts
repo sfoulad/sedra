@@ -62,6 +62,11 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
    * telemetry that must never use up a person's ordinary write budget. Additive 2026-12-01.
    */
   rateBucket?: { name: string; perMinute: number }
+  /**
+   * Plan feature (entitlement key without the "features." prefix) that the business's plan must include for this
+   * capability's writes and sensitive actions. Reads stay available so a business always keeps its records.
+   */
+  planFeature?: string
   /** Release flag (feature-flags.ts): while it is off the capability is refused and not listed. */
   feature?: import("./feature-flags").FeatureFlag
   /** Marks outputs that contain merchant/customer-authored text (prompt-injection boundary). */

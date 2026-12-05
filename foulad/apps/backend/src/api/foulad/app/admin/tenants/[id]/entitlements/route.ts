@@ -7,10 +7,12 @@ import { entitlementsOf, invalidateModuleGate } from "../../../../../../../lib/f
 import { BUSINESS_MODULE } from "../../../../../../../modules/business"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { catalogKeys, explainEntitlements } from "../../../../../../../lib/foulad/entitlement-catalog"
-import { writeTenantSettingKeys } from "../../../../../../../lib/foulad/tenant-settings"
+import { assignPlan } from "../../../../../../../lib/foulad/plans"
 
 const Body = z.object({
   plan_code: z.string().regex(/^[a-z0-9-]{2,40}$/).optional(),
+  /** Additive: an exact active version (default: the latest active). The business stays on it until migrated. */
+  plan_version: z.number().int().min(1).optional(),
   override: z.object({
     key: z.string().regex(/^(modules|features|limits)\.[a-z0-9._-]{1,60}$/),
     value: z.union([z.boolean(), z.number().int().min(0), z.null()]),
@@ -22,17 +24,14 @@ const Body = z.object({
 
 /**
  * POST /sedra/app/admin/tenants/:id/entitlements — assign a plan and/or set or remove an override (audited).
- * { plan_code } | { override: { key: "modules.reservations", value: true, reason, expires_at? } } | { remove_override: "<key>" }
+ * { plan_code, plan_version? } | { override: { key: "modules.reservations", value: true, reason, expires_at? } } | { remove_override: "<key>" }
  */
 export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async (req, b, ctx) => {
   const t = await resolveTenant(req.scope, req.params.id)
   if (!t) throw new FouladError("not_found", "Business not found")
   const svc = (req.scope as any).resolve(BUSINESS_MODULE)
-  if (b.plan_code) {
-    const [p] = await svc.listPlans({ code: b.plan_code, status: "active" }, { take: 1 })
-    if (!p) throw new FouladError("not_found", "Plan not found")
-    await writeTenantSettingKeys(req.scope, t.id, { plan_code: b.plan_code })
-  }
+  if (b.plan_version !== undefined && !b.plan_code) throw new FouladError("invalid_input", "plan_version needs plan_code")
+  if (b.plan_code) await assignPlan(req.scope, t.id, b.plan_code, { version: b.plan_version })
   if (b.override) {
     const existing = await svc.listEntitlementOverrides({ tenant_id: t.id, key: b.override.key }, { take: 10 })
     if (existing.length) await svc.deleteEntitlementOverrides(existing.map((o: any) => o.id))

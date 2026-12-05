@@ -64,12 +64,22 @@ const settingsOf = (t: any) => {
 }
 
 /** The owner's gate: flag on and an explicitly flagged test business. */
-export async function erpEligible(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; tenant: any } | { ok: false; reason: "disabled" | "unknown_tenant" | "not_test_business" }> {
+export async function erpEligible(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; tenant: any } | { ok: false; reason: "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" }> {
   if (!erpSyncEnabled(env)) return { ok: false, reason: "disabled" }
   const [tenant] = await c.resolve(TENANT_MODULE).listTenants({ id: tenantId }, { take: 1 })
   if (!tenant) return { ok: false, reason: "unknown_tenant" }
   if (settingsOf(tenant)?.test_business !== true) return { ok: false, reason: "not_test_business" }
+  // Plan gate (features.erp_accounting): only for a business without a ledger. A ledger that exists keeps receiving
+  // every financial record, so its books, refunds and reconciliation stay complete after a downgrade.
+  if (!(await planAllowsErp(c, tenantId))) return { ok: false, reason: "not_in_plan" }
   return { ok: true, tenant }
+}
+
+/** True when the plan includes ERP accounting or the business already has a ledger (never cut off an existing one). */
+export async function planAllowsErp(c: any, tenantId: string) {
+  if (await erpBusinessOf(c, tenantId)) return true
+  const ent = await require("../business-modules").cachedEntitlements(c, tenantId)
+  return ent.features.erp_accounting === true
 }
 
 export type EnqueueInput = {

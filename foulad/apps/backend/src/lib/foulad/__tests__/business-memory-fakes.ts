@@ -1,3 +1,4 @@
+import { NO_PLANS } from "./plan-fakes"
 import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -101,7 +102,7 @@ export function fakeContainer(o: { members?: Row[]; approvals?: Row[]; salesSumm
     createApprovalRequests: async (d: Row) => { const a = { id: `apr_${++seq}`, status: "pending", ...d }; approvals.push(a); return a },
     listAuditLogs: async () => [],
   }
-  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : k === "sedraAiLedgerStore" ? o.ledger : k === "sedraAiProvider" ? o.provider : k === "query" ? o.query : undefined) }
+  const c = { resolve: (k: string) => (k === BUSINESS_MEMORY_MODULE ? service : k === TENANT_MODULE ? tenants : k === "foulad_business" ? NO_PLANS : k === AGENT_GOVERNANCE_MODULE ? gov : k === "__pg_connection__" ? pg : k === "logger" ? { warn() {}, error() {} } : k === "sedraAiLedgerStore" ? o.ledger : k === "sedraAiProvider" ? o.provider : k === "query" ? o.query : undefined) }
   return { c, db, clock, approvals, service }
 }
 

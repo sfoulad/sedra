@@ -222,6 +222,7 @@ export async function authorizeAssistant(c: C, actorIn: Actor, b: z.infer<typeof
   const { tenantFor } = require("./tenant-access")
   const t = await tenantFor(c, actor, b.tenant, "owner")
   if (t.status !== "active") throw new FouladError("conflict", "This business is not active", { reason: "business_suspended" })
+  await require("./business-modules").assertFeature(c, t.id, "ai_integrations", "External AI and integrations are not included in this business's plan")
   const allowed = presetScopes(b.access)
   // A consent page always sends the permissions the person kept ticked: none (missing or empty) is refused, never
   // widened to the whole access level. An explicitly empty list is refused for every caller. Only a direct API call

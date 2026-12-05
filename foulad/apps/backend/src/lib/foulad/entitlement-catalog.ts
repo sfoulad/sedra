@@ -12,13 +12,31 @@ export type EntitlementDef = {
   default_value?: number
   /** Limits only: unit of the value, for display. */
   unit?: string
+  /**
+   * Features only: the value when neither the plan nor a custom allowance sets the key. Keys whose enforcement began
+   * after plans existed default to true, so a plan version written before the key was enforced keeps what it had;
+   * new plan versions set them explicitly. Absent means false.
+   */
+  unset_value?: boolean
 }
 
 const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string }> = [
   { id: "website_publishing", name: { en: "Website publishing", ar: "نشر الموقع" }, description: "Publish the business website to customers.", category: "website", availability: "available", enforcement: "enforced", depends_on: [] },
   { id: "custom_domains", name: { en: "Custom website domains", ar: "نطاقات مخصصة للموقع" }, description: "Connect the business's own domain (for example shop.example.com) to its Sedra website.", category: "website", availability: "available", enforcement: "enforced", depends_on: ["features.website_publishing"] },
   { id: "marketplace_participation", name: { en: "Sell on marketplaces", ar: "البيع في الأسواق" }, description: "Apply to Sedra Marketplace or another marketplace and list selected products and services.", category: "sales_channels", availability: "available", enforcement: "enforced", depends_on: [] },
-  { id: "ai_integrations", name: { en: "AI and integrations", ar: "الذكاء الاصطناعي والتكاملات" }, description: "Connect AI agents and API integrations (Agent API, MCP).", category: "integrations", availability: "available", enforcement: "recorded", depends_on: [] },
+  { id: "ai_integrations", name: { en: "External AI and MCP", ar: "الذكاء الاصطناعي الخارجي وMCP" }, description: "Connect external AI assistants and API integrations (Agent API, MCP). Without it, new connections are refused and existing ones stop working until it is included again; nothing is deleted. Unset in a plan means included (plans written before enforcement).", category: "integrations", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
+  { id: "remove_branding", name: { en: "Remove Sedra branding", ar: "إزالة علامة سيدرا" }, description: "Hide the Sedra mark on the business's website and documents.", category: "website", availability: "available", enforcement: "recorded", depends_on: ["features.website_publishing"] },
+  { id: "erp_accounting", name: { en: "ERP accounting", ar: "المحاسبة (ERP)" }, description: "A dedicated accounting ledger kept in step with sales, payments and refunds. Without it no new ledger is set up; an existing ledger keeps receiving the business's financial records, so its books stay complete. Unset in a plan means included (plans written before enforcement).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
+  { id: "expenses", name: { en: "Expenses", ar: "المصروفات" }, description: "Record business expenses and see profit before tax. Without it, recording, correcting and deleting are refused; recorded expenses stay readable. Unset in a plan means included (plans written before enforcement).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
+  { id: "invoices_full", name: { en: "Full invoices", ar: "فواتير كاملة" }, description: "Branded tax invoices, credit notes and receipts from the accounting ledger (basic sales records are always kept).", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "banking", name: { en: "Banking", ar: "الخدمات المصرفية" }, description: "Bank reconciliation against statements.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "quotations", name: { en: "Quotations", ar: "عروض الأسعار" }, description: "Quotations that convert to orders and invoices.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "installments", name: { en: "Installments", ar: "الأقساط" }, description: "Invoices paid in scheduled installments.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "purchasing", name: { en: "Purchasing", ar: "المشتريات" }, description: "Suppliers, purchase invoices and supplier payments.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "fixed_assets", name: { en: "Fixed assets", ar: "الأصول الثابتة" }, description: "Asset register and scheduled depreciation.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "budgets", name: { en: "Budgets", ar: "الميزانيات" }, description: "Yearly budgets by cost centre and expense category, with budget against actual.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "cost_centers", name: { en: "Cost centres", ar: "مراكز التكلفة" }, description: "Profit and loss by cost centre.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
+  { id: "multi_currency_accounting", name: { en: "Multi-currency accounting", ar: "المحاسبة متعددة العملات" }, description: "Ledger records in more than one currency.", category: "accounting", availability: "planned", enforcement: "planned", depends_on: ["features.erp_accounting"] },
   { id: "advanced_reporting", name: { en: "Advanced reports", ar: "تقارير متقدمة" }, description: "Extended sales, channel and finance reports.", category: "reports", availability: "available", enforcement: "recorded", depends_on: [] },
 ]
 const LIMITS: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: string; maximum: number }> = [
@@ -27,6 +45,9 @@ const LIMITS: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id: 
   { id: "locations", name: { en: "Locations", ar: "المواقع" }, description: "Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited.", category: "operations", availability: "available", enforcement: "enforced", depends_on: [], maximum: 1000 },
   { id: "stores", name: { en: "Storefronts", ar: "واجهات المتجر" }, description: "Storefronts per business (one website per business today; 0 = the plan includes no storefront and publishing is refused). Unset means unlimited.", category: "website", availability: "available", enforcement: "enforced", depends_on: [], maximum: 100 },
 ]
+
+/** features.<id> -> value when unset (only keys that declare one). */
+export const FEATURE_UNSET_VALUES: Record<string, boolean> = Object.fromEntries(FEATURES.filter((f) => f.unset_value !== undefined).map((f) => [f.id, f.unset_value as boolean]))
 
 export function entitlementCatalog(): EntitlementDef[] {
   return [
@@ -60,6 +81,8 @@ export function planView(p: any) {
     ...p, classification, classification_label: PLAN_CLASS_LABEL[classification],
     display_name: p.display_name ?? p.name, offerable: classification === "commercial" && p.status === "active",
     billing_live: false,
+    // Additive: every version is kept; businesses stay on the version they were assigned until migrated.
+    pinned_businesses_keep_version: true,
   }
 }
 
@@ -72,11 +95,11 @@ export function explainEntitlements(ent: Entitlements, plan: any | null) {
     const value = get(ent, d.key)
     const planValue = get(base, d.key)
     const o = override.get(d.key)
-    const included = d.kind === "limit" ? planValue !== undefined : planValue === true
+    const included = d.kind === "limit" ? planValue !== undefined : planValue === true || (planValue === undefined && d.unset_value === true)
     const granted = d.kind === "limit" ? value !== undefined : value === true
     return {
       key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, enforcement: d.enforcement,
-      value: value === undefined ? (d.kind === "limit" ? d.default_value ?? 0 : false) : value, plan_value: planValue === undefined ? null : planValue,
+      value: value === undefined ? (d.kind === "limit" ? d.default_value ?? 0 : d.unset_value ?? false) : value, plan_value: planValue === undefined ? null : planValue,
       unlimited: d.kind === "limit" && value === null,
       source: o ? "custom_allowance" : included ? "plan" : "not_included",
       state: d.availability === "planned" ? "not_implemented" : granted ? (o ? "custom_allowance" : "included") : "available_not_included",

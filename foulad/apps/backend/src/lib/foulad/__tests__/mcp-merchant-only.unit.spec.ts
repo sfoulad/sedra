@@ -1,3 +1,4 @@
+import { NO_PLANS } from "./plan-fakes"
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => [], stockLocationIds: async () => [] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../push", () => ({ notifyUsers: jest.fn(async () => ({ sent: 0 })) }))
 jest.mock("../onboarding/policy", () => ({ getPolicy: async () => ({ phone_requirement: "off" }) }))
@@ -74,6 +75,7 @@ function container() {
   const c = {
     resolve: (k: string) => {
       if (k === TENANT_MODULE) return tm
+      if (k === "foulad_business") return NO_PLANS
       if (k === AGENT_GOVERNANCE_MODULE) return gov
       if (k === "__pg_connection__") return pg
       if (k === "user") return users
