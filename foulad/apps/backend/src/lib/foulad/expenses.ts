@@ -4,6 +4,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { decimalsOf, storeAttachment } from "./offline-payments"
 import { hasAtMostDecimals } from "./money-precision"
+import { normalizeVatNumber, vatRegistrationOf } from "./vat"
+import { parseMoney } from "./finance/money"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
 import { hasRole, vendorScopeIn, type Actor } from "./authz"
@@ -49,7 +51,7 @@ export type ExpensePaymentMethod = keyof typeof EXPENSE_PAYMENT_METHODS
 export const EXPENSE_PAYMENT_METHOD_IDS = Object.keys(EXPENSE_PAYMENT_METHODS) as ExpensePaymentMethod[]
 
 /** Fields an edit may change (and that the history records). */
-const EDITABLE = ["date", "amount", "category", "description", "supplier", "payment_method"] as const
+const EDITABLE = ["date", "amount", "category", "description", "supplier", "payment_method", "vat_amount", "supplier_vat_number", "document_number"] as const
 
 /* ---------------------------------------------------------------- dates and money */
 
@@ -78,9 +80,16 @@ export function datesInPeriod(from: Date, to: Date, tz: string) {
 /** Report bucket of an expense date (same labels as the sales series: day, Monday weeks, month, quarter, year). */
 export const bucketOfDate = (date: string, interval: Interval) => bucketOf(new Date(`${date}T12:00:00Z`), interval, "UTC")
 
-/** Throws unless the amount is positive and has at most the currency's decimals (BHD 3, USD 2). */
-export function assertExpenseAmount(amount: number, cur: string) {
+/** Largest amount accepted in one expense (same ceiling as the capability schema). */
+const MAX_AMOUNT = "100000000"
+
+/**
+ * Throws unless the amount is positive and has at most the currency's decimals (BHD 3, USD 2). Accepts a JSON number
+ * (unchanged behaviour) or a decimal string ("12.345", parsed exactly by finance/money.ts); never rounds either.
+ */
+export function assertExpenseAmount(amount: number | string, cur: string) {
   const d = decimalsOf(cur)
+  if (typeof amount === "string") return parseMoney(amount, { decimals: d, max: MAX_AMOUNT })
   if (!(amount > 0) || !Number.isFinite(amount)) throw new FouladError("invalid_input", "The amount must be more than zero", { reason: "invalid_amount" })
   if (!hasAtMostDecimals(amount, d)) {
     throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals", decimals: d },
@@ -88,6 +97,35 @@ export function assertExpenseAmount(amount: number, cur: string) {
   }
   return amount.toFixed(d)
 }
+/**
+ * Input VAT of an expense (finance S0). `vat_amount` is the part of `amount` (the gross paid) that is VAT: more than zero,
+ * LESS than `amount`, at most the currency's decimals, and only for a VAT-registered business. Returns the fixed string.
+ */
+export function assertVatAmount(vat: number | string, gross: string, cur: string, registered: boolean) {
+  if (!registered) {
+    throw new FouladError("invalid_input", "VAT can be recorded only for a VAT-registered business", { reason: "vat_not_registered" },
+      { en: "VAT can be recorded only after the business records its VAT registration", ar: "لا يمكن تسجيل ضريبة القيمة المضافة إلا بعد تسجيل النشاط في الضريبة" })
+  }
+  const d = decimalsOf(cur)
+  if (typeof vat === "string") vat = parseMoney(vat, { decimals: d, max: MAX_AMOUNT }) // decimal string: exact, never rounded
+  else if (!(vat > 0) || !Number.isFinite(vat) || !hasAtMostDecimals(vat, d)) {
+    throw new FouladError("invalid_input", `The VAT amount must be more than zero with at most ${d} decimals`, { reason: !hasAtMostDecimals(vat, d) ? "too_many_decimals" : "invalid_vat_amount", decimals: d },
+      { en: `The VAT amount must be more than zero with at most ${d} decimals`, ar: `يجب أن تكون الضريبة أكبر من صفر وبحد أقصى ${d} منازل عشرية` })
+  }
+  const fixed = typeof vat === "string" ? vat : vat.toFixed(d)
+  if (!MathBN.lt(fixed, gross)) {
+    throw new FouladError("invalid_input", "The VAT amount must be less than the expense amount", { reason: "invalid_vat_amount" },
+      { en: "The VAT amount must be less than the expense amount (the amount includes VAT)", ar: "يجب أن تكون الضريبة أقل من مبلغ المصروف (المبلغ شامل الضريبة)" })
+  }
+  return fixed
+}
+const textOrNull = (v: string | null | undefined, max: number) => {
+  const t = v?.trim()
+  if (!t) return null
+  if (t.length > max) throw new FouladError("invalid_input", `At most ${max} characters`, { reason: "too_long" })
+  return t
+}
+
 /** Decimal string with the currency's decimals: the same table (decimalsOf) validates input and formats output. */
 export const money = (v: any, cur: string) => MathBN.convert(v ?? 0).toFixed(decimalsOf(cur))
 
@@ -115,6 +153,14 @@ function assertCurrency(given: string | undefined | null, cur: string) {
   }
 }
 
+/** Expenses owned by another record (for example a supplier bill) change only through it. */
+function assertManual(r: any) {
+  if (r.source && r.source !== "manual") {
+    throw new FouladError("conflict", "This expense is managed by its source record and cannot be changed here", { reason: "managed_by_source", source: r.source, source_id: r.source_id ?? null },
+      { en: "This expense was created from another record (for example a supplier bill). Change it there", ar: "أُنشئ هذا المصروف من سجل آخر (مثل فاتورة مورد). عدّله من هناك" })
+  }
+}
+
 async function actorName(c: C, actor: any) {
   if (actor.type !== "user") return actor.name ?? null
   const [u] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 }).catch(() => [])
@@ -128,6 +174,10 @@ export function expenseView(r: any) {
   return {
     id: r.id, date: r.expense_date, amount: money(r.raw_amount?.value ?? r.amount, cur), currency_code: cur,
     category: r.category, category_label: (EXPENSE_CATEGORIES as any)[r.category] ?? null,
+    // Additive (finance S0): input VAT. `amount` stays the gross paid; net_amount = amount - vat_amount (= amount without VAT).
+    vat_amount: r.vat_amount == null && r.raw_vat_amount == null ? null : money(r.raw_vat_amount?.value ?? r.vat_amount, cur),
+    net_amount: money(MathBN.sub(r.raw_amount?.value ?? r.amount, r.raw_vat_amount?.value ?? r.vat_amount ?? 0), cur),
+    supplier_vat_number: r.supplier_vat_number ?? null, document_number: r.document_number ?? null, source: r.source ?? "manual",
     description: r.description ?? null, supplier: r.supplier ?? null,
     payment_method: r.payment_method, payment_method_label: (EXPENSE_PAYMENT_METHODS as any)[r.payment_method] ?? null,
     has_attachment: !!r.attachment_id, revision: r.revision, vendor_id: r.vendor_id ?? null,
@@ -174,8 +224,11 @@ async function event(ctx: any, r: any, kind: string, extra: { changes?: any; rea
 /* ---------------------------------------------------------------- writes */
 
 export type ExpenseInput = {
-  date: string; amount: number; currency_code?: string; category: ExpenseCategory; description?: string | null; supplier?: string | null
+  /** A JSON number or a decimal string ("12.345"); either way at most the currency's decimals. */
+  date: string; amount: number | string; currency_code?: string; category: ExpenseCategory; description?: string | null; supplier?: string | null
   payment_method: ExpensePaymentMethod; attachment?: { data_base64: string; filename?: string } | null
+  /** VAT included in `amount` (registered businesses only; null clears it on update). */
+  vat_amount?: number | string | null; supplier_vat_number?: string | null; document_number?: string | null
 }
 
 /** Preview for dry runs and approval requests (nothing is written). */
@@ -185,7 +238,9 @@ export async function previewExpense(ctx: any, i: Partial<ExpenseInput>) {
   assertCurrency(i.currency_code, cur)
   if (i.date !== undefined) assertDate(i.date, businessTimezone(t))
   const amount = i.amount !== undefined ? assertExpenseAmount(i.amount, cur) : undefined
-  return { will_record: { date: i.date, amount, currency_code: cur, category: i.category, payment_method: i.payment_method, supplier: i.supplier ?? undefined, description: i.description ?? undefined, attachment: i.attachment ? true : undefined } }
+  const vat = i.vat_amount != null && amount !== undefined ? assertVatAmount(i.vat_amount, amount, cur, vatRegistrationOf(t).registered) : undefined
+  const supplierVat = normalizeVatNumber(i.supplier_vat_number)
+  return { will_record: { date: i.date, amount, vat_amount: vat, supplier_vat_number: supplierVat ?? undefined, document_number: i.document_number?.trim() || undefined, currency_code: cur, category: i.category, payment_method: i.payment_method, supplier: i.supplier ?? undefined, description: i.description ?? undefined, attachment: i.attachment ? true : undefined } }
 }
 
 export async function createExpense(ctx: any, i: ExpenseInput) {
@@ -200,20 +255,25 @@ export async function createExpense(ctx: any, i: ExpenseInput) {
   assertCurrency(i.currency_code, cur)
   assertDate(i.date, businessTimezone(t))
   const amount = assertExpenseAmount(i.amount, cur)
+  const vat = i.vat_amount != null ? assertVatAmount(i.vat_amount, amount, cur, vatRegistrationOf(t).registered) : null
+  const supplierVat = normalizeVatNumber(i.supplier_vat_number)
+  const docNo = textOrNull(i.document_number, 60)
   const att = i.attachment ? await storeAttachment(c, ctx.tenantId, i.attachment, ctx.actor.id) : null
   const name = await actorName(c, ctx.actor)
   const row = await svc(c).createExpenses({
     tenant_id: ctx.tenantId, vendor_id: ctx.vendorId ?? null, expense_date: i.date, amount, currency_code: cur, category: i.category,
     description: i.description?.trim() || null, supplier: i.supplier?.trim() || null, payment_method: i.payment_method,
     attachment_id: att?.id ?? null, revision: 1, created_by: ctx.actor.id, created_by_name: name, idempotency_key: key,
+    vat_amount: vat, supplier_vat_number: supplierVat, document_number: docNo, source: "manual", source_id: null,
   })
-  await event(ctx, row, "created", { revision: 1, name, changes: { date: row.expense_date, amount, category: row.category, payment_method: row.payment_method, supplier: row.supplier, description: row.description, attachment: !!att } })
+  await event(ctx, row, "created", { revision: 1, name, changes: { date: row.expense_date, amount, category: row.category, payment_method: row.payment_method, supplier: row.supplier, description: row.description, attachment: !!att, ...(vat ? { vat_amount: vat } : {}), ...(supplierVat ? { supplier_vat_number: supplierVat } : {}), ...(docNo ? { document_number: docNo } : {}) } })
   return { expense: expenseView(row) }
 }
 
 export async function updateExpense(ctx: any, id: string, patch: Partial<ExpenseInput> & { if_revision?: number; reason?: string | null }) {
   const c = ctx.container
   const cur0 = await scoped(ctx, id)
+  assertManual(cur0)
   const t = await tenantOf(c, ctx.tenantId)
   const cur = cur0.currency_code
   assertCurrency(patch.currency_code, cur)
@@ -226,6 +286,17 @@ export async function updateExpense(ctx: any, id: string, patch: Partial<Expense
   }
   if (patch.date !== undefined) { assertDate(patch.date, businessTimezone(t)); set("date", "expense_date", cur0.expense_date, patch.date) }
   if (patch.amount !== undefined) set("amount", "amount", money(cur0.raw_amount?.value ?? cur0.amount, cur), assertExpenseAmount(patch.amount, cur))
+  // VAT: validated against the amount the expense will have after this edit (so a smaller amount cannot leave VAT >= amount).
+  const currentVat = cur0.vat_amount == null && cur0.raw_vat_amount == null ? null : money(cur0.raw_vat_amount?.value ?? cur0.vat_amount, cur)
+  const nextAmount = "amount" in data ? data.amount : money(cur0.raw_amount?.value ?? cur0.amount, cur)
+  if (patch.vat_amount !== undefined) {
+    const nextVat = patch.vat_amount === null ? null : assertVatAmount(patch.vat_amount, nextAmount, cur, vatRegistrationOf(t).registered)
+    set("vat_amount", "vat_amount", currentVat, nextVat)
+  } else if (currentVat !== null && "amount" in data) {
+    assertVatAmount(currentVat, nextAmount, cur, true) // keeps VAT < amount; a registration removed later does not block fixing the amount
+  }
+  if (patch.supplier_vat_number !== undefined) set("supplier_vat_number", "supplier_vat_number", cur0.supplier_vat_number ?? null, normalizeVatNumber(patch.supplier_vat_number))
+  if (patch.document_number !== undefined) set("document_number", "document_number", cur0.document_number ?? null, textOrNull(patch.document_number, 60))
   set("category", "category", cur0.category, patch.category)
   set("payment_method", "payment_method", cur0.payment_method, patch.payment_method)
   if (patch.description !== undefined) set("description", "description", cur0.description ?? null, patch.description?.trim() || null)
@@ -243,6 +314,7 @@ export async function updateExpense(ctx: any, id: string, patch: Partial<Expense
   const cols: string[] = [], args: any[] = []
   for (const [k, v] of Object.entries(data)) {
     if (k === "amount") { cols.push(`amount = ?::numeric`, `raw_amount = ?::jsonb`); args.push(v, JSON.stringify({ value: v, precision: 20 })) }
+    else if (k === "vat_amount") { cols.push(`vat_amount = ?::numeric`, `raw_vat_amount = ?::jsonb`); args.push(v, v === null ? null : JSON.stringify({ value: v, precision: 20 })) }
     else { cols.push(`${k} = ?`); args.push(v) }
   }
   const revision = await pg(c).transaction(async (trx: any) => {
@@ -265,6 +337,7 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
   const c = ctx.container
   const r = await scoped(ctx, id, { withDeleted: true })
   if (r.deleted_at) return { expense: expenseView(r), already_deleted: true }
+  assertManual(r)
   const name = await actorName(c, ctx.actor)
   // One transaction: soft delete and its history row.
   const done = await pg(c).transaction(async (trx: any) => {
