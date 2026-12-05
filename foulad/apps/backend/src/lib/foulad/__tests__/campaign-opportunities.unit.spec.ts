@@ -147,9 +147,9 @@ describe("notifications, capabilities and the job (D6)", () => {
     for (const r of ["GET campaigns/opportunities", "GET campaigns/opportunities/[id]", "POST campaigns/opportunities/[id]/convert", "POST campaigns/opportunities/[id]/dismiss"]) expect(ROUTE_COVERAGE[r]).toBeTruthy()
     expect(listCapabilities().filter((c) => c.name.startsWith("campaigns.opportunities.")).length).toBe(4)
   })
-  it("the job does nothing at all with the flag unset", async () => {
+  it("the job does nothing at all with the kill switch set", async () => {
     const container = { resolve: () => { throw new Error("must not be called") } }
-    await expect(runCampaignOpportunities(container, {})).resolves.toEqual({ skipped: "campaigns_disabled" })
-    await expect(runCampaignOpportunities(container, { SEDRA_CAMPAIGNS: "off" })).resolves.toEqual({ skipped: "campaigns_disabled" })
+    await expect(runCampaignOpportunities(container, { SEDRA_DISABLE_CAMPAIGNS: "1" })).resolves.toEqual({ skipped: "campaigns_disabled" })
+    await expect(runCampaignOpportunities(container, { SEDRA_DISABLE_CAMPAIGNS: "yes" })).resolves.toEqual({ skipped: "campaigns_disabled" })
   })
 })

@@ -16,6 +16,7 @@ import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 import { contentView, storefrontContentPatch } from "../storefront-content"
 import { assertCurrencyPrecision } from "../money-precision"
+import { entitlementsOf } from "../business-modules"
 
 /* ---------------- Promotions ---------------- */
 
@@ -214,6 +215,8 @@ defineCapability({
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
+      // External AI and API clients see only businesses whose plan includes them (the pipeline gate is per business).
+      if (ctx.actor.type === "api_client" && (await entitlementsOf(ctx.container, t.id)).features.ai_integrations !== true) continue
       // Vendor seats only ever see their own share of a marketplace.
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push({ tenant: t.handle, name: t.name, currency_code: s.currency_code ?? t.default_currency_code, orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value })

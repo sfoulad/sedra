@@ -29,11 +29,17 @@ describe("writeTenantSettingKeys", () => {
     const path = require("path")
     const root = path.join(__dirname, "../../..")
     for (const f of [
-      "lib/foulad/checkout-policy.ts", "lib/foulad/offline-payments.ts", "lib/foulad/capabilities/offline-payments.ts", "lib/foulad/billing.ts",
-      "api/foulad/app/admin/tenants/[id]/route.ts", "api/foulad/app/admin/tenants/[id]/entitlements/route.ts", "api/foulad/app/admin/tenants/[id]/convert-to-merchant/route.ts",
+      "lib/foulad/checkout-policy.ts", "lib/foulad/offline-payments.ts", "lib/foulad/capabilities/offline-payments.ts", "lib/foulad/plans.ts",
+      "api/foulad/app/admin/tenants/[id]/route.ts", "api/foulad/app/admin/tenants/[id]/convert-to-merchant/route.ts",
     ]) {
       const src = fs.readFileSync(path.join(root, f), "utf8")
       expect([f, src.includes("writeTenantSettingKeys(")]).toEqual([f, true])
+      expect([f, /updateTenants\(\{[^}]*settings/.test(src)]).toEqual([f, false])
+    }
+    // The plan writers go through plans.ts (assignPlan), which uses writeTenantSettingKeys.
+    for (const f of ["lib/foulad/billing.ts", "api/foulad/app/admin/tenants/[id]/entitlements/route.ts"]) {
+      const src = fs.readFileSync(path.join(root, f), "utf8")
+      expect([f, src.includes("assignPlan(")]).toEqual([f, true])
       expect([f, /updateTenants\(\{[^}]*settings/.test(src)]).toEqual([f, false])
     }
   })

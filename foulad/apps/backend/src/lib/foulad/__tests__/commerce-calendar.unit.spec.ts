@@ -180,11 +180,11 @@ describe("Campaign governance (D5)", () => {
     // D6 campaign opportunities.
     "campaigns.opportunities.list", "campaigns.opportunities.get", "campaigns.opportunities.convert", "campaigns.opportunities.dismiss"]
 
-  it("every calendar and campaign capability is behind SEDRA_CAMPAIGNS (unset = off)", () => {
+  it("every calendar and campaign capability is behind the campaigns switch (on by default, SEDRA_DISABLE_CAMPAIGNS = off)", () => {
     for (const n of names) expect(getCapability(n)?.feature).toBe("campaigns")
-    const off = listEnabledCapabilities({}).map((c) => c.name)
+    const off = listEnabledCapabilities({ SEDRA_DISABLE_CAMPAIGNS: "true" }).map((c) => c.name)
     for (const n of names) expect(off).not.toContain(n)
-    const on = listEnabledCapabilities({ SEDRA_CAMPAIGNS: "true" }).map((c) => c.name)
+    const on = listEnabledCapabilities({}).map((c) => c.name)
     for (const n of names) expect(on).toContain(n)
     expect(listCapabilities().filter((c) => /^(calendar|campaigns)\./.test(c.name)).map((c) => c.name).sort()).toEqual([...names].sort())
   })
@@ -209,9 +209,9 @@ describe("Campaign governance (D5)", () => {
     expect(prominenceOf({ type: "campaign", status: "scheduled", campaign_id: "camp_1" })).toEqual({ severity: "info", requires_action: false })
   })
 
-  it("the job does nothing at all with the flag unset", async () => {
+  it("the job does nothing at all with the kill switch set", async () => {
     const container = { resolve: jest.fn(() => { throw new Error("must not be called") }) }
-    await expect(runCampaigns(container, {})).resolves.toEqual({ skipped: "campaigns_disabled" })
+    await expect(runCampaigns(container, { SEDRA_DISABLE_CAMPAIGNS: "1" })).resolves.toEqual({ skipped: "campaigns_disabled" })
     expect(container.resolve).not.toHaveBeenCalled()
   })
 })

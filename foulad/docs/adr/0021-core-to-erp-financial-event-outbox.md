@@ -41,7 +41,7 @@ event, no fact is posted twice, and one business's event can never reach another
    write is idempotent and resumable. ERP creates the site; Core records the request, marks the business `ready` on the
    first applied event, and exposes `setErpProvisioningState` and `onErpProvisioningRequested` as the hook for phase B.
    Suspended and failed businesses are not delivered.
-7. **Gates.** Everything is behind `SEDRA_ERP_SYNC` (unset = off: nothing written, sent or listed) and, in addition,
+7. **Gates.** The platform switch is on by default since the owner directive of 2026-12-05 (kill switch `SEDRA_DISABLE_ERP_SYNC=1`: nothing written, sent or listed). The financial activation gate is unchanged:
    only businesses with `settings.test_business === true` are emitted, checked at enqueue and again at delivery. A
    `qa-` handle without the flag is not enough. Without `SEDRA_ERP_GATEWAY_URL`, `SEDRA_ERP_KEY_ID` and
    `SEDRA_ERP_SIGNING_SECRET` nothing is sent and rows wait.
@@ -74,7 +74,7 @@ published contract (sedra-internal-contracts `contracts/erp-core-v1.md`, "ERP-to
   (`accounting.erp_feed`, ids and reason codes only).
 - **Checkpoint.** A page's rows and its cursor (`foulad_erp_business.feed_cursor`) are written in one transaction, so a
   crash replays the page.
-- **Gates.** The same gates as the outbox: `SEDRA_ERP_SYNC`, test businesses only, and a ledger in state `ready`.
+- **Gates.** The same gates as the outbox: the `erp_sync` switch (kill switch `SEDRA_DISABLE_ERP_SYNC`), test businesses only, and a ledger in state `ready`.
 - **Visibility.** `accounting.sync_status` reports the inbound side under `inbound`, with counts per type, the latest
   event time, the pull time and the last reason code.
 - **Corrections (2026-12-05).** ERPNext never edits a submitted document. A cancellation of a published document

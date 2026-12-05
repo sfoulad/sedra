@@ -1,3 +1,4 @@
+import { NO_PLANS } from "./plan-fakes"
 jest.mock("../scope", () => ({ TenantScope: { stockLocationIds: async () => ["sloc_1"] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
@@ -232,9 +233,9 @@ describe("MCP-S-02: the pipeline turns a gated part into an approval request for
       createIdempotencyRecords: jest.fn(async (r: any) => r),
       createApprovalRequests: jest.fn(async (r: any) => ({ id: "apr_1", ...r })),
     }
-    const tenants = { listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }] }
+    const tenants = { listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }], retrieveTenant: async (id: string) => ({ id, settings: {} }) }
     const emit = jest.fn(async () => undefined)
-    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, [Modules.EVENT_BUS]: { emit }, logger: { error: () => undefined } } as any)[k]) }
+    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit }, logger: { error: () => undefined } } as any)[k]) }
     return { c, gov }
   }
   let n = 0
@@ -318,10 +319,11 @@ describe("approver consent end to end: decideApproval -> pipeline ctx.approvedEx
     }
     const tenants = {
       listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }],
+      retrieveTenant: async (id: string) => ({ id, settings: {} }),
       listApiClients: async (f: any) => (f.id === "apic_1" ? [{ id: "apic_1", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
       listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
     }
-    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
+    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
     return { c, approvals }
   }
   const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }

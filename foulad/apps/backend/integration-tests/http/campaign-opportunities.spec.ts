@@ -15,16 +15,16 @@ import { CAMPAIGN_MODULE } from "../../src/modules/campaign"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 
 jest.setTimeout(300 * 1000)
-process.env.SEDRA_CAMPAIGNS = "true"
+delete process.env.SEDRA_DISABLE_CAMPAIGNS // on by default (owner directive 2026-12-05)
 
 /** 1 Dec 2026, 11:00 in Bahrain: Bahrain National Day (16-17 Dec) is 15 days away, inside its 21 lead days. */
 const NOW = new Date("2026-12-01T08:00:00Z")
 
 /**
- * D6 campaign opportunities on real Postgres, with SEDRA_LIVING_OFFICE and SEDRA_BUSINESS_WORKSPACE unset: a qa-shop-like
+ * D6 campaign opportunities on real Postgres, with the Living Office and Business Workspace kill switches set (SEDRA_DISABLE_LIVING_OFFICE, SEDRA_DISABLE_BUSINESS_WORKSPACE): a qa-shop-like
  * business gets exactly one opportunity and one notification per recipient for Bahrain National Day; re-runs and
  * parallel workers create and remind exactly once; out-of-stock and draft products are never proposed; every line
- * cites evidence; convert makes a DRAFT campaign; roles, assistants and cross-business access; the release flag.
+ * cites evidence; convert makes a DRAFT campaign; roles, assistants and cross-business access; the campaigns kill switch.
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
@@ -50,9 +50,9 @@ medusaIntegrationTestRunner({
       const opps = async (tenantId: string) => (getContainer().resolve(CAMPAIGN_MODULE) as any).listCampaignOpportunities({ tenant_id: tenantId }, { take: 50 })
 
       beforeEach(async () => {
-        process.env.SEDRA_CAMPAIGNS = "true"
-        delete process.env.SEDRA_LIVING_OFFICE
-        delete process.env.SEDRA_BUSINESS_WORKSPACE
+        delete process.env.SEDRA_DISABLE_CAMPAIGNS
+        process.env.SEDRA_DISABLE_LIVING_OFFICE = "1"
+        process.env.SEDRA_DISABLE_BUSINESS_WORKSPACE = "1"
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
         const a = await provisionTenant(c, { handle: SHOP, name: "QA Opp Shop" })
@@ -80,10 +80,10 @@ medusaIntegrationTestRunner({
         await syncCalendar(c, NOW)
       })
 
-      it("flags off (Living Office, Business Workspace): one opportunity and one notification; re-runs and parallel workers add nothing", async () => {
+      it("Living Office and Business Workspace switched off: one opportunity and one notification; re-runs and parallel workers add nothing", async () => {
         const c = getContainer()
-        expect(process.env.SEDRA_LIVING_OFFICE).toBeUndefined()
-        expect(process.env.SEDRA_BUSINESS_WORKSPACE).toBeUndefined()
+        expect(process.env.SEDRA_DISABLE_LIVING_OFFICE).toBe("1")
+        expect(process.env.SEDRA_DISABLE_BUSINESS_WORKSPACE).toBe("1")
         const runs = await Promise.all([runOpportunityTick(c, NOW), runOpportunityTick(c, NOW), runOpportunityTick(c, NOW)])
         expect(runs.reduce((s, r) => s + r.errors, 0)).toBe(0)
         await runOpportunityTick(c, NOW)
@@ -220,9 +220,9 @@ medusaIntegrationTestRunner({
         expect((await opps(ctx.t.id))[0]).toMatchObject({ status: "converted", decided_by: `ai_assistant:${client.id}` })
       })
 
-      it("with SEDRA_CAMPAIGNS unset nothing is built, sent or offered", async () => {
+      it("with SEDRA_DISABLE_CAMPAIGNS set nothing is built, sent or offered", async () => {
         const c = getContainer()
-        delete process.env.SEDRA_CAMPAIGNS
+        process.env.SEDRA_DISABLE_CAMPAIGNS = "1"
         try {
           expect(await runCampaignOpportunities(c, process.env, NOW)).toEqual({ skipped: "campaigns_disabled" })
           expect(await opps(ctx.t.id)).toHaveLength(0)
@@ -231,7 +231,7 @@ medusaIntegrationTestRunner({
           expect(r.status).toBe(403)
           expect(r.data.error.details.reason).toBe("feature_disabled")
         } finally {
-          process.env.SEDRA_CAMPAIGNS = "true"
+          delete process.env.SEDRA_DISABLE_CAMPAIGNS
         }
         expect((await runCampaignOpportunities(c, process.env, NOW) as any).created).toBe(1 + 1)
       })

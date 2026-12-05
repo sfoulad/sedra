@@ -21,8 +21,8 @@ medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ getContainer }) => {
     describe("ERP to Core feed", () => {
-      const ON = { ...process.env, SEDRA_ERP_SYNC: "1" } as NodeJS.ProcessEnv
-      const OFF = { ...process.env, SEDRA_ERP_SYNC: "" } as NodeJS.ProcessEnv
+      const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+      const OFF = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "1" } as NodeJS.ProcessEnv
       const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
       const t: Record<string, any> = {}
       const c = () => getContainer()

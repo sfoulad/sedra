@@ -26,6 +26,8 @@ export type ApprovalStatus = "none" | "pending" | "approved" | "rejected" | "sus
 export type Channel = {
   id: string; name: string; name_ar: string; kind: "own_storefront" | "marketplace_participation" | "marketplace_operator" | "vending" | "pos" | "integration"
   status: "available" | "preview" | "planned"; active: boolean; approval_status: ApprovalStatus | null
+  /** Built but not production-proven: shown as Beta (owner directive 2026-12-05). */
+  beta?: boolean
   description: string; marketplace?: { tenant_id: string; handle: string; name: string; is_sedra_marketplace: boolean } | null
   participation_id?: string | null; commission_rate?: number | null
   actions: Array<{ id: string; method: "POST" | "GET"; path: string; label: string; min_role: string }>
@@ -73,7 +75,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
       description: "Your own Sedra storefront for products and bookings.", actions: [{ id: "edit_website", method: "GET", path: `${T}/website`, label: "Manage website", min_role: "manager" }] },
     tenant.mode === "marketplace" ? ownMarketplace : mktChannel(mine, "marketplace"),
     ...parts.filter((x: any) => !mine || x.p.id !== mine.p.id).filter((x: any) => !isSedraMarketplace(x.m) || x.m.id !== tenant.id).map((x: any) => mktChannel(x, `marketplace:${x.m.handle}`)),
-    { id: "vending", name: "Vending machines", name_ar: "آلات البيع", kind: "vending", status: "preview", active: active.has("devices.vending"), approval_status: null,
+    { id: "vending", name: "Vending machines", name_ar: "آلات البيع", kind: "vending", status: "preview", beta: true, active: active.has("devices.vending"), approval_status: null,
       description: "Sell through vending machines with their own stock location. Simulated only.", actions: [{ id: "module", method: "POST", path: `${T}/modules/devices.vending`, label: "Enable or disable", min_role: "owner" }] },
     { id: "pos", name: "Point of sale", name_ar: "نقاط البيع", kind: "pos", status: "planned", active: false, approval_status: null, description: "In-store point of sale (planned).", actions: [] },
     { id: "external", name: "External integrations (Agent API, MCP)", name_ar: "التكاملات الخارجية", kind: "integration", status: "available", active: active.has("commerce.physical"), approval_status: null,

@@ -16,7 +16,7 @@ import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 
 jest.setTimeout(300 * 1000)
-process.env.SEDRA_CAMPAIGNS = "true"
+delete process.env.SEDRA_DISABLE_CAMPAIGNS // on by default (owner directive 2026-12-05)
 
 const sha = (v: unknown) => crypto.createHash("sha256").update(JSON.stringify(v ?? null)).digest("hex")
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -53,7 +53,7 @@ medusaIntegrationTestRunner({
       }
 
       beforeEach(async () => {
-        process.env.SEDRA_CAMPAIGNS = "true"
+        delete process.env.SEDRA_DISABLE_CAMPAIGNS
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
         const a = await provisionTenant(c, { handle: "campco", name: "Camp Co" })
@@ -295,10 +295,10 @@ medusaIntegrationTestRunner({
         expect((await api.get(`${P("otherco")}/campaigns`, H(ctx.tok_other))).data.campaigns).toEqual([])
       })
 
-      it("with SEDRA_CAMPAIGNS unset nothing is offered and the storefront response has no campaign field", async () => {
+      it("with SEDRA_DISABLE_CAMPAIGNS set nothing is offered and the storefront response has no campaign field", async () => {
         const cp = (await draft(ctx.tok_manager, { pack_id: "new-year", starts_at: iso(-60_000), ends_at: iso(3600_000) })).data
         await api.post(`${P("campco")}/campaigns/${cp.id}/schedule`, { if_revision: 1 }, H(ctx.tok_owner))
-        delete process.env.SEDRA_CAMPAIGNS
+        process.env.SEDRA_DISABLE_CAMPAIGNS = "1"
         try {
           const r = await api.get(`${P("campco")}/campaigns`, H(ctx.tok_viewer))
           expect(r.status).toBe(403)
@@ -308,7 +308,7 @@ medusaIntegrationTestRunner({
           expect(await runCampaigns(getContainer(), process.env)).toEqual({ skipped: "campaigns_disabled" })
           expect((await (getContainer().resolve(COMMERCE_CALENDAR_MODULE) as any).listCalendarEvents({ tenant_id: null }, { take: 1 })).length).toBe(1)
         } finally {
-          process.env.SEDRA_CAMPAIGNS = "true"
+          delete process.env.SEDRA_DISABLE_CAMPAIGNS
         }
       })
     })

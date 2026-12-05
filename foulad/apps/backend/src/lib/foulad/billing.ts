@@ -1,12 +1,9 @@
 import { testBusinessSql } from "./test-business"
-import { writeTenantSettingKeys } from "./tenant-settings"
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { BILLING_MODULE } from "../../modules/billing"
-import { BUSINESS_MODULE } from "../../modules/business"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { fmtMoney } from "./booking/engine"
-import { invalidateModuleGate } from "./business-modules"
 
 /**
  * Sedra PLATFORM billing: what a business owes Sedra for its plan. Strictly separate from merchant
@@ -19,11 +16,9 @@ const svc = (c: C) => c.resolve(BILLING_MODULE)
 const MONEY = /^\d{1,9}(\.\d{1,3})?$/
 export const BILLING_MODE = "sandbox" as const
 
+/** The business's pinned plan version (plans.ts): the one source for entitlements and invoices. */
 async function planFor(c: C, tenant: any) {
-  const b = c.resolve(BUSINESS_MODULE)
-  const code = tenant.settings?.plan_code as string | undefined
-  const [plan] = await b.listPlans(code ? { code, status: "active" } : { is_default: true, status: "active" }, { take: 1, order: { version: "DESC" } })
-  return plan ?? null
+  return require("./plans").resolvePlan(c, tenant)
 }
 
 /** prices: { "<currency>": { "monthly": "15.000", "yearly": "150.000" } } — configuration, may be empty. */
@@ -74,13 +69,9 @@ export async function getInvoice(c: C, tenantId: string | null, id: string) {
 
 export async function updateAccount(c: C, tenantId: string, b: { plan_code?: string; cycle?: "monthly" | "yearly"; status?: string; billing_email?: string | null; trial_ends_at?: string | null; note?: string | null; currency_code?: string }) {
   const a = await ensureAccount(c, tenantId)
-  if (b.plan_code) {
-    const [p] = await c.resolve(BUSINESS_MODULE).listPlans({ code: b.plan_code, status: "active" }, { take: 1 })
-    if (!p) throw new FouladError("not_found", "Plan not found")
-    await writeTenantSettingKeys(c, tenantId, { plan_code: b.plan_code })
-    invalidateModuleGate(tenantId)
-  }
-  const { trial_ends_at, ...rest } = b
+  // One writer for the plan (plans.ts assignPlan): settings get code and version, the account's copy follows.
+  if (b.plan_code) await require("./plans").assignPlan(c, tenantId, b.plan_code)
+  const { trial_ends_at, plan_code: _plan, ...rest } = b
   const lifecycle = b.status && b.status !== a.status
     ? { ...(b.status === "cancelled" ? { cancelled_at: new Date() } : {}), ...(b.status === "active" ? { activated_at: a.activated_at ?? new Date(), cancelled_at: null } : {}) }
     : {}

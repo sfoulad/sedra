@@ -24,6 +24,7 @@ import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/c
 import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
+import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -136,6 +137,21 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
       }
     }
     await assertCartCommercial(req.scope, cartId, "checkout", tenants)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
+/**
+ * limits.monthly_orders at checkout (commercial engine): refused before a payment session exists; at completion only
+ * carts without an online payment session are checked, so money is never taken for an order that is then refused.
+ */
+async function orderLimitGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) await assertCartOrderAllowance(req.scope, cartId, { atCompletion: !pc })
     next()
   } catch (e) {
     sendError(res, e)
@@ -324,8 +340,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
     // A phone session's own email for a cart (the account's older email never reaches orders or payments).
     { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
     { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },

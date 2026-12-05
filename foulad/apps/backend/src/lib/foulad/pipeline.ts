@@ -11,7 +11,7 @@ import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
-import { activeModules, moduleOfCapability } from "./business-modules"
+import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { resolveNotificationActions } from "./notification-meta"
@@ -151,10 +151,32 @@ export async function invoke(
       if (t.status !== "active" && cap.action !== "read") {
         return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" }), "denied")
       }
+      // Plan gates (commercial engine): external AI and API clients need features.ai_integrations for every call; a
+      // capability's planFeature gates its writes. Nothing is deleted; the request is refused with the feature name.
+      if (actor.type === "api_client" || (cap.planFeature && cap.action !== "read")) {
+        const ent = await cachedEntitlements(container, t.id)
+        if (actor.type === "api_client" && ent.features.ai_integrations !== true) {
+          return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations", plan: ent.plan?.code ?? null }), "denied")
+        }
+        if (cap.planFeature && cap.action !== "read" && ent.features[cap.planFeature] !== true) {
+          return await fail(new FouladError("forbidden", "This is not included in this business's plan", { reason: "not_in_plan", feature: cap.planFeature, plan: ent.plan?.code ?? null }), "denied")
+        }
+      }
       // Module gate: a capability that belongs to a business module needs that module enabled AND entitled.
       const mod = moduleOfCapability(cap.name)
       if (mod && !(await activeModules(container, t.id)).has(mod.id)) {
         return await fail(new FouladError("forbidden", `The ${mod.name.en} module is not active for this business`, { module: mod.id }), "denied")
+      }
+    } else if (actor.type === "api_client") {
+      // External AI and API clients on a capability without a business (reports.compare_businesses, platform.whoami,
+      // tenants.list, ...): at least one of the credential's businesses must include features.ai_integrations, so a
+      // downgrade stops existing connections on every tool path. Handlers that read several businesses also skip each
+      // business whose plan does not include it.
+      const ids = Object.keys(actor.memberships ?? {})
+      let included = ids.length === 0
+      for (const id of ids) if ((await cachedEntitlements(container, id)).features.ai_integrations === true) { included = true; break }
+      if (!included) {
+        return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations" }), "denied")
       }
     }
 

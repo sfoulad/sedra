@@ -77,7 +77,8 @@ async function freePlan(c: C, policy: Policy, qa = false) {
   const [plan] = await b.listPlans({ code: policy.free_plan_code, status: "active" }, { take: 1, order: { version: "DESC" } })
   if (!plan) return { plan: null, problem: "free_plan_not_configured" as const }
   if (classOf(plan) !== "commercial") return { plan, problem: "free_plan_not_commercial" as const }
-  const priced = Object.keys(plan.prices ?? {}).some((cur) => priceOf(plan, "monthly", cur) || priceOf(plan, "yearly", cur))
+  // A configured price of zero (Start: "0.000") is free.
+  const priced = Object.keys(plan.prices ?? {}).some((cur) => Number(priceOf(plan, "monthly", cur) ?? 0) > 0 || Number(priceOf(plan, "yearly", cur) ?? 0) > 0)
   return priced ? { plan, problem: "free_plan_not_free" as const } : { plan, problem: null }
 }
 
@@ -325,7 +326,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     const myPhone = await activePhone(c, actor.id)
     const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
     const settings = {
-      ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, business_name_ar: d.business!.name_ar ?? undefined,
+      ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, plan_version: fp.plan.version, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
     }
     await tenants.updateTenants({ id: tenant.id, settings })

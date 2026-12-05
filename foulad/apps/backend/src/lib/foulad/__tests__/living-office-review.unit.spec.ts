@@ -24,12 +24,13 @@ import { assistant, ctxOf, fakeContainer, person, run } from "./business-memory-
  */
 const { getCapability } = capabilities
 const SHA = "abc1234"
-const FLAGS_ON = { SEDRA_LIVING_OFFICE: "1", SEDRA_BUSINESS_WORKSPACE: "1", FOULAD_BUILD_SHA: SHA, SEDRA_NATIVE_AI: "enabled" }
-const FLAG_KEYS = ["SEDRA_LIVING_OFFICE", "SEDRA_BUSINESS_WORKSPACE", "FOULAD_BUILD_SHA", "RAILWAY_GIT_COMMIT_SHA", "SEDRA_NATIVE_AI", "SEDRA_OWNER_ACTOR_IDS"]
+// Owner directive 2026-12-05: the switches are on by default; "flags off" below means the SEDRA_DISABLE_* kill switches are set.
+const FLAGS_ON = { FOULAD_BUILD_SHA: SHA, SEDRA_NATIVE_AI: "enabled" }
+const FLAG_KEYS = ["SEDRA_DISABLE_LIVING_OFFICE", "SEDRA_DISABLE_BUSINESS_WORKSPACE", "FOULAD_BUILD_SHA", "RAILWAY_GIT_COMMIT_SHA", "SEDRA_NATIVE_AI", "SEDRA_OWNER_ACTOR_IDS"]
 let saved: Record<string, string | undefined> = {}
 beforeEach(() => { saved = Object.fromEntries(FLAG_KEYS.map((k) => [k, process.env[k]])); Object.assign(process.env, FLAGS_ON) })
 afterEach(() => { for (const k of FLAG_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] } })
-const flagsOff = () => { for (const k of ["SEDRA_LIVING_OFFICE", "SEDRA_BUSINESS_WORKSPACE"]) delete process.env[k] }
+const flagsOff = () => { for (const k of ["SEDRA_DISABLE_LIVING_OFFICE", "SEDRA_DISABLE_BUSINESS_WORKSPACE"]) process.env[k] = "1" }
 
 const ACTIVE = { deployed_sha: SHA, core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
 const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
@@ -196,9 +197,10 @@ describe("review 3: activation is bound to the running build and to the owner", 
     await expect(setControl(c, "user_admin", { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "owner_only" } })
     const v = await setControl(c, "user_owner", { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })
     expect(v.office_activations.ten_a).toMatchObject({ active: true, apple_confirmed_by: "user_admin", owner_approved_by: "user_owner" })
-    // A new Apple confirmation (another build) needs the owner's approval again.
+    // A new Apple confirmation (another build) still clears the recorded owner approval (the record stays honest); the
+    // office itself is served regardless (owner directive 2026-12-05), so `active` reflects availability, not the approval.
     const v2 = await setControl(c, "user_admin", { if_version: 3, activation: { tenant_id: "ten_a", apple_confirmed_build: "12" } })
-    expect(v2.office_activations.ten_a).toMatchObject({ active: false, owner_approved_by: null })
+    expect(v2.office_activations.ten_a).toMatchObject({ active: true, owner_approved_by: null })
   })
 
   it("with no owner configured nobody can give the owner approval", async () => {
@@ -208,7 +210,7 @@ describe("review 3: activation is bound to the running build and to the owner", 
     expect(control.isOwnerActor("user_owner", {})).toBe(false)
   })
 
-  it("a deploy (different SHA) keeps an activated business active when that build's checks pass; failing or unknown builds serve nobody", async () => {
+  it("a deploy (different SHA) keeps the office available when that build's checks pass; failing or unknown builds serve nobody", async () => {
     const ctl = { office_activations: { ten_a: ACTIVE } }
     const gate = (sha: string, passed = true) => ({ ...ctl, office_build_gate: { sha, passed, checked_at: "2026-12-03T08:00:00Z" } })
     expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON })).toBe(true)
@@ -219,7 +221,8 @@ describe("review 3: activation is bound to the running build and to the owner", 
     expect(control.officeActivated(gate("fedcba9", false), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: "fedcba9" })).toBe(false)
     expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: undefined })).toBe(false)
     expect(control.officeActivated(ctl, "ten_a", { ...FLAGS_ON })).toBe(false) // never checked: closed
-    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, SEDRA_LIVING_OFFICE: undefined })).toBe(false) // release flag off
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false) // kill switch set
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, SEDRA_LIVING_OFFICE: undefined })).toBe(true) // the old enable variable is irrelevant
     // Recording the Core checks or the later steps no longer depends on the build they were made on.
     process.env.FOULAD_BUILD_SHA = "fedcba9"
     process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
@@ -257,7 +260,7 @@ describe("review 4: a policy decision applies to the version that was reviewed",
 
 /* ------------------------------------------------------------------ finding 5 */
 
-describe("review 5: with the release flags unset nothing new is reachable for an ordinary business", () => {
+describe("review 5: with the kill switches set nothing new is reachable for an ordinary business (and everything is on by default)", () => {
   const NEW_OFFICE = ["office.feed", "office.assignment.report", "office.assignments.create", "office.assignments.cancel", "office.assignments.retry", "office.ai_run.start", "office.ai_usage"]
 
   it("every memory.* and new office.* capability is refused (feature_disabled) and not listed; #48's personalisation stays", async () => {
@@ -275,13 +278,19 @@ describe("review 5: with the release flags unset nothing new is reachable for an
     }
   })
 
-  it("the memory:read and memory:write scopes are not offered while the workspace flag is off", () => {
+  it("with the switches at their default (no kill switch) every memory.* and new office.* capability is listed", () => {
+    const listed = new Set((registry as any).listEnabledCapabilities().map((c: any) => c.name))
+    const gated = capabilities.listCapabilities().filter((c) => c.name.startsWith("memory.") || NEW_OFFICE.includes(c.name))
+    for (const c of gated) expect(listed.has(c.name)).toBe(true)
+  })
+
+  it("the memory:read and memory:write scopes are offered by default and withheld while the workspace kill switch is set", () => {
     flagsOff()
     expect((authz as any).offeredScopes(authz.ALL_SCOPES)).not.toEqual(expect.arrayContaining(["memory:read"]))
     const catalog = PERMISSION_CATALOG()
     expect(catalog.scopes.map((x: any) => x.scope)).not.toContain("memory:read")
     for (const lvl of catalog.access_levels) expect(lvl.scopes).not.toEqual(expect.arrayContaining(["memory:write"]))
-    process.env.SEDRA_BUSINESS_WORKSPACE = "1"
+    delete process.env.SEDRA_DISABLE_BUSINESS_WORKSPACE
     expect(PERMISSION_CATALOG().scopes.map((x: any) => x.scope)).toContain("memory:read")
   })
 
@@ -293,19 +302,23 @@ describe("review 5: with the release flags unset nothing new is reachable for an
     expect(await runBusinessWorkspace(c)).toMatchObject({ skipped: "business_workspace_disabled" })
     expect(await recordCommerceEvent(c, "order.placed", { id: "order_1" })).toBe(false)
     expect(resolved).toEqual([])
-    // Even a completed activation serves nothing while the flag is off.
-    expect(control.officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a", { FOULAD_BUILD_SHA: SHA })).toBe(false)
+    // Even a completed activation serves nothing while the kill switch is set.
+    expect(control.officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a", { FOULAD_BUILD_SHA: SHA, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false)
   })
 
-  it("with the flag on, background work is limited to activated businesses", async () => {
-    const s = setup({ control: { ...OPEN, office_activations: {} } })
-    const reads = jest.spyOn(s.service, "listBusinessAssignments")
-    expect(await runLivingOffice(s.c)).toMatchObject({ businesses: 0 })
+  it("with the switch on, background work covers every non-suspended business once the build gate passes, and nothing while the gate is closed", async () => {
+    const s = setup({ control: { ...OPEN, office_activations: {} } }) // no per-business record needed
+    expect(await runLivingOffice(s.c)).toMatchObject({ gate: { passed: true }, businesses: 1 })
+    const closed = setup({ control: { ...OPEN, office_activations: {}, office_build_gate: { ...GATE, passed: false } } })
+    const reads = jest.spyOn(closed.service, "listBusinessAssignments")
+    expect(await runLivingOffice(closed.c)).toMatchObject({ businesses: 0 })
     expect(reads).not.toHaveBeenCalled()
-    const query = { graph: jest.fn() }
-    const c2 = { resolve: (k: string) => (k === "query" ? query : s.c.resolve(k)) }
-    expect(await recordCommerceEvent(c2, "order.placed", { id: "order_1" })).toBe(false)
-    expect(query.graph).not.toHaveBeenCalled()
+    const query = { graph: jest.fn(async () => ({ data: [{ id: "order_1", display_id: 1, total: 10, currency_code: "bhd", sales_channel_id: "sc_a" }] })) }
+    const withQuery = (f: any) => ({ resolve: (k: string) => (k === "query" ? query : f.c.resolve(k)) })
+    expect(await recordCommerceEvent(withQuery(closed), "order.placed", { id: "order_1" })).toBe(false) // nothing is recorded while the gate is closed
+    expect(closed.db.foulad_business_activity).toHaveLength(0)
+    expect(await recordCommerceEvent(withQuery(s), "order.placed", { id: "order_1" })).toBe(true) // gate passing: recorded with no per-business record
+    expect(await recordCommerceEvent(withQuery(s), "order.placed", { id: "order_1" }, { SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false)
   })
 })
 

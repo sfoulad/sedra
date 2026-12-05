@@ -4,7 +4,7 @@ import { erpBusinessOf, ensureErpBusiness, safeReason } from "./business"
 import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
-import { erpEligible, erpSyncEnabled } from "./outbox"
+import { erpEligible, erpSyncEnabled, planAllowsErp } from "./outbox"
 
 /**
  * Business provisioning for the ERP ledger (PR #10: sedra-erp-provisioner and the provisioning agent). Core asks, ERP
@@ -149,6 +149,7 @@ export async function requestAutoProvisioning(c: any, env: NodeJS.ProcessEnv = p
     const s = typeof t.settings === "string" ? safeParse(t.settings) : t.settings
     if (s?.test_business !== true || s?.erp_profile?.auto_provision !== true) continue
     if (await erpBusinessOf(c, t.id)) continue
+    if (!(await planAllowsErp(c, t.id))) continue
     await ensureErpBusiness(c, t.id)
     requested += 1
   }

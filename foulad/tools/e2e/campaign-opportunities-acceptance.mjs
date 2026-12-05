@@ -7,7 +7,7 @@
  *   2. no duplicate day-before (D-1) reminder;
  *   3. out-of-stock products are never proposed.
  *
- * The job (sedra-campaign-opportunities, release flag SEDRA_CAMPAIGNS) builds opportunities once per UTC day per
+ * The job (sedra-campaign-opportunities, on by default; kill switch SEDRA_DISABLE_CAMPAIGNS) builds opportunities once per UTC day per
  * process, at its first 15-minute tick after a deploy or restart, and sends the D-1 reminder at 10:00 business
  * time. A business event created after that build is not picked up until the next day, so the order is:
  *
@@ -26,7 +26,7 @@
  * time; before that none may exist, after it exactly one while the opportunity is open).
  *
  * Checks (all on qa-shop, read-only except seed and cleanup):
- *   - Living Office is off: office.feed is refused with feature_disabled (the flag is read through Core, not assumed).
+ *   - Living Office is on by default (owner directive 2026-12-05): office.feed is listed and answers, not feature_disabled; campaign opportunities themselves work independently of the office and the workspace;
  *   - one opportunity per occurrence (no duplicate occurrence_id, none twice for event + date);
  *   - every line cites evidence that exists; at most 8 products;
  *   - no proposed product is out of stock (against inventory.levels.list) and the QA sold-out fixture is never proposed;
@@ -160,11 +160,13 @@ console.log(`D6 campaign opportunities on ${T} (${BASE}), tenant ${TENANT_ID}`)
 const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, "utf8")) : null
 const tz = await tzOf()
 
-await check("Living Office is off (office.feed is refused with feature_disabled)", async () => {
+await check("Living Office is on by default (office.feed answers, not feature_disabled)", async () => {
   const r = await inv("office.feed")
-  assert(r.status === 403 && r.json?.error?.details?.reason === "feature_disabled", `expected 403 feature_disabled, got ${r.status} ${short(r.json)}`)
-  return "SEDRA_LIVING_OFFICE off"
+  assert(r.json?.error?.details?.reason !== "feature_disabled", `office.feed is switched off (SEDRA_DISABLE_LIVING_OFFICE set?): ${r.status} ${short(r.json)}`)
+  assert(r.status === 200, `expected office.feed to answer 200, got ${r.status} ${short(r.json)}`)
+  return "office.feed is listed and answers"
 })
+// Intent kept: campaign opportunities work independently of the office and the workspace (no AI, no per-business approval).
 
 // Wait for the job's first tick after the deploy when asked.
 let opps = []
@@ -172,11 +174,11 @@ const deadline = Date.now() + WAIT_MIN * 60_000
 for (;;) {
   const r = await inv("campaigns.opportunities.list", { status: ["open", "converted", "dismissed", "expired"], limit: 100 })
   if (r.status === 200) { opps = r.json.data?.opportunities ?? []; if (opps.length || Date.now() >= deadline) break }
-  else if (r.status === 404 || r.status === 403 || Date.now() >= deadline) { console.log(`  FAIL campaigns.opportunities.list ${r.status}: the capability is not available (deploy and SEDRA_CAMPAIGNS needed): ${short(r.json, 160)}`); process.exit(1) }
+  else if (r.status === 404 || r.status === 403 || Date.now() >= deadline) { console.log(`  FAIL campaigns.opportunities.list ${r.status}: the capability is not available (deploy needed, and SEDRA_DISABLE_CAMPAIGNS must not be set): ${short(r.json, 160)}`); process.exit(1) }
   console.log(`  waiting for the job's first tick (${opps.length} opportunities so far)...`)
   await sleep(60_000)
 }
-if (opps.length === 0) { console.log(`  FAIL no opportunity exists on ${T} yet (is SEDRA_CAMPAIGNS on, and has the job ticked since the deploy?)`); process.exit(1) }
+if (opps.length === 0) { console.log(`  FAIL no opportunity exists on ${T} yet (is SEDRA_DISABLE_CAMPAIGNS unset, and has the job ticked since the deploy?)`); process.exit(1) }
 console.log(`  ${opps.length} opportunit${opps.length === 1 ? "y" : "ies"}: ${opps.map((o) => `${o.event?.key}@${o.event?.starts_on}:${o.status}`).join(", ")}`)
 
 // Stock, to check proposals against.

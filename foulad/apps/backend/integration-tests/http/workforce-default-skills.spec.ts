@@ -20,7 +20,7 @@ jest.setTimeout(300 * 1000)
  * are never switched on, the platform-admin action is idempotent and can target exact handles, and config and runs stay
  * per business (vendor seats get nothing extra).
  */
-process.env.SEDRA_LIVING_WORKFORCE = "true"
+delete process.env.SEDRA_DISABLE_LIVING_WORKFORCE // on by default (owner directive 2026-12-05)
 const SAFE_KEYS = WORKFORCE_DEFAULT_SKILLS.filter((d) => d.default === "on").map((d) => d.skill_key).sort()
 
 medusaIntegrationTestRunner({
@@ -38,7 +38,8 @@ medusaIntegrationTestRunner({
       const pg = () => getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION)
       const q = async (sql: string, b: any[] = []) => (await pg().raw(sql, b)).rows as any[]
       const rowsOf = (tenantId: string) => q(`select * from foulad_workforce_skill where tenant_id = ? and deleted_at is null order by skill_key`, [tenantId])
-      const withFlag = async <T>(v: string, fn: () => Promise<T>) => { const was = process.env.SEDRA_LIVING_WORKFORCE; process.env.SEDRA_LIVING_WORKFORCE = v; try { return await fn() } finally { process.env.SEDRA_LIVING_WORKFORCE = was } }
+      // withFlag("", fn) runs fn with the Living Workforce kill switch set (feature off); any other value runs it with the kill switch cleared (on by default).
+      const withFlag = async <T>(v: string, fn: () => Promise<T>) => { const was = process.env.SEDRA_DISABLE_LIVING_WORKFORCE; if (v === "") process.env.SEDRA_DISABLE_LIVING_WORKFORCE = "1"; else delete process.env.SEDRA_DISABLE_LIVING_WORKFORCE; try { return await fn() } finally { if (was === undefined) delete process.env.SEDRA_DISABLE_LIVING_WORKFORCE; else process.env.SEDRA_DISABLE_LIVING_WORKFORCE = was } }
       async function user(email: string) {
         const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email }] } as any })
         return result[0].id as string

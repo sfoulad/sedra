@@ -96,13 +96,11 @@ async function hasLiveConnection(c: any, tenantId: string) {
 const prov = (p: any) => ({ source_type: p.source_type, source_actor_id: p.source_actor_id, source_label: p.source_label, source_channel: p.source_channel })
 
 /**
- * Activation gate (living-office-contracts.md §10; owner decision 2026-12-03): the Living Office serves a business when
- * the release flag is on, the platform build gate passes for the running build (checked automatically, no human step;
- * fails closed), and the business has a persistent activation (Core checks, Sedra-Apple's confirmation, owner approval)
- * and is not suspended. Any business with such a record is served, test or real: the record is the owner's explicit
- * allow-list for the office. It is separate from AI spend, which needs the AI allow-list, ceilings and verified credits
- * (native-ai/control.ts eligibility). Lifecycle reporting (office.assignment.report) is not gated: it only writes the
- * shared assignment model.
+ * Availability (owner directive 2026-12-05, enable by default): the Living Office serves every business that is not
+ * suspended while its release switch is on and the platform build gate passes for the running build (checked
+ * automatically, no human step; fails closed). No per-business approval. It is separate from AI spend, which keeps
+ * its ceilings, verified credits and cost approvals (native-ai/control.ts eligibility). Lifecycle reporting
+ * (office.assignment.report) is not gated: it only writes the shared assignment model.
  */
 export async function officeEnabled(ctx: any, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   try {
@@ -116,14 +114,14 @@ export async function officeEnabled(ctx: any, env: NodeJS.ProcessEnv = process.e
     return false
   }
 }
-/** The businesses the Living Office serves now (release flag on, platform gate passing, persistent activation, not suspended). */
+/** The businesses the Living Office serves now: every active business while the release switch is on and the platform gate passes. */
 export async function servedTenants(container: any, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   if (!featureEnabled("living_office", env)) return []
-  const control = await ledgerOf(container).control()
-  const ids = Object.keys(control.office_activations ?? {}).filter((t) => officeActivated(control, t, env))
-  const out: string[] = []
-  for (const tenantId of ids) if (await officeEnabled({ container, tenantId }, env)) out.push(tenantId)
-  return out
+  let control = await ledgerOf(container).control()
+  if (!buildGateOpen(control, env)) control = { ...control, office_build_gate: await ensureBuildGate(container, control.office_build_gate, { env }) }
+  if (!officeActivated(control, "", env)) return []
+  const tenants: any[] = await container.resolve(TENANT_MODULE).listTenants({}, { take: 10000, select: ["id", "status"] })
+  return tenants.filter((t) => t.status !== "suspended").map((t) => t.id)
 }
 async function assertOfficeEnabled(ctx: any) {
   if (!(await officeEnabled(ctx))) throw new FouladError("forbidden", "The Living Office is not enabled for this business", { reason: "living_office_not_enabled" })
