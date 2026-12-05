@@ -8,7 +8,7 @@ import { actorPermissions } from "../../../lib/foulad/permissions"
 import { isTestBusiness } from "../../../lib/foulad/test-business"
 import { userEmailProven } from "../../../lib/foulad/app-auth"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
-import { getPolicy } from "../../../lib/foulad/onboarding/policy"
+import { getPolicy, phoneRequiredForMerchantAccess, phoneRequiredToCreate } from "../../../lib/foulad/onboarding/policy"
 import { activePhone, phoneView } from "../../../lib/foulad/onboarding/phone"
 import { commercialState } from "../../../lib/foulad/onboarding/verification"
 import { applicationView, currentApplication, eligibility } from "../../../lib/foulad/onboarding/provisioning"
@@ -102,10 +102,10 @@ async function accountRouting(container: any, actor: Actor, businesses: any[], l
     }
   }
   const app = await currentApplication(container, actor.id)
-  const phoneRequiredForMerchant = policy.phone_requirement === "enforced"
+  const phoneRequiredForMerchant = phoneRequiredForMerchantAccess(policy)
   const base = {
     phone: phoneView(phone),
-    phone_required: { create_business: policy.phone_requirement !== "off", merchant_access: phoneRequiredForMerchant },
+    phone_required: { create_business: phoneRequiredToCreate(policy), merchant_access: phoneRequiredForMerchant },
     registration_mode: policy.registration_mode,
     pending_invitations,
     onboarding: app ? applicationView(app) : null,

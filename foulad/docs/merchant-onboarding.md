@@ -102,7 +102,7 @@ the merchant app with the same verified email (Apple, Google or email code) also
 | `POST /onboarding/registry-lookup` | `{ country, licence_type, registration_number, branch_number? }` (see 5) |
 | `POST /onboarding/provision` | Header `Idempotency-Key` (8-128). Body `{ accept_terms: { version: "2026-11-29", accepted: true }, declarations?: { information_accurate: true }, application_id? }` |
 
-Eligibility reasons: `phone_verification_required`, `registration_invitation_required`,
+Eligibility reasons: `phone_verification_required`, `email_verification_required`, `registration_invitation_required` (invitation_only mode only),
 `free_business_limit_reached`, `free_plan_not_configured`, `free_plan_not_free`, `registration_unavailable`.
 `eligibility.free_businesses { used, limit }` and `free_plan { code, name, card_required: false }` come from the
 subscription catalog.
@@ -138,10 +138,10 @@ Rules:
 
 | key | Default | Meaning |
 | --- | --- | --- |
-| `registration_mode` | `invitation_only` | `public` is refused until `phone_production_ready` is true |
+| `registration_mode` | `public` | Public self-service registration (owner decision 2026-12-05). `invitation_only` needs a registration invitation. |
 | `free_business_limit` | 1 | Free businesses per verified account |
-| `free_plan_code` | null (catalog default plan) | Must be a plan without prices. It is never silently paid. |
-| `phone_requirement` | `onboarding_only` | `off`, `onboarding_only` or `enforced` (all merchant staff) |
+| `free_plan_code` | `start` | The free Start package. Must be an active commercial plan without prices. It is never silently paid. |
+| `phone_requirement` | `onboarding_only` | `off`, `onboarding_only` or `enforced` (all merchant staff). Applies only while real phone numbers can be verified (`phone_production_ready` and a production provider); until then a proven sign-in email (Apple, Google or email) is required instead (`email_verification_required`). |
 | `verification_enforcement` | `new_businesses` | `off`, `new_businesses` (self-service registrations) or `all` |
 | `legacy_verification_deadline` | null | Grace date for existing businesses when enforcement is `all` |
 | `phone_production_ready` | false | Owner confirms real SMS verification works. Needs a production provider. |
@@ -387,8 +387,9 @@ Human-only, documented in `mcp-coverage.ts` (`HUMAN_ONLY_ONBOARDING` and route e
    - Add test phone numbers under Authentication > Sign-in method > Phone > "Phone numbers for testing". Give them to Sedra-Apple privately, never in chat.
    - Set Railway variables: `FIREBASE_PROJECT_ID=<project id>` and `SEDRA_PHONE_VERIFICATION=1`.
    - Do not upgrade to Blaze or enable paid SMS without approval.
-2. **Production phone verification** (needed before public registration): once real SMS delivery is approved and
-   tested, set `SEDRA_PHONE_PRODUCTION=1`, then `phone_production_ready = true`, then `registration_mode = public`.
+2. **Production phone verification** (optional for registration since 2026-12-05): once real SMS delivery is approved
+   and tested, set `SEDRA_PHONE_PRODUCTION=1`, then `phone_production_ready = true`. From then on the phone requirement
+   applies; before that, registration uses a proven sign-in email. Registration is public by default.
 3. **Free plan:** make sure the catalog has an active default plan without prices (or set `free_plan_code`).
 4. **Licence grace period:** keep `expiry_grace_days = 0` unless Bahraini law permits trading after CR expiry. Confirm with counsel.
 5. **Sijilat access:** ask MOIC (Sijilat) and/or iGA whether an authorized integration for CR verification by
