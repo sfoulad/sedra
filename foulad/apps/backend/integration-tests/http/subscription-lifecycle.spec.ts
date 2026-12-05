@@ -471,7 +471,7 @@ medusaIntegrationTestRunner({
 
       it("cancel takes effect at the period end; the business falls back to Start and every row is still there", async () => {
         // A Start package that is stricter than the business's data, so the fall back is over every limit.
-        await c().resolve(BUSINESS_MODULE).createPlans({
+        await (c().resolve(BUSINESS_MODULE) as any).createPlans({
           code: "start", name: "Start", version: 2, status: "active", classification: "commercial", is_default: false,
           entitlements: { modules: { "commerce.physical": true }, features: {}, limits: { products: 1, staff: 1 } },
           prices: { bhd: { monthly: "0.000", yearly: "0.000" } }, offer: (await (c().resolve(BUSINESS_MODULE) as any).listPlans({ code: "start" }, { take: 1 }))[0].offer,
@@ -551,7 +551,7 @@ medusaIntegrationTestRunner({
         expect(ent.error.details).toMatchObject({ reason: "contact_sales_required" })
         const nope = await run(owner(), "subscription.change", { plan_code: "does-not-exist", cycle: "monthly" })
         expect(nope.error.details).toMatchObject({ reason: "plan_not_found" })
-        await c().resolve(BUSINESS_MODULE).createPlans({ code: "hidden-x", name: "Hidden", version: 1, status: "active", classification: "commercial", entitlements: { modules: {}, features: {}, limits: {} }, prices: { bhd: { monthly: "1.000", yearly: "10.000" } }, offer: { public: false } })
+        await (c().resolve(BUSINESS_MODULE) as any).createPlans({ code: "hidden-x", name: "Hidden", version: 1, status: "active", classification: "commercial", entitlements: { modules: {}, features: {}, limits: {} }, prices: { bhd: { monthly: "1.000", yearly: "10.000" } }, offer: { public: false } })
         const hidden = await run(owner(), "subscription.change", { plan_code: "hidden-x", cycle: "monthly" })
         expect(hidden.ok).toBe(false)
 
