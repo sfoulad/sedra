@@ -29,7 +29,7 @@ The app shows accounting sync only when all of these hold; otherwise it hides th
 
 | Gate | Where it is decided | Today |
 | --- | --- | --- |
-| Platform switch `erp_sync` (`SEDRA_ERP_SYNC`) | Core; capabilities unlisted and refused while off | on |
+| Platform switch `erp_sync` (on by default; kill switch `SEDRA_DISABLE_ERP_SYNC`) | Core; capabilities unlisted and refused while off | on |
 | Business is a test business (`settings.test_business`) | Core; only test businesses get a ledger | QA businesses only |
 | Ledger `provisioning.state = ready` | Core sweep and provisioning | per business |
 | Real merchant activation | owner approval against the documented operational gates | **not approved** |

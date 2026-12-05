@@ -12,8 +12,9 @@ import { businessRoles, channelsFor, operatorOf } from "./architecture"
  *  - sales channels (where it sells),
  *  - entitlements (what its plan allows),
  *  - staff roles and platform-administrator permissions.
- * Status is honest: only "available" modules can be enabled; "preview" needs an entitlement override;
- * "planned" modules are listed for the roadmap and cannot be enabled.
+ * Status is honest: "available" and "preview" modules can be enabled where the plan includes them; "preview" modules
+ * are built but not production-proven and are shown with `beta: true` (owner directive 2026-12-05: label unfinished
+ * functionality Beta instead of hiding it). "planned" modules are listed for the roadmap and cannot be enabled.
  */
 export type ModuleStatus = "available" | "preview" | "planned"
 export type ModuleDef = {
@@ -167,7 +168,8 @@ export async function moduleStates(container: any, tenantId: string) {
         category: MODULE_CATEGORY[m.id] ?? "other", availability: m.status, depends_on: m.requires ?? [], sales_channels: m.sales_channels, screens: m.screens,
         enabled, entitled, active: enabled && entitled && m.status !== "planned",
         config: row?.config ?? null, enabled_at: row?.enabled_at ?? null, disabled_at: row?.disabled_at ?? null,
-        can_enable: !enabled && m.status !== "planned" && (m.status === "available" ? entitled : entitled),
+        can_enable: !enabled && m.status !== "planned" && entitled,
+        beta: m.status === "preview",
       }
     }),
   }
@@ -270,7 +272,7 @@ export function salesChannelsFor(modules: Array<{ id: string; active: boolean }>
   return [
     { id: "website", name: "Own website", status: "available", active: has("commerce.physical") || has("reservations") },
     { id: "marketplace", name: "Sedra Marketplace", status: "available", active: has("marketplace") },
-    { id: "vending", name: "Vending machines", status: "preview", active: has("devices.vending") },
+    { id: "vending", name: "Vending machines", status: "preview", beta: true, active: has("devices.vending") },
     { id: "pos", name: "Point of sale", status: "planned", active: false },
     { id: "external", name: "External integrations (Agent API, MCP)", status: "available", active: has("commerce.physical") },
   ]

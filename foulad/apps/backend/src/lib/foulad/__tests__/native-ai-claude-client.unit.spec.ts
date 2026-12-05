@@ -17,7 +17,7 @@ const OWNER_ENV = process.env.SEDRA_OWNER_ACTOR_IDS
 beforeAll(() => { process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner" })
 afterAll(() => { if (OWNER_ENV === undefined) delete process.env.SEDRA_OWNER_ACTOR_IDS; else process.env.SEDRA_OWNER_ACTOR_IDS = OWNER_ENV })
 const PROD = { NODE_ENV: "production", ANTHROPIC_API_KEY: FAKE_KEY }
-const ENV = { SEDRA_NATIVE_AI: "enabled", SEDRA_LIVING_OFFICE: "1", FOULAD_BUILD_SHA: "abc1234" }
+const ENV = { SEDRA_NATIVE_AI: "enabled", FOULAD_BUILD_SHA: "abc1234" }
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-12-03T08:00:00Z" }, apple_confirmed_at: "2026-12-03T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-12-03T09:00:00Z" }
 const REAL = { id: "ten_real", is_test_business: false }
 const OTHER = { id: "ten_other", is_test_business: false }
@@ -200,8 +200,13 @@ describe("multi-business gates (eligibility matrix)", () => {
     expect(admit(c({ enabled: false }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "disabled" })
     expect(admit(c({ allowed_tenants: ["ten_other"] }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
     expect(admit(c({ allowed_tenants: null }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" })
-    expect(admit(c({ office_activations: { ten_other: ACTIVE } }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
-    expect(admit(c({ office_activations: { ten_real: { ...ACTIVE, owner_approved_at: null } } }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
+    // No per-business activation or owner approval is required any more (owner directive 2026-12-05) ...
+    expect(admit(c({ office_activations: { ten_other: ACTIVE } }), REAL, t, 1, ENV)).toEqual({ ok: true })
+    expect(admit(c({ office_activations: { ten_real: { ...ACTIVE, owner_approved_at: null } } }), REAL, t, 1, ENV)).toEqual({ ok: true })
+    // ... but a closed or failed build gate and the office kill switch still stop AI spend.
+    expect(admit(c({ office_build_gate: null }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit(c({ office_build_gate: { ...(c().office_build_gate as any), passed: false } }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "not_activated" })
+    expect(admit(c(), REAL, t, 1, { ...ENV, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toEqual({ ok: false, reason: "not_activated" })
     expect(admit(c({ suspended_at: "2026-12-03T00:00:00Z", suspended_reason: "credit_safety_margin" }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "suspended" })
     expect(admit(c({ period_credit_usd_e4: null }), REAL, t, 1, ENV)).toEqual({ ok: false, reason: "credits_unverified" })
     expect(admit(c(), { ...REAL, suspended: true }, t, 1, ENV)).toEqual({ ok: false, reason: "not_allowed" }) // the business itself is suspended
