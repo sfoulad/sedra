@@ -213,6 +213,22 @@
           "enumItems": [],
           "mappedType": "decimal"
         },
+        "vat_recoverable": {
+          "name": "vat_recoverable",
+          "type": "boolean",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "true",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "boolean"
+        },
         "supplier_vat_number": {
           "name": "supplier_vat_number",
           "type": "text",

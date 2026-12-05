@@ -63,7 +63,7 @@ medusaIntegrationTestRunner({
         // Exact sums (0.105 + 0.2 + 12.345 = 12.650, no float drift).
         const list = await run(owner(), "finance.expenses.list", { from_date: today(), to_date: today() })
         expect(list.data.count).toBe(3)
-        expect(list.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 3, total: "12.650" }])
+        expect(list.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 3, total: "12.650", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", cost_total: "12.650" }])
         const rentOnly = await run(owner(), "finance.expenses.list", { category: "rent", limit: 1 })
         expect(rentOnly.data.expenses).toHaveLength(1)
         expect(rentOnly.data.next_cursor).toBeTruthy()
@@ -83,20 +83,20 @@ medusaIntegrationTestRunner({
 
         // Summary by category and period.
         const sum = await run(owner(), "finance.expenses.summary", { period: "this_month", interval: "day" })
-        expect(sum.data.summary.by_currency).toEqual([{ currency_code: "bhd", count: 3, total: "12.695" }])
+        expect(sum.data.summary.by_currency).toEqual([{ currency_code: "bhd", count: 3, total: "12.695", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", cost_total: "12.695" }])
         expect(sum.data.by_category.map((x: any) => [x.category, x.by_currency[0].total])).toEqual([["rent", "12.495"], ["utilities", "0.200"]])
-        expect(sum.data.series).toEqual([{ bucket: today(), by_currency: [{ currency_code: "bhd", count: 3, total: "12.695" }] }])
+        expect(sum.data.series).toEqual([{ bucket: today(), by_currency: [{ currency_code: "bhd", count: 3, total: "12.695", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", cost_total: "12.695" }] }])
 
         // Profit before tax in the sales report (no sales yet: net_before_tax is minus the expenses).
         const sales = await run(owner(), "finance.sales_report", { period: "this_month" })
-        expect(sales.data.expenses.by_currency).toEqual([{ currency_code: "bhd", count: 3, expenses_total: "12.695", net_sales: "0.000", net_before_tax: "-12.695" }])
+        expect(sales.data.expenses.by_currency).toEqual([{ currency_code: "bhd", count: 3, expenses_total: "12.695", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", expenses_cost_total: "12.695", net_sales: "0.000", net_before_tax: "-12.695" }])
         expect(sales.data.definitions.net_before_tax).toBeTruthy()
 
         // Soft delete: gone from lists and totals, history kept.
         const del = await run(owner(), "finance.expenses.delete", { id: b.data.expense.id, reason: "Duplicate" })
         expect(del.data.expense.deleted).toMatchObject({ by: "user_it_exp_owner", reason: "Duplicate" })
         const after = await run(owner(), "finance.expenses.list", {})
-        expect(after.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 2, total: "12.495" }])
+        expect(after.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 2, total: "12.495", recoverable_vat_total: "0.000", non_recoverable_vat_total: "0.000", cost_total: "12.495" }])
         const kept = await run(owner(), "finance.expenses.get", { id: b.data.expense.id })
         expect(kept.data.history.map((h: any) => h.kind)).toEqual(["created", "deleted"])
         const again = await run(owner(), "finance.expenses.update", { id: b.data.expense.id, amount: 1 })
@@ -125,7 +125,7 @@ medusaIntegrationTestRunner({
 
         // Exact reads: list totals keep meaning the gross; the row carries the split.
         const list = await run(owner(), "finance.expenses.list", { category: "inventory_purchase" })
-        expect(list.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 2, total: "16.550" }])
+        expect(list.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 2, total: "16.550", recoverable_vat_total: "1.050", non_recoverable_vat_total: "0.000", cost_total: "15.500" }])
         expect(list.data.expenses.find((e: any) => e.id === id)).toMatchObject({ vat_amount: "1.050", net_amount: "10.500" })
 
         // Correcting the amount cannot leave VAT >= amount; a valid correction is historied; null clears the VAT.
@@ -199,6 +199,33 @@ medusaIntegrationTestRunner({
         const tooMany = await api.post("/sedra/app/businesses/exp-shop/finance/expenses", { ...base, amount: "3.2501" }, { ...H, headers: { ...H.headers, "idempotency-key": "it-exp-string-app-2" } })
         expect(tooMany.status).toBe(400)
         expect(tooMany.data.error.details.reason).toBe("too_many_decimals")
+      })
+
+      it("VAT by expense date, recoverable vs non-recoverable VAT in profit, and VAT-only changes in the approval preview", async () => {
+        // A separate person: the write rate limit is per actor and shared by this whole file.
+        const vatOwner = () => ({ ...owner(), id: "user_it_exp_vat_owner" })
+        const base = { amount: "11.550", category: "inventory_purchase", payment_method: "bank_transfer" }
+        const reg: any = await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345", effective_from: "2026-10-01" }, "user_it_exp_owner")
+        expect(reg.window).toEqual({ effective_from: "2026-10-01", effective_to: null })
+        // Dated before the registration took effect: refused with a clear reason; on the effective date: recorded.
+        const early: any = await run(vatOwner(), "finance.expenses.create", { ...base, date: "2026-09-30", vat_amount: "1.050" })
+        expect(early.error).toMatchObject({ code: "invalid_input", details: { reason: "vat_not_registered_on_date", expense_date: "2026-09-30", effective_from: "2026-10-01" } })
+        const rec: any = await run(vatOwner(), "finance.expenses.create", { ...base, date: today(), vat_amount: "1.050" })
+        expect(rec.data.expense).toMatchObject({ vat_amount: "1.050", vat_recoverable: true, vat_treatment: "recoverable_input_vat", net_amount: "10.500", cost_amount: "10.500" })
+        const non: any = await run(vatOwner(), "finance.expenses.create", { ...base, amount: "5.000", date: today(), vat_amount: "0.500", vat_recoverable: false })
+        expect(non.data.expense).toMatchObject({ vat_recoverable: false, vat_treatment: "non_recoverable_vat", net_amount: "4.500", cost_amount: "5.000" })
+
+        // Profit: recoverable VAT is not a cost; non-recoverable VAT is. Gross 11.550 + 5.000 = 16.550. (The unit tests cover the other refusals; this file shares one write rate limit.)
+        const sales: any = await run(vatOwner(), "finance.sales_report", { from: "2026-09-01T00:00:00+03:00", to: new Date(Date.now() + 86400000).toISOString() })
+        expect(sales.data.expenses.by_currency[0]).toMatchObject({ expenses_total: "16.550", recoverable_vat_total: "1.050", non_recoverable_vat_total: "0.500", expenses_cost_total: "15.500", net_before_tax: "-15.500" })
+
+        // A VAT-only change is visible in the approval preview (dry run), before and after.
+        const dry: any = await run(vatOwner(), "finance.expenses.update", { id: rec.data.expense.id, vat_amount: "1.200" }, { dry_run: true })
+        expect(dry.status).toBe("dry_run")
+        const pv: any = (dry.data?.preview ?? dry.preview ?? dry.data)
+        expect(pv.changes).toEqual({ vat_amount: { from: "1.050", to: "1.200" } })
+        expect(pv.before).toMatchObject({ vat_amount: "1.050", cost_amount: "10.500" })
+        expect(pv.after).toMatchObject({ vat_amount: "1.200", cost_amount: "10.350" })
       })
 
       it("replays the same idempotency key instead of recording twice", async () => {

@@ -23,6 +23,8 @@ export const Expense = model
     attachment_id: model.text().nullable(),
     // Input VAT (additive, finance S0): the part of `amount` (gross, as paid) that is VAT, only for VAT-registered businesses.
     vat_amount: model.bigNumber().nullable(),
+    // Whether that VAT is recoverable input VAT (true, the default: not a cost) or a cost (false). Meaningful only with vat_amount.
+    vat_recoverable: model.boolean().default(true),
     supplier_vat_number: model.text().nullable(),
     document_number: model.text().nullable(),
     // Who owns the row: `manual` (recorded by a person) or a managing source such as `supplier_bill` (changed only through it).

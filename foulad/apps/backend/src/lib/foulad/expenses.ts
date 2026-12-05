@@ -4,7 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { decimalsOf, storeAttachment } from "./offline-payments"
 import { hasAtMostDecimals } from "./money-precision"
-import { normalizeVatNumber, vatRegistrationOf } from "./vat"
+import { normalizeVatNumber, vatStatusOn } from "./vat"
 import { parseMoney } from "./finance/money"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
@@ -119,6 +119,49 @@ export function assertVatAmount(vat: number | string, gross: string, cur: string
   }
   return fixed
 }
+/**
+ * Input VAT is judged by the business's VAT registration ON the expense date, not by today's state: an expense dated
+ * before the registration took effect (or after it ended) cannot carry VAT. `vat_not_registered` when the business
+ * never recorded a registration; `vat_not_registered_on_date` (with the date and the registration's effective dates)
+ * when it did, but not for this date.
+ */
+export function assertVatEligibleOn(t: any, date: string) {
+  const st = vatStatusOn(t, date)
+  if (st.registered) return
+  if (st.reason === "never_registered") {
+    throw new FouladError("invalid_input", "VAT can be recorded only for a VAT-registered business", { reason: "vat_not_registered" },
+      { en: "VAT can be recorded only after the business records its VAT registration", ar: "لا يمكن تسجيل ضريبة القيمة المضافة إلا بعد تسجيل النشاط في الضريبة" })
+  }
+  const msg = st.reason === "before_effective_from"
+    ? `The business was not VAT registered on ${date} (registration effective from ${st.effective_from})`
+    : `The business was no longer VAT registered on ${date} (registration ended ${st.effective_to})`
+  throw new FouladError("invalid_input", msg,
+    { reason: "vat_not_registered_on_date", expense_date: date, effective_from: st.effective_from, effective_to: st.effective_to, registration_state: st.reason },
+    { en: `VAT cannot be recorded on an expense dated ${date}: the business was not VAT registered on that date. Remove the VAT or correct the date.`,
+      ar: `لا يمكن تسجيل الضريبة على مصروف بتاريخ ${date}: لم يكن النشاط مسجلاً في ضريبة القيمة المضافة في ذلك التاريخ. احذف الضريبة أو صحّح التاريخ.` })
+}
+
+export type VatTreatment = "none" | "recoverable_input_vat" | "non_recoverable_vat"
+const assertRecoverableHasVat = (flag: unknown, vat: unknown) => {
+  if (flag !== undefined && flag !== null && vat == null) {
+    throw new FouladError("invalid_input", "vat_recoverable needs a vat_amount", { reason: "vat_recoverable_without_vat" },
+      { en: "Say whether VAT is recoverable only when the expense has a VAT amount", ar: "حدّد قابلية استرداد الضريبة فقط عند وجود مبلغ ضريبة" })
+  }
+}
+/**
+ * The VAT facts of an expense, from decimal strings: `net_amount` = amount - VAT (the amount without VAT);
+ * `cost_amount` = what counts as an expense in profit: amount minus RECOVERABLE VAT (recoverable input VAT is
+ * reclaimed from the tax authority, so it is not a cost; non-recoverable VAT is part of the cost).
+ */
+export function vatFacts(amount: string, vat: string | null, recoverable: boolean | null | undefined, cur: string) {
+  const rec = vat == null ? null : recoverable !== false
+  return {
+    vat_amount: vat, vat_recoverable: rec,
+    vat_treatment: (vat == null ? "none" : rec ? "recoverable_input_vat" : "non_recoverable_vat") as VatTreatment,
+    net_amount: money(MathBN.sub(amount, vat ?? 0), cur),
+    cost_amount: money(MathBN.sub(amount, rec ? vat! : 0), cur),
+  }
+}
 const textOrNull = (v: string | null | undefined, max: number) => {
   const t = v?.trim()
   if (!t) return null
@@ -175,8 +218,12 @@ export function expenseView(r: any) {
     id: r.id, date: r.expense_date, amount: money(r.raw_amount?.value ?? r.amount, cur), currency_code: cur,
     category: r.category, category_label: (EXPENSE_CATEGORIES as any)[r.category] ?? null,
     // Additive (finance S0): input VAT. `amount` stays the gross paid; net_amount = amount - vat_amount (= amount without VAT).
-    vat_amount: r.vat_amount == null && r.raw_vat_amount == null ? null : money(r.raw_vat_amount?.value ?? r.vat_amount, cur),
-    net_amount: money(MathBN.sub(r.raw_amount?.value ?? r.amount, r.raw_vat_amount?.value ?? r.vat_amount ?? 0), cur),
+    ...(() => {
+      const gross = money(r.raw_amount?.value ?? r.amount, cur)
+      const vat = r.vat_amount == null && r.raw_vat_amount == null ? null : money(r.raw_vat_amount?.value ?? r.vat_amount, cur)
+      // Additive: vat_recoverable (null without VAT), vat_treatment and cost_amount (amount minus recoverable VAT: what profit counts).
+      return vatFacts(gross, vat, r.vat_recoverable, cur)
+    })(),
     supplier_vat_number: r.supplier_vat_number ?? null, document_number: r.document_number ?? null, source: r.source ?? "manual",
     description: r.description ?? null, supplier: r.supplier ?? null,
     payment_method: r.payment_method, payment_method_label: (EXPENSE_PAYMENT_METHODS as any)[r.payment_method] ?? null,
@@ -229,6 +276,8 @@ export type ExpenseInput = {
   payment_method: ExpensePaymentMethod; attachment?: { data_base64: string; filename?: string } | null
   /** VAT included in `amount` (registered businesses only; null clears it on update). */
   vat_amount?: number | string | null; supplier_vat_number?: string | null; document_number?: string | null
+  /** Whether the VAT is recoverable input VAT (default true); only with vat_amount. */
+  vat_recoverable?: boolean
 }
 
 /** Preview for dry runs and approval requests (nothing is written). */
@@ -238,9 +287,12 @@ export async function previewExpense(ctx: any, i: Partial<ExpenseInput>) {
   assertCurrency(i.currency_code, cur)
   if (i.date !== undefined) assertDate(i.date, businessTimezone(t))
   const amount = i.amount !== undefined ? assertExpenseAmount(i.amount, cur) : undefined
-  const vat = i.vat_amount != null && amount !== undefined ? assertVatAmount(i.vat_amount, amount, cur, vatRegistrationOf(t).registered) : undefined
+  assertRecoverableHasVat(i.vat_recoverable, i.vat_amount)
+  if (i.vat_amount != null && i.date !== undefined) assertVatEligibleOn(t, i.date)
+  const vat = i.vat_amount != null && amount !== undefined ? assertVatAmount(i.vat_amount, amount, cur, true) : undefined
+  const facts = vat !== undefined && amount !== undefined ? (({ net_amount, cost_amount, vat_recoverable, vat_treatment }) => ({ net_amount, cost_amount, vat_recoverable, vat_treatment }))(vatFacts(amount, vat, i.vat_recoverable, cur)) : {}
   const supplierVat = normalizeVatNumber(i.supplier_vat_number)
-  return { will_record: { date: i.date, amount, vat_amount: vat, supplier_vat_number: supplierVat ?? undefined, document_number: i.document_number?.trim() || undefined, currency_code: cur, category: i.category, payment_method: i.payment_method, supplier: i.supplier ?? undefined, description: i.description ?? undefined, attachment: i.attachment ? true : undefined } }
+  return { will_record: { date: i.date, amount, vat_amount: vat, ...facts, supplier_vat_number: supplierVat ?? undefined, document_number: i.document_number?.trim() || undefined, currency_code: cur, category: i.category, payment_method: i.payment_method, supplier: i.supplier ?? undefined, description: i.description ?? undefined, attachment: i.attachment ? true : undefined } }
 }
 
 export async function createExpense(ctx: any, i: ExpenseInput) {
@@ -255,7 +307,9 @@ export async function createExpense(ctx: any, i: ExpenseInput) {
   assertCurrency(i.currency_code, cur)
   assertDate(i.date, businessTimezone(t))
   const amount = assertExpenseAmount(i.amount, cur)
-  const vat = i.vat_amount != null ? assertVatAmount(i.vat_amount, amount, cur, vatRegistrationOf(t).registered) : null
+  assertRecoverableHasVat(i.vat_recoverable, i.vat_amount)
+  if (i.vat_amount != null) assertVatEligibleOn(t, i.date)
+  const vat = i.vat_amount != null ? assertVatAmount(i.vat_amount, amount, cur, true) : null
   const supplierVat = normalizeVatNumber(i.supplier_vat_number)
   const docNo = textOrNull(i.document_number, 60)
   const att = i.attachment ? await storeAttachment(c, ctx.tenantId, i.attachment, ctx.actor.id) : null
@@ -264,13 +318,16 @@ export async function createExpense(ctx: any, i: ExpenseInput) {
     tenant_id: ctx.tenantId, vendor_id: ctx.vendorId ?? null, expense_date: i.date, amount, currency_code: cur, category: i.category,
     description: i.description?.trim() || null, supplier: i.supplier?.trim() || null, payment_method: i.payment_method,
     attachment_id: att?.id ?? null, revision: 1, created_by: ctx.actor.id, created_by_name: name, idempotency_key: key,
-    vat_amount: vat, supplier_vat_number: supplierVat, document_number: docNo, source: "manual", source_id: null,
+    vat_amount: vat, vat_recoverable: vat === null ? true : i.vat_recoverable !== false, supplier_vat_number: supplierVat, document_number: docNo, source: "manual", source_id: null,
   })
-  await event(ctx, row, "created", { revision: 1, name, changes: { date: row.expense_date, amount, category: row.category, payment_method: row.payment_method, supplier: row.supplier, description: row.description, attachment: !!att, ...(vat ? { vat_amount: vat } : {}), ...(supplierVat ? { supplier_vat_number: supplierVat } : {}), ...(docNo ? { document_number: docNo } : {}) } })
+  await event(ctx, row, "created", { revision: 1, name, changes: { date: row.expense_date, amount, category: row.category, payment_method: row.payment_method, supplier: row.supplier, description: row.description, attachment: !!att, ...(vat ? { vat_amount: vat, vat_recoverable: i.vat_recoverable !== false } : {}), ...(supplierVat ? { supplier_vat_number: supplierVat } : {}), ...(docNo ? { document_number: docNo } : {}) } })
   return { expense: expenseView(row) }
 }
 
-export async function updateExpense(ctx: any, id: string, patch: Partial<ExpenseInput> & { if_revision?: number; reason?: string | null }) {
+type UpdatePatch = Partial<ExpenseInput> & { if_revision?: number; reason?: string | null }
+
+/** Validates an edit and works out what it would change (nothing is written, no receipt is stored). */
+async function planExpenseUpdate(ctx: any, id: string, patch: UpdatePatch) {
   const c = ctx.container
   const cur0 = await scoped(ctx, id)
   assertManual(cur0)
@@ -285,22 +342,59 @@ export async function updateExpense(ctx: any, id: string, patch: Partial<Expense
     changes[field] = { from, to }
   }
   if (patch.date !== undefined) { assertDate(patch.date, businessTimezone(t)); set("date", "expense_date", cur0.expense_date, patch.date) }
-  if (patch.amount !== undefined) set("amount", "amount", money(cur0.raw_amount?.value ?? cur0.amount, cur), assertExpenseAmount(patch.amount, cur))
+  const currentAmount = money(cur0.raw_amount?.value ?? cur0.amount, cur)
+  if (patch.amount !== undefined) set("amount", "amount", currentAmount, assertExpenseAmount(patch.amount, cur))
   // VAT: validated against the amount the expense will have after this edit (so a smaller amount cannot leave VAT >= amount).
   const currentVat = cur0.vat_amount == null && cur0.raw_vat_amount == null ? null : money(cur0.raw_vat_amount?.value ?? cur0.vat_amount, cur)
-  const nextAmount = "amount" in data ? data.amount : money(cur0.raw_amount?.value ?? cur0.amount, cur)
+  const currentRecoverable = cur0.vat_recoverable !== false
+  const nextAmount = "amount" in data ? data.amount : currentAmount
+  const nextDate = "expense_date" in data ? data.expense_date : cur0.expense_date
+  let nextVat = currentVat
   if (patch.vat_amount !== undefined) {
-    const nextVat = patch.vat_amount === null ? null : assertVatAmount(patch.vat_amount, nextAmount, cur, vatRegistrationOf(t).registered)
+    if (patch.vat_amount !== null) assertVatEligibleOn(t, nextDate)
+    nextVat = patch.vat_amount === null ? null : assertVatAmount(patch.vat_amount, nextAmount, cur, true)
     set("vat_amount", "vat_amount", currentVat, nextVat)
   } else if (currentVat !== null && "amount" in data) {
-    assertVatAmount(currentVat, nextAmount, cur, true) // keeps VAT < amount; a registration removed later does not block fixing the amount
+    assertVatAmount(currentVat, nextAmount, cur, true) // keeps VAT < amount
   }
+  // The expense keeps its VAT only if the business was registered on the (possibly new) date; a registration that ended
+  // or started later does not block fixing the amount of an expense whose date and VAT did not change.
+  if (nextVat !== null && "expense_date" in data) assertVatEligibleOn(t, nextDate)
+  assertRecoverableHasVat(patch.vat_recoverable, nextVat)
+  if (patch.vat_recoverable !== undefined) set("vat_recoverable", "vat_recoverable", currentRecoverable, patch.vat_recoverable)
+  else if (nextVat === null && currentVat !== null && !currentRecoverable) set("vat_recoverable", "vat_recoverable", false, true) // VAT cleared: back to the default
   if (patch.supplier_vat_number !== undefined) set("supplier_vat_number", "supplier_vat_number", cur0.supplier_vat_number ?? null, normalizeVatNumber(patch.supplier_vat_number))
   if (patch.document_number !== undefined) set("document_number", "document_number", cur0.document_number ?? null, textOrNull(patch.document_number, 60))
   set("category", "category", cur0.category, patch.category)
   set("payment_method", "payment_method", cur0.payment_method, patch.payment_method)
   if (patch.description !== undefined) set("description", "description", cur0.description ?? null, patch.description?.trim() || null)
   if (patch.supplier !== undefined) set("supplier", "supplier", cur0.supplier ?? null, patch.supplier?.trim() || null)
+  const nextRecoverable = "vat_recoverable" in data ? data.vat_recoverable : currentRecoverable
+  return {
+    cur0, cur, data, changes,
+    before: { date: cur0.expense_date, amount: currentAmount, ...vatFacts(currentAmount, currentVat, currentRecoverable, cur) },
+    after: { date: nextDate, amount: nextAmount, ...vatFacts(nextAmount, nextVat, nextRecoverable, cur) },
+  }
+}
+
+/**
+ * Preview of a correction for dry runs and approval requests: the same validation as the edit, with the expense
+ * before and after (amount, VAT amount, recoverable flag and treatment, net and cost) and each changed field, so a
+ * VAT-only change is as visible as a change of the gross amount.
+ */
+export async function previewExpenseUpdate(ctx: any, id: string, patch: UpdatePatch) {
+  const { changes, before, after } = await planExpenseUpdate(ctx, id, patch)
+  const out: Record<string, any> = { ...changes }
+  if (patch.attachment) out.attachment = { from: false, to: true }
+  return {
+    expense_id: id, before, after, changes: out,
+    will_record: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, (v as any).to])),
+  }
+}
+
+export async function updateExpense(ctx: any, id: string, patch: UpdatePatch) {
+  const c = ctx.container
+  const { cur0, data, changes } = await planExpenseUpdate(ctx, id, patch)
   if (patch.attachment) {
     const att = await storeAttachment(c, ctx.tenantId, patch.attachment, ctx.actor.id)
     data.attachment_id = att.id
@@ -391,7 +485,7 @@ export async function listExpenses(ctx: any, f: ExpenseListFilters) {
   return {
     filters: Object.fromEntries(Object.entries({ from_date: f.from_date, to_date: f.to_date, category: f.category, payment_method: f.payment_method }).filter(([, v]) => v !== undefined)),
     count, next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
-    totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, total: money(x.total, x.currency_code) })) },
+    totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, ...totalsWithVat(x.total, x.recoverable_vat, x.non_recoverable_vat, x.currency_code) })) },
     expenses: rows.map(expenseView),
   }
 }
@@ -408,8 +502,10 @@ async function sqlTotals(c: C, tenantId: string, vendorId: string | null, w: Sql
   if (w.currency) { cond.push("currency_code = ?"); args.push(w.currency) }
   const cols = ["currency_code", ...groupBy]
   const { rows } = await pg(c).raw(
-    `select ${cols.join(", ")}, sum(amount)::text as total, count(*)::int as count from foulad_expense where ${cond.join(" and ")} group by ${cols.join(", ")} order by ${cols.join(", ")}`, args)
-  return rows as Array<{ currency_code: string; total: string; count: number } & Record<string, any>>
+    `select ${cols.join(", ")}, sum(amount)::text as total, count(*)::int as count,
+       coalesce(sum(case when vat_recoverable then coalesce(vat_amount, 0) else 0 end), 0)::text as recoverable_vat,
+       coalesce(sum(case when not vat_recoverable then coalesce(vat_amount, 0) else 0 end), 0)::text as non_recoverable_vat from foulad_expense where ${cond.join(" and ")} group by ${cols.join(", ")} order by ${cols.join(", ")}`, args)
+  return rows as Array<{ currency_code: string; total: string; count: number; recoverable_vat?: string; non_recoverable_vat?: string } & Record<string, any>>
 }
 
 /** Expenses per currency for a report period (business's own expenses; vendor seats get their own). */
@@ -419,9 +515,20 @@ export async function expenseTotals(c: C, tenantId: string, period: { from: Date
   return sqlTotals(c, tenantId, opts.vendorId ?? null, { first, last, currency: opts.currency })
 }
 
+/** Totals of a currency's expenses with the VAT split: cost = gross - recoverable VAT (see vatFacts). */
+const totalsWithVat = (total: any, recoverable: any, nonRecoverable: any, cur: string) => ({
+  total: money(total, cur),
+  recoverable_vat_total: money(recoverable ?? 0, cur),
+  non_recoverable_vat_total: money(nonRecoverable ?? 0, cur),
+  cost_total: money(MathBN.sub(total, recoverable ?? 0), cur),
+})
+
 export const EXPENSE_DEFINITIONS = {
-  expenses_total: "Sum of the business's recorded expenses dated in the period (by expense date in the business timezone), per currency. Deleted expenses are excluded.",
-  net_before_tax: "net_sales - expenses_total in the same currency (profit before tax). Currencies are never mixed. Not a tax figure.",
+  expenses_total: "Sum of the gross amounts paid for the business's recorded expenses dated in the period (by expense date in the business timezone), per currency, VAT included. Deleted expenses are excluded.",
+  recoverable_vat_total: "The part of expenses_total that is recoverable input VAT (reclaimed from the tax authority, so not a cost).",
+  non_recoverable_vat_total: "The part of expenses_total that is VAT the business cannot recover. It is part of the cost and stays in expenses_cost_total.",
+  expenses_cost_total: "expenses_total - recoverable_vat_total: the expenses that count as a cost in profit. Non-recoverable VAT is included.",
+  net_before_tax: "net_sales - expenses_cost_total in the same currency (profit before tax). Recoverable input VAT is not an expense and is left out; non-recoverable VAT is part of the cost. Currencies are never mixed. Not a tax figure.",
   by_category: "Expenses per category (inventory_purchase, rent, salaries, utilities, marketing, delivery, fees, equipment, other).",
 }
 
@@ -429,15 +536,16 @@ export async function expenseSummary(ctx: any, p: { from: Date; to: Date; timezo
   const dates = datesInPeriod(p.from, p.to, p.timezone)
   const rows = dates.first > dates.last ? [] : await sqlTotals(ctx.container, ctx.tenantId, ctx.vendorId ?? null, { first: dates.first, last: dates.last, category: p.category }, ["category", "payment_method", "expense_date"])
   const group = (key: (r: any) => string) => {
-    const m = new Map<string, Map<string, { total: any; count: number }>>()
+    const m = new Map<string, Map<string, { total: any; count: number; rec: any; non: any }>>()
     for (const r of rows) {
       const k = key(r)
       const byCur = m.get(k) ?? new Map()
-      const a = byCur.get(r.currency_code) ?? { total: 0, count: 0 }
+      const a = byCur.get(r.currency_code) ?? { total: 0, count: 0, rec: 0, non: 0 }
       a.total = MathBN.add(a.total, r.total); a.count += r.count
+      a.rec = MathBN.add(a.rec, r.recoverable_vat ?? 0); a.non = MathBN.add(a.non, r.non_recoverable_vat ?? 0)
       byCur.set(r.currency_code, a); m.set(k, byCur)
     }
-    return [...m.entries()].map(([k, byCur]) => ({ key: k, by_currency: [...byCur.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([cur, a]) => ({ currency_code: cur, count: a.count, total: money(a.total, cur) })) }))
+    return [...m.entries()].map(([k, byCur]) => ({ key: k, by_currency: [...byCur.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([cur, a]) => ({ currency_code: cur, count: a.count, ...totalsWithVat(a.total, a.rec, a.non, cur) })) }))
   }
   const totals = group(() => "all")[0]?.by_currency ?? []
   return {
@@ -471,21 +579,29 @@ export async function withExpenses(c: C, actor: Actor, tenant: any, f: { from: D
   const partial = PARTIAL_SALES_FILTERS.find((k) => f[k] !== undefined && f[k] !== null)
   const exp = new Map(rows.map((r) => [r.currency_code, r]))
   const sales = new Map<string, any>((report.summary?.by_currency ?? []).map((s: any) => [s.currency_code, s]))
-  const net = (cur: string) => (partial ? null : money(MathBN.sub(sales.get(cur)?.net_sales ?? 0, exp.get(cur)?.total ?? 0), cur))
+  // Profit counts the cost: gross expenses minus recoverable input VAT (which is reclaimed, not spent).
+  const cost = (cur: string) => MathBN.sub(exp.get(cur)?.total ?? 0, exp.get(cur)?.recoverable_vat ?? 0)
+  const net = (cur: string) => (partial ? null : money(MathBN.sub(sales.get(cur)?.net_sales ?? 0, cost(cur)), cur))
+  const split = (cur: string) => ({
+    expenses_total: money(exp.get(cur)?.total ?? 0, cur),
+    recoverable_vat_total: money(exp.get(cur)?.recoverable_vat ?? 0, cur),
+    non_recoverable_vat_total: money(exp.get(cur)?.non_recoverable_vat ?? 0, cur),
+    expenses_cost_total: money(cost(cur), cur),
+  })
   for (const s of report.summary?.by_currency ?? []) {
-    s.expenses_total = money(exp.get(s.currency_code)?.total ?? 0, s.currency_code)
+    Object.assign(s, split(s.currency_code))
     s.net_before_tax = net(s.currency_code)
   }
   const currencies = [...new Set([...sales.keys(), ...exp.keys()])].sort()
   report.expenses = {
     by_currency: currencies.map((cur) => ({
-      currency_code: cur, count: exp.get(cur)?.count ?? 0, expenses_total: money(exp.get(cur)?.total ?? 0, cur),
+      currency_code: cur, count: exp.get(cur)?.count ?? 0, ...split(cur),
       net_sales: money(sales.get(cur)?.net_sales ?? 0, cur), net_before_tax: net(cur),
     })),
     net_before_tax_available: !partial,
     ...(partial ? { note: `net_before_tax is not computed while the sales are filtered (${partial}); expenses cover the whole business.` } : {}),
     is_tax_figure: false,
   }
-  report.definitions = { ...(report.definitions ?? {}), expenses_total: EXPENSE_DEFINITIONS.expenses_total, net_before_tax: EXPENSE_DEFINITIONS.net_before_tax }
+  report.definitions = { ...(report.definitions ?? {}), expenses_total: EXPENSE_DEFINITIONS.expenses_total, recoverable_vat_total: EXPENSE_DEFINITIONS.recoverable_vat_total, non_recoverable_vat_total: EXPENSE_DEFINITIONS.non_recoverable_vat_total, expenses_cost_total: EXPENSE_DEFINITIONS.expenses_cost_total, net_before_tax: EXPENSE_DEFINITIONS.net_before_tax }
   return report
 }
