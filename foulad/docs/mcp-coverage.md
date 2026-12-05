@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 264 merchant capabilities; 237 available to AI (39 only as approvals or proposals); 27 people only.
+Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or proposals); 27 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -119,6 +119,7 @@ Totals: 264 merchant capabilities; 237 available to AI (39 only as approvals or 
 | finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
 | finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
 | finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | erp-purchasing |
+| finance | `finance.bank.clearable` | yes (`GET finance/bank-clearances/clearable`) | yes | yes | manager | - | Beta; empty state without an ERP binding; party names are untrusted content | erp-purchasing |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
