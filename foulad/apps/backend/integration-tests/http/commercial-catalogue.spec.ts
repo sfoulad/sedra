@@ -1,7 +1,7 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 import { seedCommercialPackages } from "../../src/migration-scripts/seed-commercial-packages"
-import { OfferSchema } from "../../src/lib/foulad/commercial-catalogue"
+import { OfferSchema, parseOffer, patchOffer } from "../../src/lib/foulad/commercial-catalogue"
 
 jest.setTimeout(240 * 1000)
 
@@ -65,6 +65,26 @@ medusaIntegrationTestRunner({
         expect(d).toMatchObject({ currency_code: "sar" })
         expect(d.packages[1].prices).toBeNull()
         await expect(api.get("/sedra/catalog/packages?currency=bh")).rejects.toMatchObject({ response: { status: 400 } })
+      })
+
+      it("presentation patch changes only the keys sent; other keys need a new version; https contacts only; admins only", async () => {
+        const [pro] = await plans().listPlans({ code: "pro" }, { take: 1 })
+        const current = parseOffer(pro.offer)!
+        const r = patchOffer(current, { tagline: { en: "New", ar: "جديد" } })
+        expect(r.ok).toBe(true)
+        if (!r.ok) return
+        expect(r.applied).toEqual({ tagline: { en: "New", ar: "جديد" } })
+        expect(r.offer).toMatchObject({ public: true, sort: 20, highlighted: true, available_for_new: true, trial_days: 14, terms: { marketplace_commission_percent: "3" }, tagline: { en: "New" } })
+        expect(r.offer.internal.ai_monthly_ceiling_usd).toBe("3.00")
+        expect(patchOffer(current, { sort: 5, trial_days: 0 })).toMatchObject({ ok: false, reason: "new_version_required", keys: ["trial_days"] })
+        expect(patchOffer(current, { contact: { url: "javascript:alert(1)" } })).toMatchObject({ ok: false, reason: "invalid" })
+        expect(patchOffer(current, { contact: { url: "http://example.com" } })).toMatchObject({ ok: false, reason: "invalid" })
+        expect(patchOffer(current, { contact: { url: "https://sedra.one/contact" } })).toMatchObject({ ok: true })
+        expect(OfferSchema.safeParse({ contact: { url: "javascript:alert(1)" } }).success).toBe(false)
+        // Not signed in (and so not a platform administrator): refused before anything changes.
+        await expect(api.patch("/sedra/app/admin/plans/pro/offer", { changes: { public: false }, reason: "test" })).rejects.toMatchObject({ response: { status: 401 } })
+        const [still] = await plans().listPlans({ code: "pro" }, { take: 1 })
+        expect(still.offer.public).toBe(true)
       })
 
       it("seeding is idempotent and never changes a configured package or the default plan", async () => {

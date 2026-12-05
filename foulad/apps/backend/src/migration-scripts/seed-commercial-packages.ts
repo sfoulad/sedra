@@ -9,7 +9,7 @@ import { OfferSchema } from "../lib/foulad/commercial-catalogue"
  *
  * Creates a package only when no plan with its code exists, so it never changes a configured package and never touches
  * a business: nobody is assigned, the default plan and the registration Free plan (policy free_plan_code) are unchanged,
- * and live billing stays off. Never fails a deploy.
+ * and live billing stays off. A failure is reported and fails this run, so the next deploy retries it.
  */
 const yes = true, no = false
 const ACC = (pro: boolean, growth: boolean) => ({
@@ -78,6 +78,8 @@ export default async function seedCommercialPackagesScript({ container }: { cont
   try {
     log.info(`[sedra] commercial packages: ${JSON.stringify(await seedCommercialPackages(container))}`)
   } catch (e) {
-    log.warn(`[sedra] commercial packages failed: ${(e as Error).message}`)
+    // Reported and rethrown: the script is then not recorded as run, so the next deploy retries it.
+    log.error(`[sedra] commercial packages failed: ${(e as Error).message}`)
+    throw e
   }
 }

@@ -15,6 +15,9 @@ import { MODULES } from "./business-modules"
 
 const Bilingual = z.object({ en: z.string().min(1).max(500), ar: z.string().min(1).max(500) }).strict()
 
+/** Public contact for negotiated packages. Rendered as a link by sedra.one and the app: https only. */
+const Contact = z.object({ url: z.string().url().max(300).regex(/^https:\/\//, "https only").optional(), email: z.string().email().max(200).optional() }).strict()
+
 /** Presentation keys can be changed on the current version in place; everything else is part of the version. */
 export const PRESENTATION_KEYS = ["public", "available_for_new", "sort", "display_name", "description", "tagline", "highlighted", "contact"] as const
 
@@ -28,7 +31,7 @@ export const OfferSchema = z.object({
   highlighted: z.boolean().default(false),
   /** Negotiated packages (Enterprise): no self-service price; the catalogue shows how to get in touch. */
   contact_sales: z.boolean().default(false),
-  contact: z.object({ url: z.string().url().max(300).optional(), email: z.string().email().max(200).optional() }).strict().optional(),
+  contact: Contact.optional(),
   trial_days: z.number().int().min(0).max(90).default(0),
   grace_days: z.number().int().min(0).max(60).default(7),
   /** Public commercial terms. Tiers are labels shown to customers, not enforced keys. */
@@ -44,6 +47,23 @@ export const OfferSchema = z.object({
   internal: z.object({ ai_monthly_ceiling_usd: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).nullable().optional() }).strict().default({}),
 }).strict()
 export type Offer = z.infer<typeof OfferSchema>
+
+/**
+ * In-place presentation change: only the keys sent are validated and changed (no defaults, so a key that is not sent
+ * keeps its value). Any other key needs a new plan version.
+ */
+const PresentationPatch = z.object({
+  public: z.boolean(), available_for_new: z.boolean(), sort: z.number().int().min(0).max(1000),
+  display_name: Bilingual, description: Bilingual, tagline: Bilingual, highlighted: z.boolean(), contact: Contact,
+}).partial().strict()
+
+export function patchOffer(current: Offer | null, changes: Record<string, unknown>) {
+  const bad = Object.keys(changes).filter((k) => !(PRESENTATION_KEYS as readonly string[]).includes(k))
+  if (bad.length) return { ok: false as const, reason: "new_version_required" as const, keys: bad }
+  const p = PresentationPatch.safeParse(changes)
+  if (!p.success) return { ok: false as const, reason: "invalid" as const, error: p.error }
+  return { ok: true as const, applied: p.data, offer: OfferSchema.parse({ ...(current ?? OfferSchema.parse({})), ...p.data }) }
+}
 
 export const parseOffer = (o: unknown): Offer | null => {
   if (o === null || o === undefined) return null
