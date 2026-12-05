@@ -27,7 +27,7 @@ Never a 500 and never a made-up number. Where `capabilities` is unreadable, a qu
 
 ## Routes (identical under `/sedra/app/businesses/{tenant}` and legacy `/foulad/app/businesses/{tenant}`)
 
-Managers and owners only (`minRole: manager`; permission `quotations.manage` replaces this when PR 256 lands). Writes take an `Idempotency-Key` header (or body `idempotency_key`); reuse it on retry.
+Writes need the `quotations.manage` permission (default operator and above); reads need the operator role. Vendor seats are refused. Writes take an `Idempotency-Key` header (or body `idempotency_key`); reuse it on retry.
 
 | Method and path | Body or query | Result |
 |---|---|---|

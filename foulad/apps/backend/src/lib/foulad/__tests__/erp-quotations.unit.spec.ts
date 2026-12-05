@@ -434,14 +434,15 @@ describe("the PDF", () => {
 
 describe("capabilities", () => {
   const names = ["save", "send", "lost", "convert", "list", "get", "pdf"].map((n) => `finance.quotations.${n}`)
-  it("are all registered, tenant scoped, and gated on a plan feature and operator role (PR256: quotations.manage)", () => {
+  it("are all registered, tenant scoped; writes need quotations.manage and a plan feature, reads the operator role", () => {
     for (const n of names) {
       const cap = getCapability(n)!
       expect(cap).toBeDefined()
       expect(cap.tenantScoped).toBe(true)
-      expect(cap.minRole).toBe("manager")
       expect(cap.feature).toBeUndefined()
     }
+    for (const n of ["save", "send", "lost", "convert"]) expect(getCapability(`finance.quotations.${n}`)!.permission).toBe("quotations.manage")
+    for (const n of ["list", "get", "pdf"]) expect(getCapability(`finance.quotations.${n}`)!.minRole).toBe("operator")
     for (const n of ["save", "send", "lost", "convert"]) expect(getCapability(`finance.quotations.${n}`)!.planFeature).toBe("quotations")
   })
   it("AI may draft, lose and convert directly, but sending is a sensitive action (an approval for AI)", () => {

@@ -12,9 +12,10 @@ import { QUOTE_STATES, convertQuotation, getQuotation, listQuotations, markQuota
  * (ERP finalises its number and totals and the PDF becomes available), so it follows the rule of campaigns.schedule: a
  * "sensitive" action, where AI assistants only create an approval request that a person decides in the Sedra app.
  */
-// PR256: quotations.manage. The permission key is added by PR 256; until it lands on this branch the gate is the operator role
-// (manager and owner, the default role of the key). Replace `quoteGate` with `{ permission: "quotations.manage" }` then.
-const quoteGate = { minRole: "manager" as const }
+// Writes need the quotations.manage permission (default: operator and above; the business owner can change it per person).
+// Reads need the operator role, the same people who prepare quotations by default. Vendor seats are refused.
+const quoteGate = { minRole: "viewer" as const, permission: "quotations.manage" as const }
+const quoteRead = { minRole: "operator" as const }
 const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 const Id = z.string().regex(/^quo_[a-f0-9]{20}$/, "A quotation id (quo_...)")
 const Amount = z.union([z.number(), z.string().max(16)])
@@ -82,7 +83,7 @@ defineCapability({
   name: "finance.quotations.list",
   title: "Quotations",
   description: "Lists the business's quotations from its accounting ledger (Beta), newest activity first, with ERP's number, status (pending, failed, draft, sent, converted, lost, expired, cancelled, unknown), customer, valid_until and the net, VAT and grand totals ERP computed, as decimal strings. Filter by status and customer_id; page with limit and cursor (next_cursor). Where the business has no active accounting ledger the answer is { available: false, reason: erp_not_active } with no items, and { available: false, reason: erp_capability_missing } while its ERP does not support quotations; never an error and never a number.",
-  action: "read", scope: "reports:read", ...quoteGate, tenantScoped: true, returnsUntrustedContent: true,
+  action: "read", scope: "reports:read", ...quoteRead, tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ status: z.enum(QUOTE_STATES).optional(), customer_id: z.string().min(3).max(64).optional(), limit: z.number().int().min(1).max(100).optional(), cursor: z.string().max(300).optional() }).strict(),
   handler: async (ctx, i) => listQuotations(ctx.container, ctx.tenantId!, i as any),
 })
@@ -91,7 +92,7 @@ defineCapability({
   name: "finance.quotations.get",
   title: "Quotation",
   description: "One quotation by its Sedra id (quo_...), with ERP's current number, status, lines, VAT lines and totals as decimal strings (live from ERP when it can be reached, else the last answer Core stored), what is still pending or failed, the linked order and invoice once converted, and which PDF languages Core stores. Beta. Answers available:false with reason erp_not_active or erp_capability_missing where that applies.",
-  action: "read", scope: "reports:read", ...quoteGate, tenantScoped: true, returnsUntrustedContent: true,
+  action: "read", scope: "reports:read", ...quoteRead, tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ id: Id }).strict(),
   handler: async (ctx, i) => getQuotation(ctx.container, ctx.tenantId!, i.id),
 })
@@ -100,7 +101,7 @@ defineCapability({
   name: "finance.quotations.pdf",
   title: "Quotation PDF link",
   description: "Where a signed-in, authorized person downloads the merchant-branded PDF (language en or ar) of a SENT quotation, and whether Core already stores it (with its SHA-256 and size). Read-only: it never issues a document; the first download in the Sedra app asks ERP to issue it once and Core keeps the copy. The link is private (needs the person's session), never a public URL, and no file contents are returned. Beta.",
-  action: "read", scope: "reports:read", ...quoteGate, tenantScoped: true,
+  action: "read", scope: "reports:read", ...quoteRead, tenantScoped: true,
   input: z.object({ id: Id }).strict(),
   handler: async (ctx, i) => quotationPdfLink(ctx.container, ctx.tenantId!, i.id, base(ctx)),
 })

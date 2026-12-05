@@ -59,13 +59,15 @@ medusaIntegrationTestRunner({
         const mgr = await user("quo-manager@example.test")
         const op = await user("quo-operator@example.test")
         const stranger = await user("quo-stranger@example.test")
+        const viewer = await user("quo-viewer@example.test")
         await tenants.createTenantMembers([
+          { tenant_id: erpTenant.tenant.id, actor_type: "user", actor_id: viewer, role: "viewer" },
           { tenant_id: erpTenant.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
           { tenant_id: erpTenant.tenant.id, actor_type: "user", actor_id: op, role: "operator" },
           { tenant_id: plain.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
           { tenant_id: other.tenant.id, actor_type: "user", actor_id: stranger, role: "manager" },
         ])
-        tok = { mgr: (await issueSession(c, mgr, "email")).access_token, op: (await issueSession(c, op, "email")).access_token, stranger: (await issueSession(c, stranger, "email")).access_token }
+        tok = { mgr: (await issueSession(c, mgr, "email")).access_token, op: (await issueSession(c, op, "email")).access_token, stranger: (await issueSession(c, stranger, "email")).access_token, viewer: (await issueSession(c, viewer, "email")).access_token }
       })
 
       it("a business without an active ERP binding: reads are the 200 empty state, writes are 409 erp_not_active", async () => {
@@ -123,14 +125,16 @@ medusaIntegrationTestRunner({
         expect(await (getContainer().resolve(ERP_MODULE) as any).listErpOutboxEvents({ tenant_id: erpTenant.tenant.id }, { take: 10 })).toHaveLength(0)
       })
 
-      it("permissions and isolation: operators are refused, another business sees nothing and cannot touch it", async () => {
+      it("permissions and isolation: operators may prepare quotations (quotations.manage), viewers are refused, another business sees nothing", async () => {
         const base = "/sedra/app/businesses/quo-erp/finance/quotations"
         const made = await api.post(base, body(), H(tok.mgr, key()))
         expect(made.status).toBe(200)
         const id = made.data.quotation?.id ?? made.data.id
 
-        expect((await api.get(base, H(tok.op))).status).toBe(403)
-        expect((await api.post(base, body(), H(tok.op, key()))).status).toBe(403)
+        expect((await api.get(base, H(tok.op))).status).toBe(200)
+        expect((await api.post(base, body(), H(tok.op, key()))).status).toBe(200)
+        expect((await api.get(base, H(tok.viewer))).status).toBe(403)
+        expect((await api.post(base, body(), H(tok.viewer, key()))).status).toBe(403)
 
         // A manager of a different business is not a member here.
         expect([403, 404]).toContain((await api.get(base, H(tok.stranger))).status)
