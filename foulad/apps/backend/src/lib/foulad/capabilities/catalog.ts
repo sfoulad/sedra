@@ -18,6 +18,7 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertChangedCurrencyPrecision, assertCurrencyPrecision } from "../money-precision"
 import { listingStatus, stockState, variantStock } from "../catalog-extras"
+import { assertUsage, withUsageLock } from "../usage-limits"
 
 const money = z.number().nonnegative().max(1_000_000).describe("Amount in major units, e.g. 12.5 = 12.500 BHD")
 const handle = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(120)
@@ -181,7 +182,9 @@ defineCapability({
       sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
     }
   },
-  handler: async (ctx, input) => {
+  // limits.products: checked and created under one per-business lock, so concurrent creates cannot pass the limit.
+  handler: async (ctx, input) => withUsageLock(ctx.container, ctx.tenantId!, "products", async () => {
+    await assertUsage(ctx.container, ctx.tenantId!, "products")
     const c = ctx.container
     const [scIds, locIds, catIds, currency] = await Promise.all([
       TenantScope.salesChannelIds(c, ctx.tenantId!),
@@ -249,7 +252,7 @@ defineCapability({
     // product is listed here (the subscriber covers later changes). Never fails the create.
     if (product.status === "published") await reconcileProductListing(c, product.id, ctx.tenantId).catch(() => undefined)
     return { id: product.id, handle: product.handle, status: product.status, variants: vars.map((v: any) => ({ id: v.id, title: v.title })) }
-  },
+  }),
 })
 
 defineCapability({

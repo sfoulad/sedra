@@ -8,6 +8,7 @@ import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
 import { customerAuthV2ForTenantId } from "../customer-auth-v2"
 import { customerIdentificationRequired, isLinkedCustomer, isStaffRecorded, staffRecordedNoOnlinePayment } from "./staff-customer"
+import { enforceReservationAllowance, reservationAllowance } from "../usage-limits"
 
 /**
  * Booking engine. Invariants:
@@ -129,7 +130,11 @@ export async function createHold(c: Ctx, inp: HoldInput) {
   // A staff_recorded booking never gets an online payment collection (no payment session can exist for it).
   const needsPayment = (plan.mode === "deposit" || plan.mode === "full") && !inp.staffRecorded
 
+  // limits.monthly_reservations (a reschedule moves a booking and is never limited). Read before the transaction: inside
+  // it, only the locked count runs, on the transaction's own connection.
+  const allowance = inp.excludeBookingId ? null : await reservationAllowance(c.container, c.tenantId, ONLINE_BOOKING_CHANNELS.includes(inp.channel))
   await knex.transaction(async (trx: any) => {
+    await enforceReservationAllowance(trx, allowance)
     await lock(trx, [...candidates, ...resources.map((r: any) => r.id)])
     const ex = inp.excludeBookingId ?? ""
     const overlaps = async (targetId: string) => Number((await trx.raw(

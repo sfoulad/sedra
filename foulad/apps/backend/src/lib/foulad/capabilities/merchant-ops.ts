@@ -23,6 +23,7 @@ import { checkoutPolicy, guestCheckoutProhibited, setGuestCheckout } from "../ch
 import { vatRegistrationOf } from "../vat"
 import { setOrderMetadataKey } from "../order-metadata"
 import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
+import { usageSnapshot } from "../usage-limits"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -244,7 +245,7 @@ defineCapability({
 defineCapability({
   name: "business.usage",
   title: "Plan, features and usage",
-  description: "The business's plan, enabled features, limits and current usage (products, team, media storage).",
+  description: "The business's plan, enabled features, limits and current usage (products, team, media storage). allowances: usage against limits.products, limits.monthly_orders and limits.monthly_reservations (used, limit, percent; null limit = unlimited) and the billing period they count in.",
   action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
@@ -252,7 +253,9 @@ defineCapability({
     const ent = await entitlementsOf(c, ctx.tenantId!)
     const products: string[] = await TenantScope.productIds(c, ctx.tenantId!)
     const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId, actor_type: "user" }, { take: 500 })
-    return { plan: ent.plan, modules: ent.modules, features: ent.features, limits: ent.limits, usage: { products: products.length, team_members: members.length, media: await mediaUsage(c, ctx.tenantId!) } }
+    // Additive: usage against the package allowances (products, monthly orders and reservations) and the billing period.
+    const allowances = await usageSnapshot(c, ctx.tenantId!)
+    return { plan: ent.plan, modules: ent.modules, features: ent.features, limits: ent.limits, usage: { products: products.length, team_members: members.length, media: await mediaUsage(c, ctx.tenantId!) }, allowances }
   },
 })
 
