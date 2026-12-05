@@ -269,6 +269,14 @@ another body is `409 idempotency_conflict`.
   re-read (`GET /v2/refunds/{id}`) before anything is recorded; a mismatch of charge, currency or amount keeps it pending with a
   `failure_reason`. The live path is refused by the charging guard (`subscription_charging_not_enabled`). Only Tap invoices are
   refundable (`409 refund_not_supported`); only paid, non-credit-note invoices (`409 invalid_state`).
+- **One Tap refund per request.** The Tap call carries `reference.idempotent` = our refund row id, so a retry after a lost answer is
+  answered with the original refund; the row is re-read before every create (a verified webhook may have attached the id). The
+  transport has no refund list call, so the idempotent reference is the guard. A decline never marks the row failed when the refund
+  turns out to exist, and a decline that says the charge is already refunded keeps the row pending (`failure_reason:
+  possibly_already_refunded`, amount held) for the verified refund webhook to settle.
+- **Stray charges reverse the books.** A capture refunded because its plan was not applied gets a credit note, a reversing ledger
+  entry and `refunded_total` through the same settle path, once per charge (`foulad_billing_refund` keyed `stray:<charge>`); it never
+  ends a paid period, and Tap's refund notification for it is a replay.
 - Records: `foulad_billing_refund`; a **credit note** (an invoice of `kind: credit_note`, `status: paid`, negative subtotal, tax
   and total, `credit_for_invoice_id`, number `SDR-TCN-00001` from one global sequence); a reversing ledger entry (`kind: refund`,
   negative amount). The fee is adjusted only when Tap reports `fee_refunded_amount`. The invoice gains `refunded_total` and
