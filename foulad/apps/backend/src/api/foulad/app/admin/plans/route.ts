@@ -5,6 +5,7 @@ import { audit } from "../../../../../lib/foulad/admin-audit"
 import { MODULES } from "../../../../../lib/foulad/business-modules"
 import { BUSINESS_MODULE } from "../../../../../modules/business"
 import { catalogKeys, planView, PLAN_CLASS_LABEL } from "../../../../../lib/foulad/entitlement-catalog"
+import { OfferSchema, parseOffer } from "../../../../../lib/foulad/commercial-catalogue"
 
 /**
  * GET /sedra/app/admin/plans — every plan version (configuration, not code). Each plan carries classification
@@ -25,7 +26,9 @@ const Ent = z.object({
 }).strict()
 
 /**
- * POST /sedra/app/admin/plans { code, name, description?, entitlements, prices?, is_default? }
+ * POST /sedra/app/admin/plans { code, name, description?, entitlements, prices?, is_default?, offer? }
+ * offer: the commercial offer of this version (public catalogue; lib/foulad/commercial-catalogue.ts). Without it the
+ * previous version's offer is kept.
  * Creates a NEW VERSION of a plan (older versions stay for businesses that use them). Prices are optional
  * configuration and are not charged by anything until platform billing is activated. Audited.
  */
@@ -33,7 +36,7 @@ export const POST = appRoute(
   { superAdmin: true, limit: 20, body: z.object({
     code: z.string().regex(/^[a-z0-9-]{2,40}$/), name: z.string().min(1).max(80), description: z.string().max(500).optional(),
     entitlements: Ent, prices: z.record(z.string(), z.unknown()).nullable().optional(), is_default: z.boolean().optional(),
-    classification: z.enum(["commercial", "sandbox", "internal_test", "development"]).optional(), display_name: z.string().min(1).max(80).optional(),
+    classification: z.enum(["commercial", "sandbox", "internal_test", "development"]).optional(), display_name: z.string().min(1).max(80).optional(), offer: OfferSchema.nullable().optional(),
   }).strict() },
   async (req, b, ctx) => {
     const unknown = Object.keys(b.entitlements.modules).filter((m) => !MODULES.some((d) => d.id === m))
@@ -48,7 +51,7 @@ export const POST = appRoute(
       const defaults = await svc.listPlans({ is_default: true }, { take: 100 })
       if (defaults.length) await svc.updatePlans(defaults.map((p: any) => ({ id: p.id, is_default: false })))
     }
-    const plan = await svc.createPlans({ ...b, classification: b.classification ?? prev[0]?.classification ?? null, display_name: b.display_name ?? null, version: (prev[0]?.version ?? 0) + 1, status: "active", prices: b.prices ?? null, is_default: !!b.is_default })
+    const plan = await svc.createPlans({ ...b, classification: b.classification ?? prev[0]?.classification ?? null, display_name: b.display_name ?? null, version: (prev[0]?.version ?? 0) + 1, status: "active", prices: b.prices ?? null, is_default: !!b.is_default, offer: b.offer !== undefined ? b.offer : parseOffer(prev[0]?.offer) })
     await audit(req.scope, ctx!.actor, null, "admin.plans.create", "sensitive", b, { plan_id: plan.id, version: plan.version })
     return { plan: planView(plan) }
   }
