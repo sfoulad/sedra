@@ -102,8 +102,8 @@ medusaIntegrationTestRunner({
         const st: any = (await A("finance.purchases.status", {})).data
         expect(st).toMatchObject({ available: true, beta: true, count: 3 })
         expect(st.events.map((e: any) => [e.type, e.state, e.erp_document])).toEqual(expect.arrayContaining([["purchase.invoiced", "applied", "ACC-1"], ["purchase.paid", "applied", "ACC-2"], ["bank.cleared", "applied", "ACC-3"]]))
-        expect((await A("finance.purchases.status", { type: "purchase.paid" })).data.count).toBe(1)
-        expect((await A("finance.purchases.status", { state: "pending" })).data.count).toBe(0)
+        expect(((await A("finance.purchases.status", { type: "purchase.paid" })).data as any).count).toBe(1)
+        expect(((await A("finance.purchases.status", { state: "pending" })).data as any).count).toBe(0)
       })
 
       it("is idempotent: the same key returns the same event, a changed request under the same key is refused", async () => {
