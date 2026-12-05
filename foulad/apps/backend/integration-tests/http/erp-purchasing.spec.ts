@@ -347,7 +347,7 @@ medusaIntegrationTestRunner({
         expect((await clearable({}, ownerB())).error.code).toMatch(/forbidden/)
         expect((await clearable({}, ownerB(), "pur-b")).data.items).toEqual([])
         const real: any = await clearable({}, ownerReal(), "pur-real")
-        expect(real.data).toEqual({ available: false, reason: "erp_not_active", why: "not_test_business", beta: true, items: [], count: 0, next_cursor: null })
+        expect(real.data).toEqual({ available: false, reason: "erp_not_active", why: "not_live_business", beta: true, items: [], count: 0, next_cursor: null })
       })
 
       it("app routes: sedra and foulad paths, idempotency header, 409, 422, status", async () => {
