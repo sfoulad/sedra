@@ -100,7 +100,7 @@ transport; tests use a fake, and nothing contacts Tap in tests. The Tap account 
    Tap, and the business is taken from OUR stored invoice found through the charge's `metadata.invoice_id`. The payload's
    tenant, the charge's tenant and account, and the invoice's tenant and account must all agree, otherwise `403`
    `tenant_mismatch`. A bad hash is `401 invalid_signature`. Replays are no-ops (`result: replayed`). Refund notifications
-   are ignored. A lost webhook is covered: the job re-reads pending hosted charges and settles captured ones, and voids unpaid
+   are re-read from Tap and reconciled to our refund record ("Refunds and credit notes"). A lost webhook is covered: the job re-reads pending hosted charges and settles captured ones, and voids unpaid
    purchase invoices after 7 days.
 6. **No duplicates**: one invoice per account and period (unique period key), the Tap idempotency reference is
    `sub_<invoiceId>_<attempt>`, every business is handled under one per-business advisory lock (concurrent changes and
@@ -119,9 +119,16 @@ transport; tests use a fake, and nothing contacts Tap in tests. The Tap account 
   id: `sub_refund_<charge_id>`). If Tap refuses the refund a second alert (`billing.subscription.refund_failed`) is written and
   the refund is retried when Tap redelivers the webhook. The webhook answers `result: duplicate_payment | invoice_not_open` with
   `refund: issued | failed`. Sandbox only today: the live path goes through the charging guard.
+- **A capture that cannot be applied is refunded.** If a charge is captured after the business fell to Start (a pending charge
+  that outlived the grace) and its plan change is not applied, the whole charge is refunded through the stray-refund path with an
+  alert (`billing.subscription.charge_not_applied`) and the invoice reports `refunded_total`; webhook answer
+  `result: paid, reason: plan_not_applied, refund: issued | failed`. A redelivered webhook never repeats the refund: a recorded
+  refund (`billing.subscription.stray_charge_refunded`, once per charge) or Tap answering "already refunded" is success, not
+  `refund_failed`.
 - **No void under a pending charge.** An invoice is voided (plan switch, the 7 day cleanup of an unpaid hosted page) only after
   its charge is re-read: captured settles it instead; a merchant-initiated charge still pending blocks the void
-  (`409 payment_in_progress`). An unpaid hosted page may be voided; if it is paid later the capture is refunded as above.
+  (`409 payment_in_progress`). The admin void (`POST /admin/billing/invoices/{id}/void`) goes through the same re-read when the
+  invoice has a charge (`409 payment_in_progress`, or `409 invoice_settled` when the charge was captured). An unpaid hosted page may be voided; if it is paid later the capture is refunded as above.
 - **Upgrade from `past_due`.** Proration needs an active, paid, unexpired period. A `past_due` business has nothing paid to
   credit, so its upgrade is a new purchase at the full price of the chosen plan and cycle for a new period starting at
   payment (`kind: initial`); the unpaid renewal invoice is voided (subject to the rule above).
@@ -250,6 +257,83 @@ Returns the same body plus `change`: `{ action, effective, instruction?, invoice
 | `invalid_return_url` | 400 | `return_url` is not a Sedra address |
 | `invalid_charge_id` | 400 | a malformed Tap charge id |
 
+## Refunds and credit notes
+
+`POST /sedra/app/admin/billing/invoices/{id}/refund` (alias `/foulad/app/...`), platform administrators only, audited,
+`Idempotency-Key` header required (`400 idempotency_key_required`). Body `{ amount?, reason, end_subscription }`; without
+`amount` the rest of the invoice is refunded. It never exceeds the paid amount less earlier refunds (`409 refund_exceeds_paid`,
+`details: { requested, refundable }`; `409 nothing_to_refund`). Same key and body replays the stored result; the same key with
+another body is `409 idempotency_conflict`.
+
+- Sandbox: `POST /v2/refunds { charge_id, amount, currency, reason }` through the injectable transport, then the refund is
+  re-read (`GET /v2/refunds/{id}`) before anything is recorded; a mismatch of charge, currency or amount keeps it pending with a
+  `failure_reason`. The live path is refused by the charging guard (`subscription_charging_not_enabled`). Only Tap invoices are
+  refundable (`409 refund_not_supported`); only paid, non-credit-note invoices (`409 invalid_state`).
+- Records: `foulad_billing_refund`; a **credit note** (an invoice of `kind: credit_note`, `status: paid`, negative subtotal, tax
+  and total, `credit_for_invoice_id`, number `SDR-TCN-00001` from one global sequence); a reversing ledger entry (`kind: refund`,
+  negative amount). The fee is adjusted only when Tap reports `fee_refunded_amount`. The invoice gains `refunded_total` and
+  `refund_status: none | partially_refunded | refunded`.
+- Entitlements: a refund of the **full amount of the latest paid period** (cumulative) ends the paid period (event `refunded`,
+  fall back to Start, no data deleted) whatever `end_subscription` says. A partial refund follows `end_subscription`; `false`
+  leaves entitlements alone.
+- **Webhook.** A Tap refund notification (hashstring verified, then re-read) is reconciled idempotently: our pending refund is
+  settled, and a refund made in Tap's dashboard is recorded as `source: provider_refund` (same credit note, ledger and
+  entitlement rules). A refund whose own metadata names another business is `403 tenant_mismatch`.
+- **Chargeback.** A charge Tap reports with status `REVERSED` (`TAP_CHARGE_REVERSAL_STATUSES`; assumed from Tap's status words,
+  confirm against the Tap sandbox) is treated as a full refund of that invoice (`source: chargeback`, no Tap call).
+- **AI and merchants.** There is no refund capability: refunds are a platform-administrator operation on the route above
+  only. Merchants never refund their own subscription fees, and AI assistants cannot request one.
+
+## Provider-specific pricing
+
+The package offer gains optional `provider_prices: { apple: { monthly, yearly, product_ids: { monthly, yearly } } }`. The default
+price stays the Tap/web price. A provider's price is published (public catalogue and `available_providers[].prices` on the
+subscription GET) only while that provider is enabled; Apple is disabled (`SEDRA_BILLING_APPLE_ENABLED` unset) and is neither
+listed nor priced until enabled. The Apple adapter maps `product_ids` from the published offers, never a code table. Invoices
+and the ledger record the provider and the price actually charged (`lines[].price_provider`); Apple invoicing stays `provider`.
+Platform revenue gains `by_provider`.
+
+## QA time control
+
+`POST /sedra/app/businesses/{tenant}/subscription/qa/advance { now }` (alias `/foulad/app/...`) runs the daily job for that one
+business at `now` (hosted-charge reconciliation, the Tap renewal step, the lifecycle). Allowed only for a QA test business
+(`test_business` and a permanent QA fixture or QA-created), with account mode `sandbox`, and a caller who is that business's
+owner in a QA session or a platform administrator; anything else is `403 qa_only`. It never touches another business. Not an MCP
+operation (documented exemption).
+
+## Sandbox acceptance
+
+`tools/e2e/subscription-tap-sandbox-acceptance.mjs` runs steps a-i serially on **qa-shop only** (never Foulad Store, Midad Store
+or Sedra Marketplace) and refuses unless the subscription GET reports `charging_live: false` and Tap is sandbox. Prerequisites:
+the target has `SEDRA_BILLING_TAP_SECRET_KEY` (a Tap sandbox key) and `SEDRA_BILLING_TAP_MODE=sandbox`; Save Card is enabled
+on the Tap account by the Tap account manager (otherwise renewal steps skip); a reserved QA identity that owns qa-shop
+(`QA_EMAIL`, dev sign-in with `DEV_AUTH_SECRET` or `QA_AUTH_SECRET_FILE`); for step f a seeded platform-admin session (`SECRETS`).
+
+```
+TARGET_URL=https://<target> ALLOW_DEMO_MUTATIONS=1 DEV_AUTH_SECRET=... QA_EMAIL=... SECRETS=... \
+  node tools/e2e/subscription-tap-sandbox-acceptance.mjs [--dry-run] [--steps=a,c,d,b,f,g,h,i] [--grace-expiry] [--manual-payment]
+```
+
+Each check prints PASS, FAIL or SKIP; each step writes `qa/evidence/subscription-tap-sandbox-<step>-<run>.json` (no tokens or
+payment links). Step a pays the hosted page with Playwright and Tap's published test card; if the page cannot be automated it
+stops (exit 3) and `--manual-payment` lets a person pay by hand. Step e needs a declining test card (`TAP_DECLINE_CARD`, not
+assumed) and, for the expired-grace run, `--grace-expiry` with a card that saves but declines merchant charges
+(`TAP_RENEWAL_DECLINE_CARD`); otherwise it is skipped, never passed. Step f without a platform admin session is "skipped: needs
+platform admin session" (manual: call the refund route and read the credit note in `GET billing`). Only the daily job's clock is
+controllable; change requests use the server clock, so prorations after time travel are asserted for shape, not day count.
+
+### Refund and QA reason codes
+
+| `details.reason` | Status | Meaning |
+| --- | --- | --- |
+| `idempotency_key_required` | 400 | the refund needs an Idempotency-Key header |
+| `idempotency_conflict` | 409 | the key was used for a different refund |
+| `refund_exceeds_paid` / `nothing_to_refund` | 409 | more than the paid amount less earlier refunds, or nothing left |
+| `refund_not_supported` | 409 | only Tap invoices are refundable |
+| `platform_admin_required` | 403 | the refund capability ran without a platform administrator |
+| `qa_only` | 403 | QA time control outside a sandbox QA business or without owner-in-QA or platform admin |
+| `invoice_settled` | 409 | admin void: the charge was captured, the invoice was settled instead |
+
 ## Data
 
 `foulad_billing_account` gains `provider`, `provider_subscription_id`, `grace_ends_at`, `cancel_at_period_end`,
@@ -257,11 +341,13 @@ Returns the same body plus `change`: `{ action, effective, instruction?, invoice
 last4, ids; never card numbers). `foulad_billing_invoice` gains `provider`, `kind`
 (`initial`, `renewal`, `proration`, `upgrade_new_period`), fee fields, `attempts`, `next_attempt_at`, `first_failed_at`,
 `provider_charge_id`, `payment_url`. `foulad_billing_ledger` gains `provider` and fee fields. New append-only
-`foulad_billing_subscription_event` with unique (`provider`, `provider_event_id`). All new columns are nullable or
+`foulad_billing_subscription_event` with unique (`provider`, `provider_event_id`). `foulad_billing_refund` (one row per refund or chargeback, unique `idempotency_key` and (`provider`, `provider_refund_id`)) is new;
+`foulad_billing_invoice` also gains `credit_for_invoice_id` and `refunded_total` (default "0"). All new columns are nullable or
 defaulted, so existing rows and responses are unchanged; the migration was generated with the module script.
 
 ## Compatibility
 
 Additive only: new routes, capabilities and response fields; no existing field changed meaning. `GET billing` invoices
 gain `provider`, `kind`, `fee_*` and `payment_url`; platform revenue gains `fee_actual`, `fee_estimated`, `net_amount`,
-`fees_are_estimated`. Regression: capability, MCP coverage, jobs-registered and qa-isolation unit suites pass.
+`fees_are_estimated`; invoices gain `credit_for_invoice_id`, `refunded_total`, `refund_status`; offers gain optional
+`provider_prices`; `available_providers` omits a disabled Apple and gains `prices`. Regression: capability, MCP coverage, jobs-registered and qa-isolation unit suites pass.

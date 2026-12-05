@@ -64,6 +64,25 @@ async function raiseAlert(c: C, key: string, tenantId: string | null, kind: stri
   }
 }
 
+const strayRefundKey = (chargeId: string) => `sub-charge-refunded:${chargeId}`
+/** Tap's own wording for a charge that has no refundable amount left. Matched on the error text only; no field is assumed. */
+const tapSaysAlreadyRefunded = (e: unknown) => e instanceof FouladError && (e.details as any)?.reason === "tap_declined" && /already[^.]{0,30}refund|fully refunded|refund[^.]{0,30}already/i.test(e.message)
+
+async function strayRefundRecorded(c: C, chargeId: string): Promise<boolean> {
+  try { return (await c.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ idempotency_key: strayRefundKey(chargeId) }, { take: 1 })).length > 0 } catch { return false }
+}
+
+/** Records (once per charge) that the stray charge's refund was issued, as a success entry beside the alert. */
+async function markStrayRefunded(c: C, tenantId: string, detail: Record<string, unknown>) {
+  try {
+    if (await strayRefundRecorded(c, String(detail.charge_id))) return
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: "system", actor_id: ACTOR, tenant_id: tenantId, capability: "billing.subscription.stray_charge_refunded", action_class: "sensitive", status: "success", channel: "system.tap-billing",
+      input_redacted: detail as any, result_summary: null, error: null, idempotency_key: strayRefundKey(String(detail.charge_id)), duration_ms: 0,
+    })
+  } catch { /* the refund itself is the record in Tap; a missing marker only means the next redelivery asks Tap again */ }
+}
+
 /**
  * A captured charge landed on an invoice that cannot take it (already paid by another charge, void, or not open): the
  * business paid for nothing. Raises an alert and refunds the whole charge through the Tap transport (idempotent per charge;
@@ -72,10 +91,15 @@ async function raiseAlert(c: C, key: string, tenantId: string | null, kind: stri
 async function refundStray(c: C, inv: any, charge: any, reason: string): Promise<"issued" | "failed"> {
   const detail = { charge_id: charge.id, invoice_id: inv.id, amount: charge.amount, currency: charge.currency, invoice_status: inv.status, reason }
   await raiseAlert(c, `sub-charge-alert:${charge.id}`, inv.tenant_id, "charge_not_applied", detail)
+  // A redelivered webhook finds the refund already issued: success, never a second request and never a false refund_failed.
+  if (await strayRefundRecorded(c, charge.id)) return "issued"
   try {
     await refundCharge(String(charge.id), Number(charge.amount), String(charge.currency), reason)
+    await markStrayRefunded(c, inv.tenant_id, detail)
     return "issued"
-  } catch {
+  } catch (e) {
+    // Tap answering "already refunded" (for example the refund made earlier, before the marker was written) is the same success.
+    if (tapSaysAlreadyRefunded(e)) { await markStrayRefunded(c, inv.tenant_id, detail); return "issued" }
     await raiseAlert(c, `sub-charge-refund-failed:${charge.id}`, inv.tenant_id, "refund_failed", detail)
     return "failed"
   }
@@ -96,7 +120,7 @@ async function safeVoid(c: C, invoice: any, now: Date): Promise<"voided" | "sett
     if (check.ok) { await settleLocked(c, fresh, charge, now); return "settled" }
     if (check.state === "pending" && (fresh.attempts ?? 0) > 0 && !fresh.payment_url) return "in_flight"
   }
-  await voidInvoice(c, fresh.id)
+  await voidInvoice(c, fresh.id, { checked: true })
   return "voided"
 }
 
@@ -140,7 +164,26 @@ export async function settleLocked(c: C, invoiceRow: any, charge: any, now: Date
     occurred_at: now.toISOString(), live: assertTapUsable().mode === "live",
   }
   const event = await applyResolved(c, inv.tenant_id, ev, now)
+  // Money must never be held against a plan that was not applied (a capture after the grace expired, or a proration on a business
+  // that fell to Start): it ends in the paid plan or in a refund. A plan that is the paid one (also when already applied) is fine.
+  if (!replayed && (event as any)?.outcome !== "applied" && (event as any)?.to_plan_code !== line.plan_code) {
+    const refund = await refundStray(c, inv, charge, `plan_not_applied_${(event as any)?.to_plan_code ?? "unknown"}`)
+    if (refund === "issued") await svc(c).updateBillingInvoices({ id: inv.id, refunded_total: inv.total })
+    return { result: "paid", reason: "plan_not_applied", event, refund }
+  }
   return { result: replayed ? "replayed" : "paid", event }
+}
+
+/** The admin void: an invoice with a charge is re-read from Tap first, so one with a pending or captured charge is never voided. */
+export async function voidInvoiceChecked(c: C, id: string, now = new Date()) {
+  const inv = await adminInvoice(c, id)
+  return withTenantLock(c, inv.tenant_id, async () => {
+    const r = await safeVoid(c, inv, now)
+    if (r === "settled") throw new FouladError("conflict", "The payment for this invoice was captured, so it was settled instead of voided", { reason: "invoice_settled" })
+    if (r === "in_flight") throw new FouladError("conflict", "A payment for this invoice is still being processed, so it cannot be voided", { reason: "payment_in_progress" })
+    if (r === "closed") throw new FouladError("conflict", "Only draft or open invoices can be voided; paid invoices need a credit note", { reason: "invalid_state" })
+    return adminInvoice(c, id)
+  })
 }
 
 /* ---------------------------------------------------------------- first purchase and upgrades */
@@ -345,9 +388,9 @@ async function recordFailure(c: C, tenantId: string, status: string, account: an
  * Hosted payments whose webhook may have been lost: reads each pending hosted charge back from Tap and settles it when
  * captured; voids unpaid purchase invoices older than a week so their period is free again.
  */
-export async function reconcileHostedCharges(c: C, now: Date): Promise<{ settled: number; voided: number }> {
+export async function reconcileHostedCharges(c: C, now: Date, onlyTenantId?: string): Promise<{ settled: number; voided: number }> {
   try { assertTapUsable() } catch { return { settled: 0, voided: 0 } }
-  const open = await svc(c).listBillingInvoices({ provider: "tap", status: "open", kind: ["initial", "proration", "upgrade_new_period"] }, { take: 500 })
+  const open = await svc(c).listBillingInvoices({ provider: "tap", status: "open", kind: ["initial", "proration", "upgrade_new_period"], ...(onlyTenantId ? { tenant_id: onlyTenantId } : {}) }, { take: 500 })
   const out = { settled: 0, voided: 0 }
   for (const inv of open) {
     try {
@@ -375,7 +418,8 @@ export async function reconcileHostedCharges(c: C, now: Date): Promise<{ settled
 export async function handleTapWebhook(c: C, headers: Record<string, any>, body: any, now = new Date()) {
   const cfg = assertTapUsable()
   if (!tapWebhookHashValid(body, headers?.hashstring, cfg.secret_key)) throw new FouladError("unauthenticated", "Tap hashstring does not match", { reason: "invalid_signature" })
-  if (body.object === "refund" || String(body.id).startsWith("re_")) return { received: true, result: "ignored", reason: "refund" }
+  // Refund notifications are re-read from Tap and reconciled to the refund record (refunds.ts).
+  if (body.object === "refund" || String(body.id).startsWith("re_")) return require("./refunds").handleTapRefundWebhook(c, String(body.id), now)
   if (!isChargeId(body.id)) throw new FouladError("invalid_input", "Invalid charge id", { reason: "invalid_charge_id" })
   const charge = await retrieveCharge(String(body.id))
   if ((charge.live_mode === true) !== (cfg.mode === "live")) throw new FouladError("forbidden", "Charge mode does not match the billing mode", { reason: "mode_mismatch" })
@@ -387,6 +431,9 @@ export async function handleTapWebhook(c: C, headers: Record<string, any>, body:
     throw new FouladError("forbidden", "The charge does not belong to this invoice's business", { reason: "tenant_mismatch" })
   }
   return withTenantLock(c, row.tenant_id, async () => {
+    // A charge Tap reports as reversed (a chargeback) takes the money back: reversal, credit note, and the paid period ends (refunds.ts).
+    const refunds = require("./refunds")
+    if (refunds.isChargeReversed(charge)) return { received: true, ...(await refunds.reverseChargedInvoiceLocked(c, row.id, charge, now)), tenant_id: row.tenant_id, invoice_id: row.id }
     const r = await settleLocked(c, await adminInvoice(c, row.id), charge, now)
     return { received: true, ...r, tenant_id: row.tenant_id, invoice_id: row.id }
   })
