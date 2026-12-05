@@ -44,12 +44,23 @@ export const PROVISION_STARTS_PER_HOUR = 20
 export const PROVISION_MAX_CONCURRENT = 3
 export const CAPACITY_PAUSE_MS = 30 * 60_000
 export const RATE_LIMIT_PAUSE_MS = 10 * 60_000
+/**
+ * Core's own ceiling on ledgers ever started at ERP (rows with provision_started_at), below the provisioner's MAX_BUSINESSES
+ * so Core never asks for more than the ERP database volume holds (measured about 105 MB per business). SEDRA_ERP_MAX_LEDGERS
+ * overrides it (a positive integer). Only a business that was never started is held back; one already started may always
+ * be resumed, since that creates nothing new at ERP.
+ */
+export const DEFAULT_MAX_LEDGERS = 25
+export const maxLedgers = (env: NodeJS.ProcessEnv = process.env) => {
+  const n = Number(String(env.SEDRA_ERP_MAX_LEDGERS ?? "").trim())
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_MAX_LEDGERS
+}
 /** Ledger requests (rows) the backfill creates per sweep pass (every 10 minutes): well under the provisioner's hourly limit. */
 export const BACKFILL_PER_PASS = 3
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
 
-export type ProvisionSummary = { skipped?: string; considered: number; started: number; polled: number; ready: number; waiting_profile: number; failed: number; capacity: number; deferred: number; capacity_blocked?: "business_limit_reached" | "rate_limited" }
+export type ProvisionSummary = { skipped?: string; considered: number; started: number; polled: number; ready: number; waiting_profile: number; failed: number; capacity: number; deferred: number; capacity_blocked?: "business_limit_reached" | "rate_limited"; ledger_cap_reached?: number }
 
 /** In-process pause after the provisioner reported it is full or rate limiting: no start is attempted until then. */
 let capacityBlock: { until: number; reason: "business_limit_reached" | "rate_limited" } | null = null
@@ -58,13 +69,17 @@ export const resetProvisionCapacityBlock = () => { capacityBlock = null }
 export const provisionBackoffMs = (failures: number) => Math.min(PROVISION_BACKOFF_MAX_MS, PROVISION_BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1))
 
 /** Starts still allowed in this pass: per pass, per hour (rows started in the last hour) and in flight (state provisioning). */
-async function startBudget(c: any, now: Date, perPass: number) {
+async function startBudget(c: any, now: Date, perPass: number, cap: number) {
   const hourAgo = new Date(now.getTime() - 3_600_000)
-  const [lastHour, inFlight] = await Promise.all([
+  const [lastHour, inFlight, [, everStarted]] = await Promise.all([
     svc(c).listErpBusinesses({ provision_started_at: { $gte: hourAgo } }, { take: 200, select: ["id"] }),
     svc(c).listErpBusinesses({ state: "provisioning" }, { take: 200, select: ["id"] }),
+    svc(c).listAndCountErpBusinesses({ provision_started_at: { $ne: null } }, { take: 1, select: ["id"] }),
   ])
-  return { left: Math.max(0, Math.min(perPass, PROVISION_STARTS_PER_HOUR - lastHour.length, PROVISION_MAX_CONCURRENT - inFlight.length)) }
+  return {
+    left: Math.max(0, Math.min(perPass, PROVISION_STARTS_PER_HOUR - lastHour.length, PROVISION_MAX_CONCURRENT - inFlight.length)),
+    newLedgersLeft: Math.max(0, cap - Number(everStarted ?? 0)),
+  }
 }
 
 export type ProvisionDeps = {
@@ -87,12 +102,21 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
     { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
     { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
   if (capacityBlock && capacityBlock.until <= now.getTime()) capacityBlock = null
-  const budget = await startBudget(c, now, opts.startsPerPass ?? PROVISION_STARTS_PER_PASS)
+  const cap = maxLedgers(env)
+  const budget = await startBudget(c, now, opts.startsPerPass ?? PROVISION_STARTS_PER_PASS, cap)
+  let capHeld = false
   for (const biz of rows) {
     out.considered += 1
     try {
       // A start is a creation at ERP: it needs budget (per pass, per hour, in flight) and no active pause. Polling never does.
-      const r = await provisionOne(c, biz, cfg, now, env, opts.deps ?? {}, { canStart: () => !capacityBlock && budget.left > 0, spendStart: () => { budget.left -= 1 } })
+      const r = await provisionOne(c, biz, cfg, now, env, opts.deps ?? {}, {
+        canStart: () => {
+          if (capacityBlock || budget.left <= 0) return false
+          if (!biz.provision_started_at && budget.newLedgersLeft <= 0) { capHeld = true; return false }
+          return true
+        },
+        spendStart: () => { budget.left -= 1; if (!biz.provision_started_at) budget.newLedgersLeft -= 1 },
+      })
       out[r] += 1
       // The merchant is told once when setup needs them (waiting_for_details, failed) and the item is cleared when it moves on.
       await require("./notice").syncSetupNotice(c, biz.tenant_id, env, now)
@@ -101,6 +125,10 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
     }
   }
   if (capacityBlock) out.capacity_blocked = capacityBlock.reason
+  if (capHeld) {
+    out.ledger_cap_reached = cap
+    c.resolve?.("logger")?.warn?.(`[erp] ledger cap reached (${cap}); new ledgers wait until SEDRA_ERP_MAX_LEDGERS is raised with ERP capacity`)
+  }
   return out
 }
 

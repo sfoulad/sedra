@@ -20,6 +20,11 @@ at once instead of waiting for the 15-minute re-check.
 Kill switch: server env `SEDRA_DISABLE_ERP_AUTO_PROVISION` (default: automatic provisioning on). When set, no new
 ledger is requested for real merchants; existing ledgers and test businesses keep working. Status reason: `paused`.
 
+Ledger cap: Core never starts more ledgers than `SEDRA_ERP_MAX_LEDGERS` (default 25, kept below the ERP provisioner's
+`MAX_BUSINESSES` and the ERP database volume). A business beyond the cap stays `requested` (merchant sees "setting up",
+never failed); a ledger already started is always resumed. The job heartbeat reports `ledger_cap_reached`. ERP's own
+full answer (409 `code: capacity_exhausted`) is treated the same as its "business limit" wording.
+
 Limits: one ledger starts per pass, at most 20 starts per hour, 3 in flight. When ERP reports its business limit the
 backfill pauses (30 minutes), the businesses stay `requested` (not failed) and the platform sees
 `provision:business_limit_reached` in `accounting.sync_status`. Rows are never deleted or rewritten.

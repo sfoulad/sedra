@@ -10,7 +10,7 @@ import { assignPlan } from "../../src/lib/foulad/plans"
 import { setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { erpEligible, erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
-import { BACKFILL_PER_PASS, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
+import { BACKFILL_PER_PASS, maxLedgers, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
@@ -188,6 +188,25 @@ medusaIntegrationTestRunner({
         expect(r.deferred).toBe(1)
         // Hourly budget: businesses started within the last hour are counted.
         expect(PROVISION_STARTS_PER_HOUR).toBeLessThanOrEqual(30)
+      })
+
+      it("Core never starts more ledgers than SEDRA_ERP_MAX_LEDGERS; a ledger already started is still resumed", async () => {
+        const idOf = (x: any) => `sb${x.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`
+        await erp().createErpBusinesses({ tenant_id: t.A.tenant.id, erp_business_id: idOf(t.A), state: "requested", requested_at: new Date(Date.now() - 7_200_000), state_changed_at: new Date(), books_start_at: new Date(), provision_started_at: new Date(Date.now() - 7_200_000) })
+        await erp().createErpBusinesses({ tenant_id: t.B.tenant.id, erp_business_id: idOf(t.B), state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+        for (const x of [t.A, t.B]) await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama", auto_provision: true } } })
+        const started: string[] = []
+        const deps = { start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
+        const r = await provisionPass(c(), { env: { ...ON, SEDRA_ERP_MAX_LEDGERS: "1" }, config: CFG, deps, startsPerPass: 5 })
+        expect(started).toEqual([idOf(t.A)])
+        expect(r.deferred).toBe(1)
+        expect(r.ledger_cap_reached).toBe(1)
+        const [b] = await erp().listErpBusinesses({ tenant_id: t.B.tenant.id })
+        expect(b.state).toBe("requested")
+        expect(b.provision_started_at).toBeNull()
+        expect(maxLedgers({})).toBe(25)
+        expect(maxLedgers({ SEDRA_ERP_MAX_LEDGERS: "0" })).toBe(25)
+        expect(maxLedgers({ SEDRA_ERP_MAX_LEDGERS: "40" })).toBe(40)
       })
 
       it("when the provisioner is full nothing more is started, the business is not failed, and the platform sees why", async () => {

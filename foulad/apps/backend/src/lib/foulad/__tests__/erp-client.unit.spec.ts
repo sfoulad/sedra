@@ -119,6 +119,8 @@ describe("provisioning answers (PR #10 agent)", () => {
     [202, { ok: true, business_id: "sb1", state: "db_ready", error: null, steps: [] }, "state"],
     [202, { ok: true, business_id: "sb1", state: "registered", error: "configure failed: secret", steps: [] }, "state"],
     [404, { ok: false, error: "not provisioned" }, "not_started"],
+    [409, { error: "business limit reached", code: "capacity_exhausted" }, "capacity"],
+    [409, { code: "capacity_exhausted" }, "capacity"],
     [422, { ok: false, error: "invalid", detail: "unsupported_market" }, "permanent"],
     [403, { ok: false, error: "reserved" }, "permanent"],
     [401, { ok: false, error: "unauthorized" }, "retryable"],

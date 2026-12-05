@@ -236,6 +236,7 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
     return { kind: "state", state: body.state, error: err, status }
   }
   if (status === 404 && body?.error === "not provisioned") return { kind: "not_started", status: 404 }
+  if (status >= 300 && body?.code === "capacity_exhausted") return { kind: "capacity", reason: "business_limit_reached", status }
   if (status >= 300 && (CAPACITY_WORDS.test(wordOf(body?.error)) || CAPACITY_WORDS.test(wordOf(body?.detail)))) return { kind: "capacity", reason: "business_limit_reached", status }
   if (status === 429) return { kind: "capacity", reason: "rate_limited", status }
   if (status === 401 || status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
