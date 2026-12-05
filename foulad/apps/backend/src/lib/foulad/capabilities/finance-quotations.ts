@@ -50,7 +50,10 @@ defineCapability({
   name: "finance.quotations.send",
   title: "Send a quotation",
   description: "Marks the latest version of a draft quotation as sent: ERP submits it (its number and totals become final, the quotation can no longer be edited) and its PDF becomes available to share with the customer. Core does not email anything itself. Because it releases a document to a customer, AI assistants only create an approval request; a person approves it in the Sedra app. Beta. 409 erp_not_active or erp_capability_missing where ERP cannot do it.",
-  action: "sensitive", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
+  // A write for people with quotations.manage (operators included); every AI assistant or integration call
+  // becomes an approval request a person decides, since it releases a priced document to a customer.
+  action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
+  apiClientApproval: { reason: "sending a quotation releases its prices to a customer", when: () => true },
   input: z.object({ id: Id }).strict(),
   preview: async (ctx, i) => {
     const r: any = await getQuotation(ctx.container, ctx.tenantId!, i.id)

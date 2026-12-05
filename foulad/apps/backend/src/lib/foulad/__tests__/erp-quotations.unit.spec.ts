@@ -445,9 +445,11 @@ describe("capabilities", () => {
     for (const n of ["list", "get", "pdf"]) expect(getCapability(`finance.quotations.${n}`)!.minRole).toBe("operator")
     for (const n of ["save", "send", "lost", "convert"]) expect(getCapability(`finance.quotations.${n}`)!.planFeature).toBe("quotations")
   })
-  it("AI may draft, lose and convert directly, but sending is a sensitive action (an approval for AI)", () => {
-    expect(getCapability("finance.quotations.send")!.action).toBe("sensitive")
-    expect(typeof getCapability("finance.quotations.send")!.preview).toBe("function")
+  it("AI may draft, lose and convert directly, but every AI or integration send is an approval request", async () => {
+    const send = getCapability("finance.quotations.send")!
+    expect(send.action).toBe("write")
+    expect(await send.apiClientApproval!.when({} as any, { id: "q_1" } as any)).toBe(true)
+    expect(typeof send.preview).toBe("function")
     for (const n of ["save", "lost", "convert"]) expect(getCapability(`finance.quotations.${n}`)!.action).toBe("write")
     for (const n of ["list", "get", "pdf"]) expect(getCapability(`finance.quotations.${n}`)!.action).toBe("read")
   })

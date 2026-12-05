@@ -48,7 +48,7 @@ PDF errors (409 `details.reason`): `quotation_not_sent`, `erp_not_active`, `erp_
 
 ## Capabilities and MCP tools
 
-`finance.quotations.save` (write, plan feature `quotations`), `.send` (sensitive: AI only creates an approval request, a person approves in the app), `.lost` (write), `.convert` (write), `.list`, `.get`, `.pdf` (read; the PDF capability returns metadata and a download path, never bytes). Tools: `finance_quotations_*`. AI may draft; it never sends.
+`finance.quotations.save` (write, plan feature `quotations`), `.send` (write for people holding `quotations.manage`; every AI or integration call becomes an approval request a person decides in the app), `.lost` (write), `.convert` (write), `.list`, `.get`, `.pdf` (read; the PDF capability returns metadata and a download path, never bytes). Tools: `finance_quotations_*`. AI may draft; it never sends.
 
 ## ERP events (Core to ERP, via the outbox; event ids are deterministic)
 
