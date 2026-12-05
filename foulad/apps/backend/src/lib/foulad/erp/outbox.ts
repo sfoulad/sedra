@@ -78,7 +78,8 @@ export async function erpEligible(c: any, tenantId: string, env: NodeJS.ProcessE
 /** True when the plan includes ERP accounting or the business already has a ledger (never cut off an existing one). */
 export async function planAllowsErp(c: any, tenantId: string) {
   if (await erpBusinessOf(c, tenantId)) return true
-  const ent = await require("../business-modules").cachedEntitlements(c, tenantId)
+  // Fresh read (not the short gate cache): a ledger created on a stale allow could never be cut off again.
+  const ent = await require("../business-modules").entitlementsOf(c, tenantId)
   return ent.features.erp_accounting === true
 }
 

@@ -167,6 +167,17 @@ export async function invoke(
       if (mod && !(await activeModules(container, t.id)).has(mod.id)) {
         return await fail(new FouladError("forbidden", `The ${mod.name.en} module is not active for this business`, { module: mod.id }), "denied")
       }
+    } else if (actor.type === "api_client") {
+      // External AI and API clients on a capability without a business (reports.compare_businesses, platform.whoami,
+      // tenants.list, ...): at least one of the credential's businesses must include features.ai_integrations, so a
+      // downgrade stops existing connections on every tool path. Handlers that read several businesses also skip each
+      // business whose plan does not include it.
+      const ids = Object.keys(actor.memberships ?? {})
+      let included = ids.length === 0
+      for (const id of ids) if ((await cachedEntitlements(container, id)).features.ai_integrations === true) { included = true; break }
+      if (!included) {
+        return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations" }), "denied")
+      }
     }
 
     const parsed = cap.input.safeParse(req.input ?? {})
