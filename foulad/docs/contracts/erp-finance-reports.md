@@ -1,0 +1,32 @@
+# ERP finance reports (read only, Beta)
+
+Capability `finance.erp_report`, route `GET /sedra/app/businesses/{tenant}/finance/reports/{report}` (also `/foulad/app/...`), MCP tool `finance_erp_report`. Core is a thin layer: ERP computes every number from the business's ledger (ADR 0021). Core validates, checks the ERP binding, asks ERP over the signed gateway (`erpReport`) and returns the numbers as decimal strings. Nothing is cached or stored. Reads only; no writes.
+
+Access: manager or owner (scope `reports:read`); vendor seats refused. The VAT report also needs the plan feature `features.erp_accounting` (PR256: also `vat_reports`).
+
+## Request
+`{report}` is one of `vat`, `bank_reconciliation`, `cash_flow`, `supplier_statement`, `customer_statement`, `receivables`, `trial_balance`, `profit_and_loss`, `balance_sheet`, `general_ledger`.
+
+Query: either `period` (`today`, `this_month` (default), `last_month`, `this_quarter`, `last_quarter`, `this_year`, `last_year`; business timezone) or `from` and `to` (YYYY-MM-DD, inclusive; at most 400 days). Reports as of a date (`trial_balance`, `balance_sheet`, `receivables`, `bank_reconciliation`) use only the end date. Also: `party_id` (required for the two statements), `account` (required for `general_ledger`), `statement_balance` (decimal string, `bank_reconciliation` only).
+
+## Response (200)
+Active ledger:
+`{ available: true, status: "beta", source: "erp", report, currency: "BHD", period: { preset, from_date, to_date }, data: { ...ERP figures }, notes? }`. Every amount in `data` is a decimal string with 3 decimals; ERP's own fields are kept (see sedra-erp `reports.py`). `vat`: `output[]`, `input[]`, `total_output`, `total_input`, `net_payable`, and `notes: { computed_from: "ledger", filing_supported: false }`. Never add amounts of different currencies.
+
+No active ERP binding (any business that is not an ERP business, or whose ledger is not ready):
+`{ available: false, status: "beta", reason: "erp_not_active", detail, report, period, data: null }`. `detail` is one of `disabled`, `not_test_business`, `not_in_plan`, `ledger_none`, `ledger_not_ready`, `gateway_not_configured`, `unknown_tenant`. Never a number.
+
+## Errors
+| Status | details.reason | When |
+| --- | --- | --- |
+| 422 | `erp_report_invalid` (`field`) | Bad dates, period and from/to together, a parameter the report does not use, or ERP refuses the request. Over the capability/MCP channel the same error is `invalid_input` (400). Unknown `{report}` is 400. |
+| 404 | `erp_report_not_found` | ERP has no such account or party. |
+| 503 + `Retry-After: 30` | `erp_retryable` | ERP busy or unreachable. |
+| 503 | `erp_report_failed` | ERP rejected the call permanently (a service fault, not retryable by the caller). |
+
+Responses carry `Cache-Control: no-store`.
+
+## ERP requests (not built in Core)
+- VAT return preparation and filing (period lock, return document, submission): needs ERP support; the `vat.manage` permission is reserved for it.
+- `bank_reconciliation` and `cash_flow` take no bank account filter; per-account reconciliation needs an `account` parameter in ERP.
+- `supplier_statement` / `customer_statement` have no list of parties in ERP; Core supplies ids from its own records.
