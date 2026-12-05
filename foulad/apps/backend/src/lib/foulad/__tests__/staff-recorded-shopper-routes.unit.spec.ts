@@ -48,8 +48,8 @@ describe("a staff_recorded booking from shopper routes", () => {
     expect(o.status).toBe(409)
     expect(JSON.stringify(o.body)).toContain("staff_recorded_no_online_payment")
   })
-  it("a collection of a linked customer's booking is not caught by this rule (flag off passes through, as before)", async () => {
-    delete process.env[FLAG]
+  it("a collection of a linked customer's booking is not caught by this rule (sign-in-first switched off with 0 passes through)", async () => {
+    process.env[FLAG] = "0"
     expect((await run(checkoutSignInSessionGuard, { scope: scope([LINKED]), params: { id: "pay_1" } })).next).toBe(true)
   })
   it("a legacy guest hold (token) is not mistaken for staff_recorded", async () => {

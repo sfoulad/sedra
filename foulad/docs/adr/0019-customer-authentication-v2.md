@@ -42,7 +42,7 @@ methods of [ADR 0017](0017-provider-identity-linking-policy.md). The discovery i
 3. **Fail closed.** With no operational customer method, a checkout that requires sign-in is refused with
    `sign_in_unavailable` (403) and the merchant warning names the real methods. There is no guest fallback for a
    business, whatever it stored (owner 2026-12-04). Operational methods for the policy are: phone,
-   Apple, Google. `PHONE_SIGN_IN_ON_WEB` no longer limits phone (the sedra.one phone page exists). A method counts only
+   Apple, Google. The `PHONE_SIGN_IN_ON_WEB` constant is removed; phone counts in every mode (the sedra.one phone page exists). A method counts only
    when it is production-ready (ADR 0018 gates still apply), as before.
 4. **The guest setting cannot be turned on.** `checkout.settings.set { guest_checkout: true }` is refused with 403 reason
    `guest_checkout_prohibited` in every mode (people, AI connections and API clients alike, at proposal and at execution);

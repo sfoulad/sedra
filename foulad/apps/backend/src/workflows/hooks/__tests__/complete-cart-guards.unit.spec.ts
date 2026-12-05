@@ -30,6 +30,8 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -152,7 +154,7 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
 describe("completeCartWorkflow validate hook with customer authentication v2", () => {
   const PHONE = { email: false, apple: false, google: false, phone: true }
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
-  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  afterEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "0" })
   it("a guest cart is refused by webhook completion on a default business (no setting) and on one that set guest_checkout=false", async () => {
     for (const t of ["shop", "strict"]) {
       tenantsOfCart.mockResolvedValue([t])
@@ -208,7 +210,7 @@ describe("completeCartWorkflow validate hook with customer authentication v2", (
 
 describe('completeCartWorkflow validate hook with customer authentication v2 in "qa" mode', () => {
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "qa"; providers.mockReturnValue(NONE) })
-  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  afterEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "0" })
   it("a real business's guest cart completes exactly as with the switch off (flag off keeps today's behaviour, ADR 0016 rollback); a test business's guest cart is refused even if it stored guest_checkout=true", async () => {
     const guest = { id: "cart_1", customer_id: null }
     for (const t of ["shop", "legacy_guest"]) { tenantsOfCart.mockResolvedValue([t]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined() }

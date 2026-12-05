@@ -15,7 +15,7 @@ import { isTestBusiness } from "../test-business"
 import { hashInviteCode } from "../invites"
 import { notifyUsers } from "../push"
 import type { Actor } from "../authz"
-import { countryOf, getPolicy, publicCountries, type Policy } from "./policy"
+import { countryOf, getPolicy, phoneRequiredToCreate, publicCountries, type Policy } from "./policy"
 import { activePhone, FICTIONAL_TEST_NUMBER, phoneView } from "./phone"
 import { isTestEmail } from "../test-accounts"
 import { TenantScope } from "../scope"
@@ -24,6 +24,7 @@ import { consumeInvitation, expireInvitation, invitationEvent } from "./invitati
 import { commercialState, verificationOf } from "./verification"
 import { websiteUrl } from "../website-address"
 import { isReservedBusinessHandle } from "../reserved-handles"
+import { isProductionRuntime } from "../runtime-env"
 
 /**
  * Self-service merchant registration: a resumable draft, an eligibility answer with stable reason codes, and
@@ -89,11 +90,26 @@ async function ownedBusinesses(c: C, userId: string) {
   return ids.length ? tenants.listTenants({ id: ids }, { take: ids.length }) : []
 }
 
-/** Reserved test identity: a reserved test email (*.test, example.com, …) or a fictional +1 NXX 555-01XX number. */
-export async function isTestIdentity(c: C, userId: string) {
+/**
+ * Reserved test identity: a reserved test email (*.test, example.com, …), or, outside production only, a fictional
+ * +1 NXX 555-01XX number. In production a fictional number alone does not make a test identity (Guardian G245-1):
+ * with public registration anyone who learns a configured test number could otherwise reach the internal QA plan.
+ * Production QA identities use a reserved test email or a QA session (actor.qaSession).
+ */
+export async function isTestIdentity(c: C, userId: string, env: Record<string, string | undefined> = process.env) {
   const [me] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
   if (isTestEmail(String(me?.email ?? ""))) return true
-  return FICTIONAL_TEST_NUMBER.test((await activePhone(c, userId))?.phone_e164 ?? "")
+  return !isProductionRuntime(env) && FICTIONAL_TEST_NUMBER.test((await activePhone(c, userId))?.phone_e164 ?? "")
+}
+
+/**
+ * The account's verified phone for registration. In production a fictional test number counts as no phone unless the
+ * request is a QA session (G245-1), so it neither satisfies a phone requirement nor replaces the email proof.
+ */
+export async function registrationPhone(c: C, actor: Actor, env: Record<string, string | undefined> = process.env) {
+  const phone = await activePhone(c, actor.id)
+  if (phone && actor.qaSession !== true && isProductionRuntime(env) && FICTIONAL_TEST_NUMBER.test(phone.phone_e164 ?? "")) return null
+  return phone
 }
 
 /**
@@ -119,8 +135,14 @@ async function invitationFor(c: C, userId: string) {
 export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string } = {}) {
   const policy = await getPolicy(c)
   const reasons: string[] = []
-  const phone = await activePhone(c, actor.id)
-  if (policy.phone_requirement !== "off" && !phone) reasons.push("phone_verification_required")
+  const phone = await registrationPhone(c, actor)
+  const phoneRequired = phoneRequiredToCreate(policy)
+  if (phoneRequired && !phone) reasons.push("phone_verification_required")
+  // Without working phone verification, the account proves itself with its sign-in email (Apple, Google, email).
+  if (!phoneRequired && !phone && !actor.platformAdmin) {
+    const [u] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
+    if (!(await userEmailProven(c, u))) reasons.push("email_verification_required")
+  }
   const owned = await ownedBusinesses(c, actor.id)
   const realOwned = owned.filter((t: any) => !isTestBusiness(t))
   const existingMerchant = realOwned.length > 0
@@ -137,7 +159,7 @@ export async function eligibility(c: C, actor: Actor, opts: { retryOf?: string }
   return {
     eligible: reasons.length === 0, reasons,
     registration_mode: policy.registration_mode,
-    phone: phoneView(phone), phone_required: policy.phone_requirement !== "off",
+    phone: phoneView(phone), phone_required: phoneRequired,
     free_businesses: { used: freeUsed, limit },
     qa_identity: qa || undefined,
     free_plan: fp.plan ? { code: fp.plan.code, name: fp.plan.display_name ?? fp.plan.name, card_required: false } : null,
@@ -323,8 +345,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // Businesses created by test identities (reserved test emails, fictional test numbers) are test businesses:
     // hidden from the public and reports, and still subject to the commercial lock so QA can exercise it.
     const [me] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 })
-    const myPhone = await activePhone(c, actor.id)
-    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? "")
+    const myPhone = await registrationPhone(c, actor)
+    const testIdentity = actor.qaSession === true || isTestEmail(String(me?.email ?? "")) || (!isProductionRuntime() && FICTIONAL_TEST_NUMBER.test(myPhone?.phone_e164 ?? ""))
     const settings = {
       ...settingsOf(tenant), ...(testIdentity ? { test_business: true, verification_gate_test: true } : {}), demo_data: false, plan_code: fp.plan.code, plan_version: fp.plan.version, business_name_ar: d.business!.name_ar ?? undefined,
       onboarding: { self_service: true, application_id: app.id, created_by: actor.id, country: country.code, activities: d.business!.activities, free_plan: !qaIdentity, qa_plan: qaIdentity, terms_version: b.accept_terms.version, created_at: settingsOf(tenant).onboarding?.created_at ?? new Date().toISOString() },
@@ -333,9 +355,14 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // 3. Owner membership.
     const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
     if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
-    // 4. Modules for the chosen activities, only when the plan includes them.
-    const wanted = new Set(country.activities.filter((a) => d.business!.activities!.includes(a.key)).flatMap((a) => a.modules))
+    // 4. Modules: the chosen activities plus every available module the plan includes (owner decision 2026-12-05:
+    // a new business gets everything its package includes). Marketplace operation is a different kind of business and
+    // is enabled only when chosen as an activity.
     const states = await moduleStates(c, tenant.id)
+    const wanted = new Set([
+      ...country.activities.filter((a) => d.business!.activities!.includes(a.key)).flatMap((a) => a.modules),
+      ...states.modules.filter((x: any) => x.entitled && x.status === "available" && x.id !== "marketplace").map((x: any) => x.id),
+    ])
     const bm = c.resolve(BUSINESS_MODULE)
     for (const id of wanted) {
       const st = states.modules.find((x: any) => x.id === id)
@@ -345,6 +372,12 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
       else await bm.createBusinessModules({ tenant_id: tenant.id, module_id: id, status: "enabled", enabled_at: new Date(), changed_by: "system:onboarding" })
     }
     invalidateModuleGate(tenant.id)
+    // 4a. Cash on delivery is on by default for a new business that sells physical products (owner directive
+    // 2026-12-05, enable by default). Bank transfer stays off until the owner enters bank details. Set only once: a
+    // retry or an owner's later choice is never overwritten. Checkout still needs a verified business (commercial lock).
+    if (wanted.has("commerce.physical") && settingsOf(await tenants.retrieveTenant(tenant.id)).offline_payments === undefined) {
+      await require("../offline-payments").setOfflineMethods(c, tenant.id, { cash_on_delivery: { enabled: true } })
+    }
     // 4b. A professional website DRAFT from the Sedra default theme and the industry preset (never published; the owner
     // reviews, edits and publishes it). Failure never blocks creating the business.
     await require("../website-templates").createStarterDraft(c, tenant.id, d.business!.industry ?? tenant.industry ?? null)

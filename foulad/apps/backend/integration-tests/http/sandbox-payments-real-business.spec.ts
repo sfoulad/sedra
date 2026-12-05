@@ -8,6 +8,8 @@ import { BOOKING_MODULE } from "../../src/modules/booking"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
+// Written for the pre-v2 path (flag unset meant off). Sign-in-first is the default since 2026-12-05; pin the opt-out so this suite keeps testing what it tested.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 /**
  * Sandbox payment methods (pp_sedra_sandbox and the Tap, BENEFIT and CrediMax sandbox providers) belong to test

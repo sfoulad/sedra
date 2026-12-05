@@ -45,19 +45,16 @@ How they are implemented:
 5. **Operational methods (Core is authoritative).** Checkout's "live" methods are
    `liveSignInMethods()` = `offeredSignInMethods()` in `lib/foulad/customer-auth-status.ts` (#78):
    in production, exactly the production-ready methods (`productionSignInMethods()`: configured,
-   validated and switched on with the per-method `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`,
-   `SEDRA_APPLE_PRODUCTION` and `SEDRA_PHONE_PRODUCTION` switches; email codes also need sending
-   budget left). Firebase test numbers are `test_only` and do not count. A positively identified local
+   configured; since 2026-12-05 email, Google and Apple need no approval switch and the old
+   `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION` and `SEDRA_APPLE_PRODUCTION` are ignored; phone keeps
+   `SEDRA_PHONE_PRODUCTION` and the SMS safeguards; email codes also need sending budget left). Firebase test numbers are `test_only` and do not count. A positively identified local
    development or test process also counts test-only methods so local flows can be exercised. Clients
    read `methods.<m>.production` and `methods.<m>.status` on `GET /sedra/customer/auth/providers` and
    never decide availability from their own configuration.
-   **Phone and the web storefront (safe option).** The Sedra web storefront has no phone sign-in yet
-   (no client JavaScript; #80 adds it on sedra.one/account). Until it does, phone does not count
-   towards a requirement being satisfiable (`PHONE_SIGN_IN_ON_WEB = false` in `checkout-policy.ts`):
-   with phone as the only operational method, `sign_in_available` is false, activation is refused,
-   and existing requirements behave as in 7. A verified phone on an account still satisfies a
-   requirement (decision 2), for example for app shoppers. Flip the constant when web phone sign-in
-   ships.
+   **Phone and the web storefront.** Superseded (2026-12-05): the `PHONE_SIGN_IN_ON_WEB`
+   constant is removed. Phone counts towards a requirement being satisfiable in the legacy path
+   (`SEDRA_CUSTOMER_AUTH_V2=0`) as it already did under v2, because sedra.one/account has phone sign-in.
+   A verified phone on an account also satisfies a requirement (decision 2).
 6. **Activation guard (decision 4).** Setting a business to "sign-in required"
    (`checkout.settings.set { guest_checkout: false }`, app route `POST .../checkout-settings`) while
    no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,

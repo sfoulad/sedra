@@ -1,0 +1,1 @@
+Cash on delivery is on by default for a new business that sells physical products (owner directive 2026-12-05, A14). It is set once at registration and never overwrites an owner's choice. Bank transfer stays off until bank details are entered. Checkout still needs a verified business.

@@ -40,7 +40,7 @@ function container(rows: any[]) {
 }
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
-beforeEach(() => { delete process.env[FLAG] })
+beforeEach(() => { process.env[FLAG] = "0" })
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
 
 describe("a QA identity proves no email", () => {

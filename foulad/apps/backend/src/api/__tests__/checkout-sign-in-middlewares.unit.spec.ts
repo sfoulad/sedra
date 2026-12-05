@@ -24,6 +24,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { DEVICE_MODULE } from "../../modules/device"
 import config from "../middlewares"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../../lib/foulad/checkout-sign-in-guards"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
@@ -183,7 +185,7 @@ describe("GET /store/sedra/carts/:id/checkout-policy (read before checkout detai
 describe("customer authentication v2 (D15, ADR 0019)", () => {
   const PHONE = { email: false, apple: false, google: false, phone: true }
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
-  afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
+  afterEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "0" })
   const req = (cart: any, actor?: string) => ({ scope: scope(cart), params: { id: "cart_1" }, auth_context: actor ? { actor_type: "customer", actor_id: actor } : undefined })
   it("completion: an anonymous request is refused with 401 on a business with no setting and on one that requires sign-in", async () => {
     for (const t of ["shop", "strict"]) {

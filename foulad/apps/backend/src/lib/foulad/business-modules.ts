@@ -170,6 +170,7 @@ export async function moduleStates(container: any, tenantId: string) {
         config: row?.config ?? null, enabled_at: row?.enabled_at ?? null, disabled_at: row?.disabled_at ?? null,
         can_enable: !enabled && m.status !== "planned" && entitled,
         beta: m.status === "preview",
+        label: m.status === "planned" ? "coming" : m.status === "preview" ? "beta" : "available",
       }
     }),
   }

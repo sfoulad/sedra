@@ -37,11 +37,14 @@ record (CORE-042 A2), no sending DKIM.
   production. A local development or test process also offers test-only methods so they can be exercised.
 - `methods.<method>`: `{ available, production, status, proves, reason? }`.
   - `available`: Core accepts the method (configured). QA validation uses this, by direct URL or API.
-  - `production`: configured **and** the owner's switch is `1` after validation: `SEDRA_EMAIL_PRODUCTION`,
-    `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`.
+  - `production`: email, Google and Apple are production as soon as they are configured (email: a sending provider;
+    Google and Apple: the client id is present and listed in the audience). Enable by default (owner directive
+    2026-12-05): the former `SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION` and `SEDRA_APPLE_PRODUCTION` switches
+    are ignored. Phone keeps `SEDRA_PHONE_PRODUCTION` and the SMS safeguards (ADR 0018).
   - `status`: `production` (operational), `test_only` or `off` (disabled).
-  - `reason` when not production: `not_configured`, `awaiting_validation`, `test_numbers_only`,
-    `development_log_only`, `monthly_limit_reached`.
+  - `reason` when not production: `not_configured` (Apple, Google), `development_log_only` (email without a
+    sending provider), `test_numbers_only` and `sms_not_activated` (phone), `monthly_limit_reached`.
+    `awaiting_validation` is no longer reported.
   - `proves`: `email` or `phone`.
 
 Phone (lane PH1, ADR 0018): `available` from its configuration; `production` needs `SEDRA_PHONE_PRODUCTION` AND
@@ -59,7 +62,7 @@ the server key AND the platform admin's SMS activation with limits above zero (r
 ### 3.1 Email code
 
 Configuration: `SEDRA_EMAIL_PROVIDER=cloudflare`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` (secret),
-`SEDRA_EMAIL_FROM=Sedra <no-reply@sedra.one>`, then `SEDRA_EMAIL_PRODUCTION=1` after validation. (`auth-configuration.md`
+`SEDRA_EMAIL_FROM=Sedra <no-reply@sedra.one>`, email codes are on once configured (no approval switch). (`auth-configuration.md`
 in PR #49 uses older names; the code reads these.)
 
 Limits and abuse protection (`lib/foulad/email-code-limits.ts`, `lib/foulad/email-budget.ts`, shared cache and Redis
@@ -87,7 +90,7 @@ IP attribution (`client-ip.ts`): the MCP gateway and the storefront Workers send
 their own secrets, `MCP_GATEWAY_SHARED_SECRET` and `SEDRA_STOREFRONT_IP_SECRET`, 60-second window). Core trusts nothing
 unsigned: without a valid signature it uses the address it sees (the right-most `x-forwarded-for` entry), which for a
 Worker is its Cloudflare egress address. The same verified IP feeds the per-minute route limits. The storefront secret
-is a prerequisite before `SEDRA_EMAIL_PRODUCTION=1` (owner checklist 4.1).
+is a prerequisite for sending email codes in production (owner checklist 4.1).
 
 Fail closed: when the shared cache (Redis) or its lock fails, sending limits and the monthly budget refuse with
 `503 email_temporarily_unavailable` and alert, instead of counting in one process's memory.
@@ -99,7 +102,7 @@ alerted.
 ### 3.2 Google and 3.3 Apple
 
 The existing web client and Services ID are used: one registration each for every Sedra web surface. Owner steps are
-in the checklist. Switches: `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`.
+in the checklist. They are on as soon as they are configured; the former production switches are ignored.
 
 ### 3.4 Custom store domains
 

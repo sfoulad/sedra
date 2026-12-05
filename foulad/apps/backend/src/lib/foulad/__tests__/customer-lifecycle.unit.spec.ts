@@ -33,16 +33,16 @@ function world(rows: { notice?: any[]; due?: any[]; idents?: Record<string, any[
   return { c, sql, updates, customers, audits }
 }
 
-beforeEach(() => { erase.mockClear(); delete process.env[FLAG] })
+beforeEach(() => { erase.mockClear(); process.env[FLAG] = "0" })
 
 describe("constants", () => {
   it("are the owner's numbers", () => { expect([INACTIVE_CLOSE_MONTHS, INACTIVE_NOTICE_DAYS, SIGN_IN_RECORD_RETENTION_MONTHS]).toEqual([24, 30, 12]) })
 })
 
 describe("runCustomerLifecycle", () => {
-  it("flag off: does nothing and touches no table", async () => {
+  it("switch opted out (0): does nothing and touches no table", async () => {
     const w = world({ notice: [{ id: "cus_1", email: "a@b.com", metadata: {} }], due: [{ id: "cus_1" }] })
-    const r = await runCustomerLifecycle(w.c, { now: NOW, env: {} })
+    const r = await runCustomerLifecycle(w.c, { now: NOW, env: { [FLAG]: "0" } })
     expect(r).toMatchObject({ skipped: "flag_off", noticed: 0, closed: 0 })
     expect(w.sql).toEqual([]); expect(erase).not.toHaveBeenCalled()
   })

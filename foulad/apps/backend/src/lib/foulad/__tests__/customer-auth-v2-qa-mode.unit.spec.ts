@@ -34,7 +34,7 @@ const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
 const setMode = (m: string | undefined) => { if (m === undefined) delete process.env[FLAG]; else process.env[FLAG] = m }
-beforeEach(() => { delete process.env[FLAG]; identities.mockReset(); identities.mockResolvedValue([]) })
+beforeEach(() => { process.env[FLAG] = "0"; identities.mockReset(); identities.mockResolvedValue([]) })
 
 const TENANTS: Record<string, any> = {
   real: { id: "real", handle: "foulad-store", name: "Foulad", settings: {} },
@@ -56,12 +56,12 @@ const container = (cart: any = { id: "x", customer_id: "cus_1", customer: { has_
 const res = () => { const r: any = { status: jest.fn(() => r), json: jest.fn(), once: jest.fn(), headersSent: false }; return r }
 
 describe("the switch", () => {
-  it.each([[undefined, "off"], ["", "off"], ["0", "off"], ["true", "off"], ["QA", "off"], [" qa", "off"], ["1", "on"], ["qa", "qa"]])("%p is %s", (v, m) => {
+  it.each([[undefined, "on"], ["", "on"], ["0", "off"], ["true", "off"], ["QA", "off"], [" qa", "off"], ["1", "on"], ["qa", "qa"]])("%p is %s", (v, m) => {
     setMode(v as any)
     expect(customerAuthV2Mode()).toBe(m)
   })
   it("scoping helpers: on = everything, qa = flagged test businesses only (never a qa- handle alone), off = nothing", async () => {
-    for (const [mode, real, test, mixed] of [["1", true, true, true], ["qa", false, true, false], [undefined, false, false, false]] as const) {
+    for (const [mode, real, test, mixed] of [["1", true, true, true], ["qa", false, true, false], ["0", false, false, false]] as const) {
       setMode(mode)
       expect(customerAuthV2ForTenant(TENANTS.real)).toBe(real)
       expect(customerAuthV2ForTenant(TENANTS.handle_only)).toBe(real)
@@ -85,7 +85,8 @@ describe("the switch", () => {
     expect(runInQaContext(false, () => customerAuthV2())).toBe(false)
     expect(runInQaContext(true, () => customerAuthV2Platform())).toBe(false)
     setMode("1"); expect(customerAuthV2()).toBe(true); expect(customerAuthV2Platform()).toBe(true)
-    setMode(undefined); expect(runInQaContext(true, () => customerAuthV2())).toBe(false)
+    setMode("0"); expect(runInQaContext(true, () => customerAuthV2())).toBe(false)
+    setMode(undefined); expect(customerAuthV2()).toBe(true) // sign-in-first is the code default
   })
 })
 
@@ -93,7 +94,7 @@ describe("checkout policy", () => {
   const strip = (p: any) => JSON.parse(JSON.stringify(p))
   it("qa: a real business's policy is identical to the off policy (guest default, its own choice honoured); a test business gets D15", () => {
     const NONE = liveSignInMethods()
-    setMode(undefined)
+    setMode("0")
     const off = { real: strip(checkoutPolicy(TENANTS.real, NONE)), guest: strip(checkoutPolicy(TENANTS.real_guest, NONE)), handle: strip(checkoutPolicy(TENANTS.handle_only, NONE)) }
     setMode("qa")
     expect(strip(checkoutPolicy(TENANTS.real, NONE))).toEqual(off.real)
@@ -106,7 +107,7 @@ describe("checkout policy", () => {
   })
   it("cart policy: only carts made up of test businesses are D15; real, mixed and empty carts stay as off", async () => {
     const policy = async (cart: string) => { const p: any = await checkoutPolicyOfCart(container(), cart); return p && { required: p.sign_in_required, v2: p.customer_auth_v2 } }
-    setMode(undefined)
+    setMode("0")
     const off: any = {}
     for (const c of Object.keys(carts)) off[c] = await policy(c)
     setMode("qa")
@@ -259,12 +260,13 @@ describe("identity-level behaviour follows the QA context, never a real business
     expect(customerSessionTtl(now, now, env("qa"))).toBeNull()
     expect(runInQaContext(true, () => customerSessionTtl(now, now, env("qa")))).toBe(30 * 86_400)
     expect(customerSessionTtl(now, now, env("1"))).toBe(30 * 86_400)
-    expect(customerSessionTtl(now, now, {})).toBeNull()
+    expect(customerSessionTtl(now, now, env("0"))).toBeNull()
+    expect(customerSessionTtl(now, now, {})).toBe(30 * 86_400) // unset is on
     expect(() => assertSessionRefreshable(now - 91 * 86_400, now, env("qa"))).not.toThrow()
     expect(() => runInQaContext(true, () => assertSessionRefreshable(now - 91 * 86_400, now, env("qa")))).toThrow()
   })
   it("sign-in methods: outside a QA context qa mode answers exactly as off; inside, email is off and the test-number phone shows", () => {
-    const base = { NODE_ENV: "production" } as any
+    const base = { NODE_ENV: "production", [FLAG]: "0" } as any
     const off = customerProviders(base)
     expect(customerProviders({ ...base, [FLAG]: "qa" })).toEqual(off)
     const q: any = runInQaContext(true, () => customerProviders({ ...base, [FLAG]: "qa" }))

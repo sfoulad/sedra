@@ -37,6 +37,8 @@ import { GET as getPrefs } from "../../../api/foulad/customer/account/preference
 import { GET as getWishlist } from "../../../api/foulad/customer/account/wishlist/route"
 import { linkIdentToCustomer, mintCustomerToken } from "../customer-auth"
 import { exchangeHandoff, startHandoff } from "../customers"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const WEB = "159424665790-store.apps.googleusercontent.com"
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string

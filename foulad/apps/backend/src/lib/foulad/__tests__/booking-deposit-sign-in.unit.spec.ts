@@ -20,7 +20,7 @@ import { checkoutSignInSessionGuard } from "../checkout-sign-in-guards"
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
-beforeEach(() => { delete process.env[FLAG] })
+beforeEach(() => { process.env[FLAG] = "0" })
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const guestBooking = (over: any = {}) => ({ id: "bkg_1", tenant_id: "ten_1", status: "hold", payment_mode: "deposit", customer_id: null, guest: { name: "Sam", token_hash: sha("tok") }, payment_collection_id: "pc_book", deposit_amount: "5", currency_code: "bhd", ...over })
 

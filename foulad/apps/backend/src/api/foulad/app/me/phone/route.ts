@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { appRoute } from "../../_route"
 import { activePhone, attachVerifiedPhone, phoneHistory, phoneProviderStatus, phoneView, verifyProof } from "../../../../../lib/foulad/onboarding/phone"
-import { getPolicy } from "../../../../../lib/foulad/onboarding/policy"
+import { getPolicy, phoneRequiredForMerchantAccess, phoneRequiredToCreate } from "../../../../../lib/foulad/onboarding/policy"
 import { clientIp } from "../../../../../lib/foulad/client-ip"
 import { APP_CHECK_HEADER } from "../../../../../lib/foulad/shopper-phone/app-check"
 import { clientSupportsPhoneOtp } from "../../../../../lib/foulad/app-client"
@@ -15,7 +15,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const policy = await getPolicy(req.scope)
   return {
     phone: phoneView(await activePhone(req.scope, ctx!.actor.id)), history: await phoneHistory(req.scope, ctx!.actor.id),
-    required: { create_business: policy.phone_requirement !== "off", merchant_access: policy.phone_requirement === "enforced" },
+    required: { create_business: phoneRequiredToCreate(policy), merchant_access: phoneRequiredForMerchantAccess(policy) },
     providers: clientSupportsPhoneOtp(req.headers as any) ? phoneProviderStatus().providers : [], test_numbers_only: phoneProviderStatus().test_only,
   }
 })

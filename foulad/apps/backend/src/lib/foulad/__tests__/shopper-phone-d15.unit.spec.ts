@@ -112,7 +112,7 @@ beforeEach(() => {
   phoneSignIn.mockReset()
   setKeyLockdownForTests(null)
   firebase()
-  delete process.env[FLAG]
+  process.env[FLAG] = "0"
   PROFILE_CC = null
 })
 afterAll(() => { if (savedFlag === undefined) delete process.env[FLAG]; else process.env[FLAG] = savedFlag; setCounterStoreForTests(null); setAppCheckVerifierForTests(null); setIdentityToolkitTransportForTests(null) })
@@ -128,9 +128,9 @@ describe("the SMS plan cap applies whenever the switch is not off (#81 review)",
     expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings).toMatchObject({ daily_limit: 25, monthly_limit: 500 })
     await expect(updatePhoneSmsSettings(container({ sms_enabled: true }), "admin", { daily_limit: 500 }, "x")).rejects.toMatchObject({ details: expect.objectContaining({ reason: "sms_cap_exceeded" }) })
   })
-  it('"1", "qa" cap; unset, "0" and anything else do not', async () => {
-    for (const v of ["1", "qa"]) { process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(25) }
-    for (const v of [undefined, "0", "true", "QA"]) { if (v === undefined) delete process.env[FLAG]; else process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(9000) }
+  it('"1", "qa" and unset (the default) cap; "0" and anything else do not', async () => {
+    for (const v of ["1", "qa", undefined]) { if (v === undefined) delete process.env[FLAG]; else process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(25) }
+    for (const v of ["0", "true", "QA"]) { if (v === undefined) delete process.env[FLAG]; else process.env[FLAG] = v; expect((await loadPhoneSmsSettings(container({ sms_enabled: true, daily_limit: 9000, monthly_limit: 250000 }))).settings.daily_limit).toBe(9000) }
   })
 })
 
@@ -253,7 +253,7 @@ describe("international numbers", () => {
     ON()
     expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("SA") // GCC countries are all enabled under v2
     expect(defaultPhoneCountry({ merchant: "SA" }, ["SA"])).toBe("SA")
-    delete process.env[FLAG]
+    process.env[FLAG] = "0"
     expect(defaultPhoneCountry({ merchant: "GB" })).toBe("BH") // not enabled: falls through
     expect(defaultPhoneCountry({ merchant: "GB" }, ["GB"])).toBe("GB")
     expect(defaultPhoneCountry({})).toBe("BH")

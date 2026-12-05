@@ -1,7 +1,7 @@
 import { NO_PLANS } from "./plan-fakes"
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => [], stockLocationIds: async () => [] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../push", () => ({ notifyUsers: jest.fn(async () => ({ sent: 0 })) }))
-jest.mock("../onboarding/policy", () => ({ getPolicy: async () => ({ phone_requirement: "off" }) }))
+jest.mock("../onboarding/policy", () => ({ getPolicy: async () => ({ phone_requirement: "off" }), phoneRequiredToCreate: () => false, phoneRequiredForMerchantAccess: () => false }))
 import fs from "fs"
 import path from "path"
 import { listCapabilities } from "../capabilities"

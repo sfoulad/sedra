@@ -284,6 +284,11 @@ jobs:
       COOKIE_SECRET: ci-cookie-secret-not-for-production
       FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
       FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
+      # Customer authentication v2 is the code default since 2026-12-05. This local stack has no shopper sign-in
+      # method configured and no Firebase test numbers, so the acceptance suites run the explicit opt-out path here
+      # (as they did before the default changed). v2 itself is covered by the integration specs and by the
+      # post-deploy regression against production, which runs "1" with QA test numbers.
+      SEDRA_CUSTOMER_AUTH_V2: "0"
       # Encryption key for merchant payment credentials: generated per run (step below), never committed.
       # Production uses its own key in Railway. The database is fresh each run, so no fixed value is needed.
       SEDRA_SECRETS_KEY_ID: ci

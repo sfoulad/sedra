@@ -20,6 +20,7 @@ import { cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCa
 
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const ON = { [FLAG]: "1" }
+const OFF = { [FLAG]: "0" } // the explicit opt-out (development and tests only); sign-in-first is the default
 const M = (o: Partial<Record<"email" | "apple" | "google" | "phone", boolean>>) => ({ email: false, apple: false, google: false, phone: false, ...o })
 const SETTINGS: Record<string, any> = { shop: {}, guest_ok: { checkout: { guest_checkout: true } }, strict: { checkout: { guest_checkout: false } } }
 
@@ -33,35 +34,36 @@ const container = (cart: any, opts: { vends?: any[] } = {}) => ({
 })
 
 const saved = process.env[FLAG]
-beforeEach(() => { delete process.env[FLAG]; proven.mockReset(); proven.mockResolvedValue(true); tenantsOfCart.mockReset(); providers.mockReturnValue(M({ email: true, phone: true })) })
+beforeEach(() => { process.env[FLAG] = "0"; proven.mockReset(); proven.mockResolvedValue(true); tenantsOfCart.mockReset(); providers.mockReturnValue(M({ email: true, phone: true })) })
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
 
 describe("release flag", () => {
-  it("is off unless the value is exactly 1", () => {
-    expect(customerAuthV2({})).toBe(false)
-    for (const v of ["0", "true", "yes", "", " 1", "2"]) expect(customerAuthV2({ [FLAG]: v })).toBe(false)
+  it("is on by default (unset, empty or 1); only an explicit opt-out such as 0 turns it off", () => {
+    expect(customerAuthV2({})).toBe(true)
+    for (const v of ["", "1"]) expect(customerAuthV2({ [FLAG]: v })).toBe(true)
+    for (const v of ["0", "true", "yes", " 1", "2"]) expect(customerAuthV2({ [FLAG]: v })).toBe(false)
     expect(customerAuthV2(ON)).toBe(true)
   })
 })
 
-describe("flag OFF: behaviour is unchanged", () => {
+describe("explicit opt-out (SEDRA_CUSTOMER_AUTH_V2=0): the legacy behaviour is unchanged", () => {
   it("guest checkout stays the platform default and a business choice wins", () => {
-    expect(checkoutPolicy({ settings: {} }, M({ email: true }), {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default", customer_auth_v2: false })
-    expect(checkoutPolicy({ settings: SETTINGS.guest_ok }, M({ email: true }), {})).toMatchObject({ guest_checkout: true, source: "business" })
-    expect(checkoutPolicy({ settings: SETTINGS.strict }, M({ email: true }), {})).toMatchObject({ sign_in_required: true, source: "business" })
+    expect(checkoutPolicy({ settings: {} }, M({ email: true }), OFF)).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default", customer_auth_v2: false })
+    expect(checkoutPolicy({ settings: SETTINGS.guest_ok }, M({ email: true }), OFF)).toMatchObject({ guest_checkout: true, source: "business" })
+    expect(checkoutPolicy({ settings: SETTINGS.strict }, M({ email: true }), OFF)).toMatchObject({ sign_in_required: true, source: "business" })
   })
-  it("email still counts as a method and phone still does not (PHONE_SIGN_IN_ON_WEB)", () => {
+  it("email and phone both count as a method in the legacy path", () => {
     expect(resolveCheckoutPolicy(SETTINGS.strict, M({ email: true }), false).sign_in_available).toBe(true)
-    expect(resolveCheckoutPolicy(SETTINGS.strict, M({ phone: true }), false).sign_in_available).toBe(false)
+    expect(resolveCheckoutPolicy(SETTINGS.strict, M({ phone: true }), false).sign_in_available).toBe(true)
   })
   it("live methods are Core's offered methods; guests complete; the notice does not mention v2", async () => {
-    expect(liveSignInMethods({})).toEqual(M({ email: true, phone: true }))
+    expect(liveSignInMethods(OFF)).toEqual(M({ email: true, phone: true }))
     tenantsOfCart.mockResolvedValue(["shop"])
     expect(await cartSignInCheck(container({ id: "c1" }), "c1")).toMatchObject({ ok: true })
     expect(await cartCheckoutNotice(container({ id: "c1" }), "c1", null)).toMatchObject({ sign_in_required: false, may_checkout: true, password_registration: true, customer_auth_v2: false })
   })
   it("email and password routes stay open", async () => {
-    expect(() => assertCustomerEmailSignInOpen({})).not.toThrow()
+    expect(() => assertCustomerEmailSignInOpen(OFF)).not.toThrow()
     const next = jest.fn()
     customerPasswordRoutesClosed({} as any, {} as any, next)
     expect(next).toHaveBeenCalled()

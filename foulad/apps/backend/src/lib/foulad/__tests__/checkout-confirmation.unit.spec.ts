@@ -62,7 +62,7 @@ describe("snapshot", () => {
 
 describe("flag off", () => {
   it("guards pass straight through and the hook check does nothing", async () => {
-    delete process.env[FLAG]
+    process.env[FLAG] = "0"
     const next = jest.fn()
     await checkoutRevalidationGuard({ params: { id: "cart_1" }, headers: {}, scope: container() } as any, {} as any, next)
     await checkoutRevalidationSessionGuard({ params: { id: "pc_1" }, headers: {}, scope: container() } as any, {} as any, next)

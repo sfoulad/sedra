@@ -6,6 +6,8 @@ jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: async () => [
 import checkoutPolicyAudit from "../../../migration-scripts/checkout-policy-audit"
 import { auditCheckoutPolicies } from "../checkout-policy-audit"
 import { hashId } from "../provider-linking-audit"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 function container(rows: any[], fail = false) {
   const statements: string[] = []
@@ -34,10 +36,11 @@ describe("checkout policy audit (predeploy, read-only)", () => {
     const summary = JSON.parse(out.slice(out.indexOf("{")))
     expect(summary).toMatchObject({ businesses: 4, requiring_sign_in: 2, requiring_without_eligible_method: 2, requiring_without_eligible_method_hashes: [hashId("ten_SECRET_REQ"), hashId("ten_SECRET_STR")] })
   })
+  const OFF = { SEDRA_CUSTOMER_AUTH_V2: "0" } // legacy path; the default is sign-in-first now
   it("with an operational method nothing is blocked; the platform default switch counts businesses without a choice", async () => {
     const live = { email: true, apple: false, google: false, phone: false }
-    expect(await auditCheckoutPolicies(container(ROWS).c, live, {})).toMatchObject({ requiring_sign_in: 2, requiring_without_eligible_method: 0, requiring_without_eligible_method_hashes: [] })
-    expect(await auditCheckoutPolicies(container(ROWS).c, { ...live, email: false }, { SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" })).toMatchObject({ requiring_sign_in: 3, requiring_without_eligible_method: 3 })
+    expect(await auditCheckoutPolicies(container(ROWS).c, live, OFF)).toMatchObject({ requiring_sign_in: 2, requiring_without_eligible_method: 0, requiring_without_eligible_method_hashes: [] })
+    expect(await auditCheckoutPolicies(container(ROWS).c, { ...live, email: false }, { ...OFF, SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" })).toMatchObject({ requiring_sign_in: 3, requiring_without_eligible_method: 3 })
   })
   it("never fails a deploy: a database error is logged as skipped", async () => {
     const { c, logs } = container([], true)

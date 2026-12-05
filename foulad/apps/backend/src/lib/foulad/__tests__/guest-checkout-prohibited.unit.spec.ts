@@ -17,7 +17,7 @@ import { identifyStaffContact, requireStaffActor } from "../staff-identification
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
-beforeEach(() => { delete process.env[FLAG]; mockProven.mockReset(); mockProven.mockResolvedValue(null); mockHas.mockReset(); mockHas.mockResolvedValue(true) })
+beforeEach(() => { process.env[FLAG] = "0"; mockProven.mockReset(); mockProven.mockResolvedValue(null); mockHas.mockReset(); mockHas.mockResolvedValue(true) })
 
 const cap = (name: string) => listCapabilities().find((c) => c.name === name)!
 

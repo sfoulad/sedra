@@ -7,26 +7,29 @@ jest.mock("../onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[])
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
-import { CHECKOUT_AUTH_COPY, PHONE_SIGN_IN_ON_WEB, checkoutPolicySummary, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
+import { CHECKOUT_AUTH_COPY, checkoutPolicySummary, cartCheckoutNotice, cartSignInCheck, checkoutPolicy, checkoutPolicyOfCart, mayCompleteCart, resolveCheckoutPolicy, setGuestCheckout, signInRefusal, signInRefusalMessage, signInRequiredBody } from "../checkout-policy"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+const OFF = { SEDRA_CUSTOMER_AUTH_V2: "0" }
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 beforeEach(() => { proven.mockReset(); proven.mockResolvedValue(true) })
 
 describe("checkout sign-in policy", () => {
   it("platform default is guest checkout allowed (no behaviour change)", () => {
-    const p = checkoutPolicy({ settings: {} }, LIVE, {})
+    const p = checkoutPolicy({ settings: {} }, LIVE, OFF)
     expect(p).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default", business_setting: null, platform_default: "guest_allowed" })
   })
   it("SEDRA_SIGN_IN_REQUIRED_DEFAULT=1 changes only businesses without a choice", () => {
-    const env = { SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" }
+    const env = { ...OFF, SEDRA_SIGN_IN_REQUIRED_DEFAULT: "1" }
     expect(checkoutPolicy({ settings: {} }, LIVE, env)).toMatchObject({ sign_in_required: true, source: "platform_default", platform_default: "sign_in_required" })
     expect(checkoutPolicy({ settings: { checkout: { guest_checkout: true } } }, LIVE, env)).toMatchObject({ guest_checkout: true, source: "business" })
-    expect(checkoutPolicy({ settings: {} }, LIVE, { SEDRA_SIGN_IN_REQUIRED_DEFAULT: "true" }).sign_in_required).toBe(false)
+    expect(checkoutPolicy({ settings: {} }, LIVE, { ...OFF, SEDRA_SIGN_IN_REQUIRED_DEFAULT: "true" }).sign_in_required).toBe(false)
   })
   it("a business can require sign-in; settings stored as a JSON string are read too", () => {
-    expect(checkoutPolicy({ settings: JSON.stringify({ checkout: { guest_checkout: false } }) }, LIVE, {})).toMatchObject({ sign_in_required: true, business_setting: false })
+    expect(checkoutPolicy({ settings: JSON.stringify({ checkout: { guest_checkout: false } }) }, LIVE, OFF)).toMatchObject({ sign_in_required: true, business_setting: false })
   })
   it("a requirement is never dropped while no sign-in method is live: checkout is blocked instead (decision 2)", () => {
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, NONE, false)
@@ -37,14 +40,12 @@ describe("checkout sign-in policy", () => {
     expect(p.warning_user_message.ar).toMatch(/لا يستطيع المتسوقون الجدد أو غير الموثّقين إتمام الشراء/)
     expect(p.not_enforced_reason).toBeUndefined()
   })
-  it("phone alone does not make sign-in available while the web storefront has no phone sign-in (safe option)", async () => {
+  it("phone counts as a method in the legacy (opted-out) path: phone alone makes sign-in available", async () => {
     const phoneOnly = { email: false, apple: false, google: false, phone: true }
-    expect(PHONE_SIGN_IN_ON_WEB).toBe(false)
     const p: any = resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, phoneOnly, false)
-    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable" })
-    // ...so activation is refused, but phone still counts next to another method
-    const tenants = { retrieveTenant: async () => ({ id: "t1", settings: {} }), updateTenants: async () => undefined }
-    await expect(setGuestCheckout({ resolve: () => tenants }, "t1", false, phoneOnly)).rejects.toMatchObject({ details: { reason: "no_eligible_sign_in_method" } })
+    expect(p).toMatchObject({ sign_in_required: true, sign_in_available: true })
+    expect(p.checkout_blocked_reason).toBeUndefined()
+    // ...and phone still counts next to another method
     expect(resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, { ...phoneOnly, google: true }, false).sign_in_available).toBe(true)
   })
   it("operational methods come from Core: in production, test-number-only phone does not count (decision 2)", () => {
@@ -60,15 +61,15 @@ describe("checkout sign-in policy", () => {
     try { expect(real.offeredSignInMethods(ready, { loaded_at: Date.now(), sms_enabled: true, daily_limit: 10, monthly_limit: 300, breaker_open_until: null }).phone).toBe(true) } finally { probe.setKeyLockdownForTests(null) }
   })
   it("default for a new business is guest checkout, also with no sign-in method live (decision 1)", () => {
-    for (const m of [LIVE, NONE]) expect(checkoutPolicy({ settings: {} }, m, {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default" })
-    expect((checkoutPolicy({ settings: {} }, NONE, {}) as any).checkout_blocked_reason).toBeUndefined()
+    for (const m of [LIVE, NONE]) expect(checkoutPolicy({ settings: {} }, m, OFF)).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "platform_default" })
+    expect((checkoutPolicy({ settings: {} }, NONE, OFF) as any).checkout_blocked_reason).toBeUndefined()
   })
   it("existing explicit configurations keep their meaning (no migration, settings read as stored)", () => {
-    expect(checkoutPolicy({ settings: { checkout: { guest_checkout: true } } }, LIVE, {})).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "business", business_setting: true })
-    expect(checkoutPolicy({ settings: { checkout: { guest_checkout: false } } }, LIVE, {})).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "business", business_setting: false })
+    expect(checkoutPolicy({ settings: { checkout: { guest_checkout: true } } }, LIVE, OFF)).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "business", business_setting: true })
+    expect(checkoutPolicy({ settings: { checkout: { guest_checkout: false } } }, LIVE, OFF)).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "business", business_setting: false })
     const stored = { name_ar: "متجر", checkout: { guest_checkout: false, other: 1 } }
     const copy = JSON.parse(JSON.stringify(stored))
-    checkoutPolicy({ settings: stored }, LIVE, {})
+    checkoutPolicy({ settings: stored }, LIVE, OFF)
     expect(stored).toEqual(copy)
   })
 })
@@ -95,6 +96,11 @@ describe("setGuestCheckout", () => {
     expect(f.updates[0].keys).toEqual(["checkout"]) // never a stale copy of other keys (e.g. vat)
     expect(f.tenants.updateTenants).not.toHaveBeenCalled()
     expect(p.sign_in_required).toBe(true)
+  })
+  it("legacy path: phone alone is an eligible method, so requiring sign-in is accepted", async () => {
+    const f = fake({})
+    await expect(setGuestCheckout(f.c, "t1", false, { email: false, apple: false, google: false, phone: true })).resolves.toMatchObject({ sign_in_required: true })
+    expect(f.updates).toHaveLength(1)
   })
   it("null returns to the platform default", async () => {
     const f = fake({ checkout: { guest_checkout: false } })
@@ -132,7 +138,7 @@ describe("setGuestCheckout", () => {
       expect((await setGuestCheckout(f.c, "t1", false, NONE)).guest_checkout).toBe(false)
       await setGuestCheckout(f.c, "t1", null, NONE)
       expect(f.updates).toHaveLength(2)
-    } finally { delete process.env.SEDRA_CUSTOMER_AUTH_V2 }
+    } finally { process.env.SEDRA_CUSTOMER_AUTH_V2 = "0" }
   })
   it("owner 2026-12-04: v2 ignores a stored guest_checkout=true everywhere in the policy; flag off keeps it (rollback)", () => {
     const stored = { checkout: { guest_checkout: true } }
@@ -151,7 +157,7 @@ describe("setGuestCheckout", () => {
   })
   it("decision 4: an existing stored requirement is kept as is and reported with a persistent warning (never rewritten)", () => {
     const stored = { checkout: { guest_checkout: false } }
-    const p: any = checkoutPolicy({ settings: stored }, NONE, {})
+    const p: any = checkoutPolicy({ settings: stored }, NONE, OFF)
     expect(stored).toEqual({ checkout: { guest_checkout: false } })
     expect(p).toMatchObject({ sign_in_required: true, sign_in_available: false, checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable.en, warning_user_message: CHECKOUT_AUTH_COPY.merchant_unavailable })
   })

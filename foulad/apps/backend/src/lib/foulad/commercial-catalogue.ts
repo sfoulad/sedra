@@ -89,6 +89,17 @@ export async function publicPlans(c: any) {
 const money = (v: unknown): string | null => (typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null)
 
 /**
+ * How a page labels a catalogue key (enable by default, owner directive 2026-12-05): "coming" for keys not built yet
+ * (availability planned: shown, never promised as available), "beta" for built keys still being proven (availability
+ * preview, or a limit or feature Sedra records but does not enforce yet), otherwise "available". `beta` is the boolean
+ * form of the same answer.
+ */
+export function releaseLabel(d: { availability: string; enforcement?: string }) {
+  const label = d.availability === "planned" ? "coming" : d.availability === "preview" || d.enforcement === "recorded" || d.enforcement === "planned" ? "beta" : "available"
+  return { label, beta: label === "beta" } as { label: "available" | "beta" | "coming"; beta: boolean }
+}
+
+/**
  * One package as published. `limits`: null = unlimited. `capabilities`: every public catalogue key (modules, features)
  * with `included`; planned keys are listed with `availability: planned` so a page can show "coming soon".
  */
@@ -103,7 +114,7 @@ export function packageView(plan: any, offer: Offer, currency: string) {
     const v = ent?.[g]?.[id]
     return v === true || (v === undefined && g === "features" && FEATURE_UNSET_VALUES[id] === true)
   }
-  const capabilities = defs.filter((d) => d.kind !== "limit").map((d) => ({ key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, beta: d.availability === "preview", included: included(d.key) }))
+  const capabilities = defs.filter((d) => d.kind !== "limit").map((d) => ({ key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, ...releaseLabel(d), included: included(d.key) }))
   const limits: Record<string, number | null> = {}
   for (const d of defs.filter((x) => x.kind === "limit")) {
     const id = d.key.slice("limits.".length)
@@ -152,6 +163,6 @@ export async function publicCatalogue(c: any, currency = "bhd") {
     billing_live: false,
     billing_cycles: ["monthly", "yearly"],
     packages: plans.map(({ plan, offer }) => packageView(plan, offer!, currency)),
-    capability_definitions: entitlementCatalog().map((d) => ({ key: d.key, kind: d.kind, name: d.name, description: d.description, category: d.category, availability: d.availability, beta: d.availability === "preview", ...(d.unit ? { unit: d.unit } : {}) })),
+    capability_definitions: entitlementCatalog().map((d) => ({ key: d.key, kind: d.kind, name: d.name, description: d.description, category: d.category, availability: d.availability, ...releaseLabel(d), ...(d.unit ? { unit: d.unit } : {}) })),
   }
 }

@@ -34,8 +34,8 @@ export function assertNotVendorSeat(actor: Actor, tenantId: string) {
 const phoneCache = new Map<string, number>()
 export async function assertStaffPhone(container: any, actor: Actor) {
   if (actor.platformAdmin || actor.type !== "user") return
-  const { getPolicy } = require("./onboarding/policy")
-  if ((await getPolicy(container)).phone_requirement !== "enforced") return
+  const { getPolicy, phoneRequiredForMerchantAccess } = require("./onboarding/policy")
+  if (!phoneRequiredForMerchantAccess(await getPolicy(container))) return
   const at = phoneCache.get(actor.id)
   if (at && Date.now() - at < 60_000) return
   const { activePhone } = require("./onboarding/phone")

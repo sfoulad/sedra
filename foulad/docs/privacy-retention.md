@@ -1,6 +1,6 @@
 # Customer data retention (D15)
 
-Behind `SEDRA_CUSTOMER_AUTH_V2=1` (daily job `sedra-customer-lifecycle`, `apps/backend/src/jobs/customer-lifecycle.ts`; inert when off).
+On by default with `SEDRA_CUSTOMER_AUTH_V2` unset or `1` (daily job `sedra-customer-lifecycle`, `apps/backend/src/jobs/customer-lifecycle.ts`; inert only when opted out with `0`).
 Constants live in `apps/backend/src/lib/foulad/customer-lifecycle.ts`.
 
 | Data | Rule |
