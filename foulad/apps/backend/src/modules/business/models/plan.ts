@@ -18,5 +18,8 @@ export const Plan = model
     // commercial | sandbox | internal_test | development. Null = unclassified, never treated as commercial.
     classification: model.text().nullable(),
     display_name: model.text().nullable(),
+    // Commercial offer of this version (public catalogue): presentation, trial, grace and commercial terms, plus
+    // internal settings never published. Shape: lib/foulad/commercial-catalogue.ts (OfferSchema). Null = not offered.
+    offer: model.json().nullable(),
   })
   .indexes([{ on: ["code", "version"], unique: true, where: "deleted_at IS NULL" }])

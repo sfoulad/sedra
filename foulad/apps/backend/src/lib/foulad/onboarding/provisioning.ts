@@ -77,7 +77,8 @@ async function freePlan(c: C, policy: Policy, qa = false) {
   const [plan] = await b.listPlans({ code: policy.free_plan_code, status: "active" }, { take: 1, order: { version: "DESC" } })
   if (!plan) return { plan: null, problem: "free_plan_not_configured" as const }
   if (classOf(plan) !== "commercial") return { plan, problem: "free_plan_not_commercial" as const }
-  const priced = Object.keys(plan.prices ?? {}).some((cur) => priceOf(plan, "monthly", cur) || priceOf(plan, "yearly", cur))
+  // A configured price of zero (Start: "0.000") is free.
+  const priced = Object.keys(plan.prices ?? {}).some((cur) => Number(priceOf(plan, "monthly", cur) ?? 0) > 0 || Number(priceOf(plan, "yearly", cur) ?? 0) > 0)
   return priced ? { plan, problem: "free_plan_not_free" as const } : { plan, problem: null }
 }
 

@@ -32,7 +32,17 @@ Enforcement: `enforced` = the platform refuses use beyond the plan. `recorded` =
 | `features.advanced_reporting` | feature | Advanced reports (تقارير متقدمة) | available | recorded | Extended sales, channel and finance reports. |
 | `limits.staff` | limit | Team members (أعضاء الفريق) | available | enforced | People who can sign in to manage the business (members plus pending invitations; marketplace vendor seats excluded). Unset means unlimited. |
 | `limits.locations` | limit | Locations (المواقع) | available | enforced | Business and service locations (stock locations except vending machines, plus booking locations). Unset means unlimited. |
+| `limits.products` | limit | Products (المنتجات) | available | planned | Products in the catalogue (each product counts once, whatever its variants). Unset means unlimited. |
+| `limits.monthly_orders` | limit | Orders per month (الطلبات شهرياً) | available | planned | New orders per billing month. Unset means unlimited. |
+| `limits.monthly_reservations` | limit | Reservations per month (الحجوزات شهرياً) | available | planned | New reservations per billing month. Unset means unlimited. |
 | `limits.stores` | limit | Storefronts (واجهات المتجر) | available | enforced | Storefronts per business (one website per business today; 0 = the plan includes no storefront and publishing is refused). Unset means unlimited. |
+
+## Packages and the public catalogue
+
+Commercial packages are plan versions with `classification: commercial` and an `offer`: presentation, trial, grace,
+public terms (marketplace commission, support, AI tiers) and internal settings (cloud AI ceiling, never published). The
+public catalogue is `GET /sedra/catalog/packages` ([contract](contracts/commercial-catalogue.md)). Launch packages: Start,
+Pro, Growth, Enterprise (`seed-commercial-packages`, created once, then configured in Platform Admin).
 
 ## Plan versions (pinned)
 
