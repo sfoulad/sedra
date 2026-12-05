@@ -1,5 +1,6 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
+import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 
 /**
  * Pure builders of the ERP events (sfoulad/sedra-erp endpoint/sedra_erp/events.py, PR #9 to #12, and adapter/
@@ -448,6 +449,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
  */
 export function erpContractViolation(ev: any): string | null {
   if (!ev || typeof ev !== "object") return "event: object expected"
+  if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
   const t = ev.type as ErpEventType
   if (!ERP_TYPES.includes(t)) return "type: unsupported"
   for (const k of Object.keys(ev)) if (!ALLOWED[t].includes(k)) return `${k}: unknown field`
