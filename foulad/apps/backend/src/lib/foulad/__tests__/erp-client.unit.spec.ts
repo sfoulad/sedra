@@ -1,6 +1,6 @@
 import {
   APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, classifyProvision, classifyResponse, erpGatewayConfig, newNonce,
-  provisionBusiness, reconcileEvents, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation,
+  provisionBusiness, reconcileEvents, erpReport, erpReportBody, erpDocument, REPORT_PATH, DOCUMENT_PATH, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation,
 } from "../erp/client"
 
 /**
@@ -209,5 +209,38 @@ describe("sendSigned", () => {
   it("never puts the secret in an outcome", async () => {
     const out = await sendSigned(cfg, "POST", APPLY_EVENT_PATH, "sb0123abcd", BODY, { fetchImpl: ok(401, '{"error":"unauthorized"}') })
     expect(JSON.stringify(out)).not.toContain(SECRET)
+  })
+})
+
+describe("ERP reports and documents", () => {
+  const reply = (status: number, body: any) => async () => ({ status, text: async () => JSON.stringify(body) })
+  it("validates a report request with ERP's own rules before sending", () => {
+    expect(erpReportBody({ report: "vat", to_date: "2026-11-30" } as any)).toEqual({ invalid: "from_date" })
+    expect(erpReportBody({ report: "nope" as any, to_date: "2026-11-30" })).toEqual({ invalid: "report" })
+    expect(erpReportBody({ report: "receivables", to_date: "2026-11-30", statement_balance: 1 })).toEqual({ invalid: "statement_balance" })
+    expect(erpReportBody({ report: "vat", from_date: "2026-12-01", to_date: "2026-11-30" })).toEqual({ invalid: "from_date" })
+    const ok = erpReportBody({ report: "bank_reconciliation", to_date: "2026-11-30", statement_balance: "12.500" })
+    expect(JSON.parse((ok as Buffer).toString())).toEqual({ report: "bank_reconciliation", to_date: "2026-11-30", statement_balance: "12.500" })
+  })
+  it("sends the report to the report path and returns ERP's answer", async () => {
+    const seen: any[] = []
+    const f = async (url: string, init: any) => { seen.push({ url, init }); return { status: 200, text: async () => JSON.stringify({ message: { ok: true, report: "vat", total_output: 10, total_input: 2, net_payable: 8 } }) } }
+    const out = await erpReport(cfg, "sb0123abcd", { report: "vat", from_date: "2026-11-01", to_date: "2026-11-30" }, { fetchImpl: f as any })
+    expect(seen[0].url).toBe("http://gw.test" + REPORT_PATH)
+    expect(out).toMatchObject({ kind: "ok", report: { net_payable: 8 } })
+    expect((await erpReport(cfg, "sb0123abcd", { report: "vat", from_date: "2026-11-01", to_date: "2026-11-30" }, { fetchImpl: reply(422, { message: { ok: false, detail: "x" } }) as any })).kind).toBe("invalid")
+    expect((await erpReport(cfg, "sb0123abcd", { report: "vat", from_date: "2026-11-01", to_date: "2026-11-30" }, { fetchImpl: reply(503, {}) as any })).kind).toBe("retryable")
+  })
+  it("returns the issued PDF only when its hash matches, and the recorded hash when already issued", async () => {
+    const pdf = Buffer.from("%PDF-1.4 synthetic")
+    const sha = require("crypto").createHash("sha256").update(pdf).digest("hex")
+    const ok = await erpDocument(cfg, "sb0123abcd", "ord_o_1:invoiced", "invoice", "ar", { fetchImpl: reply(200, { message: { ok: true, document: "SINV-1", sha256: sha, pdf_base64: pdf.toString("base64") } }) as any })
+    expect(ok).toMatchObject({ kind: "issued", document: "SINV-1", sha256: sha, size: pdf.length })
+    const bad = await erpDocument(cfg, "sb0123abcd", "ord_o_1:invoiced", "invoice", "ar", { fetchImpl: reply(200, { message: { ok: true, document: "SINV-1", sha256: "0".repeat(64), pdf_base64: pdf.toString("base64") } }) as any })
+    expect(bad).toMatchObject({ kind: "permanent", reason: "document_hash_mismatch" })
+    const again = await erpDocument(cfg, "sb0123abcd", "ord_o_1:invoiced", "invoice", "ar", { fetchImpl: reply(409, { message: { ok: false, error: "already_issued", document: "SINV-1", sha256: sha, issued_at: "2026-12-05T10:00:00Z" } }) as any })
+    expect(again).toMatchObject({ kind: "already_issued", sha256: sha })
+    expect((await erpDocument(cfg, "sb0123abcd", "bad id", "invoice", "en")).kind).toBe("invalid")
+    expect(DOCUMENT_PATH).toBe("/api/method/sedra_erp.api.document")
   })
 })
