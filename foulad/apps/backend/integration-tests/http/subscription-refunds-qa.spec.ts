@@ -25,6 +25,7 @@ jest.setTimeout(240 * 1000)
 const KEY = "sk_test_" + "a".repeat(24)
 const DAY = 86_400_000
 const T0 = new Date("2026-12-10T09:00:00Z")
+const fmt = (n: number) => n.toFixed(3)
 const at = (days: number, from = T0) => new Date(from.getTime() + days * DAY)
 
 /**
@@ -36,9 +37,10 @@ function fakeTap() {
   const charges = new Map<string, any>()
   const refunds = new Map<string, any>()
   const byIdem = new Map<string, string>()
+  const refundByIdem = new Map<string, string>()
   const calls: Array<{ method: string; path: string; body?: any }> = []
   let seq = 0
-  const state = { refundStatus: "REFUNDED", feeRefund: null as string | null, down: false, mitStatus: "CAPTURED", alreadyRefunded: false }
+  const state = { refundStatus: "REFUNDED", feeRefund: null as string | null, down: false, mitStatus: "CAPTURED", alreadyRefunded: false, loseRefundAnswer: false, replayDeclines: false }
   const transport = async (r: { method: string; path: string; body?: any; secret_key: string }) => {
     calls.push({ method: r.method, path: r.path, body: r.body })
     if (state.down) throw new TapTransportError("down")
@@ -61,9 +63,17 @@ function fakeTap() {
       const b = r.body
       if (!charges.has(b.charge_id)) return { status: 404, ok: false, json: { errors: [{ description: "charge not found" }] } }
       if (state.alreadyRefunded) return { status: 400, ok: false, json: { errors: [{ description: "Charge is already refunded" }] } }
+      const idem = b.reference?.idempotent
+      if (idem && refundByIdem.has(idem)) {
+        // Tap answers a repeated idempotent reference with the original refund; with replayDeclines it declines the repeat instead.
+        if (state.replayDeclines) return { status: 400, ok: false, json: { errors: [{ description: "Charge is already refunded" }] } }
+        return { status: 200, ok: true, json: refunds.get(refundByIdem.get(idem)!) }
+      }
       const id = `re_${++seq}`
       const re: any = { id, object: "refund", live_mode: false, charge_id: b.charge_id, amount: b.amount, currency: b.currency, reason: b.reason, reference: b.reference, metadata: b.metadata, status: state.refundStatus, created: "1765357300000", ...(state.feeRefund ? { fee_refunded_amount: state.feeRefund } : {}) }
       refunds.set(id, re)
+      if (idem) refundByIdem.set(idem, id)
+      if (state.loseRefundAnswer) { state.loseRefundAnswer = false; throw new TapTransportError("answer lost") }
       return { status: 200, ok: true, json: re }
     }
     let m = /^\/v2\/charges\/(.+)$/.exec(r.path)
@@ -341,6 +351,50 @@ medusaIntegrationTestRunner({
         await expect(refund(inv.id, { amount: "1.000" })).rejects.toMatchObject({ details: { reason: "refund_not_supported" } })
       })
 
+      it("an admin refund whose answer was lost is retried with the same idempotent reference and never creates a second Tap refund", async () => {
+        const { inv } = await subscribePro()
+        tap.state.loseRefundAnswer = true
+        const key = "lost-answer-key"
+        await expect(refund(inv.id, { amount: "3.000" }, key)).rejects.toMatchObject({ details: { reason: "tap_unavailable" } })
+        expect(tap.refunds.size).toBe(1) // Tap created it, we never saw the answer
+        const [pending] = await refundRows()
+        expect(pending).toMatchObject({ status: "pending", provider_refund_id: null })
+        const sent = tap.calls.find((x) => x.method === "POST" && x.path === "/v2/refunds")!
+        expect(sent.body.reference).toEqual({ merchant: pending.id, idempotent: pending.id })
+        const done = await refund(inv.id, { amount: "3.000" }, key)
+        expect(done.refund).toMatchObject({ status: "succeeded", amount: "3.000" })
+        expect(tap.refunds.size).toBe(1)
+        expect(await creditNotes()).toHaveLength(1)
+        expect(tap.calls.filter((x) => x.method === "POST" && x.path === "/v2/refunds")).toHaveLength(2) // two requests, one refund
+      })
+
+      it("a decline after a refund that actually succeeded does not mark the row failed; the verified webhook settles it once", async () => {
+        const { inv } = await subscribePro()
+        tap.state.loseRefundAnswer = true
+        const key = "decline-after-success"
+        await expect(refund(inv.id, { amount: "3.000" }, key)).rejects.toMatchObject({ details: { reason: "tap_unavailable" } })
+        tap.state.replayDeclines = true // the retry is declined as "already refunded"
+        const r = await refund(inv.id, { amount: "3.000" }, key)
+        expect(r.refund.status).toBe("pending")
+        expect(r.refund.failure_reason).toBe("possibly_already_refunded")
+        const [row] = await refundRows()
+        expect(row.status).toBe("pending")
+        // Its amount stays held, so a second refund of the rest cannot exceed what is left.
+        await expect(refund(inv.id, { amount: fmt(Number(inv.total) - 2) }, "another-key")).rejects.toMatchObject({ details: { reason: "refund_exceeds_paid" } })
+        // The refund exists at Tap: its verified webhook (matched by reference.merchant) settles our row, once.
+        const re = [...tap.refunds.values()][0]
+        const w = tap.refundHook(re)
+        expect(await handleTapWebhook(c(), w.headers, w.body, at(1))).toMatchObject({ result: "succeeded" })
+        expect(await handleTapWebhook(c(), w.headers, w.body, at(1.1))).toMatchObject({ result: "replayed" })
+        expect(await creditNotes()).toHaveLength(1)
+        expect(await refundRows()).toHaveLength(1)
+        // A decline that is not "already refunded" still fails the row.
+        tap.state.replayDeclines = false
+        setTapBillingTransport((async (q: any) => (q.method === "POST" && q.path === "/v2/refunds" ? { status: 400, ok: false, json: { errors: [{ description: "Amount is invalid" }] } } : tap.transport(q))) as any)
+        await expect(refund(inv.id, { amount: "1.000" }, "plain-decline")).rejects.toMatchObject({ details: { reason: "tap_declined" } })
+        expect((await refundRows()).find((x: any) => x.idempotency_key === "plain-decline")).toMatchObject({ status: "failed" })
+      })
+
       it("a Tap outage keeps the refund pending and a retry with the same key finishes it", async () => {
         const { inv } = await subscribePro()
         tap.state.down = true
@@ -481,10 +535,27 @@ medusaIntegrationTestRunner({
         expect([...tap.refunds.values()].pop()).toMatchObject({ charge_id: pending.id })
         expect((await subscriptionView(c(), shop.tenant.id, at(40))).plan.code).toBe("start")
         expect((await invoices({ kind: "proration" }))[0]).toMatchObject({ refunded_total: pro.total })
+        // The books are reversed too, once: a credit note, a negative ledger entry and a refund row keyed by the charge.
+        const notes = await creditNotes()
+        expect(notes).toHaveLength(2) // the earlier full admin refund of the initial invoice and this stray one
+        const note = notes.find((x: any) => x.credit_for_invoice_id === pro.id)
+        expect(note).toMatchObject({ total: `-${pro.total}`, status: "paid", kind: "credit_note" })
+        const back = (await ledger()).filter((x: any) => x.invoice_id === pro.id && x.kind === "refund")
+        expect(back).toHaveLength(1)
+        expect(back[0].amount).toBe(`-${pro.total}`)
+        expect((await refundRows()).filter((x: any) => x.idempotency_key === `stray:${pending.id}`)).toHaveLength(1)
+        // Tap's own refund notification for it is a replay, not a second booking.
+        const strayRefund = [...tap.refunds.values()].pop()
+        const rh = tap.refundHook(strayRefund)
+        expect(await handleTapWebhook(c(), rh.headers, rh.body, at(42))).toMatchObject({ result: "replayed" })
+        expect(await creditNotes()).toHaveLength(2)
+        expect((await subscriptionView(c(), shop.tenant.id, at(42))).plan.code).toBe("start")
         expect(await strayAlerts(`sub-charge-alert:${pending.id}`)).toHaveLength(1)
-        // A redelivery is a replay: no second refund.
+        // A redelivery is a replay: no second refund and no second booking.
         await handleTapWebhook(c(), w.headers, w.body, at(41))
         expect(tap.refunds.size).toBe(before + 1)
+        expect(await creditNotes()).toHaveLength(2)
+        expect((await ledger()).filter((x: any) => x.invoice_id === pro.id && x.kind === "refund")).toHaveLength(1)
       })
 
       it("the admin void re-reads the charge: a pending or captured payment cannot be voided, an invoice without a charge can", async () => {

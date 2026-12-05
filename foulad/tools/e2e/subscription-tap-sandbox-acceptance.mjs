@@ -332,6 +332,15 @@ const handlers = {
     r.check("end_subscription=false leaves entitlements alone", s.status === sub0.status && planOf(s) === planOf(sub0), { before: planOf(sub0), after: planOf(s) })
     const dup = await call({ amount, reason: "QA sandbox acceptance: partial refund", end_subscription: false })
     r.check("replaying the same key refunds nothing more", dup.status < 300 && dup.json?.replayed === true, { status: dup.status, replayed: dup.json?.replayed })
+    // Refund idempotency: the same key sent concurrently (a client retry after a lost answer) makes one refund, one credit note.
+    const notesBefore = (await getInvoices()).filter((i) => i.kind === "credit_note").length
+    const idemKey = `${key}-idem`
+    const idemAmount = fromMilli(part > 1n ? part / 2n : part)
+    const burst = await Promise.all([1, 2, 3].map(() => call({ amount: idemAmount, reason: "QA sandbox acceptance: refund idempotency", end_subscription: false }, idemKey)))
+    const ids = new Set(burst.filter((b) => b.status < 300).map((b) => b.json?.refund?.id))
+    r.check("the same key sent three times concurrently yields one refund", burst.every((b) => b.status < 500) && ids.size === 1, { statuses: burst.map((b) => b.status), refunds: [...ids] })
+    const notesAfter = (await getInvoices()).filter((i) => i.kind === "credit_note").length
+    r.check("it wrote at most one more credit note", notesAfter - notesBefore <= 1, { before: notesBefore, after: notesAfter })
     const over = await call({ amount: fromMilli(total + 1000n), reason: "QA sandbox acceptance: over-refund must be refused", end_subscription: false }, `${key}-over`)
     r.check("a refund above the paid amount is refused", over.status === 409 && reasonOf(over) === "refund_exceeds_paid", { status: over.status, reason: reasonOf(over) })
     const noKey = await http("POST", `/sedra/app/admin/billing/invoices/${inv.id}/refund`, { token: tok, body: { reason: "QA missing key", end_subscription: false } })

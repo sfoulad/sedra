@@ -252,12 +252,12 @@ export function tapRefundState(raw: unknown): "succeeded" | "failed" | "pending"
 export const TAP_CHARGE_REVERSAL_STATUSES: readonly string[] = ["REVERSED"]
 export const isReversedCharge = (charge: any) => TAP_CHARGE_REVERSAL_STATUSES.includes(String(charge?.status ?? "").trim().toUpperCase())
 
-/** POST /v2/refunds { charge_id, amount, currency, reason }. Refunds the captured charge; `reference.merchant` is our refund id. */
+/** POST /v2/refunds { charge_id, amount, currency, reason }. Refunds the captured charge; `reference.merchant` and `reference.idempotent` are our refund row id, so a retry after a lost answer cannot create a second refund (Tap has no refund list call in this transport, so the idempotent reference is the guard). */
 export async function createTapRefund(r: { charge_id: string; amount: string; currency_code: string; reason: string; refund_id: string; tenant_id: string; invoice_id: string; webhook_url: string }) {
   const body = {
     charge_id: r.charge_id, amount: Number(fixed(Number(r.amount), r.currency_code)), currency: r.currency_code.toUpperCase(),
     reason: r.reason.slice(0, 200), description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
-    reference: { merchant: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id }, post: { url: r.webhook_url },
+    reference: { merchant: r.refund_id, idempotent: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id }, post: { url: r.webhook_url },
   }
   const j = await call("POST", "/v2/refunds", body)
   if (!j?.id) throw new FouladError("conflict", "Tap did not create the refund", { reason: "tap_declined" })

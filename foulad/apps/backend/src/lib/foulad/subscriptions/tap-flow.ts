@@ -166,10 +166,12 @@ export async function settleLocked(c: C, invoiceRow: any, charge: any, now: Date
   const event = await applyResolved(c, inv.tenant_id, ev, now)
   // Money must never be held against a plan that was not applied (a capture after the grace expired, or a proration on a business
   // that fell to Start): it ends in the paid plan or in a refund. A plan that is the paid one (also when already applied) is fine.
-  if (!replayed && (event as any)?.outcome !== "applied" && (event as any)?.to_plan_code !== line.plan_code) {
+  // Also on a replay (a redelivered webhook), so a refund whose books failed to post is completed; every step is idempotent per charge.
+  if ((event as any)?.outcome !== "applied" && (event as any)?.to_plan_code !== line.plan_code) {
     const refund = await refundStray(c, inv, charge, `plan_not_applied_${(event as any)?.to_plan_code ?? "unknown"}`)
-    if (refund === "issued") await svc(c).updateBillingInvoices({ id: inv.id, refunded_total: inv.total })
-    return { result: "paid", reason: "plan_not_applied", event, refund }
+    // The refund reverses the books too: credit note, ledger reversal and refunded_total, once per charge (refunds.ts).
+    if (refund === "issued") await require("./refunds").recordStrayRefundLocked(c, inv.id, charge, now)
+    return { result: replayed ? "replayed" : "paid", reason: "plan_not_applied", event, refund }
   }
   return { result: replayed ? "replayed" : "paid", event }
 }
