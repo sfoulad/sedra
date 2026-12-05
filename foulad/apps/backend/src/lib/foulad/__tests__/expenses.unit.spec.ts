@@ -1,6 +1,6 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { getCapability, describeCapability } from "../capabilities"
-import { assertExpenseAmount, bucketOfDate, datesInPeriod, isValidDate, withExpenses, expenseView, money, writeResult, EXPENSE_CATEGORY_IDS } from "../expenses"
+import { assertExpenseAmount, assertVatAmount, bucketOfDate, datesInPeriod, deleteExpense, isValidDate, previewExpense, updateExpense, withExpenses, expenseView, money, writeResult, EXPENSE_CATEGORY_IDS } from "../expenses"
 import { decimalsOf } from "../offline-payments"
 import { PERMISSIONS, hasPermission } from "../permissions"
 import { approvalPresentation } from "../approval-kinds"
@@ -196,3 +196,120 @@ describe("finance.expenses capabilities", () => {
     expect(ROUTE_COVERAGE["GET finance/expenses/[id]/attachment"]).toHaveProperty("exempt")
   })
 })
+
+describe("input VAT on expenses (finance S0)", () => {
+  const code = (fn: () => unknown) => { try { fn() } catch (e: any) { const j = e.toJSON(); return { reason: j.details.reason, ar: j.user_message?.ar } } return null }
+
+  it("accepts VAT below the gross amount for a registered business, with the currency's decimals", () => {
+    expect(assertVatAmount(1.1, "12.100", "bhd", true)).toBe("1.100")
+    expect(assertVatAmount(0.001, "0.002", "bhd", true)).toBe("0.001")
+    expect(assertVatAmount(1.15, "12.00", "usd", true)).toBe("1.15")
+  })
+  it("refuses VAT for a business that is not VAT registered", () => {
+    expect(code(() => assertVatAmount(1, "12.000", "bhd", false))).toMatchObject({ reason: "vat_not_registered", ar: expect.any(String) })
+  })
+  it("refuses VAT equal to or above the amount, zero, negative and a 4th decimal", () => {
+    expect(code(() => assertVatAmount(12, "12.000", "bhd", true))?.reason).toBe("invalid_vat_amount")
+    expect(code(() => assertVatAmount(13, "12.000", "bhd", true))?.reason).toBe("invalid_vat_amount")
+    expect(code(() => assertVatAmount(0, "12.000", "bhd", true))?.reason).toBe("invalid_vat_amount")
+    expect(code(() => assertVatAmount(-1, "12.000", "bhd", true))?.reason).toBe("invalid_vat_amount")
+    expect(code(() => assertVatAmount(1.0005, "12.000", "bhd", true))?.reason).toBe("too_many_decimals")
+    expect(code(() => assertVatAmount(1.005, "12.000", "usd", true))?.reason).toBe("too_many_decimals")
+  })
+
+  it("the view adds vat_amount, net_amount, supplier_vat_number, document_number and source without changing amount", () => {
+    const base = { id: "exp_1", expense_date: "2026-11-02", amount: 11, raw_amount: { value: "11.000" }, currency_code: "bhd", category: "rent", payment_method: "cash", revision: 1, created_by: "usr_m" }
+    expect(expenseView({ ...base, vat_amount: 1, raw_vat_amount: { value: "1.000" }, supplier_vat_number: "123456789012345", document_number: "S-77", source: "manual" }))
+      .toMatchObject({ amount: "11.000", vat_amount: "1.000", net_amount: "10.000", supplier_vat_number: "123456789012345", document_number: "S-77", source: "manual" })
+    // a legacy row (columns added by the migration, all empty) reads as a plain expense
+    expect(expenseView(base)).toMatchObject({ amount: "11.000", vat_amount: null, net_amount: "11.000", supplier_vat_number: null, document_number: null, source: "manual" })
+    expect(expenseView({ ...base, vat_amount: "0.105", raw_vat_amount: { value: "0.105" } })).toMatchObject({ vat_amount: "0.105", net_amount: "10.895" })
+  })
+
+  it("capabilities accept the new fields and stay strict", () => {
+    const create = getCapability("finance.expenses.create")!
+    const ok = { date: "2026-11-02", amount: 11, category: "rent", payment_method: "cash" }
+    expect(create.input.safeParse({ ...ok, vat_amount: 1, supplier_vat_number: "123456789012345", document_number: "S-77" }).success).toBe(true)
+    expect(create.input.safeParse({ ...ok, vat_amount: 0 }).success).toBe(false)
+    expect(create.input.safeParse({ ...ok, net_amount: 10 }).success).toBe(false)
+    expect(create.input.safeParse({ ...ok, source: "supplier_bill" }).success).toBe(false)
+    const update = getCapability("finance.expenses.update")!
+    expect(update.input.safeParse({ id: "exp_1", vat_amount: null, supplier_vat_number: null, document_number: null }).success).toBe(true)
+    expect(update.input.safeParse({ id: "exp_1", source: "manual" }).success).toBe(false)
+  })
+
+  describe("expenses owned by another record", () => {
+    const row = (source: string) => ({ id: "exp_b", tenant_id: "ten_a", vendor_id: null, source, source_id: "bill_1", expense_date: "2026-11-02", amount: 11, currency_code: "bhd", revision: 1, deleted_at: null })
+    const ctx = (source: string) => ({ tenantId: "ten_a", vendorId: null, actor: manager, container: { resolve: () => ({ listExpenses: async () => [row(source)] }) } })
+    it("refuse update and delete with 409 managed_by_source", async () => {
+      for (const fn of [() => updateExpense(ctx("supplier_bill"), "exp_b", { description: "x" }), () => deleteExpense(ctx("supplier_bill"), "exp_b")]) {
+        const e: any = await fn().catch((x) => x)
+        expect(e.toJSON()).toMatchObject({ code: "conflict", details: { reason: "managed_by_source", source: "supplier_bill", source_id: "bill_1" } })
+        expect(e.toJSON().user_message.ar).toBeTruthy()
+        expect(e.status ?? e.toJSON().status).toBeDefined()
+      }
+    })
+  })
+
+  it("preview shows the VAT that will be recorded and validates it", async () => {
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const unreg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: {} }) }) }
+    const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: 11, vat_amount: 1, supplier_vat_number: "1234 5678 9012 345", document_number: " S-77 " })
+    expect(p.will_record).toMatchObject({ amount: "11.000", vat_amount: "1.000", supplier_vat_number: "123456789012345", document_number: "S-77" })
+    await expect(previewExpense({ container: unreg, tenantId: "ten_a" }, { date: "2026-11-02", amount: 11, vat_amount: 1 })).rejects.toMatchObject({ details: { reason: "vat_not_registered" } })
+    await expect(previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: 11, supplier_vat_number: "12345" })).rejects.toMatchObject({ details: { reason: "invalid_vat_number" } })
+  })
+})
+
+describe("decimal strings as amounts (parsed exactly, never rounded)", () => {
+  const reason = (fn: () => unknown) => { try { fn() } catch (e: any) { return e.toJSON().details.reason } return null }
+
+  it("assertExpenseAmount accepts a decimal string and a number alike", () => {
+    expect(assertExpenseAmount("12.345", "bhd")).toBe("12.345")
+    expect(assertExpenseAmount(12.345, "bhd")).toBe("12.345")
+    expect(assertExpenseAmount("5", "bhd")).toBe("5.000")
+    expect(assertExpenseAmount(" 0.105 ", "bhd")).toBe("0.105")
+    expect(assertExpenseAmount("19.99", "usd")).toBe("19.99")
+    expect(assertExpenseAmount("100000000", "bhd")).toBe("100000000.000")
+  })
+  it("refuses more decimals than the currency allows, whatever the form", () => {
+    expect(reason(() => assertExpenseAmount("1.0005", "bhd"))).toBe("too_many_decimals")
+    expect(reason(() => assertExpenseAmount(1.0005, "bhd"))).toBe("too_many_decimals")
+    expect(reason(() => assertExpenseAmount("19.999", "usd"))).toBe("too_many_decimals")
+    expect(reason(() => assertExpenseAmount("5.5", "jpy"))).toBe("too_many_decimals")
+    try { assertExpenseAmount("1.0005", "bhd") } catch (e: any) { expect(e.toJSON()).toMatchObject({ code: "invalid_input", user_message: { ar: expect.any(String) } }) }
+  })
+  it("refuses junk, zero, negatives and amounts above the ceiling", () => {
+    for (const bad of ["", "abc", "1,5", "1e3", "-1", "0", "0.000", "100000000.001"]) expect(reason(() => assertExpenseAmount(bad, "bhd"))).not.toBeNull()
+    expect(reason(() => assertExpenseAmount("abc", "bhd"))).toBe("invalid_amount")
+    expect(reason(() => assertExpenseAmount("0", "bhd"))).toBe("invalid_amount")
+    expect(reason(() => assertExpenseAmount("100000000.001", "bhd"))).toBe("amount_too_large")
+  })
+  it("VAT amounts take both forms and keep the rule: below the gross, within the decimals", () => {
+    expect(assertVatAmount("1.050", "11.550", "bhd", true)).toBe("1.050")
+    expect(assertVatAmount("1.05", "11.550", "bhd", true)).toBe("1.050")
+    expect(assertVatAmount(1.05, "11.550", "bhd", true)).toBe("1.050")
+    expect(reason(() => assertVatAmount("11.550", "11.550", "bhd", true))).toBe("invalid_vat_amount")
+    expect(reason(() => assertVatAmount("1.0005", "11.550", "bhd", true))).toBe("too_many_decimals")
+    expect(reason(() => assertVatAmount("1.05", "11.550", "bhd", false))).toBe("vat_not_registered")
+  })
+  it("the capabilities accept strings and numbers for amount and vat_amount, and stay strict", () => {
+    const ok = { date: "2026-11-02", category: "rent", payment_method: "cash" }
+    const create = getCapability("finance.expenses.create")!
+    for (const amount of [11, "11.550"]) for (const vat of [undefined, 1, "1.050"]) expect(create.input.safeParse({ ...ok, amount, vat_amount: vat }).success).toBe(true)
+    expect(create.input.safeParse({ ...ok, amount: "" }).success).toBe(false)
+    expect(create.input.safeParse({ ...ok, amount: -1 }).success).toBe(false)
+    expect(create.input.safeParse({ ...ok, amount: true }).success).toBe(false)
+    expect(create.input.safeParse({ ...ok, amount: { value: "1" } }).success).toBe(false)
+    const update = getCapability("finance.expenses.update")!
+    expect(update.input.safeParse({ id: "exp_1", amount: "12.345", vat_amount: "1.1" }).success).toBe(true)
+    expect(update.input.safeParse({ id: "exp_1", amount: 12.345, vat_amount: null }).success).toBe(true)
+  })
+  it("preview shows the exact string amount that would be recorded", async () => {
+    const reg = { resolve: () => ({ retrieveTenant: async () => ({ id: "ten_a", default_currency_code: "bhd", timezone: "Asia/Bahrain", settings: { vat: { registered: true, number: "123456789012345" } } }) }) }
+    const p = await previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.55", vat_amount: "1.05" })
+    expect(p.will_record).toMatchObject({ amount: "11.550", vat_amount: "1.050" })
+    await expect(previewExpense({ container: reg, tenantId: "ten_a" }, { date: "2026-11-02", amount: "11.5555" })).rejects.toMatchObject({ details: { reason: "too_many_decimals" } })
+  })
+})
+

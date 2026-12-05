@@ -21,6 +21,13 @@ export const Expense = model
     supplier: model.text().nullable(),
     payment_method: model.enum(["cash", "bank_transfer", "card", "other"]),
     attachment_id: model.text().nullable(),
+    // Input VAT (additive, finance S0): the part of `amount` (gross, as paid) that is VAT, only for VAT-registered businesses.
+    vat_amount: model.bigNumber().nullable(),
+    supplier_vat_number: model.text().nullable(),
+    document_number: model.text().nullable(),
+    // Who owns the row: `manual` (recorded by a person) or a managing source such as `supplier_bill` (changed only through it).
+    source: model.text().default("manual"),
+    source_id: model.text().nullable(),
     revision: model.number().default(1),
     created_by: model.text(),
     created_by_name: model.text().nullable(),

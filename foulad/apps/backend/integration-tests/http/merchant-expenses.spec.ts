@@ -8,6 +8,8 @@ import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { localDate } from "../../src/lib/foulad/expenses"
+import { setVatRegistration } from "../../src/lib/foulad/vat"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 jest.setTimeout(240 * 1000)
 
@@ -99,6 +101,104 @@ medusaIntegrationTestRunner({
         expect(kept.data.history.map((h: any) => h.kind)).toEqual(["created", "deleted"])
         const again = await run(owner(), "finance.expenses.update", { id: b.data.expense.id, amount: 1 })
         expect(again.error.code).toBe("not_found")
+      })
+
+      it("input VAT (finance S0): refused for an unregistered business, validated, exact, historied, and read-only when owned by a source", async () => {
+        const gross = { date: today(), amount: 11.55, category: "inventory_purchase", payment_method: "bank_transfer" }
+        // Not VAT registered: VAT is refused, a plain expense still works and reads back with the additive fields empty.
+        const no = await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1.05 })
+        expect(no.error).toMatchObject({ code: "invalid_input", details: { reason: "vat_not_registered" } })
+        const plain = await run(owner(), "finance.expenses.create", { ...gross, amount: 5 })
+        expect(plain.data.expense).toMatchObject({ amount: "5.000", vat_amount: null, net_amount: "5.000", supplier_vat_number: null, document_number: null, source: "manual" })
+
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345" }, "user_it_exp_owner")
+
+        const made = await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1.05, supplier_vat_number: "1234 5678 9012 345", document_number: " SUP-77 " })
+        expect(made.ok).toBe(true)
+        expect(made.data.expense).toMatchObject({ amount: "11.550", vat_amount: "1.050", net_amount: "10.500", supplier_vat_number: "123456789012345", document_number: "SUP-77", source: "manual", revision: 1 })
+        const id = made.data.expense.id
+
+        // Validation: VAT must be less than the gross, at most 3 decimals, and the supplier VAT number must have 15 digits.
+        expect((await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 11.55 })).error.details.reason).toBe("invalid_vat_amount")
+        expect((await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1.0005 })).error.details.reason).toBe("too_many_decimals")
+        expect((await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1, supplier_vat_number: "12345" })).error.details.reason).toBe("invalid_vat_number")
+
+        // Exact reads: list totals keep meaning the gross; the row carries the split.
+        const list = await run(owner(), "finance.expenses.list", { category: "inventory_purchase" })
+        expect(list.data.totals.by_currency).toEqual([{ currency_code: "bhd", count: 2, total: "16.550" }])
+        expect(list.data.expenses.find((e: any) => e.id === id)).toMatchObject({ vat_amount: "1.050", net_amount: "10.500" })
+
+        // Correcting the amount cannot leave VAT >= amount; a valid correction is historied; null clears the VAT.
+        expect((await run(owner(), "finance.expenses.update", { id, amount: 1 })).error.details.reason).toBe("invalid_vat_amount")
+        const upd = await run(owner(), "finance.expenses.update", { id, if_revision: 1, amount: 22, vat_amount: 2, reason: "Bill correction" })
+        expect(upd.data.expense).toMatchObject({ amount: "22.000", vat_amount: "2.000", net_amount: "20.000", revision: 2 })
+        const cleared = await run(owner(), "finance.expenses.update", { id, vat_amount: null })
+        expect(cleared.data.expense).toMatchObject({ vat_amount: null, net_amount: "22.000", revision: 3 })
+        const got = await run(owner(), "finance.expenses.get", { id })
+        expect(got.data.history.map((h: any) => h.kind)).toEqual(["created", "updated", "updated"])
+        expect(got.data.history[1].changes).toMatchObject({ amount: { from: "11.550", to: "22.000" }, vat_amount: { from: "1.050", to: "2.000" } })
+        expect(got.data.history[2].changes).toMatchObject({ vat_amount: { from: "2.000", to: null } })
+
+        // Dry run previews the VAT without recording.
+        const dry = await run(owner(), "finance.expenses.create", { ...gross, vat_amount: 1.05 }, { dry_run: true })
+        expect(dry.status).toBe("dry_run")
+        expect(JSON.stringify(dry.data)).toContain("1.050")
+
+        // An expense owned by another record (a supplier bill in a later slice) refuses edits and deletes.
+        await getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_expense set source = 'supplier_bill', source_id = 'bill_it_1' where id = ?`, [id])
+        const u = await run(owner(), "finance.expenses.update", { id, description: "x" })
+        expect(u.error).toMatchObject({ code: "conflict", details: { reason: "managed_by_source", source: "supplier_bill", source_id: "bill_it_1" } })
+        const d = await run(owner(), "finance.expenses.delete", { id })
+        expect(d.error).toMatchObject({ code: "conflict", details: { reason: "managed_by_source" } })
+        expect((await run(owner(), "finance.expenses.get", { id })).data.expense).toMatchObject({ source: "supplier_bill", deleted: null })
+
+        // Another business never sees it.
+        expect((await run(otherOwner(), "finance.expenses.get", { id }, { tenant: "exp-other" })).error.code).toBe("not_found")
+      })
+
+      it("amount and vat_amount accept a decimal string as well as a number; extra decimals are refused, never rounded", async () => {
+        // A separate actor: the pipeline limits writes per actor (30 a minute), and the other tests share the owner above.
+        const strOwner = () => ({ ...owner(), id: "user_it_exp_string_owner" })
+        await setVatRegistration(getContainer(), shop.tenant.id, { registered: true, number: "123456789012345" }, "user_it_exp_owner")
+        const base = { date: today(), category: "equipment", payment_method: "card" }
+        const asString = await run(strOwner(), "finance.expenses.create", { ...base, amount: "11.550", vat_amount: "1.050" })
+        const asNumber = await run(strOwner(), "finance.expenses.create", { ...base, amount: 11.55, vat_amount: 1.05 })
+        for (const r of [asString, asNumber]) expect(r.data.expense).toMatchObject({ amount: "11.550", vat_amount: "1.050", net_amount: "10.500" })
+        // Short strings are padded to the currency decimals; whitespace is trimmed.
+        expect((await run(strOwner(), "finance.expenses.create", { ...base, amount: " 5.5 " })).data.expense.amount).toBe("5.500")
+
+        // A 4th decimal is refused in every form (invalid_input / too_many_decimals), and nothing is recorded.
+        for (const input of [{ amount: "1.0005" }, { amount: 1.0005 }, { amount: "10", vat_amount: "1.0005" }, { amount: "10", vat_amount: 1.0005 }]) {
+          const bad = await run(strOwner(), "finance.expenses.create", { ...base, ...input })
+          expect(bad.error).toMatchObject({ code: "invalid_input", details: { reason: "too_many_decimals" } })
+        }
+        for (const amount of ["abc", "1e3", "-1", "0"]) {
+          expect((await run(strOwner(), "finance.expenses.create", { ...base, amount })).error.code).toBe("invalid_input")
+        }
+        expect((await run(strOwner(), "finance.expenses.list", {})).data.count).toBe(3)
+
+        // Update takes strings too, with the same exactness and the VAT-below-amount rule.
+        const id = asString.data.expense.id
+        const upd = await run(strOwner(), "finance.expenses.update", { id, amount: "22.000", vat_amount: "2.000" })
+        expect(upd.data.expense).toMatchObject({ amount: "22.000", vat_amount: "2.000", net_amount: "20.000", revision: 2 })
+        expect((await run(strOwner(), "finance.expenses.update", { id, amount: "22.0001" })).error.details.reason).toBe("too_many_decimals")
+        expect((await run(strOwner(), "finance.expenses.update", { id, vat_amount: "22" })).error.details.reason).toBe("invalid_vat_amount")
+
+        // The same through the app route (JSON body with strings), as Sedra Apple sends it.
+        const c = getContainer()
+        const issued = await issueSession(c, (await (async () => {
+          const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "exp-string-owner@example.test" }] } as any })
+          const uid = (result as any)[0].id as string
+          await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: shop.tenant.id, actor_type: "user", actor_id: uid, role: "manager" }])
+          return uid
+        })()), "email")
+        const H = { headers: { authorization: `Bearer ${issued.access_token}`, "idempotency-key": "it-exp-string-app-1" }, validateStatus: () => true }
+        const viaApp = await api.post("/sedra/app/businesses/exp-shop/finance/expenses", { ...base, amount: "3.250", vat_amount: "0.250" }, H)
+        expect(viaApp.status).toBe(200)
+        expect(viaApp.data.expense).toMatchObject({ amount: "3.250", vat_amount: "0.250", net_amount: "3.000" })
+        const tooMany = await api.post("/sedra/app/businesses/exp-shop/finance/expenses", { ...base, amount: "3.2501" }, { ...H, headers: { ...H.headers, "idempotency-key": "it-exp-string-app-2" } })
+        expect(tooMany.status).toBe(400)
+        expect(tooMany.data.error.details.reason).toBe("too_many_decimals")
       })
 
       it("replays the same idempotency key instead of recording twice", async () => {

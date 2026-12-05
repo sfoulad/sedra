@@ -1,0 +1,113 @@
+const eligible = jest.fn()
+const bizOf = jest.fn()
+const ents = jest.fn()
+jest.mock("../erp/outbox", () => ({ erpEligible: (...a: any[]) => eligible(...a) }))
+jest.mock("../erp/business", () => ({ erpBusinessOf: (...a: any[]) => bizOf(...a) }))
+jest.mock("../business-modules", () => ({ entitlementsOf: (...a: any[]) => ents(...a) }))
+
+import { FouladError } from "../errors"
+import { decimalize, resolveReportDates, runFinanceReport } from "../erp/finance-reports"
+
+const config = { url: "http://gw.test", keyId: "k", secret: "test-secret-not-real", timeoutMs: 1000 }
+const NOW = new Date("2026-12-05T10:00:00Z")
+const reply = (status: number, body: any, seen: any[] = []) => async (url: string, init: any) => { seen.push({ url, init }); return { status, text: async () => JSON.stringify(body) } }
+const active = () => {
+  eligible.mockResolvedValue({ ok: true, tenant: { timezone: "Asia/Bahrain" } })
+  bizOf.mockResolvedValue({ state: "ready", erp_business_id: "sb0123abcd" })
+  ents.mockResolvedValue({ features: { erp_accounting: true } })
+}
+const run = (input: any, send: any, extra: any = {}) => runFinanceReport({}, "tnt_1", input, { config, now: NOW, env: {}, send: { fetchImpl: send }, ...extra })
+
+beforeEach(() => { jest.resetAllMocks() })
+
+describe("finance report dates", () => {
+  it("resolves presets in the business timezone", () => {
+    const d = (period: any, report: any = "vat") => resolveReportDates({ period, report }, "Asia/Bahrain", NOW)
+    expect(d(undefined)).toEqual({ from: "2026-12-01", to: "2026-12-05", preset: "this_month" })
+    expect(d("last_month")).toEqual({ from: "2026-11-01", to: "2026-11-30", preset: "last_month" })
+    expect(d("this_quarter")).toMatchObject({ from: "2026-10-01", to: "2026-12-05" })
+    expect(d("last_quarter")).toMatchObject({ from: "2026-07-01", to: "2026-09-30" })
+    expect(d("last_year")).toMatchObject({ from: "2025-01-01", to: "2025-12-31" })
+    expect(d("this_year", "balance_sheet")).toMatchObject({ from: null, to: "2026-12-05" })
+    expect(resolveReportDates({ period: "today", report: "vat" }, "Asia/Bahrain", new Date("2026-12-05T22:00:00Z")).to).toBe("2026-12-06")
+  })
+  it("validates custom ranges", () => {
+    const bad = (i: any) => { try { resolveReportDates(i, "Asia/Bahrain", NOW) } catch (e: any) { return e.details.reason } }
+    expect(bad({ report: "vat", from: "2026-02-31", to: "2026-03-01" })).toBe("erp_report_invalid")
+    expect(bad({ report: "vat", from: "2026-03-02", to: "2026-03-01" })).toBe("erp_report_invalid")
+    expect(bad({ report: "vat", to: "2026-03-01" })).toBe("erp_report_invalid")
+    expect(bad({ report: "vat", period: "today", from: "2026-03-01", to: "2026-03-02" })).toBe("erp_report_invalid")
+    expect(bad({ report: "vat", from: "2024-01-01", to: "2026-03-02" })).toBe("erp_report_invalid")
+    expect(resolveReportDates({ report: "receivables", to: "2026-03-02" }, "Asia/Bahrain")).toEqual({ from: null, to: "2026-03-02", preset: null })
+  })
+})
+
+describe("decimalize", () => {
+  it("turns numbers into 3-decimal strings and keeps the rest", () => {
+    expect(decimalize({ a: 1.5, b: [{ c: 0 }], d: true, e: "x", f: null })).toEqual({ a: "1.500", b: [{ c: "0.000" }], d: true, e: "x", f: null })
+  })
+})
+
+describe("runFinanceReport", () => {
+  it("returns ERP's VAT numbers as decimal strings with the currency and sends a signed read to the business's own id", async () => {
+    active()
+    const seen: any[] = []
+    const out: any = await run({ report: "vat", period: "last_month" }, reply(200, { message: { ok: true, report: "vat", company: "Acme Co", currency: "BHD", from_date: "2026-11-01", to_date: "2026-11-30", output: [{ account: "VAT Output", amount: 10 }], input: [], total_output: 10, total_input: 2.5, net_payable: 7.5 } }, seen))
+    expect(out).toMatchObject({ available: true, status: "beta", report: "vat", currency: "BHD", period: { from_date: "2026-11-01", to_date: "2026-11-30" }, notes: { filing_supported: false } })
+    expect(out.data).toEqual({ output: [{ account: "VAT Output", amount: "10.000" }], input: [], total_output: "10.000", total_input: "2.500", net_payable: "7.500" })
+    expect(JSON.stringify(out)).not.toContain("Acme")
+    expect(seen).toHaveLength(1)
+    expect(seen[0].init.headers["X-Sedra-Business"]).toBe("sb0123abcd")
+    expect(JSON.parse(seen[0].init.body.toString())).toEqual({ report: "vat", from_date: "2026-11-01", to_date: "2026-11-30" })
+  })
+  it("passes statement_balance, party_id and account through for the right reports", async () => {
+    active()
+    const seen: any[] = []
+    const ok = (r: string, extra: any = {}) => reply(200, { message: { ok: true, report: r, currency: "BHD", ...extra } }, seen)
+    await run({ report: "bank_reconciliation", to: "2026-11-30", statement_balance: "100.500" }, ok("bank_reconciliation", { difference: -1 }))
+    await run({ report: "customer_statement", period: "last_month", party_id: "cus_1" }, ok("customer_statement"))
+    expect(JSON.parse(seen[0].init.body.toString())).toEqual({ report: "bank_reconciliation", to_date: "2026-11-30", statement_balance: "100.500" })
+    expect(JSON.parse(seen[1].init.body.toString())).toMatchObject({ party_id: "cus_1" })
+  })
+  it("gives an empty state, with no ERP call, for a business without an active binding", async () => {
+    const send = jest.fn()
+    eligible.mockResolvedValue({ ok: false, reason: "not_test_business" })
+    expect(await run({ report: "cash_flow", period: "today" }, send)).toMatchObject({ available: false, reason: "erp_not_active", detail: "not_test_business", data: null, status: "beta" })
+    active(); bizOf.mockResolvedValue({ state: "provisioning", erp_business_id: "sb0123abcd" })
+    expect(await run({ report: "cash_flow", period: "today" }, send)).toMatchObject({ available: false, detail: "ledger_not_ready" })
+    bizOf.mockResolvedValue(null)
+    expect(await run({ report: "cash_flow", period: "today" }, send)).toMatchObject({ detail: "ledger_none" })
+    active()
+    expect(await run({ report: "cash_flow", period: "today" }, send, { config: null })).toMatchObject({ detail: "gateway_not_configured" })
+    expect(send).not.toHaveBeenCalled()
+  })
+  it("still rejects a bad request for a business without ERP", async () => {
+    eligible.mockResolvedValue({ ok: false, reason: "disabled" })
+    await expect(run({ report: "vat", from: "x", to: "y" }, jest.fn())).rejects.toBeInstanceOf(FouladError)
+  })
+  it("gates the VAT report on features.erp_accounting but not other reports", async () => {
+    active(); ents.mockResolvedValue({ features: { erp_accounting: false } })
+    const send = reply(200, { message: { ok: true, report: "cash_flow", currency: "BHD" } })
+    expect(await run({ report: "vat", period: "today" }, jest.fn())).toMatchObject({ available: false, detail: "not_in_plan" })
+    expect(await run({ report: "cash_flow", period: "today" }, send)).toMatchObject({ available: true })
+  })
+  it("maps ERP outcomes to errors", async () => {
+    active()
+    const err = async (status: number, body: any = {}) => run({ report: "customer_statement", period: "today", party_id: "p" }, reply(status, body)).catch((e) => e)
+    expect((await err(422, { message: { detail: "party_id: x" } })).details).toMatchObject({ reason: "erp_report_invalid" })
+    expect((await err(404)).code).toBe("not_found")
+    const r = await err(503)
+    expect(r.status).toBe(503)
+    expect(r.details).toMatchObject({ reason: "erp_retryable", retry_after_seconds: 30 })
+    expect((await err(403)).details).toMatchObject({ reason: "erp_report_failed" })
+  })
+  it("keeps nothing between calls (two businesses, two ids)", async () => {
+    active()
+    const seen: any[] = []
+    const f = reply(200, { message: { ok: true, report: "receivables", currency: "BHD", rows: [], total_outstanding: 0 } }, seen)
+    await run({ report: "receivables", to: "2026-11-30" }, f)
+    bizOf.mockResolvedValue({ state: "ready", erp_business_id: "sb9999zzzz" })
+    await run({ report: "receivables", to: "2026-11-30" }, f)
+    expect(seen.map((s) => s.init.headers["X-Sedra-Business"])).toEqual(["sb0123abcd", "sb9999zzzz"])
+  })
+})
