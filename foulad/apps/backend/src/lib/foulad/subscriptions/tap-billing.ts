@@ -229,3 +229,50 @@ export function tapWebhookHashValid(body: any, hashstring: unknown, secretKey: s
   const want = crypto.createHmac("sha256", secretKey).update(tapHashString(body)).digest("hex")
   return safeEqual(want, String(hashstring).toLowerCase())
 }
+
+/* ---------------------------------------------------------------- refunds and reversals */
+
+/**
+ * A refund's state from Tap's status word. Tap's refund objects use the words the merchant gateway already maps
+ * (gateways/tap.ts `refundStatus`): REFUNDED (and SUCCEEDED) is final, FAILED / DECLINED / CANCELLED / REJECTED is a
+ * failure, everything else (including a word we do not know) stays pending and is re-read later, never applied.
+ */
+export function tapRefundState(raw: unknown): "succeeded" | "failed" | "pending" {
+  const s = String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "_")
+  if (s === "REFUNDED" || s === "SUCCEEDED") return "succeeded"
+  if (["FAILED", "DECLINED", "CANCELLED", "REJECTED"].includes(s)) return "failed"
+  return "pending"
+}
+
+/**
+ * Charge statuses that mean Tap took the money back from the merchant (a reversal or chargeback). Tap's documented
+ * charge statuses (gateways/tap.ts `TAP_STATUS`) have no such word, so this list is deliberately minimal and is the one place
+ * to extend once Tap sandbox confirms how a chargeback is reported. An unknown status is never treated as a reversal.
+ */
+export const TAP_CHARGE_REVERSAL_STATUSES: readonly string[] = ["REVERSED"]
+export const isReversedCharge = (charge: any) => TAP_CHARGE_REVERSAL_STATUSES.includes(String(charge?.status ?? "").trim().toUpperCase())
+
+/** POST /v2/refunds { charge_id, amount, currency, reason }. Refunds the captured charge; `reference.merchant` and `reference.idempotent` are our refund row id, so a retry after a lost answer cannot create a second refund (Tap has no refund list call in this transport, so the idempotent reference is the guard). */
+export async function createTapRefund(r: { charge_id: string; amount: string; currency_code: string; reason: string; refund_id: string; tenant_id: string; invoice_id: string; webhook_url: string }) {
+  const body = {
+    charge_id: r.charge_id, amount: Number(fixed(Number(r.amount), r.currency_code)), currency: r.currency_code.toUpperCase(),
+    reason: r.reason.slice(0, 200), description: `Sedra subscription refund ${r.refund_id}`.slice(0, 200),
+    reference: { merchant: r.refund_id, idempotent: r.refund_id }, metadata: { tenant_id: r.tenant_id, invoice_id: r.invoice_id, refund_id: r.refund_id }, post: { url: r.webhook_url },
+  }
+  const j = await call("POST", "/v2/refunds", body)
+  if (!j?.id) throw new FouladError("conflict", "Tap did not create the refund", { reason: "tap_declined" })
+  return { refund_id: String(j.id) }
+}
+
+/** The server-side truth of one refund. Nothing is recorded until it is read back here. */
+export async function retrieveTapRefund(refundId: string): Promise<any> {
+  const r = await call("GET", `/v2/refunds/${encodeURIComponent(refundId)}`)
+  if (!r?.id || r.id !== refundId) throw new FouladError("conflict", "Tap returned a different refund", { reason: "refund_mismatch" })
+  return r
+}
+
+/** The provider fee returned with a refund, when Tap reports one (a positive decimal in the refund's currency); otherwise null. Never guessed. */
+export function reportedFeeRefund(refund: any): string | null {
+  const v = refund?.fee_refunded_amount
+  return v !== undefined && v !== null && /^\d{1,9}(\.\d{1,3})?$/.test(String(v)) ? String(v) : null
+}

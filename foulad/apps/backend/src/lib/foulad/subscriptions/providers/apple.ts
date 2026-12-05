@@ -2,6 +2,7 @@ import { FouladError } from "../../errors"
 import { assertChargingAllowed, isChargingLive } from "../charging-guard"
 import type { Cycle, SubscriptionEvent, SubscriptionEventType } from "../types"
 import type { BillingProvider } from "./types"
+import { appleEnabled } from "../provider-pricing"
 import { appAccountTokenToTenantId, tenantIdToAppAccountToken } from "./account-token"
 
 /**
@@ -55,15 +56,12 @@ export interface AppleRenewalInfo {
 
 export type AppleProductTable = Record<string, { plan_code: string; cycle: Cycle }>
 
-/** App Store product id -> plan and cycle. One row per self-service paid package and cycle. */
-export const APPLE_PRODUCTS: AppleProductTable = {
-  "sedra.pro.monthly": { plan_code: "pro", cycle: "monthly" },
-  "sedra.pro.yearly": { plan_code: "pro", cycle: "yearly" },
-  "sedra.growth.monthly": { plan_code: "growth", cycle: "monthly" },
-  "sedra.growth.yearly": { plan_code: "growth", cycle: "yearly" },
-}
-
-export const appleProductId = (plan_code: string, cycle: Cycle, table: AppleProductTable = APPLE_PRODUCTS): string | null =>
+/**
+ * App Store product ids come from the commercial catalogue (`offer.provider_prices.apple.product_ids`, see
+ * provider-pricing.ts `appleProductTable`), never from code. An adapter built without a table maps nothing: a product it does
+ * not know is not applied to any plan.
+ */
+export const appleProductId = (plan_code: string, cycle: Cycle, table: AppleProductTable = {}): string | null =>
   Object.entries(table).find(([, v]) => v.plan_code === plan_code && v.cycle === cycle)?.[0] ?? null
 
 /**
@@ -93,7 +91,7 @@ export function mapAppleNotification(notificationType: string, subtype?: string)
 const iso = (ms: unknown) => (typeof ms === "number" && Number.isFinite(ms) ? new Date(ms).toISOString() : undefined)
 
 export function createAppleProvider(opts: { products?: AppleProductTable } = {}): BillingProvider<AppleVerifier> {
-  const products = opts.products ?? APPLE_PRODUCTS
+  const products = opts.products ?? {}
   return {
     id: "apple",
     invoicing: "provider",
@@ -103,12 +101,14 @@ export function createAppleProvider(opts: { products?: AppleProductTable } = {})
       const environment = o.environment ?? "production"
       // Apple Production takes real money; Sandbox (TestFlight) never does.
       if (environment === "production") assertChargingAllowed("Apple production purchase")
-      const product_id = appleProductId(plan.code, cycle, products)
+      // Apple is optional and off until the owner enables it (and its prices and product ids are configured).
+      if (!appleEnabled()) throw new FouladError("forbidden", "Apple In-App Purchase is not enabled", { reason: "provider_not_enabled", provider: "apple" })
+      const product_id = appleProductId(plan.code, cycle, o.products ?? products)
       if (!product_id) throw new FouladError("conflict", `No App Store product for ${plan.code} (${cycle})`, { reason: "apple_product_not_configured" })
       return { kind: "storekit", product_id, app_account_token: tenantIdToAppAccountToken(account.tenant_id), environment }
     },
 
-    async normalizeEvent(raw, verifier) {
+    async normalizeEvent(raw, verifier, ctx) {
       const signed = (raw as { signedPayload?: unknown } | null)?.signedPayload
       if (typeof signed !== "string" || !signed) throw new FouladError("invalid_input", "Missing signedPayload", { reason: "invalid_event" })
       const n = await verifier.verifyJws<AppleNotificationPayload>(signed)
@@ -124,7 +124,7 @@ export function createAppleProvider(opts: { products?: AppleProductTable } = {})
       // Which product the event is about: a downgrade or a no-subtype renewal preference change takes effect at the
       // next renewal, so it names the product Apple will renew with; everything else names the current transaction.
       const nextProduct = n.notificationType === "DID_CHANGE_RENEWAL_PREF" && n.subtype !== "UPGRADE" ? renewal?.autoRenewProductId ?? tx.productId : tx.productId
-      const mapped = products[nextProduct]
+      const mapped = (ctx?.products ?? products)[nextProduct]
       const event: SubscriptionEvent = {
         provider: "apple",
         provider_event_id: n.notificationUUID,

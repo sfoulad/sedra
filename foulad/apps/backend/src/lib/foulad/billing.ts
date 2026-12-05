@@ -22,7 +22,11 @@ async function planFor(c: C, tenant: any) {
 }
 
 /** prices: { "<currency>": { "monthly": "15.000", "yearly": "150.000" } } — configuration, may be empty. */
-export function priceOf(plan: any, cycle: "monthly" | "yearly", currency: string): string | null {
+export function priceOf(plan: any, cycle: "monthly" | "yearly", currency: string, provider?: string | null): string | null {
+  // A provider with its own price for this plan (offer.provider_prices, for example Apple) charges that; everyone else, Tap
+  // included, charges the default price.
+  const own = provider ? require("./subscriptions/provider-pricing").providerPriceOf(plan, provider, cycle, currency) : null
+  if (own) return fmtMoney(own, currency)
   const v = plan?.prices?.[currency.toLowerCase()]?.[cycle]
   if (v === undefined || v === null) return null
   const s = String(v)
@@ -48,7 +52,18 @@ export const invoiceView = (i: any) => ({
   // Additive (subscription billing through a provider).
   provider: i.provider ?? null, kind: i.kind ?? null, fee_source: i.fee_source ?? null, fee_rate: i.fee_rate ?? null, fee_amount: i.fee_amount ?? null, net_amount: i.net_amount ?? null,
   payment_url: i.payment_url ?? null,
+  // Additive (refunds): a credit note names the invoice it credits; a paid invoice reports what was refunded or charged back.
+  credit_for_invoice_id: i.credit_for_invoice_id ?? null,
+  refunded_total: i.refunded_total ?? "0",
+  refund_status: i.kind === "credit_note" ? null : refundStatusOf(i),
 })
+
+/** none | partially_refunded | refunded, from the invoice's total and what was refunded (refunds.ts). */
+export function refundStatusOf(i: { total?: any; refunded_total?: any }): "none" | "partially_refunded" | "refunded" {
+  const r = i.refunded_total ?? "0"
+  if (!MathBN.gt(r, 0)) return "none"
+  return !MathBN.lt(r, i.total ?? 0) ? "refunded" : "partially_refunded"
+}
 
 export async function billingOverview(c: C, tenantId: string) {
   const a = await ensureAccount(c, tenantId)
@@ -128,7 +143,7 @@ export async function createInvoice(c: C, tenantId: string, period: string, acto
   const tenant = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
   const plan = opts.plan ?? (await planFor(c, tenant))
   const cycle = opts.cycle ?? a.cycle
-  const price = opts.line ? fmtMoney(opts.line.amount, a.currency_code) : priceOf(plan, cycle, a.currency_code)
+  const price = opts.line ? fmtMoney(opts.line.amount, a.currency_code) : priceOf(plan, cycle, a.currency_code, opts.provider)
   if (!plan || !price) throw new FouladError("conflict", "The business's plan has no price for its billing cycle and currency", { reason: "no_price" })
   const rate = String(process.env.SEDRA_BILLING_TAX_RATE ?? "0")
   const tax = fmtMoney(MathBN.div(MathBN.mult(price, rate), 100), a.currency_code)
@@ -137,7 +152,7 @@ export async function createInvoice(c: C, tenantId: string, period: string, acto
   const inv = await svc(c).createBillingInvoices({
     tenant_id: tenantId, account_id: a.id, number: `SDR-${a.mode === "sandbox" ? "T" : ""}${key.replace(/[^0-9A-Za-z]/g, "")}-${String(seq).padStart(4, "0")}`,
     period: key, status: "draft", mode: a.mode, currency_code: a.currency_code,
-    lines: [{ description: opts.line?.description ?? `${plan.name} (${cycle}, ${period})`, plan_code: plan.code, plan_version: plan.version, cycle, quantity: 1, unit_amount: price, amount: price, service_start: start.toISOString(), service_end: end.toISOString() }],
+    lines: [{ description: opts.line?.description ?? `${plan.name} (${cycle}, ${period})`, plan_code: plan.code, plan_version: plan.version, cycle, quantity: 1, unit_amount: price, amount: price, service_start: start.toISOString(), service_end: end.toISOString(), price_provider: opts.provider ?? null }],
     subtotal: price, tax, total: fmtMoney(MathBN.add(price, tax), a.currency_code), created_by: actor,
     ...(opts.kind ? { kind: opts.kind } : {}), ...(opts.provider ? { provider: opts.provider } : {}),
   })
@@ -238,9 +253,11 @@ export async function applyProviderFee(c: C, chargeId: string, fee: string): Pro
   return { result: "updated" }
 }
 
-export async function voidInvoice(c: C, id: string) {
+export async function voidInvoice(c: C, id: string, opts: { checked?: boolean } = {}) {
   const i = await adminInvoice(c, id)
   if (!["draft", "open"].includes(i.status)) throw new FouladError("conflict", "Only draft or open invoices can be voided; paid invoices need a credit note", { reason: "invalid_state" })
+  // An invoice that has a provider charge is never voided blind: the charge is re-read first (tap-flow.ts safeVoid), so a pending or captured payment cannot lose its invoice.
+  if (!opts.checked && i.provider_charge_id) { await require("./subscriptions/tap-flow").voidInvoiceChecked(c, id); return invoiceView(await adminInvoice(c, id)) }
   return invoiceView(await svc(c).updateBillingInvoices({ id, status: "void", voided_at: new Date() }))
 }
 
@@ -269,5 +286,18 @@ export async function platformRevenue(c: C, o: { from: Date; to: Date }) {
     fee_actual: fmtMoney(r.fee_actual ?? 0, r.currency_code), fee_estimated: fmtMoney(r.fee_estimated ?? 0, r.currency_code), net_amount: fmtMoney(r.net_amount ?? r.amount, r.currency_code),
     fees_are_estimated: Number(r.fee_estimated ?? 0) > 0,
   })
-  return { live: rows.filter((r: any) => r.mode === "live").map(fmt), sandbox_test: rows.filter((r: any) => r.mode === "sandbox").map(fmt) }
+  // Additive: the same entries split by the provider that took the money (null = recorded by an administrator).
+  const { rows: byProvider } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select case when b.mode = 'live' and not exists (select 1 from foulad_tenant tx where tx.id = b.tenant_id and ${testBusinessSql("tx")}) then 'live' else 'sandbox' end as mode,
+            b.currency_code, b.provider, count(*)::int as entries, sum(b.amount::numeric)::text as amount
+       from foulad_billing_ledger b
+      where b.deleted_at is null and b.occurred_at >= ? and b.occurred_at < ?
+      group by 1, 2, 3 order by 1, 2, 3`,
+    [o.from.toISOString(), o.to.toISOString()]
+  )
+  const fmtP = (r: any) => ({ provider: r.provider ?? null, currency_code: r.currency_code, entries: r.entries, amount: fmtMoney(r.amount, r.currency_code) })
+  return {
+    live: rows.filter((r: any) => r.mode === "live").map(fmt), sandbox_test: rows.filter((r: any) => r.mode === "sandbox").map(fmt),
+    by_provider: { live: byProvider.filter((r: any) => r.mode === "live").map(fmtP), sandbox_test: byProvider.filter((r: any) => r.mode === "sandbox").map(fmtP) },
+  }
 }
