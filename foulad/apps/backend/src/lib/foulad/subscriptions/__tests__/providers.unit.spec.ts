@@ -1,6 +1,6 @@
 import { FouladError } from "../../errors"
 import { SUBSCRIPTION_CHARGING_LIVE, assertChargingAllowed, isChargingLive, setChargingLiveOverrideForTests } from "../charging-guard"
-import { APPLE_PRODUCTS, appleProductId, createAppleProvider, mapAppleNotification, type AppleVerifier } from "../providers/apple"
+import { appleProductId, createAppleProvider, mapAppleNotification, type AppleVerifier } from "../providers/apple"
 import { appAccountTokenToTenantId, tenantIdToAppAccountToken } from "../providers/account-token"
 import { mapTapEvent, tapProvider, type TapVerifier } from "../providers/tap"
 import { sandboxProvider } from "../providers/sandbox"
@@ -73,7 +73,6 @@ describe("production charging guard", () => {
     // Tap first (primary); none is live. Only the internal sandbox is usable when Tap billing is not configured.
     expect(availableProviders()).toEqual([
       { id: "tap", invoicing: "sedra", live: false, available: false },
-      { id: "apple", invoicing: "provider", live: false, available: false },
       { id: "sandbox", invoicing: "sedra", live: false, available: true },
       { id: "manual", invoicing: "sedra", live: false, available: false },
     ])
@@ -84,7 +83,7 @@ describe("production charging guard", () => {
     const keep = { m: process.env.SEDRA_BILLING_TAP_MODE, k: process.env.SEDRA_BILLING_TAP_SECRET_KEY }
     try {
       delete process.env.SEDRA_BILLING_TAP_MODE; delete process.env.SEDRA_BILLING_TAP_SECRET_KEY
-      expect(availableProviders().map((p) => [p.id, p.live, p.available])).toEqual([["tap", true, false], ["apple", true, false], ["sandbox", false, false], ["manual", true, false]])
+      expect(availableProviders().map((p) => [p.id, p.live, p.available])).toEqual([["tap", true, false], ["sandbox", false, false], ["manual", true, false]])
       process.env.SEDRA_BILLING_TAP_MODE = "live"; process.env.SEDRA_BILLING_TAP_SECRET_KEY = "sk_live_" + "z".repeat(20)
       expect(availableProviders().find((p) => p.id === "tap")!.available).toBe(true)
     } finally {
@@ -150,14 +149,21 @@ describe("manual provider", () => {
 })
 
 describe("Apple App Store Server Notifications v2", () => {
-  const apple = createAppleProvider()
+  // The product table comes from the commercial catalogue (offer.provider_prices.apple.product_ids), never from code.
+  const APPLE_PRODUCTS = {
+    "sedra.pro.monthly": { plan_code: "pro", cycle: "monthly" }, "sedra.pro.yearly": { plan_code: "pro", cycle: "yearly" },
+    "sedra.growth.monthly": { plan_code: "growth", cycle: "monthly" }, "sedra.growth.yearly": { plan_code: "growth", cycle: "yearly" },
+  } as const
+  const apple = createAppleProvider({ products: APPLE_PRODUCTS as any })
+  beforeAll(() => { process.env.SEDRA_BILLING_APPLE_ENABLED = "true" })
+  afterAll(() => { delete process.env.SEDRA_BILLING_APPLE_ENABLED })
 
   it("has the documented provider properties and product table", () => {
     expect(apple.id).toBe("apple")
     expect(apple.invoicing).toBe("provider")
     expect(APPLE_PRODUCTS["sedra.pro.monthly"]).toEqual({ plan_code: "pro", cycle: "monthly" })
-    expect(appleProductId("growth", "yearly")).toBe("sedra.growth.yearly")
-    expect(appleProductId("start", "monthly")).toBeNull()
+    expect(appleProductId("growth", "yearly", APPLE_PRODUCTS as any)).toBe("sedra.growth.yearly")
+    expect(appleProductId("start", "monthly", APPLE_PRODUCTS as any)).toBeNull()
   })
 
   it("startPurchase gives a StoreKit instruction in sandbox and never in production while charging is off", async () => {

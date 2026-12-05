@@ -12,6 +12,7 @@ import { getPolicy } from "../onboarding/policy"
 import { assertChargingAllowed, isChargingLive } from "./charging-guard"
 import { isAllowedReturnUrl, tapUsableNow } from "./tap-billing"
 import { availableProviders as providerList } from "./providers"
+import { appleProductTable, providerPricing } from "./provider-pricing"
 import { advance, applyEvent, cancel, hasPaidAccess, requestChange, normalizeState, type Applied, type LifecycleContext, type Refused } from "./lifecycle"
 import { availableProviders, getProvider, SubscriptionEventSchema } from "./providers"
 import type { PurchaseInstruction } from "./providers"
@@ -316,7 +317,7 @@ export async function changeSubscription(c: C, tenantId: string, input: ChangeIn
         }
         return done
       }
-      const instruction = await getProvider(providerId).startPurchase({ tenant_id: tenantId }, { code: input.plan_code }, input.cycle, { now, direction, event_id: opts.key ? `${tenantId}:${opts.key}` : undefined })
+      const instruction = await getProvider(providerId).startPurchase({ tenant_id: tenantId }, { code: input.plan_code }, input.cycle, { now, direction, event_id: opts.key ? `${tenantId}:${opts.key}` : undefined, ...(providerId === "apple" ? { products: await appleProductTable(c) } : {}) })
       if (instruction.kind !== "applied") return { ...(await subscriptionView(c, tenantId, now)), change: { action: "purchase_started", effective: "requires_purchase", instruction } }
       const applied = await applyResolved(c, tenantId, instruction.event, now)
       if (applied.outcome === "refused") throw new FouladError("forbidden", "The change was refused", { reason: applied.reason })
@@ -395,6 +396,6 @@ export async function subscriptionView(c: C, tenantId: string, now = new Date())
     auto_renews: pm?.auto_renew_supported === true && !s.cancel_at_period_end && hasPaidAccess(s, ctx),
     open_invoice: openInvoice ? { id: openInvoice.id, number: openInvoice.number, kind: openInvoice.kind, total: openInvoice.total, currency_code: openInvoice.currency_code, due_at: openInvoice.due_at, payment_url: openInvoice.payment_url ?? null } : null,
     charging_live: isChargingLive(),
-    available_providers: availableProviders(),
+    available_providers: availableProviders(await providerPricing(c, account.currency_code ?? "bhd")),
   }
 }
