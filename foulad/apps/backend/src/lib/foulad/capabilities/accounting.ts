@@ -4,6 +4,7 @@ import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
+import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
 
 /**
  * Accounting sync with the ERP ledger (ADR 0021), behind SEDRA_ERP_SYNC (unlisted and refused while it is off).
@@ -48,4 +49,26 @@ defineCapability({
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
   },
+})
+
+const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+defineCapability({
+  name: "finance.erp_report",
+  title: "Accounting report from the ledger",
+  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger; filing a VAT return is not supported), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({
+    report: z.enum(FINANCE_REPORTS),
+    period: z.enum(FINANCE_REPORT_PERIODS).optional(),
+    from: reportDate.optional(),
+    to: reportDate.optional(),
+    account: z.string().trim().min(1).max(140).optional(),
+    party_id: z.string().trim().min(1).max(140).optional(),
+    statement_balance: z.string().trim().regex(/^-?\d{1,12}(\.\d{1,3})?$/, "Use a decimal such as 1250.500").optional(),
+  }).strict(),
+  handler: async (ctx, input) => runFinanceReport(ctx.container, ctx.tenantId!, input),
 })
