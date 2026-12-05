@@ -41,7 +41,11 @@ export const OfferSchema = z.object({
     ai_specialists: z.number().int().min(0).max(20).optional(),
   }).strict().default({}),
   /** Never published. Read by the AI execution control and billing only. */
-  internal: z.object({ ai_monthly_ceiling_usd: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).nullable().optional() }).strict().default({}),
+  internal: z.object({
+    ai_monthly_ceiling_usd: z.string().regex(/^\d{1,4}(\.\d{1,2})?$/).nullable().optional(),
+    /** Orders or reservations a shopper may still complete past a monthly limit (checkout in progress). */
+    checkout_overflow: z.number().int().min(0).max(100).default(3),
+  }).strict().default({ checkout_overflow: 3 }),
 }).strict()
 export type Offer = z.infer<typeof OfferSchema>
 

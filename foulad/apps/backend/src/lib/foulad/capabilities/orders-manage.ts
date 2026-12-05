@@ -10,6 +10,7 @@ import { assertCanTransact } from "../onboarding/verification"
 import { setOrderMetadataKey } from "../order-metadata"
 import { settleCancelRequests } from "../customer-requests"
 import { identifyStaffContact, requireStaffActor } from "../staff-identification"
+import { assertUsage, withUsageLock } from "../usage-limits"
 
 /**
  * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
@@ -94,7 +95,8 @@ defineCapability({
     if (!region || !sc) throw new FouladError("conflict", "This business has no storefront region or sales channel")
     const [first, ...rest] = (contact?.name ?? "").trim().split(/\s+/)
     const address = i.shipping_address ?? (contact?.name || contactPhone ? { first_name: first || undefined, last_name: rest.join(" ") || undefined, phone: contactPhone ?? undefined, country_code: "bh" } : undefined)
-    const { result: order } = await createOrderWorkflow(c).run({
+    // limits.monthly_orders (no checkout overflow for orders recorded by the business): checked and created under one lock.
+    const { result: order } = await withUsageLock(c, ctx.tenantId!, "monthly_orders", async () => { await assertUsage(c, ctx.tenantId!, "monthly_orders"); return createOrderWorkflow(c).run({
       input: {
         region_id: region.id, sales_channel_id: sc, currency_code: tenant.default_currency_code, status: "pending",
         ...(customerId ? { customer_id: customerId } : {}), ...(email ? { email } : {}),
@@ -107,7 +109,7 @@ defineCapability({
           ...(identity === "staff_recorded" ? { staff_contact: { name: contact?.name ?? null, phone: contactPhone, email } } : {}),
         },
       } as any,
-    })
+    }) })
     // createOrderWorkflow does not reserve stock; reserve it so fulfilment works and stock is held.
     const [location] = await TenantScope.stockLocationIds(c, ctx.tenantId!)
     const { data: full } = await query.graph({ entity: "order", fields: ["id", "display_id", "items.id", "items.variant_id", "items.quantity"], filters: { id: (order as any).id } })
