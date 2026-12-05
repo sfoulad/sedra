@@ -2,7 +2,6 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { BUSINESS_MEMORY_MODULE } from "../../modules/business-memory"
 import { TenantScope } from "./scope"
 import { featureEnabled } from "./feature-flags"
-import { storeOf } from "./native-ai/run-assignment"
 
 /**
  * Commerce events in the Living Office feed (Sedra-Apple, 2026-11-30): source commerce_event, origin system,
@@ -59,11 +58,8 @@ async function resolve(c: any, name: string, data: any): Promise<Resolved | null
 export async function recordCommerceEvent(c: any, name: string, data: any, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const def = COMMERCE_EVENTS[name]
   if (!def) return false
-  // Only for businesses the Living Office serves: nothing at all (not even a read) while the release flag is off,
-  // and no lookup of the order while no business is activated.
+  // Only for businesses the Living Office serves: nothing at all (not even a read) while its kill switch is set.
   if (!featureEnabled("living_office", env)) return false
-  const control = await storeOf(c).control()
-  if (!Object.keys(control.office_activations ?? {}).length) return false
   const r = await resolve(c, name, data)
   if (!r) return false
   const { officeEnabled } = require("./capabilities/office")

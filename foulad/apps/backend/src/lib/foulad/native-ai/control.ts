@@ -106,16 +106,14 @@ export function buildGateOpen(c: Pick<Control, "office_build_gate">, env: Record
 }
 
 /**
- * A business is activated for the Living Office when the release flag is on, the platform gate passes for the running
- * build, and the business's persistent record has every step (Core checks, Sedra-Apple's confirmation, owner approval).
- * A deploy keeps it; deactivation removes the record.
+ * The Living Office serves a business when its release switch is on (default) and the automatic platform build gate
+ * passes for the running build. Owner directive 2026-12-05 (enable by default): no per-business owner approval or
+ * Sedra-Apple confirmation is needed any more; a business record in `office_activations` only stores its automatic
+ * Core checks. AI spend is separate and keeps its own controls (eligibility below: credits, ceilings, approvals).
  */
-export function officeActivated(c: Pick<Control, "office_activations" | "office_build_gate" | "apple_confirmation">, tenantId: string, env: Record<string, string | undefined> = process.env): boolean {
+export function officeActivated(c: Pick<Control, "office_activations" | "office_build_gate" | "apple_confirmation">, _tenantId: string, env: Record<string, string | undefined> = process.env): boolean {
   if (!featureEnabled("living_office", env)) return false
-  if (!buildGateOpen(c, env)) return false
-  const a = c.office_activations?.[tenantId]
-  // Apple's confirmation: the one control-level confirmation, or (older records) the business's own.
-  return !!(a?.core_checks?.passed_at && (a.apple_confirmed_at || appleConfirmed(c, env)) && a.owner_approved_by && a.owner_approved_at)
+  return buildGateOpen(c, env)
 }
 
 /** Owner NA5: runs estimated above this need a person's approval first ($0.25 = 2500 usd_e4). */

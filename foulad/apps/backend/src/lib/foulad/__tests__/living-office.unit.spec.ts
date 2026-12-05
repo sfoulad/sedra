@@ -18,8 +18,8 @@ import { assistant, ctxOf, fakeClock, fakeContainer, person, run } from "./busin
  * test businesses.
  */
 const MIN = 60_000
-// Release flags on and the running build = the activated one (the flags-off behaviour has its own describe below).
-const FLAGS_ON = { SEDRA_LIVING_OFFICE: "1", SEDRA_BUSINESS_WORKSPACE: "1", FOULAD_BUILD_SHA: "abc1234" }
+// Release switches are on by default (owner directive 2026-12-05); the running build = the one whose checks passed (the kill-switch behaviour has its own describe below).
+const FLAGS_ON = { FOULAD_BUILD_SHA: "abc1234" }
 Object.assign(process.env, FLAGS_ON)
 const ACTIVE = { deployed_sha: "abc1234", core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
 const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
@@ -75,10 +75,13 @@ describe("living office: native assignments are gated", () => {
     process.env.SEDRA_NATIVE_AI = "enabled"
     await expect(assign(setup({ control: { ...OPEN, enabled: false } }).c)).rejects.toMatchObject({ details: { detail: "disabled" } })
     await expect(assign(setup({ control: { ...OPEN, allowed_tenants: [] } }).c)).rejects.toMatchObject({ details: { detail: "not_allowed" } })
-    // A real (non-test) business with a persistent activation is served; one without a record is not.
+    // A real (non-test) business is served once the build gate passes, with or without a per-business record (no owner approval any more); a closed build gate or the office kill switch stops it.
     await expect(assign(setup({ tenant: { handle: "real-shop" } }).c)).resolves.toBeDefined()
-    await expect(assign(setup({ tenant: { handle: "real-shop" }, control: { ...OPEN, office_activations: {} } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
-    await expect(assign(setup({ control: { ...OPEN, office_activations: {} } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    await expect(assign(setup({ tenant: { handle: "real-shop" }, control: { ...OPEN, office_activations: {} } }).c)).resolves.toBeDefined()
+    await expect(assign(setup({ tenant: { handle: "real-shop" }, control: { ...OPEN, office_build_gate: { ...GATE, sha: "other" } } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    await expect(assign(setup({ control: { ...OPEN, office_build_gate: { ...GATE, passed: false } } }).c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
+    process.env.SEDRA_DISABLE_LIVING_OFFICE = "1"
+    try { await expect(assign(setup().c)).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } }) } finally { delete process.env.SEDRA_DISABLE_LIVING_OFFICE }
     await expect(assign(setup({ control: { ...OPEN, suspended_at: new Date() } }).c)).rejects.toMatchObject({ details: { reason: "ai_budget_suspended" } })
   })
 
@@ -278,8 +281,8 @@ describe("living office: feed contract", () => {
   })
 
   it("shows the names and looks stored by office.personalisation (PR #48), which is not gated by the Living Office", async () => {
-    const s = setup({ control: { ...OPEN, office_activations: {} } })
-    // Personalisation is released standalone (not AI, no activation gate): readable even when the office is off.
+    const s = setup({ control: { ...OPEN, office_build_gate: { ...GATE, passed: false } } })
+    // Personalisation is released standalone (not AI, no activation gate): readable even when the office is off (build gate failed).
     expect((await run("office.personalisation.get", manager(s.c), {})).identities).toHaveLength(6)
     const on = setup()
     await on.c.resolve("foulad_business_memory").createWorkspaceSettings({ tenant_id: "ten_a", office: { specialists: { finance: { display_name: "Omar", palette: { shirt: 3 } } }, seasonal_decorations: true, revision: 1 } })
@@ -497,11 +500,14 @@ describe("living office: Sedra-Apple's answers (specialists, feed, commerce)", (
 })
 
 describe("living office: activation gate", () => {
-  it("requires Core checks, Sedra-Apple confirmation and owner approval, in that order, and a passing platform gate", async () => {
+  it("the office is available when the release switch is on and the platform gate passes, whatever the business record holds (no per-business approval)", async () => {
     expect(officeActivated({ office_activations: { ten_a: ACTIVE }, office_build_gate: GATE }, "ten_a")).toBe(true)
+    expect(officeActivated({ office_activations: {}, office_build_gate: GATE }, "ten_a")).toBe(true)
+    for (const k of ["apple_confirmed_at", "owner_approved_at"]) expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, [k]: null } }, office_build_gate: GATE }, "ten_a")).toBe(true)
     expect(officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a")).toBe(false) // no gate: fails closed
-    for (const k of ["apple_confirmed_at", "owner_approved_at"]) expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, [k]: null } }, office_build_gate: GATE }, "ten_a")).toBe(false)
-    expect(officeActivated({ office_activations: { ten_a: { ...ACTIVE, core_checks: null } }, office_build_gate: GATE }, "ten_a")).toBe(false)
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE }, office_build_gate: { ...GATE, passed: false } }, "ten_a")).toBe(false)
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE }, office_build_gate: GATE }, "ten_a", { FOULAD_BUILD_SHA: "other" })).toBe(false) // gate belongs to another build
+    expect(officeActivated({ office_activations: { ten_a: ACTIVE }, office_build_gate: GATE }, "ten_a", { SEDRA_DISABLE_LIVING_OFFICE: "1" })).toBe(false) // kill switch
     const ctl: any[] = []
     const mod = { listAiExecutionControls: async (f: any) => ctl.filter((r: any) => !f?.key || r.key === f.key), createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
     const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "qa-shop", status: "active" }, { id: "ten_r", handle: "real-shop", status: "active" }, { id: "ten_s", handle: "paused-shop", status: "suspended" }].filter((t) => !f.handle || t.handle === f.handle) }
@@ -521,8 +527,9 @@ describe("living office: activation gate", () => {
     expect((await setControl(c, "user_owner", { if_version: 5, allowed_tenant_handle: null })).allowed_tenants).toEqual([])
   })
 
-  it("serves nothing to a business that is not activated, while assistants' reports keep working", async () => {
-    const s = setup({ control: { ...OPEN, office_activations: {} } })
+  it("serves nothing while the build gate is closed, while assistants' reports keep working; with the gate passing a business with no record is served", async () => {
+    expect((await run("office.feed", manager(setup({ control: { ...OPEN, office_activations: {} } }).c), {})).capabilities.living_office).toBe(true)
+    const s = setup({ control: { ...OPEN, office_build_gate: { ...GATE, passed: false } } })
     for (const n of ["office.feed", "office.ai_usage"]) await expect(run(n, manager(s.c), {})).rejects.toMatchObject({ details: { reason: "living_office_not_enabled" } })
     const ai = ctxOf(s.c, assistant)
     const t = (await run("memory.assignments.save", ai, { title: "Tag products", executor: "assistant", assignee: { type: "assistant", id: "apic_1" } })).assignment

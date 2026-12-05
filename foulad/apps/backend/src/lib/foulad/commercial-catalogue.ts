@@ -103,7 +103,7 @@ export function packageView(plan: any, offer: Offer, currency: string) {
     const v = ent?.[g]?.[id]
     return v === true || (v === undefined && g === "features" && FEATURE_UNSET_VALUES[id] === true)
   }
-  const capabilities = defs.filter((d) => d.kind !== "limit").map((d) => ({ key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, included: included(d.key) }))
+  const capabilities = defs.filter((d) => d.kind !== "limit").map((d) => ({ key: d.key, kind: d.kind, name: d.name, category: d.category, availability: d.availability, beta: d.availability === "preview", included: included(d.key) }))
   const limits: Record<string, number | null> = {}
   for (const d of defs.filter((x) => x.kind === "limit")) {
     const id = d.key.slice("limits.".length)
@@ -152,6 +152,6 @@ export async function publicCatalogue(c: any, currency = "bhd") {
     billing_live: false,
     billing_cycles: ["monthly", "yearly"],
     packages: plans.map(({ plan, offer }) => packageView(plan, offer!, currency)),
-    capability_definitions: entitlementCatalog().map((d) => ({ key: d.key, kind: d.kind, name: d.name, description: d.description, category: d.category, availability: d.availability, ...(d.unit ? { unit: d.unit } : {}) })),
+    capability_definitions: entitlementCatalog().map((d) => ({ key: d.key, kind: d.kind, name: d.name, description: d.description, category: d.category, availability: d.availability, beta: d.availability === "preview", ...(d.unit ? { unit: d.unit } : {}) })),
   }
 }

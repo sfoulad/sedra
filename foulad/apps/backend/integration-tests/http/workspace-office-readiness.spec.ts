@@ -12,19 +12,19 @@ import { offeredScopes } from "../../src/lib/foulad/authz"
 jest.setTimeout(240 * 1000)
 
 /**
- * Readiness of Business Workspace (SEDRA_BUSINESS_WORKSPACE) and Living Office (SEDRA_LIVING_OFFICE) on real Postgres
- * with the release flags ON, as production would run them (lane W readiness report): the workspace capabilities and
- * job work end to end through the pipeline; AI connections only propose; the Living Office stays closed for every
- * business that has not passed its activation gates (and for real businesses entirely), and its job does nothing
- * without an activation. Nothing here calls a model.
+ * Readiness of Business Workspace and Living Office on real Postgres with the switches at their defaults (on; kill
+ * switches SEDRA_DISABLE_BUSINESS_WORKSPACE / SEDRA_DISABLE_LIVING_OFFICE, owner directive 2026-12-05): the workspace
+ * capabilities and job work end to end through the pipeline; AI connections only propose; the Living Office serves a
+ * business once the automatic build gate passes (no per-business approval) and stays closed while the gate is closed,
+ * with the kill switch set, or for a suspended business. Nothing here calls a model.
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME || undefined,
   env: {},
   testSuite: ({ getContainer }) => {
-    describe("Business Workspace and Living Office readiness (flags on)", () => {
+    describe("Business Workspace and Living Office readiness (default switches)", () => {
       const ctx: Record<string, any> = {}
-      const ON = { ...process.env, SEDRA_BUSINESS_WORKSPACE: "true", SEDRA_LIVING_OFFICE: "true" }
+      const ON = { ...process.env, SEDRA_DISABLE_BUSINESS_WORKSPACE: "", SEDRA_DISABLE_LIVING_OFFICE: "", FOULAD_BUILD_SHA: "abc1234" }
       const owner = () => ({ type: "user" as const, id: ctx.ownerId, scopes: "*" as const, platformAdmin: false, memberships: { [ctx.shop.id]: "owner" as const } })
       const assistant = () => ({ type: "api_client" as const, id: "apic_readiness", name: "Assistant", scopes: ["memory:read", "memory:write"] as any, platformAdmin: false, memberships: { [ctx.shop.id]: "operator" as const } })
       let n = 0
@@ -32,8 +32,12 @@ medusaIntegrationTestRunner({
         invoke(getContainer(), actor, { capability, tenant: ctx.shop.id, input, idempotency_key: `it-ready-${++n}-${Date.now()}` }, { channel }) as Promise<any>
       const saved: Record<string, string | undefined> = {}
 
-      beforeAll(() => { for (const k of ["SEDRA_BUSINESS_WORKSPACE", "SEDRA_LIVING_OFFICE"]) { saved[k] = process.env[k]; process.env[k] = "true" } })
-      afterAll(() => { for (const k of Object.keys(saved)) process.env[k] = saved[k] })
+      const KEYS = ["SEDRA_DISABLE_BUSINESS_WORKSPACE", "SEDRA_DISABLE_LIVING_OFFICE", "FOULAD_BUILD_SHA", "RAILWAY_GIT_COMMIT_SHA"]
+      const restore = () => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] } }
+      beforeAll(() => { for (const k of KEYS) saved[k] = process.env[k] })
+      afterAll(restore)
+      // Defaults: no kill switch set; the running build is known so the automatic platform gate can run for it.
+      beforeEach(() => { restore(); process.env.FOULAD_BUILD_SHA = "abc1234" })
 
       beforeEach(async () => {
         const c = getContainer()
@@ -74,16 +78,38 @@ medusaIntegrationTestRunner({
         expect(await runBusinessWorkspace(getContainer(), monday, ON)).toMatchObject({ reviews_prepared: 0 }) // idempotent per period
       })
 
-      it("Living Office: flag on but no activation means closed for every business, and the job does nothing", async () => {
+      it("Living Office: served once the build gate passes, with no per-business approval; the job works for every active business", async () => {
         const feed = await call(owner(), "office.feed", {})
-        expect(feed).toMatchObject({ ok: false, error: { code: "forbidden", details: { reason: "living_office_not_enabled" } } })
+        expect(feed).toMatchObject({ ok: true })
         const create = await call(owner(), "office.assignments.create", { specialist: "inventory", instruction: "Count the stock" })
-        expect(create.error.details.reason).toBe("living_office_not_enabled")
+        // Served (not refused as living_office_not_enabled); native AI itself may still be unavailable (allow-list, credits), which is separate.
+        expect(create.error?.details?.reason).not.toBe("living_office_not_enabled")
         const r: any = await runLivingOffice(getContainer(), ON)
-        expect(r).toMatchObject({ runs_abandoned: 0 })
-        expect(r.businesses ?? 0).toBe(0)
-        // Specialist personalisation (Build 13) is independent of both flags and keeps working.
+        expect(r).toMatchObject({ gate: { passed: true }, runs_abandoned: 0 })
+        expect(r.businesses).toBeGreaterThanOrEqual(1)
         expect((await call(owner(), "office.personalisation.get", {})).ok).toBe(true)
+      })
+
+      it("Living Office: not served with a closed build gate, with the kill switch set, or for a suspended business", async () => {
+        const closed = async (reason = "living_office_not_enabled", createReason = reason) => {
+          const feed = await call(owner(), "office.feed", {})
+          expect(feed).toMatchObject({ ok: false, error: { code: "forbidden", details: { reason } } })
+          expect((await call(owner(), "office.assignments.create", { specialist: "inventory", instruction: "Count the stock" })).error.details.reason).toBe(createReason)
+        }
+        // Closed build gate: the running build is unknown, so the gate cannot pass (fails closed).
+        delete process.env.FOULAD_BUILD_SHA
+        delete process.env.RAILWAY_GIT_COMMIT_SHA
+        await closed()
+        expect((await runLivingOffice(getContainer(), { ...ON, FOULAD_BUILD_SHA: undefined, RAILWAY_GIT_COMMIT_SHA: undefined } as any) as any).businesses ?? 0).toBe(0)
+        // Kill switch.
+        process.env.FOULAD_BUILD_SHA = "abc1234"
+        process.env.SEDRA_DISABLE_LIVING_OFFICE = "1"
+        await closed("feature_disabled")
+        expect(await runLivingOffice(getContainer(), { ...ON, SEDRA_DISABLE_LIVING_OFFICE: "1" })).toMatchObject({ skipped: "living_office_disabled" })
+        // Suspended business.
+        delete process.env.SEDRA_DISABLE_LIVING_OFFICE
+        await (getContainer().resolve(TENANT_MODULE) as any).updateTenants({ id: ctx.shop.id, status: "suspended" })
+        await closed("living_office_not_enabled", "business_suspended") // the pipeline refuses a suspended business before the office is asked
         const { rows } = await getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select count(*)::int as n from foulad_business_activity where tenant_id = ? and entity_type = 'commerce'`, [ctx.shop.id])
         expect(rows[0].n).toBe(0)
       })

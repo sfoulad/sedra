@@ -64,7 +64,8 @@ Rules for clients:
 - Money is a decimal string in the currency's precision (BHD: 3 decimals). Never do arithmetic in floating point.
 - `limits`: `null` means unlimited. Keys can be added; show unknown keys using `capability_definitions`.
 - `capabilities`: every catalogue key with `included`. `availability: planned` means "coming soon"; do not sell it
-  as available.
+  as available. `beta: true` (`availability: preview`) is built and usable but not yet production-proven: show it with
+  a Beta label (added 2026-12-05, additive).
 - `self_service: false` (Enterprise): no price and no trial; show `contact` when present, otherwise the general
   contact route.
 - `trial.available`: a trial can be offered for this package. Eligibility for a specific business (one trial per
