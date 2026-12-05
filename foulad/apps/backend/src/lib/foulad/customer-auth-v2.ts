@@ -7,10 +7,11 @@ import { isFlaggedTestBusiness } from "./production-metrics"
 export { isFlaggedTestBusiness }
 
 /**
- * Customer authentication v2 release flag (D15, ADR 0019). Default OFF: with the flag unset, customer authentication
- * and checkout behave exactly as before (ADR 0016: guest checkout allowed unless a business opts out, email code,
- * email and password, Apple, Google and phone for shoppers). That flag-off path is the rollback. The guest checkout PROHIBITION
- * (owner decision 2026-12-04, ADR 0019 point 2) takes effect when the flag is "1" (and, with "qa", for flagged test businesses).
+ * Customer authentication v2 release flag (D15, ADR 0019). Default ON since 2026-12-05 (enable by default; production
+ * already ran "1"): with the flag unset, the v2 policy below applies everywhere, including the guest checkout PROHIBITION
+ * (owner decision 2026-12-04, ADR 0019 point 2). An explicit "0" restores the pre-v2 behaviour (ADR 0016: guest
+ * checkout allowed unless a business opts out, email code, email and password) for development and tests only; it is
+ * never set in production, where the guest checkout prohibition is permanent.
  *
  * SEDRA_CUSTOMER_AUTH_V2=1 switches the platform to the owner's customer authentication policy of 2026-12-02, as
  * amended on 2026-12-04. The owner sets it only after the sign-in methods are configured (a method must be live,
@@ -34,10 +35,14 @@ type Env = Record<string, string | undefined>
  * - "qa" -> "qa":  every D15 behaviour, but ONLY for businesses flagged `settings.test_business === true`, for carts and
  *                  marketplace carts made up only of such businesses, and for requests made in a QA context (below). Every
  *                  real business behaves exactly as with the switch off.
- * - anything else (unset, "0", "true", "QA") -> "off".
+ * - unset -> "on": sign-in-first is the code default (enable by default, owner directive 2026-12-05).
+ * - anything else ("0", "off", "true", "QA") -> "off": an explicit opt-out for development and tests only.
  */
 export type CustomerAuthV2Mode = "off" | "on" | "qa"
-export const customerAuthV2Mode = (env: Env = process.env): CustomerAuthV2Mode => (env[CUSTOMER_AUTH_V2_ENV] === "1" ? "on" : env[CUSTOMER_AUTH_V2_ENV] === "qa" ? "qa" : "off")
+export const customerAuthV2Mode = (env: Env = process.env): CustomerAuthV2Mode => {
+  const v = env[CUSTOMER_AUTH_V2_ENV]
+  return v === undefined || v === "" || v === "1" ? "on" : v === "qa" ? "qa" : "off"
+}
 
 /**
  * QA request context (qa mode only). Identity-level D15 behaviour (sign-in methods, linking, claim, sessions, step-up) has no

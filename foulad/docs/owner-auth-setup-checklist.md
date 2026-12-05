@@ -167,7 +167,7 @@ every storefront Worker; Sedra never sees it. It must be different from the MCP 
    `SEDRA_STOREFRONT_IP_SECRET`, the same value > **Deploy**. Do this for each storefront Worker: `sedra-sites`,
    `foulad-os-store-foulad`, `foulad-os-store-market`, `foulad-os-store-midad`.
 4. Tell Sedra-Core "storefront IP secret set". Sedra checks it end to end (a shopper's IP reaches Core as
-   `storefront_signed`) before asking you for `SEDRA_EMAIL_PRODUCTION=1`.
+   `storefront_signed`) before email codes are relied on in production.
 
 Then tell Sedra-Core, in chat, only: "secrets entered", the Google project id, the Apple Key ID and Team ID, and the
 Cloudflare Account ID (none of these four are secret).
@@ -192,12 +192,12 @@ Non-secret configuration that Sedra-Core will set on `sedra-backend` after you c
 | `SEDRA_EMAIL_BILLING_DAY` | the day of the month your Cloudflare billing cycle starts (Billing page), so the cap follows the cycle in which the 3,000 are counted |
 | `SEDRA_EMAIL_DAILY_BUDGET`, `SEDRA_EMAIL_APP_DAILY_BUDGET`, `SEDRA_EMAIL_IP_DAILY_LIMIT` | defaults 120, 30, 20 unless you choose otherwise |
 
-**Activation switches stay OFF** (unset) until each method's validation passes, and `SEDRA_EMAIL_PRODUCTION` also
-needs the storefront IP secret (4.1) in place,
-(`shopper-auth-readiness.md`, section 5), and each needs your explicit go-ahead:
-`SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION`, `SEDRA_APPLE_PRODUCTION`, `SEDRA_PHONE_PRODUCTION`. While a switch
-is off (the storefront sign-in form for that method is hidden; this is expected), `GET https://api.sedra.one/sedra/customer/auth/providers` reports that method `false` with
-`methods.<m>.reason = "awaiting_validation"`, and no storefront, app or checkout offers it.
+**Enable by default (owner directive 2026-12-05).** Email codes, Google and Apple are on as soon as they are configured
+(email needs the storefront IP secret (4.1) in place; Google and Apple need the client id listed in the audience).
+`SEDRA_EMAIL_PRODUCTION`, `SEDRA_GOOGLE_PRODUCTION` and `SEDRA_APPLE_PRODUCTION` are ignored. Only phone keeps its
+approval switch, `SEDRA_PHONE_PRODUCTION`, and the SMS safeguards (`shopper-auth-readiness.md`, section 5). A method that is
+not configured is reported `false` by `GET https://api.sedra.one/sedra/customer/auth/providers` with
+`methods.<m>.reason = "not_configured"` (email: `development_log_only`), and no storefront, app or checkout offers it.
 
 Check after Sedra-Core sets them (anyone can run this; it reveals nothing secret):
 

@@ -88,7 +88,7 @@ Legend for the tables:
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
-| SEDRA_CUSTOMER_AUTH_V2 | `1` switches customer authentication v2 on everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (unset, `0`, `QA`, `true`) is off. Owner sets it; `qa` needs no method to be live for real shoppers | opt | unset (off) | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only.  `qa` needs no method to be live for real shoppers | opt | unset (on) | not set | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments

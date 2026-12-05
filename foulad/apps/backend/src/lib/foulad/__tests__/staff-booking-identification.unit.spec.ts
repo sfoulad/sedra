@@ -18,6 +18,8 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { listCapabilities } from "../capabilities"
 import { REASON_USER_MESSAGE } from "../errors"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const actual = jest.requireActual("../booking/engine")
 const cap = (name: string) => listCapabilities().find((c) => c.name === name)!

@@ -12,8 +12,8 @@ jest.mock("../customer-auth-status", () => ({
 import { customerProviders } from "../customer-auth"
 
 describe("customerProviders", () => {
-  it("flag off: unchanged answer plus customer_auth_v2=false", () => {
-    expect(customerProviders({})).toEqual({ email: true, apple: false, google: false, phone: true, methods: status, customer_auth_v2: false })
+  it("opted out (SEDRA_CUSTOMER_AUTH_V2=0): unchanged answer plus customer_auth_v2=false", () => {
+    expect(customerProviders({ SEDRA_CUSTOMER_AUTH_V2: "0" })).toEqual({ email: true, apple: false, google: false, phone: true, methods: status, customer_auth_v2: false })
   })
   it("flag on: email is off for customers (boolean and detail), v2 is announced, other methods untouched", () => {
     const p: any = customerProviders({ SEDRA_CUSTOMER_AUTH_V2: "1" })

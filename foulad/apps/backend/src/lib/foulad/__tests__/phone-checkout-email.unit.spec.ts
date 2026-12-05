@@ -10,6 +10,8 @@ jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: asy
 import { assertCartEmailAllowed, markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../phone-checkout-email"
 import { phoneSessionCartRedaction } from "../step-up"
 import middlewares from "../../../api/middlewares"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const SECRET = "s".repeat(32)
 const OLD_EMAIL = "previous.owner@example.com"

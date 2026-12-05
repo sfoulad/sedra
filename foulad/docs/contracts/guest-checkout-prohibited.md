@@ -1,7 +1,7 @@
 # Contract: guest checkout is prohibited (2026-12-04)
 
 Owner decision 2026-12-04: guest checkout is prohibited across Sedra. All changes are additive; the compat suite stays green. The
-prohibition takes effect when `SEDRA_CUSTOMER_AUTH_V2` is `1` (and `qa` for flagged test businesses); flag off keeps today's behaviour (ADR 0016 rollback).
+prohibition takes effect by default (`SEDRA_CUSTOMER_AUTH_V2` unset or `1`; `qa` for flagged test businesses only); the explicit opt-out `0` keeps the legacy behaviour (ADR 0016 rollback, development and tests only).
 
 | Surface | Change |
 | --- | --- |

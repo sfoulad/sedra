@@ -15,7 +15,7 @@ const saved = process.env[FLAG]
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
 const res = () => { const r: any = { headers: {} as any, setHeader: (k: string, v: string) => { r.headers[k] = v }, status: jest.fn(() => r), json: jest.fn() }; return r }
 const req = (who: string | null) => ({ params: { id: "cart_1" }, headers: {}, auth_context: who ? { actor_type: "customer", actor_id: who } : undefined, scope: {} }) as any
-beforeEach(() => { delete process.env[FLAG]; policyOfCart.mockReset(); may.mockReset(); issue.mockReset(); policyOfCart.mockResolvedValue({ sign_in_required: true, sign_in_methods: {}, requiring: [] }) })
+beforeEach(() => { process.env[FLAG] = "0"; policyOfCart.mockReset(); may.mockReset(); issue.mockReset(); policyOfCart.mockResolvedValue({ sign_in_required: true, sign_in_methods: {}, requiring: [] }) })
 
 it("flag off: 403 checkout_confirmation_not_available, nothing computed", async () => {
   const r = res(); await POST(req("cus_1"), r)

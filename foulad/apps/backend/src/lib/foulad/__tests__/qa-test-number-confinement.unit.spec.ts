@@ -49,7 +49,7 @@ function world(customers: Record<string, any>, methods: { entity_id: string; cus
   return container
 }
 
-beforeEach(() => { created.length = 0; delete process.env[FLAG] })
+beforeEach(() => { created.length = 0; process.env[FLAG] = "0" })
 const MODES: (string | undefined)[] = [undefined, "1", "qa"]
 const setMode = (m: string | undefined) => { if (m === undefined) delete process.env[FLAG]; else process.env[FLAG] = m }
 const OPTS = { recycleAfterDays: 90 }

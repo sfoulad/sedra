@@ -4,6 +4,8 @@ jest.mock("../scope", () => ({ TenantScope: {} }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { createHold } from "../booking/engine"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const startsAt = new Date("2026-12-01T10:00:00Z")
 const REPLAYED = "same-request-1"

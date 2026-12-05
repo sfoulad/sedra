@@ -41,6 +41,8 @@ import { POST as customerIdToken } from "../../../api/foulad/customer/auth/id-to
 import { POST as customerAddMethod } from "../../../api/foulad/customer/account/sign-in-methods/route"
 import { POST as unlinkRoute } from "../../../api/foulad/app/me/identities/[provider]/unlink/route"
 import { adminInviteEmailGuard } from "../admin-invite-guard"
+// Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
+process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 const IOS = "159424665790-ios.apps.googleusercontent.com"
 const WEB = "159424665790-web.apps.googleusercontent.com"

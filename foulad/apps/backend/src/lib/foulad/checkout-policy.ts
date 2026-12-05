@@ -52,16 +52,7 @@ const settingsOf = (t: any) => (typeof t?.settings === "string" ? JSON.parse(t.s
  * Whether a new shopper can satisfy a requirement: an operational sign-in method that verifies a contact (email code,
  * Google, Apple, or production phone codes). `m` is always the operational set (liveSignInMethods).
  */
-const anyMethod = (m: SignInMethods, v2 = false) => (v2 ? m.apple || m.google || m.phone : m.email || m.apple || m.google || (PHONE_SIGN_IN_ON_WEB && m.phone))
-
-/**
- * Whether phone counts towards a requirement being satisfiable (`sign_in_available`). The Sedra web storefront has
- * no phone sign-in yet (no client JavaScript), so while phone is the only operational method a web shopper could
- * not meet the requirement: phone does not count until the storefront offers it (#80 adds it on sedra.one/account).
- * A verified phone on the account still satisfies a requirement (customerHasVerifiedContact); this only decides
- * whether a business may turn the requirement on and whether new shoppers are told sign-in is available.
- */
-export const PHONE_SIGN_IN_ON_WEB = false
+const anyMethod = (m: SignInMethods, v2 = false) => (v2 ? m.apple || m.google || m.phone : m.email || m.apple || m.google || m.phone)
 
 export function platformDefaultRequiresSignIn(env: Record<string, string | undefined> = process.env) {
   return env.SEDRA_SIGN_IN_REQUIRED_DEFAULT === "1"

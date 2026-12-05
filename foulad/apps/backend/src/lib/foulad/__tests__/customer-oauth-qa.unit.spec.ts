@@ -37,22 +37,25 @@ const BOTH = { ...GOOGLE_ENV, ...APPLE_ENV }
 // Fictional test nonce (16+ chars), built so secret scanners do not mistake it for a key.
 const MIXED_NONCE = "n1-" + "x".repeat(16)
 
-describe("GET /auth/providers: Apple and Google in the QA context while test_only", () => {
+// Enable by default (owner 2026-12-05): a configured Apple or Google is production as soon as it is configured, so there is
+// no test_only status left for the QA exception to apply to; the exception path stays in customerProviders but cannot fire.
+describe("GET /auth/providers: Apple and Google in the QA context (configured means production)", () => {
   const qa = { ...BOTH, [FLAG]: "qa" }
   const inQa = (env: any) => runInQaContext(true, () => customerProviders(env)) as any
 
-  it("QA context, qa mode, status test_only: both are offered, flagged qa_test_only_providers; email stays off", () => {
+  it("QA context, qa mode: both are offered as production, no qa_test_only_providers flag; email stays off", () => {
     const p = inQa(qa)
-    expect(p).toMatchObject({ apple: true, google: true, email: false, customer_auth_v2: true, qa_test_only_providers: true })
-    expect(p.methods.apple).toMatchObject({ available: true, production: false, status: "test_only" })
-    expect(p.methods.google).toMatchObject({ available: true, production: false, status: "test_only" })
+    expect(p).toMatchObject({ apple: true, google: true, email: false, customer_auth_v2: true })
+    expect(p.qa_test_only_providers).toBeUndefined()
+    expect(p.methods.apple).toMatchObject({ available: true, production: true, status: "production" })
+    expect(p.methods.google).toMatchObject({ available: true, production: true, status: "production" })
   })
-  it("a real store (no QA context) in qa mode answers exactly as with the switch off: nothing offered, no qa flag", () => {
-    const off = customerProviders({ ...BOTH }) as any
+  it("a real store (no QA context) in qa mode answers exactly as with the switch off: both offered, no qa flag", () => {
+    const off = customerProviders({ ...BOTH, [FLAG]: "0" }) as any
     const real = customerProviders(qa) as any
     expect(real).toEqual(off)
     expect(runInQaContext(false, () => customerProviders(qa))).toEqual(off)
-    expect(real).toMatchObject({ apple: false, google: false })
+    expect(real).toMatchObject({ apple: true, google: true })
     expect(real.qa_test_only_providers).toBeUndefined()
   })
   it("status off (not configured) is never offered, even in a QA context", () => {
@@ -64,17 +67,16 @@ describe("GET /auth/providers: Apple and Google in the QA context while test_onl
     // Configured but the audience is not listed: off.
     expect(inQa({ ...GOOGLE_ENV, GOOGLE_AUDIENCES: "", [FLAG]: "qa" }).google).toBe(false)
   })
-  it("production status is offered as ever and is not a QA exception", () => {
-    const p = inQa({ ...qa, SEDRA_GOOGLE_PRODUCTION: "1" })
-    expect(p).toMatchObject({ google: true, apple: true, qa_test_only_providers: true }) // apple is still test_only
-    const both = inQa({ ...qa, SEDRA_GOOGLE_PRODUCTION: "1", SEDRA_APPLE_PRODUCTION: "1" })
-    expect(both).toMatchObject({ google: true, apple: true })
-    expect(both.qa_test_only_providers).toBeUndefined()
+  it("the SEDRA_GOOGLE_PRODUCTION / SEDRA_APPLE_PRODUCTION switches are ignored and are not a QA exception", () => {
+    const withSwitches = inQa({ ...qa, SEDRA_GOOGLE_PRODUCTION: "0", SEDRA_APPLE_PRODUCTION: "0" })
+    expect(withSwitches).toEqual(inQa(qa))
+    expect(withSwitches).toMatchObject({ google: true, apple: true })
+    expect(withSwitches.qa_test_only_providers).toBeUndefined()
   })
-  it("other modes: only qa mode has the exception (1 = ordinary D15, unset = off)", () => {
+  it("every mode offers configured providers; none sets the qa flag", () => {
     for (const mode of ["1", "0", "true", "QA", undefined]) {
       const p = inQa({ ...BOTH, ...(mode === undefined ? {} : { [FLAG]: mode }) })
-      expect(p).toMatchObject({ apple: false, google: false })
+      expect(p).toMatchObject({ apple: true, google: true })
       expect(p.qa_test_only_providers).toBeUndefined()
     }
   })

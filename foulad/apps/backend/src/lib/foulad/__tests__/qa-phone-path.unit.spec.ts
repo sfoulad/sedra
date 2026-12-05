@@ -38,7 +38,7 @@ const container = (cart: any) => ({
 const CART = { id: "c1", customer_id: "cus_1", customer: { has_account: true } }
 
 beforeEach(() => {
-  delete process.env[FLAG]
+  process.env[FLAG] = "0"
   status.mockReset(); providers.mockReset(); proven.mockReset(); idents.mockReset(); tenantsOfCart.mockReset()
   proven.mockResolvedValue(false); idents.mockResolvedValue([TEST_PHONE]); providers.mockReturnValue(NONE)
   status.mockReturnValue({ phone: { available: true, production: false, status: "test_only", proves: "phone" } })
