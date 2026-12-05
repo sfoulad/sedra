@@ -13,7 +13,7 @@ Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `f
 
 ## Writes
 - Idempotency: `Idempotency-Key` header (or body `idempotency_key`) is required on the routes (400 `idempotency_key_required`). The ERP event id is derived from business, actor and key, so a retry returns the same event (`replayed`, or `duplicate: true`).
-- Permission: the finance write permission `expenses.record` for now (default manager; vendor seats refused). `// PR256: switch to purchasing.manage` (invoice, pay) and `banking.manage` (clear) when PR 256 is merged.
+- Permission: `purchasing.manage` for supplier bills and payments, `banking.manage` for bank clearing (both default manager; vendor seats refused).
 - AI (API clients, MCP): the call only creates an approval (`202 pending_approval`); an authorized person approves it in the Sedra app and it runs as that person. The proposal is validated first, exactly like a direct call. Money is decimal strings, BHD with at most 3 decimals; currencies are never added.
 - Dry run: `dry_run: true` returns `{ preview: { would_enqueue: { type, event, waits_for }, beta: true } }` and changes nothing.
 

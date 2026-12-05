@@ -21,7 +21,7 @@ defineCapability({
   title: "Record a supplier bill",
   description: "Records a supplier bill (purchase invoice) in the business's accounting ledger: bill date (YYYY-MM-DD), supplier_id (and optional supplier_name, which creates the supplier in the ledger the first time), the supplier's bill_no, and 1 to 200 lines of { sku, qty, price } (price per unit, decimal strings, BHD 3 decimals; every sku must already exist as an item in accounting). vat (default true) applies the 10% Bahrain input VAT. Needs an active accounting (ERP) connection: otherwise 409 erp_not_active and nothing is recorded; input accounting would refuse is 422. A second bill with the same supplier_id and bill_no is refused with 409 duplicate_bill unless the earlier one failed. Returns the event_id to pay the bill against (finance.purchases.pay) and finance.purchases.status shows when accounting applied it. AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer",
-  permission: "expenses.record", // PR256: switch to purchasing.manage
+  permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
   input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), bill_no: z.string().max(64), vat: z.boolean().optional(), lines: z.array(Line).max(200) }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "purchase.invoiced", i),
@@ -33,7 +33,7 @@ defineCapability({
   title: "Record a supplier payment",
   description: "Records a payment to a supplier against a bill recorded with finance.purchases.invoice: payment date (YYYY-MM-DD), purchase_event_id (the bill's event_id), amount (decimal string, BHD 3 decimals; a part payment is allowed) and paid_from (bank, default, or cash). The bill must belong to this business. Needs an active accounting (ERP) connection: otherwise 409 erp_not_active and nothing is recorded. Accounting applies it after the bill; finance.purchases.status shows the outcome (an overpayment is refused by accounting and shows as failed). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer",
-  permission: "expenses.record", // PR256: switch to purchasing.manage
+  permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
   input: z.object({ date: Dt, purchase_event_id: EventId, amount: Money, paid_from: z.enum(["bank", "cash"]).optional() }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "purchase.paid", i),
@@ -45,7 +45,7 @@ defineCapability({
   title: "Mark bank items cleared",
   description: "Marks payments as cleared by the bank on a statement date (YYYY-MM-DD): items are 1 to 200 distinct event ids of this business's recorded payments, deposits, refunds, payouts, expenses or supplier payments (for example the event_id returned by finance.purchases.pay). Only the clearance date changes in accounting; no amounts. Items must exist in this business or the call is 422; needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer",
-  permission: "expenses.record", // PR256: switch to banking.manage
+  permission: "banking.manage",
   tenantScoped: true, humanApproval: true,
   input: z.object({ date: Dt, items: z.array(EventId).max(200) }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "bank.cleared", i),
