@@ -85,7 +85,7 @@ export async function domainStatuses(container: any, refresh = false): Promise<S
     const internal = /^qa-/.test(t.handle) || t.status === "suspended"
     if (isDevelopmentHost(host)) { jobs.push(Promise.resolve(finish(base, "internal_test", "development", true))); continue }
     jobs.push((async () => {
-      if (d.status === "pending_verification" || d.status === "verified") return finish(base, d.status === "verified" ? "unconfigured" : "pending_verification", internal ? "internal_test" : "production")
+      if (d.status === "pending_verification" || d.status === "verified" || d.status === "provisioning") return finish(base, d.status === "pending_verification" ? "pending_verification" : "unconfigured", internal ? "internal_test" : "production")
       await probe(host, base)
       const state: DomainState = base.dns !== "resolves" ? "dns_failure" : base.https !== "ok" ? "https_failure" : "active"
       return finish(base, state, internal ? "internal_test" : "production")

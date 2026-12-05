@@ -10,7 +10,8 @@ import { resolveTenant } from "./pipeline"
 export async function tenantFor(container: any, actor: Actor, ref: string, min: Role = "viewer") {
   const t = await resolveTenant(container, ref)
   // Unknown and unauthorized look the same (no business enumeration).
-  if (t && actor.context === "merchant" && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${ref}"`)
+  // Only a platform administrator learns "not a member"; anyone else gets the unknown-business answer (no oracle).
+  if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${ref}"`)
   if (!t || (!actor.platformAdmin && !hasRole(actor, t.id, min))) throw new FouladError("tenant_forbidden", `Not authorized for business "${ref}" with role >= ${min}`)
   if (!actor.platformAdmin && min !== "viewer" && vendorScopeIn(actor, t.id)) throw new FouladError("forbidden", "Marketplace vendor accounts cannot change business settings")
   await assertStaffPhone(container, actor)

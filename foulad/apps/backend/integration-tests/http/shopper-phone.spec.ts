@@ -12,6 +12,7 @@ import crypto from "crypto"
 import jwt from "jsonwebtoken"
 import { phoneSignIn, findPhoneMethod, PHONE_PROVIDER } from "../../src/lib/foulad/shopper-phone/identity"
 import { updatePhoneSmsSettings } from "../../src/lib/foulad/shopper-phone/settings"
+import { issueSession } from "../../src/lib/foulad/app-auth"
 
 jest.setTimeout(180 * 1000)
 
@@ -394,6 +395,31 @@ medusaIntegrationTestRunner({
         const u = await call("post", "/admin/sedra/shopper-phone/settings", admin, { settings: { daily_limit: 5 }, reason: "integration test" })
         expect(u.status).toBe(200)
         expect(u.data.settings.daily_limit).toBe(5)
+      })
+      it("the Sedra app API offers the same controls to a platform administrator with any sign-in method, recent sign-in for changes", async () => {
+        const c = getContainer()
+        const session = async (platformAdmin: boolean) => {
+          const [u] = await c.resolve(Modules.USER).createUsers([{ email: `app-${platformAdmin ? "pa" : "staff"}-${Date.now()}@example.com` }])
+          if (platformAdmin) await (c.resolve(TENANT_MODULE) as any).createPlatformAdmins({ user_id: u.id })
+          return (await issueSession(c, u.id, "google")).access_token as string
+        }
+        expect((await call("get", "/sedra/app/admin/shopper-phone")).status).toBe(401)
+        const staff = await session(false)
+        expect((await call("get", "/sedra/app/admin/shopper-phone", staff)).status).toBe(403)
+        expect((await call("post", "/sedra/app/admin/shopper-phone/settings", staff, { settings: { daily_limit: 4 }, reason: "try" })).status).toBe(403)
+        const admin = await session(true)
+        const r = await call("get", "/sedra/app/admin/shopper-phone", admin)
+        expect(r.status).toBe(200)
+        expect(r.data).toMatchObject({ availability: expect.any(Object), usage: { day: expect.any(Object), month: expect.any(Object) }, estimated_cost: { label: "estimate" } })
+        const u = await call("post", "/sedra/app/admin/shopper-phone/settings", admin, { settings: { daily_limit: 6 }, reason: "integration test via app" })
+        expect(u.status).toBe(200)
+        expect(u.data.settings.daily_limit).toBe(6)
+        // An older session must sign in again (or send reauth) before changing anything.
+        await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw("update foulad_app_session set created_at = now() - interval '2 hours'")
+        const old = await call("post", "/sedra/app/admin/shopper-phone/settings", admin, { settings: { daily_limit: 7 }, reason: "integration test via app" })
+        expect(old.status).toBe(403)
+        expect(JSON.stringify(old.data)).toMatch(/recent_auth_required/)
+        expect((await call("get", "/sedra/app/admin/shopper-phone", admin)).status).toBe(200)
       })
       it("the public routes never expose limits or internal reasons", async () => {
         const r = await api.get("/sedra/customer/auth/phone/config?locale=ar-SA")

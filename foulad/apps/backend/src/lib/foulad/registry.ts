@@ -69,6 +69,11 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
   preview?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
   handler: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
+  /**
+   * Runs when a person rejects an approval request for this capability, before the request is marked rejected (for
+   * example, rejecting a marketplace application). Throwing leaves the request pending. Additive 2026-12-05.
+   */
+  onReject?: (container: any, approver: Actor, input: z.infer<I>, reason: string | null) => Promise<void>
 }
 
 const registry = new Map<string, Capability<any>>()

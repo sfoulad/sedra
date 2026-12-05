@@ -27,6 +27,7 @@ function hub(opts = {}) {
     if (u.pathname.endsWith("/auth/phone/verify")) return st.verifyError ? err(st.verifyError.status ?? 401, st.verifyError.reason) : json(st.verify)
     if (u.pathname.endsWith("/account/claim/earlier")) return st.claimError ? err(st.claimError.status ?? 401, st.claimError.reason) : json(st.claim)
     if (u.pathname.endsWith("/account/claim/email-code")) return json({ sent: true })
+    if (u.pathname.endsWith("/auth/complete")) return json(st.complete ?? { token: V2_TOKEN, token_type: "Bearer", customer_id: "cus_1", return_to: null })
     if (u.pathname.endsWith("/account/sign-in-methods")) return json({ methods: [] })
     if (u.pathname === "/auth/token/refresh") return json({ token: V2_TOKEN })
     if (u.pathname.endsWith("/account/profile")) return json({ first_name: "Sara", last_name: "A", email: "sara@example.test" })
@@ -66,7 +67,8 @@ test("v2 phone page: mobile first, merchant country preselected, one-time-code r
   assert.match(r.html, /autocomplete="tel-national"/); assert.match(r.html, /inputmode="tel"/); assert.match(r.html, /type="tel"/)
   assert.match(r.text, /Sign in to continue/); assert.match(r.text, /Send code/); assert.match(r.text, /Continue with Apple/); assert.match(r.text, /Continue with Google/)
   assert.match(r.text, /Your cart is saved/)
-  assert.doesNotMatch(r.text, /guest|password|e-?mail/i)
+  assert.doesNotMatch(r.text, /guest|e-?mail address/i); assert.doesNotMatch(r.html, /type="password"|name="password"|Sedra account/i)
+  assert.match(r.html, /href="\/account\/earlier"/)
   // The merchant's country went to Core as a hint; Core's answer decides what is offered.
   assert.ok(h.st.calls.some((c) => c.path.includes("/auth/phone/config") && c.path.includes("country=SA")))
   assert.match(scriptSrc(r), /^script-src 'nonce-/)
@@ -85,7 +87,7 @@ test("v2 with phone not live: only Apple and Google (never an unavailable phone 
   assert.doesNotMatch(r.html, /name="phone"/)
   assert.match(r.text, /Continue with Apple/)
   const s = await h.get("/account/signin")
-  assert.equal(s.status, 200); assert.match(s.text, /Continue with Google/); assert.doesNotMatch(s.text, /guest|password/i)
+  assert.equal(s.status, 200); assert.match(s.text, /Continue with Google/); assert.doesNotMatch(s.text, /guest/i); assert.doesNotMatch(s.html, /type="password"|name="password"|Sedra account/i); assert.match(s.html, /href="\/account\/earlier"/); assert.match(s.html, /class="sbtn sbtn-google"/); assert.match(s.html, /class="sbtn sbtn-apple"/)
 })
 
 test("Apple / Google from the central account: a QA link makes Core start the flow in the QA context; without it the redirect is the plain one", async () => {
@@ -232,6 +234,32 @@ test("claiming an earlier account: both proofs go to Core, the new session cooki
   const page = await hub().get("/account/earlier", { cookie: `sedra_ct=${V2_TOKEN}` })
   assert.match(page.html, /autocomplete="current-password"/); assert.match(page.html, /autocomplete="one-time-code"/)
   assert.equal((await hub().get("/account/earlier")).status, 303) // signed in only
+})
+
+test("a Google sign-in that found an earlier account it could not join (claim_available): the person is sent to /account/earlier with the message and the way back to the cart; no refusal, no dead end", async () => {
+  const ret = "https://sedra.one/account/authorize?host=sedra.one%2Fshop&challenge=c"
+  const h = hub({ complete: { token: V2_TOKEN, token_type: "Bearer", customer_id: "cus_new", return_to: ret, claim_available: true } })
+  const r = await h.get("/account/signin/complete?code=sdr_cs_x")
+  assert.equal(r.status, 303)
+  const to = new URL(r.location, "https://sedra.one")
+  assert.equal(to.pathname, "/account/earlier"); assert.equal(to.searchParams.get("found"), "1")
+  assert.equal(to.searchParams.get("next"), "/account/authorize?host=sedra.one%2Fshop&challenge=c")
+  assert.match(r.cookies.find((c) => c.startsWith("sedra_ct=")), /^sedra_ct=/) // signed in to the NEW account
+  // The claim page says it in plain words (EN and AR), keeps the way on, and the skip link continues to the cart.
+  for (const [lang, msg] of [["en", /We found an earlier account with this email\. Recover it to see your previous orders\./], ["ar", /وجدنا حسابًا سابقًا بهذا البريد الإلكتروني\. استعده لترى طلباتك السابقة\./]]) {
+    const page = await h.get(r.location, { cookie: `sedra_ct=${V2_TOKEN}`, lang })
+    assert.equal(page.status, 200); assert.match(page.text, msg)
+    assert.match(page.html, /name="next" value="\/account\/authorize\?host=sedra\.one%2Fshop&amp;challenge=c"/)
+    assert.match(page.html, /id="claim-skip" href="\/account\/authorize\?host=/)
+  }
+  // After a proven claim the person goes on to where they were, not to the orders page.
+  const ok = await h.post("/account/earlier", { email: "sara@example.test", password: "old-password", next: "/account/authorize?host=sedra.one%2Fshop&challenge=c" }, { cookie: `sedra_ct=${V2_TOKEN}` })
+  assert.equal(ok.status, 303); assert.equal(ok.location, "/account/authorize?host=sedra.one%2Fshop&challenge=c")
+  // A normal sign-in (no earlier account) goes straight on; an unsafe next is dropped.
+  const plain = await hub({ complete: { token: V2_TOKEN, customer_id: "cus_1", return_to: ret } }).get("/account/signin/complete?code=sdr_cs_y")
+  assert.match(plain.location, /^\/account\/authorize\?/)
+  const evil = await h.get("/account/earlier?found=1&next=https%3A%2F%2Fevil.test%2F", { cookie: `sedra_ct=${V2_TOKEN}` })
+  assert.doesNotMatch(evil.html, /evil\.test/)
 })
 
 test("the hub rolls a v2 session: a token used after a day is exchanged for a fresh one, an over-age session is dropped", async () => {

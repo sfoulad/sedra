@@ -156,9 +156,9 @@ medusaIntegrationTestRunner({
         expect(o.qa_activity).toMatchObject({ approvals_pending: 3, seller_applications_pending: 2 })
 
         const me = (await api.get("/sedra/app/me", H(ctx.admin))).data
-        // The badge equals what GET /approvals lists: every approval of a real business (a QA-made request on a real
-        // business is still that business's approval), none of a test business's (qa-visibility.ts).
-        expect(me.pending_approvals).toBe(4)
+        // The badge equals what GET /approvals lists: the approvals of businesses the person is a member of, never a test
+        // business's (qa-visibility.ts). A platform role alone adds none (P0 2026-12-05); the admin API is platform-wide.
+        expect(me.pending_approvals).toBe(0)
         expect(me.pending_applications).toBe(1)
 
         const list = (await api.get("/sedra/app/admin/applications", H(ctx.admin))).data
@@ -263,7 +263,8 @@ medusaIntegrationTestRunner({
         const applicant = (await issueSession(getContainer(), ctx.realUser, "email")).access_token
         expect((await api.get("/sedra/app/applications", H(applicant))).data.pending_in_queue).toBe(1)
         expect((await api.get("/sedra/app/applications?include_test=1", H(applicant))).data.pending_in_queue).toBe(1) // not an admin
-        expect((await api.get("/sedra/app/applications?include_test=1", H(ctx.admin))).data.pending_in_queue).toBe(3)
+        // Merchant routes never run in the platform context (P0 2026-12-05): the QA queue is not added for an admin here.
+        expect((await api.get("/sedra/app/applications?include_test=1", H(ctx.admin))).data.pending_in_queue).toBe(1)
       })
 
       it("the predeploy QA metrics audit is a dry run that logs aggregates and hashes only", async () => {
@@ -467,7 +468,8 @@ medusaIntegrationTestRunner({
           // ...but a lookup by id is unchanged, for the platform admin and for the merchant of the (test) business.
           expect((await api.get(`/sedra/app/admin/customers/${cu.id}`, H(ctx.admin))).status).toBe(200)
           expect((await api.get(`/sedra/app/businesses/qa-shop/customers/${cu.id}`, H(merchant))).status).toBe(200)
-          expect((await api.get(`/sedra/app/businesses/qa-shop/customers/${cu.id}`, H(ctx.admin))).status).toBe(200)
+          // Not a member: the merchant workspace is closed to a platform administrator (P0 2026-12-05).
+          expect((await api.get(`/sedra/app/businesses/qa-shop/customers/${cu.id}`, H(ctx.admin))).status).toBe(403)
         }
         // The merchant's own list on its own (test) business shows all its customers.
         const own = await api.get("/sedra/app/businesses/qa-shop/customers", H(merchant))
@@ -620,11 +622,12 @@ medusaIntegrationTestRunner({
 
       it("never rewrites or deletes audit rows", async () => {
         const gov: any = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
-        const [, before] = await gov.listAndCountAuditLogs({})
+        // Platform access itself is audited (one platform.admin_access row per request); nothing else is written or removed.
+        const rows = async () => (await gov.listAuditLogs({}, { take: 100000 })).filter((r: any) => r.capability !== "platform.admin_access").map((r: any) => r.id).sort()
+        const before = await rows()
         await overview()
         await overview("?include_test=1")
-        const [, after] = await gov.listAndCountAuditLogs({})
-        expect(after).toBe(before)
+        expect(await rows()).toEqual(before)
       })
     })
   },

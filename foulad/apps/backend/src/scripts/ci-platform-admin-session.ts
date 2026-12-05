@@ -19,7 +19,7 @@ import { TENANT_MODULE } from "../modules/tenant"
  * regular row the server validates like any other, issued by someone with direct database access at seed time.
  *
  * The tokens go only into the seed secrets file (FOULAD_SEED_OUTPUT, mode 0600) as `platform_admin_session`.
- * They are never printed. The acceptance suites prefer this session and fall back to developer sign-in.
+ * The administrator is also made an owner of every test business, as on production. They are never printed. The acceptance suites prefer this session and fall back to developer sign-in.
  *
  * Refuses to run in a production runtime: any RAILWAY_* variable, NODE_ENV other than development/test (set it
  * explicitly), a superadmin address outside the reserved test domains, or a database that is not on this machine.
@@ -58,6 +58,13 @@ export default async function ciPlatformAdminSession({ container }: ExecArgs) {
   }
   const tenants: any = container.resolve(TENANT_MODULE)
   if (!(await tenants.listPlatformAdmins({ user_id: user.id })).length) await tenants.createPlatformAdmins({ user_id: user.id })
+  // Mirror production, where this test operator is an owner of the test businesses: merchant routes never run in the
+  // platform context (P0 2026-12-05), so a platform role alone opens no merchant workspace. Test businesses only.
+  const testTenants = (await tenants.listTenants({}, { take: 1000 })).filter((t: any) => t.settings?.test_business === true)
+  for (const t of testTenants) {
+    const seated = await tenants.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id })
+    if (!seated.length) await tenants.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: "owner" })
+  }
   const tokens = await issueSession(container, user.id, SESSION_PROVIDER, "ci-seeded-platform-admin")
 
   const secrets: Record<string, any> = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : {}

@@ -13,7 +13,7 @@ import { maskEmail } from "../redact"
 import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
-import { salesByChannel } from "../participation"
+import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
 import { assertQaActorMayAct } from "../qa-scope"
 
@@ -62,6 +62,48 @@ defineCapability({
     }))
   },
 })
+
+/**
+ * Admitting a business that applied to the marketplace, from the Approvals list. Every application files one approval
+ * request on the marketplace (participation.ts fileParticipationApproval); approving it runs this as the approving
+ * person (an operator manager or a platform administrator), rejecting it rejects the application. People only.
+ */
+defineCapability({
+  name: PARTICIPATION_APPROVAL_CAPABILITY,
+  title: "Admit a business to the marketplace (approval)",
+  description: "Admits a business that applied to sell in this marketplace. Its published products are then listed automatically. Decided by a person in the Sedra app.",
+  action: "sensitive",
+  scope: "catalog:write",
+  minRole: "manager",
+  tenantScoped: true,
+  humanOnly: true,
+  humanApproval: true,
+  mcpExempt: "Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app.",
+  input: z.object({ participation_id: z.string().min(1).max(64), commission_rate: z.number().min(0).max(50).optional() }).strict(),
+  preview: async (ctx, input) => {
+    const p = await participationOfMarketplace(ctx, input.participation_id)
+    const [m] = await ctx.container.resolve(TENANT_MODULE).listTenants({ id: p.merchant_tenant_id }, { take: 1 })
+    return { participation_id: p.id, business: m ? { id: m.id, handle: m.handle, name: m.name } : null, status: p.status, commission_rate: input.commission_rate ?? p.commission_rate ?? 10 }
+  },
+  handler: async (ctx, input) => {
+    await assertMarketplace(ctx)
+    const p = await participationOfMarketplace(ctx, input.participation_id)
+    const r = await decideParticipation(ctx.container, ctx.actor, p.id, { approve: true, commission_rate: input.commission_rate ?? (p.commission_rate != null ? Number(p.commission_rate) : undefined) })
+    return { participation_id: r.id, status: r.status, vendor_id: r.vendor_id, commission_rate: r.commission_rate }
+  },
+  onReject: async (container, approver, input, reason) => {
+    const [p] = await container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: input.participation_id }, { take: 1 })
+    // Already decided or withdrawn some other way: nothing left to reject.
+    if (!p || p.status !== "pending") return
+    await decideParticipation(container, approver, p.id, { approve: false, ...(reason ? { note: reason } : {}) })
+  },
+})
+
+async function participationOfMarketplace(ctx: any, id: string) {
+  const [p] = await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id, marketplace_tenant_id: ctx.tenantId }, { take: 1 })
+  if (!p) throw new FouladError("not_found", "Application not found in this marketplace")
+  return p
+}
 
 defineCapability({
   name: "marketplace.vendors.set_status",

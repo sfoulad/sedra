@@ -1,6 +1,6 @@
 import { Modules } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { DEFAULT_THEME_ID, draftRevision, getSite, SiteConfig, themeOf, THEMES, updateDraft, type SiteConfigT } from "./website"
+import { assertThemeSelectable, DEFAULT_THEME_ID, draftRevision, getSite, SiteConfig, themeOf, THEMES, updateDraft, type SiteConfigT } from "./website"
 import { tenantCategoryIds, scopedProductIds } from "./scope"
 import { listOptions } from "./capabilities/delivery"
 import { offlineConfig } from "./offline-payments"
@@ -38,6 +38,7 @@ export async function professionalDraft(c: C, tenantId: string, o: DraftOptions 
   const site = await getSite(c, tenantId)
   const theme = themeOf(o.theme_id ?? site.theme_id) ?? THEMES[0]
   if (!theme) throw new FouladError("invalid_input", "Unknown theme")
+  if (o.theme_id) assertThemeSelectable(site, o.theme_id)
   const cur = String(t.default_currency_code ?? "bhd")
   const prev: any = site.draft ?? {}
   const facts: string[] = []

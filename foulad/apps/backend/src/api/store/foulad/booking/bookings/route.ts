@@ -5,6 +5,8 @@ import { createHold } from "../../../../../lib/foulad/booking/engine"
 import { BOOKING_MODULE } from "../../../../../modules/booking"
 import { ownerTenantOfService } from "../_shared"
 import { assertCanTransact } from "../../../../../lib/foulad/onboarding/verification"
+import { bookingSignInRefusal } from "../../../../../lib/foulad/booking/payment-sign-in"
+import { customerAuthV2ForTenantId } from "../../../../../lib/foulad/customer-auth-v2"
 import { assertWebsiteTakingOrders } from "../../../../../lib/foulad/website-availability"
 
 const Body = z.object({
@@ -15,15 +17,18 @@ const Body = z.object({
 const MAX_ACTIVE_HOLDS = 3
 
 /**
- * POST /store/sedra/booking/bookings — hold a real slot for 10 minutes. Signed-in customers book as themselves;
- * guests must give a name and get a one-time access token (send it as x-booking-token). Abuse limits: per-IP rate
- * limit and at most 3 active holds per visitor.
+ * POST /store/sedra/booking/bookings — hold a real slot for 10 minutes. Signed-in customers book as themselves. With customer
+ * authentication v2 on (guest checkout is prohibited, owner 2026-12-04) a request without a signed-in customer is refused 401
+ * sign_in_required and guest details are never accepted. Flag off (rollback only): guests give a name and get a one-time access
+ * token (send it as x-booking-token). Abuse limits: per-IP rate limit and at most 3 active holds per visitor.
  */
 export const POST = bookingRoute({ limit: 10, key: "hold" }, async (req, t) => {
   const p = Body.safeParse(req.body ?? {})
   if (!p.success) throw new FouladError("invalid_input", "Invalid booking", z.treeifyError(p.error))
   const ctx = (req as any).auth_context
   const customerId = ctx?.actor_type === "customer" ? ctx.actor_id : null
+  // D15 (flag on, owner 2026-12-04): no online booking without a signed-in customer; guest details are refused. Flag off (rollback): unchanged.
+  if (!customerId && (await customerAuthV2ForTenantId(req.scope, t.id))) throw bookingSignInRefusal()
   if (!customerId && !p.data.guest) throw new FouladError("invalid_input", "Sign in or provide guest details")
   // Commercial lock (storefront business first; the service owner is checked again when the hold is created).
   await assertCanTransact(req.scope, t, "booking")

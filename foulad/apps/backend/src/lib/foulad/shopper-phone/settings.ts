@@ -4,6 +4,7 @@ import { FouladError } from "../errors"
 import { rootContainer } from "../root-container"
 import { customerAuthV2Mode } from "../customer-auth-v2"
 import { capSmsSettings, smsCapViolation } from "./sms-cap"
+import { isNanpCountry } from "./countries"
 
 /**
  * Platform-admin controls for shopper phone sign-in SMS (ADR 0018). Stored as configuration in
@@ -152,6 +153,9 @@ async function writeKey(c: C, key: string, value: unknown, actor: string, reason
 export async function updatePhoneSmsSettings(c: C, actorId: string, patch: Partial<PhoneSmsSettings>, reason?: string | null) {
   const p = PhoneSmsSettingsSchema.partial().safeParse(patch)
   if (!p.success) throw new FouladError("invalid_input", "Invalid phone SMS settings", z.treeifyError(p.error))
+  // Owner condition 2026-12-04: never the US or another +1 (NANP) country, in any mode.
+  const nanp = (p.data.extra_countries ?? []).filter(isNanpCountry)
+  if (nanp.length) throw new FouladError("invalid_input", "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in", { reason: "phone_country_not_allowed", countries: nanp })
   const { settings } = await loadPhoneSmsSettings(c)
   const next = PhoneSmsSettingsSchema.parse({ ...settings, ...p.data })
   if (customerAuthV2Mode() !== "off") { const v = smsCapViolation(next); if (v) throw new FouladError("invalid_input", v.message, { reason: "sms_cap_exceeded", ...v.details }) }

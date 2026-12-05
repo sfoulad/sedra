@@ -23,9 +23,12 @@ describe("qa-visibility", () => {
   })
 
   it("scope SQL: an administrator is limited to real businesses, a QA session sees its memberships, vendors their own", async () => {
-    const admin = await approvalScope({}, actor({ platformAdmin: true }))
+    const admin = await approvalScope({}, actor({ platformAdmin: true }), { platformWide: true })
     expect(admin.sql).toContain(TEST_TENANTS_SQL)
     expect(admin.bindings).toEqual([])
+    // P0: outside the platform admin API an administrator sees only the businesses they are a member of.
+    expect((await approvalScope({}, actor({ platformAdmin: true }))).none).toBe(true)
+    expect((await approvalScope({}, actor({ platformAdmin: true, memberships: { t1: "owner" } }))).bindings).toEqual(["t1"])
     const qa = await approvalScope({}, actor({ qaSession: true, memberships: { t1: "owner" } }))
     expect(qa.sql).not.toContain("foulad_tenant")
     expect(qa.bindings).toEqual(["t1"])

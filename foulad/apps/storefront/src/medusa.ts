@@ -265,6 +265,11 @@ export class Store {
   cart(id: string) {
     return this.call("GET", `/store/carts/${id}?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_subtotal,shipping_subtotal,discount_subtotal,currency_code,email,metadata`, undefined, { auth: true }).then((r) => r.cart)
   }
+  /** Recalculates the cart's tax lines in Core (and its payment amount), returning the cart as cart() does. */
+  refreshTaxes(id: string) {
+    return this.call("POST", `/store/carts/${id}/taxes?fields=*items,*items.variant,+items.thumbnail,*promotions,*shipping_methods,+shipping_address.*,total,subtotal,tax_total,shipping_total,discount_total,item_total,item_subtotal,shipping_subtotal,discount_subtotal,currency_code,email,metadata`, {}, { auth: true }).then((r) => r.cart)
+  }
+
   /** Checkout authentication policy governing this cart (strictest business in it), for this shopper. null if unknown. */
   checkoutPolicy(cartId: string) {
     return this.call("GET", `/store/sedra/carts/${cartId}/checkout-policy`, undefined, { auth: true }).then((r) => (r.checkout ?? null) as CartCheckoutPolicy | null).catch(() => null)

@@ -27,6 +27,11 @@
       // Multi-business websites: the business is chosen by hostname (verified domains only).
       "name": "sedra-sites",
       "workers_dev": false,
+      // sites.sedra.one is the CNAME target merchants point their www hostname at (Cloudflare for SaaS). Traffic for each merchant
+      // custom hostname reaches this Worker through a per-hostname Workers route "<hostname>/*" on the sedra.one zone, which Core
+      // creates when the hostname is connected and deletes when it is released (lib/foulad/edge.ts, token permission "Workers
+      // Routes: Edit"). They are deliberately not declared here: a "*/*" route on the shared zone could capture sedra.one's own hosts,
+      // and a wrangler deploy must never overwrite routes Core manages. The fallback origin record is an owner step (docs/cloudflare-custom-domains.md).
       "routes": [{ "pattern": "sites.sedra.one", "custom_domain": true }],
       "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "", "HOST_ROUTING": "1", "ROOT_HOST": "sedra.one", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
       // Edge health probe (docs/storefront.md). Inert until the owner confirms; then uncomment, create the KV namespace,

@@ -48,7 +48,12 @@ Full comparison on 2026-11-29 (foulad/main 9f81f008c5 vs v2.23.1): 878 files und
 
 ## Upstream files modified
 
-**None.** All Foulad changes are additions:
+**One approved modification:** `.github/workflows/test-cli-with-database.yml` (upstream "CLI Pipeline") has a `paths` filter on its
+`pull_request` trigger (`packages/**`, `yarn.lock`, `package.json`, the file itself), so it runs for upstream syncs and
+dependency changes only, not for every Sedra PR. Listed in `foulad/tools/guard/approved-upstream-patches.txt` (status `M`, that
+path only), which is how the boundary guard passes it. It is not a required check and not part of `ci-required`. On the next upstream
+merge, keep this block (the merge conflicts on that file if upstream changes its trigger).
+Everything else is an addition:
 `foulad/**`, `.github/workflows/foulad-ci.yml`, `.github/workflows/foulad-security.yml`, `.github/workflows/foulad-upstream-guard.yml`.
 Exception (an added file, not a modified one): outside `foulad/`, one new file is approved: `.claude/settings.json`, which registers the
 Claude Code cloud SessionStart hook (`foulad/tools/cloud/session-start.sh`); Claude Code reads project hooks

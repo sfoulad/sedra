@@ -19,6 +19,10 @@ export type Ctx = {
   /** The store's active categories (Core's /store/sedra/categories), for the automatic header menu and the footer's Shop group. */
   navCategories?: any[]
  tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
+  /** Product cards carry a quick Add-to-cart button (Sedra theme on a store that can take orders). */
+  quickAdd?: boolean
+  /** The page was reached right after a quick add (?added=1): a short confirmation shows. */
+  added?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
   fontFaces?: { css: string; preload: string[] }
   /** Images the page's first screen needs, preloaded in the head (the overlay hero, the first product photo). */
@@ -85,6 +89,25 @@ export function themeTokens(theme: any) {
   }
 }
 
+/** #rrggbb mix of `a` into `b` by `p` (0..1); null when either is not a 6-digit hex. */
+export function mixHex(a: string, b: string, p: number): string | null {
+  const re = /^#([0-9a-f]{6})$/i
+  const x = re.exec(String(a)), y = re.exec(String(b))
+  if (!x || !y) return null
+  const ch = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16)
+  return "#" + [0, 2, 4].map((i) => Math.round(ch(x[1], i) * p + ch(y[1], i) * (1 - p)).toString(16).padStart(2, "0")).join("")
+}
+/**
+ * The phone's status-bar colour (meta theme-color). In the Sedra theme the page starts with the announcement bar (a 4% wash of
+ * the text colour over the background), so the status bar takes the same colour and the two read as one band; otherwise, and in
+ * dark appearance, the theme's primary colour as before.
+ */
+export function statusBarColor(design: string | null | undefined, appearance: string, theme: any, bar: boolean): string {
+  const primary = theme.colors?.primary ?? "#111827"
+  if (design !== "sedra" || !bar || appearance === "dark") return primary
+  const k = themeTokens(theme)
+  return mixHex(k.text, k.background, 0.04) ?? primary
+}
 function themeCss(theme: any, headingArabic: string | null = null) {
   const k = themeTokens(theme)
   const latin = theme?.font_latin ?? "Inter"
@@ -188,7 +211,7 @@ body.motion-expressive .anim,body.motion-expressive .anim-stagger>*>*{animation-
 @supports (animation-timeline:view()){body:not(.motion-none) .anim:not(.hero){animation-timeline:view();animation-range:entry 0% entry 60%}body:not(.motion-none) .anim-stagger>*>*{animation-timeline:view();animation-range:entry 0% entry 60%}}}
 @media print{.anim,.anim-stagger>*>*{animation:none!important}}
 /* D16: no-JS phone menu, 44 px targets, named states */
-header.site:not(.sticky){position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}.menu-panel{position:absolute;inset-inline:0;top:100%;z-index:30;display:flex;flex-direction:column;padding:4px 16px 12px;background:var(--bg);color:var(--text);border-bottom:1px solid var(--line);box-shadow:0 12px 24px rgba(0,0,0,.12)}.menu-panel a{display:flex;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid var(--line);font-size:16px}.menu-panel a:last-child{border-bottom:0}
+header.site:not(.sticky){position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}.menu>summary .x,.menu-title{display:none}.menu-panel{position:absolute;inset-inline:0;top:100%;z-index:30;display:flex;flex-direction:column;padding:4px 16px 12px;background:var(--bg);color:var(--text);border-bottom:1px solid var(--line);box-shadow:0 12px 24px rgba(0,0,0,.12)}.menu-panel a{display:flex;align-items:center;min-height:48px;text-decoration:none;border-bottom:1px solid var(--line);font-size:16px}.menu-panel a:last-child{border-bottom:0}
 header.site .logo{display:inline-flex;align-items:center;min-height:44px}footer.site a{display:inline-flex;align-items:center;min-height:44px}.faq summary,.ship summary{padding-block:10px;line-height:24px;box-sizing:border-box}.linkish{min-height:44px;min-width:44px;padding-block:10px}
 input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{min-height:44px;box-sizing:border-box}
 .pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:28px 0}.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-weight:400}.check input{width:auto;min-height:0}
@@ -210,13 +233,14 @@ details.dd>summary::after{content:"";flex:none;width:6px;height:6px;border:solid
 .acct-entry{gap:6px;padding-inline:10px}.acct-entry .lbl{font-size:14px;font-weight:500;white-space:nowrap}
 /* Footer: compact, link groups under headings */
 .foot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 24px;margin:0 0 10px}.foot-col h2{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--text);font-family:var(--font);letter-spacing:0}.foot-col ul{list-style:none;margin:0;padding:0}.foot-col li{padding:0;overflow-wrap:anywhere}
-footer.site .foot-col a{min-height:40px;min-width:44px}.foot-col .hours{padding:4px 0}.foot-text{margin:0 0 10px}.foot-base{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}.foot-base>*{margin:0}
+footer.site .foot-col a{min-height:40px;min-width:44px}.foot-col .hours{padding:4px 0}.foot-text{margin:0 0 10px}.foot-base{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}.foot-base>*{margin:0}.foot-base a.powered{color:inherit;text-decoration:underline;text-underline-offset:2px}
 @media (max-width:760px){.foot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}.foot-col.biz{grid-column:1/-1}footer.site .foot-col a{min-height:44px;min-width:44px}}
 `
 
 
 const I = {
   menu: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>,
+  close: <svg class="x" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>,
   search: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>,
   user: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>,
   bag: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
@@ -297,7 +321,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
     <html lang={ctx.locale} dir={ctx.locale === "ar" ? "rtl" : "ltr"} data-theme={appearance}>
       <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content={r.design === "sedra" ? "width=device-width, initial-scale=1, viewport-fit=cover" : "width=device-width, initial-scale=1"} />
         <title>{fullTitle}</title>
         <meta name="description" content={metaDescription} />
         <meta property="og:title" content={fullTitle} />
@@ -316,7 +340,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         {heroPre.map(([u, media, sizes]) => <link rel="preload" as="image" href={u} {...(responsiveSrcset(u) ? { imagesrcset: responsiveSrcset(u)!, imagesizes: sizes } : {})} {...(media ? { media } : {})} fetchpriority="high" />)}
-        <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
+        <meta name="theme-color" content={statusBarColor(r.design, appearance, theme, !!announce && !cmp && !ctx.preview)} />
         {ctx.fontFaces ? (
           <>
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
@@ -342,8 +366,9 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <header {...studio(ctx, "header", "/navigation/header")} class={`site${theme.header?.style && theme.header.style !== "solid" ? ` hdr-${theme.header.style}` : ""}${theme.header?.sticky !== false ? " sticky" : ""}`}>
           <div class="wrap hdr">
             <details class="menu narrow">
-              <summary class="icon" aria-label={ctx.t.menu}>{I.menu}</summary>
+              <summary class="icon" aria-label={ctx.t.menu}>{I.menu}{I.close}</summary>
               <nav class="menu-panel" aria-label={ctx.t.main_nav}>
+                <span class="menu-title" aria-hidden="true">{ctx.t.menu}</span>
                 <a href="/products">{ctx.t.shop}</a>
                 {nav.items.flatMap((n) => flatNav(n)).map(([n, d]) => <a href={n.href} class={d ? `d${d}` : undefined}>{n.label}</a>)}
                 <a class="acct-link" href={accountHref}>{I.user}<span>{ctx.t.account}</span></a>
@@ -368,10 +393,11 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <FooterSite ctx={ctx} />
             <div class="foot-base">
               <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
-              <div class="small">{ctx.t.powered}</div>
+              <div class="small"><a class="powered" href="https://sedra.one" rel="noopener">{ctx.t.powered}</a></div>
             </div>
           </div>
         </footer>
+        {ctx.added ? <div class="added-toast" role="status"><span>{ctx.t.added_to_cart}</span><a href="/cart">{ctx.t.view_cart}</a></div> : null}
         {!ctx.hideTabs ? (
           <nav class="tabbar" aria-label={ctx.t.tab_nav}>
             {[["/", I.home, ctx.t.home], ["/products", I.grid, ctx.t.browse], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
@@ -444,7 +470,7 @@ export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }>
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const stock = productStock(p)
   const sold = stock <= 0
-  return (
+  const card = (
     <a class={`card${sold ? " sold" : ""}`} href={`/products/${p.handle}`}>
       <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes={productCardSizes(ctx, rail)} eager={lead === 1} above={lead === 2} /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
       <div class="body">
@@ -453,6 +479,29 @@ export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }>
         {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, Number(stock), ctx.locale)}</div> : null}
       </div>
     </a>
+  )
+  if (!ctx.quickAdd || sold) return card
+  return <div class="card-qa" id={`p-${p.handle}`}>{card}<QuickAdd p={p} ctx={ctx} title={title} /></div>
+}
+
+const BAG_PLUS = <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /><path d="M12 11.5v5M9.5 14h5" /></svg>
+
+/**
+ * The quick Add-to-cart button on a product card (no script): a one-option product posts to /cart/add and comes back
+ * to this card with a confirmation; a product with options opens its page to choose one.
+ */
+const QuickAdd: FC<{ p: any; ctx: Ctx; title: string }> = ({ p, ctx, title }) => {
+  const options = (p.variants ?? []).filter((v: any) => variantStock(v) > 0)
+  if ((p.variants ?? []).length !== 1 || !options.length) {
+    return <div class="qa"><a class="qa-btn" href={`/products/${p.handle}`} aria-label={`${ctx.t.choose_option}: ${title}`}>{BAG_PLUS}<span class="qa-lbl">{ctx.t.add_to_cart}</span></a></div>
+  }
+  return (
+    <form class="qa" method="post" action="/cart/add">
+      <input type="hidden" name="variant_id" value={options[0].id} />
+      <input type="hidden" name="quantity" value="1" />
+      <input type="hidden" name="back" value={`${ctx.path.split("#")[0]}#p-${p.handle}`} />
+      <button class="qa-btn" type="submit" aria-label={`${ctx.t.add_to_cart}: ${title}`}>{BAG_PLUS}<span class="qa-lbl">{ctx.t.add_to_cart}</span></button>
+    </form>
   )
 }
 

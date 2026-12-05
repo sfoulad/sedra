@@ -20,7 +20,7 @@ export default async function appNotifications({ event, container }: SubscriberA
       const admins = await tenants.listPlatformAdmins({}, { take: 50 })
       await notifyUsers(container, admins.map((a: any) => a.user_id), { title: "New seller application", body: `${event.data.business_name} wants to join (${event.data.kind === "own_store" ? "own store" : "marketplace vendor"}).`, data: { type: "application", event: "created", application_id: event.data.id } })
     } else if (event.name === "foulad.application.decided") {
-      await notifyUsers(container, [event.data.applicant_user_id], { title: event.data.status === "approved" ? "You're approved!" : "Application update", body: event.data.status === "approved" ? `${event.data.business_name} is ready. Open the app to start selling.` : `Your application for ${event.data.business_name} was not approved.`, data: { type: "application", event: "decided", status: event.data.status, application_id: event.data.id } })
+      await notifyUsers(container, [event.data.applicant_user_id], { title: event.data.status === "approved" ? "You're approved!" : "Application update", body: event.data.status === "approved" ? `${event.data.business_name} is ready. Open the app to start selling.` : `Your application for ${event.data.business_name} was not approved.`, data: { type: "application_decision", event: "decided", status: event.data.status, application_id: event.data.id } })
     } else if (event.name === "order.placed") {
       const query = container.resolve(ContainerRegistrationKeys.QUERY)
       const { data: [o] }: any = await query.graph({ entity: "order", fields: ["id", "display_id", "total", "currency_code", "sales_channel_id"], filters: { id: event.data.id } })

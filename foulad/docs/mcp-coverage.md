@@ -8,10 +8,12 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 253 merchant capabilities; 227 available to AI (32 only as approvals or proposals); 26 people only.
+Totals: 255 merchant capabilities; 229 available to AI (33 only as approvals or proposals); 26 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| accounting | `accounting.retry_failed` | yes (invoke) | yes | approval | manager | AI: approval | - | - |
+| accounting | `accounting.sync_status` | yes (invoke) | yes | yes | manager | - | - | - |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
 | ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |

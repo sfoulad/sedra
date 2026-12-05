@@ -1,7 +1,7 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../modules/agent-governance"
-import { withHeartbeat } from "../lib/foulad/jobs"
+import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { resolveNotificationActions } from "../lib/foulad/notification-meta"
 import { TEST_TENANTS_SQL } from "../lib/foulad/qa-visibility"
 
@@ -32,8 +32,10 @@ export async function expireTestApprovals(container: MedusaContainer, now = new 
   return { expired: rows.length }
 }
 
-export default async function expireTestApprovalsJob(container: MedusaContainer) {
+async function expireTestApprovalsJob(container: MedusaContainer) {
   await withHeartbeat(container, "expire-test-approvals", () => expireTestApprovals(container))
 }
+
+export default scheduledJob(expireTestApprovalsJob)
 
 export const config = { name: "foulad-expire-test-approvals", schedule: "*/30 * * * *" }

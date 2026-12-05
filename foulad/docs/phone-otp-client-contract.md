@@ -51,6 +51,16 @@ Firebase web configuration. `GET /sedra/app/auth/phone/config` gives the merchan
 Enterprise site key and, for web pages, `app_check.web { api_key, app_id, project_id, site_key }` (public values, App
 Check only). `POST /sedra/app/auth/phone` with `provider: "sedra"` still works and behaves like `/verify`.
 
+Additive (2026-12-03, Build 18): `recaptcha.ios_site_key` in both `config` endpoints is the iOS key
+(`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`), null when not configured; the app treats null as "phone not available".
+
+**Client capability (Build 18 and later).** The app sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: <integer>` on
+every request. `GET /sedra/app/me/phone` returns `providers: []` to a request without `X-Sedra-Client`, or from iOS before
+Build 18, because Builds 15 to 17 enable a Send Code button that cannot work whenever `providers` is non-empty. The
+headers only hide options; they never grant access. What requires a phone (`required`, and `verify_phone` routing) is the
+onboarding policy's and does not depend on the client. Offer phone sign-in on the app's sign-in screen only when
+`/sedra/app/auth/providers` `phone.available` is true.
+
 ## 2. iOS (Sedra-Apple)
 
 Build 14 ships FirebaseCore and FirebaseAppCheck (App Attest, DeviceCheck fallback), without FirebaseAuth.

@@ -59,7 +59,7 @@ function world(o: { holderExtra?: any[]; failAudit?: boolean; failClaimantUpdate
     resolve: (k: string) => ({
       [Modules.CUSTOMER]: customerSvc, [Modules.AUTH]: auth, [ContainerRegistrationKeys.PG_CONNECTION]: { raw },
       [ContainerRegistrationKeys.CONFIG_MODULE]: { projectConfig: { http: { jwtSecret: SECRET } } },
-      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { if (o.failAudit) throw new Error("audit down"); auditLogs.push(r); return r } },
+      [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { if (r.capability === "platform.admin_access") return r /* route-level access audit, covered in tenant-isolation-p0 */; if (o.failAudit) throw new Error("audit down"); auditLogs.push(r); return r } },
       [APP_ACCESS_MODULE]: { listAppSessions: async (f: any) => sessions.filter((s) => s.id === f.id) },
       logger: { info: jest.fn(), error: jest.fn() },
     } as any)[k],

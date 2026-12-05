@@ -12,5 +12,6 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   let actor = ctx!.actor
   const joined = await acceptPendingInvitationsForUser(req.scope, actor.id, { via: "me", actor })
   if (joined.length) actor = withRequestContext(await actorFromUser(req.scope, actor.id), req.headers as any, req.query as any)
-  return describeAccess(req.scope, actor)
+  const tenant = typeof (req.query as any)?.tenant === "string" ? String((req.query as any).tenant).slice(0, 100) : undefined
+  return describeAccess(req.scope, actor, { tenant })
 })

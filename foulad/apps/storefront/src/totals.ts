@@ -29,8 +29,10 @@ export function shippingChosen(o: { shipping_methods?: unknown[] } | null | unde
  * is charged". Anything else (the fields missing, a registered business whose VAT is not switched on yet) makes no
  * VAT claim at all: null.
  */
-export function priceBasis(locale: string, tenant: { vat_registered?: unknown; charges_vat?: unknown } | null | undefined): string | null {
+export function priceBasis(locale: string, tenant: { vat_registered?: unknown; charges_vat?: unknown } | null | undefined, order?: { tax_total?: unknown } | null): string | null {
   const ar = locale === "ar"
+  // Never "No VAT" next to a VAT line: a cart or order that carries VAT makes no claim that contradicts it.
+  if (order && showsVat(order) && tenant?.charges_vat !== true) return null
   if (tenant?.charges_vat === true) return ar ? "الأسعار لا تشمل ضريبة القيمة المضافة. تُضاف عند إتمام الطلب." : "Prices exclude VAT. VAT is added at checkout."
   if (tenant?.charges_vat === false && tenant?.vat_registered === false) return ar ? "لا تُحتسب ضريبة قيمة مضافة." : "No VAT is charged."
   return null
@@ -72,4 +74,14 @@ export function totalsLines(o: any): TotalsLine[] {
   if (tax > 0) lines.push({ key: "tax", amount: tax / f })
   lines.push({ key: "total", amount: total / f })
   return lines
+}
+
+/**
+ * A cart carries VAT although Core says this business charges none (not registered, not charging, not a marketplace whose
+ * vendors may be registered). Its tax lines predate the business's current VAT status (a cart priced before the
+ * registration rule of 2026-12-01, or before a registration change, that the open-cart recalculation skipped): Core must
+ * recalculate them before the shopper sees or pays the total.
+ */
+export function vatStale(o: { tax_total?: unknown } | null | undefined, tenant: { vat_registered?: unknown; charges_vat?: unknown; is_sedra_marketplace?: unknown } | null | undefined): boolean {
+  return showsVat(o) && tenant?.charges_vat === false && tenant?.vat_registered === false && tenant?.is_sedra_marketplace !== true
 }

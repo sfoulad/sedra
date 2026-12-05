@@ -7,6 +7,21 @@ import { rateLimit } from "../../../lib/foulad/rate-limit"
 import { withRequestContext, type Actor } from "../../../lib/foulad/authz"
 import { clientIp } from "../../../lib/foulad/client-ip"
 import { looksLikeApiCredential } from "../../../lib/foulad/merchant-only"
+import { audit } from "../../../lib/foulad/admin-audit"
+import { resolveTenant } from "../../../lib/foulad/pipeline"
+
+/** One audit row per platform administration request: who, which route, and which business it names (if any). */
+async function auditPlatformAccess(req: MedusaRequest, actor: Actor) {
+  const q = (req.query ?? {}) as Record<string, any>
+  const p = ((req as any).params ?? {}) as Record<string, any>
+  const ref = p.tenant ?? p.tenant_id ?? q.tenant ?? q.tenant_id ?? null
+  let tenantId: string | null = null
+  if (typeof ref === "string" && ref) {
+    const t = await resolveTenant(req.scope, ref).catch(() => null)
+    tenantId = t?.id ?? null
+  }
+  await audit(req.scope, actor, tenantId, "platform.admin_access", req.method === "GET" ? "read" : "write", { method: req.method, path: req.path, tenant: ref, params: p }, {})
+}
 
 export type AppCtx = { actor: Actor; sessionId: string }
 
@@ -29,8 +44,11 @@ export function appRoute<T extends z.ZodTypeAny>(
         // connection credentials (what MCP carries) are refused outright, before any session lookup.
         if (looksLikeApiCredential(req.headers.authorization)) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
         ctx = await appActor(req.scope, req.headers.authorization)
-        ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any) }
+        // Merchant routes run in the merchant context for everyone; only platform administration routes (superAdmin)
+        // get platform powers, and every such request is audited (docs/security-standards.md "Tenant authorization").
+        ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any, { platform: opts.superAdmin === true }) }
         if (opts.superAdmin && !ctx.actor.platformAdmin) throw new FouladError("forbidden", "Super admin only")
+        if (opts.superAdmin) await auditPlatformAccess(req, ctx.actor)
       }
       let body: any = req.body ?? {}
       if (opts.body) {

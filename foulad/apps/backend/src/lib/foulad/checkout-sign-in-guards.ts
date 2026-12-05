@@ -4,6 +4,7 @@ import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
 import { checkoutPolicyOfCart, mayCompleteCart, signInRefusal } from "./checkout-policy"
 import { customerAuthV2ForTenantId, customerAuthV2Mode } from "./customer-auth-v2"
 import { BOOKING_MODULE } from "../../modules/booking"
+import { isStaffRecorded, staffRecordedNoOnlinePayment } from "./booking/staff-customer"
 import { liveSignInMethods } from "./checkout-policy"
 
 /** The signed-in customer making the request (Medusa customer auth), or null. */
@@ -47,8 +48,10 @@ export async function checkoutSignInSessionGuard(req: MedusaRequest, res: Medusa
       // customer, and a booking's deposit only by the customer the booking belongs to. No guest payment bypass.
       // With the "qa" flag this applies only to a booking of a flagged test business; a collection that is no booking's, or a
       // real business's booking, is left exactly as it was with the flag off.
-      if (customerAuthV2Mode() === "off") return next()
       const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
+      // A booking recorded by staff (staff_recorded) never takes an online payment, with the sign-in flag on or off (no collection is created for it either).
+      if (b && isStaffRecorded(b)) throw staffRecordedNoOnlinePayment()
+      if (customerAuthV2Mode() === "off") return next()
       if (customerAuthV2Mode() === "qa" && !(b && (await customerAuthV2ForTenantId(req.scope, b.tenant_id)))) return next()
       const who = requester(req)
       if (!who) { const x = signInRefusal("sign_in_required", liveSignInMethods(), undefined, true); return res.status(x.status).json(x.body) }

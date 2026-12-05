@@ -36,9 +36,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
         website_url: await websiteUrl(req.scope, t.id, t),
-        // Additive: this business's checkout authentication policy (enforced by Core either way). A marketplace cart
+        // Additive: this business's checkout authentication policy (enforced by Core either way). Guest checkout is prohibited platform-wide (owner 2026-12-04):
+        // with customer authentication v2 guest_checkout is false and policy is "sign_in_required" for every business. A marketplace cart
         // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
-        checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods }))(checkoutPolicy(t)),
+        checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods, policy, guest_checkout_prohibited }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods, policy, guest_checkout_prohibited }))(checkoutPolicy(t)),
         // Additive: whether this business has recorded a VAT registration, and whether its own lines are charged VAT
         // now (charges_vat: registered once the Bahrain region uses the Sedra VAT provider, every business before).
         // Show a VAT line only when tax_total > 0.

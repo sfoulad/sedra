@@ -9,6 +9,7 @@ import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
 import { CURRENCY_DECIMALS, DEFAULT_CURRENCY_DECIMALS, currencyDecimals } from "../money-precision"
+import { guestCheckoutAudit } from "../guest-checkout-audit"
 
 const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
@@ -174,6 +175,19 @@ defineCapability({
     const rows = await gov.listJobRuns({}, { take: 50 })
     return rows.map((r: any) => ({ name: r.name, status: r.status, last_started_at: r.last_started_at, last_finished_at: r.last_finished_at, runs: r.runs, details: r.details }))
   },
+})
+
+defineCapability({
+  name: "platform.guest_checkout_audit",
+  title: "Guest checkout audit",
+  description: "Transition audit for the guest checkout prohibition (owner decision 2026-12-04): production businesses whose stored guest_checkout setting is still true. Under customer authentication v2 that setting is ignored (every business requires sign-in); while the flag is off they still allow guests. Counts the businesses that require sign-in explicitly or follow the platform default. QA and test businesses are excluded. Platform-wide, read-only, never rewrites a setting. Platform administrators only.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  platformOnly: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => guestCheckoutAudit(ctx.container),
 })
 
 defineCapability({

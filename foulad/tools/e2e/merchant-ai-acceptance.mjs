@@ -166,7 +166,7 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   }
   const pv = await ai("website.preview_link", {}, true)
   assert(pv.json.ok && /\?preview=/.test(pv.json.data.preview_url ?? "?preview=") , JSON.stringify(pv.json).slice(0, 200))
-  const tpl = await http("POST", "/sedra/agent/invoke/website.apply_template", { token: OP, body: { tenant: T, input: { theme_id: "cafe" }, idempotency_key: `ai-${rid()}`, dry_run: true } })
+  const tpl = await http("POST", "/sedra/agent/invoke/website.apply_template", { token: OP, body: { tenant: T, input: { theme_id: "sedra" }, idempotency_key: `ai-${rid()}`, dry_run: true } })
   assert(tpl.json.status === "dry_run" && Array.isArray(tpl.json.data.preview.facts_used) && tpl.json.data.preview.draft.home.sections[0].type === "hero", JSON.stringify(tpl.json).slice(0, 300))
   const pub = await ai("website.publish", {}, true)
   assert(pub.status === 202 && pub.json.status === "pending_approval", `publish ${pub.status}`)

@@ -199,7 +199,8 @@ medusaIntegrationTestRunner({
             expect((await api.get(url, hm)).status).not.toBe(403)
           }
           const check = await api.post(`${prefix}/businesses/${handle}/domains/dom_unknown/check`, {}, hv)
-          expect({ status: check.status, code: check.data?.error?.code ?? check.data?.code }).toEqual({ status: 403, code: "forbidden" })
+          // The domain check needs manager (like domains.check), so a vendor seat is refused by the role check first.
+          expect({ status: check.status, code: check.data?.error?.code ?? check.data?.code }).toEqual({ status: 403, code: "tenant_forbidden" })
         }
         // What a vendor seat legitimately uses stays available.
         const exp = await api.get(`/sedra/app/businesses/${handle}/experience`, hv)

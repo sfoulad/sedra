@@ -19,7 +19,7 @@ import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
 import { cookieMaxAge, rollSession, SIGNED_OUT_COOKIE, SESSION_MAX_S } from "./session"
 import { revokeSessionsBestEffort, waitUntilOf } from "./sign-out"
-import { AltMethods, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, MethodsOnly, PhoneEntry, SIGNIN_CSS, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
+import { AppleButton, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, GoogleButton, PhoneEntry, SIGNIN_BUTTON_CSS, SIGNIN_CSS, SignInPanel, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
 
 /* ------------------------------------------------------------------ text */
 
@@ -75,10 +75,12 @@ export const accountText = (l: Locale) => (l === "ar" ? AR : EN)
 type T = typeof EN
 const date = (d: any, l: Locale) => dateText(d, l)
 const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const }
+/** Store return from the central sign-in: one automatic restart when the code cannot be used in this browser (account.tsx /account/sso). */
+export const SSO_RETRY_COOKIE = "fos_sso_retry"
+const SSO_RETRYABLE = new Set<string | null>(["verifier_missing", "code_mismatch", "invalid_code"])
 
 /* ------------------------------------------------------------------ shared components */
 
-const PROVIDER_ICON = { apple: "", google: "G", email: "✉︎" }
 /**
  * Sign-in errors in the shopper's language (SFX-15): Core's English reasons are mapped to translated messages and the
  * original text is never shown.
@@ -110,8 +112,8 @@ export const SignInChoices: FC<{ t: T; providers: any; base: string; next?: stri
       </form>
     ) : (
       <div class="stack">
-        {providers?.apple ? <a class="btn sso apple" href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.apple}</span>{t.continue_apple}</a> : null}
-        {providers?.google ? <a class="btn sso google" href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}><span aria-hidden="true">{PROVIDER_ICON.google}</span>{t.continue_google}</a> : null}
+        {providers?.apple ? <AppleButton href={`${base}/via/apple${next ? `?next=${encodeURIComponent(next)}` : ""}`} label={t.continue_apple} /> : null}
+        {providers?.google ? <GoogleButton href={`${base}/via/google${next ? `?next=${encodeURIComponent(next)}` : ""}`} label={t.continue_google} /> : null}
         {sedraHref && central ? <a class="btn sso" href={sedraHref}>{t.continue_sedra}</a> : null}
         {providers?.phone && phoneHref ? <a class="btn sso" href={`${phoneHref}${next ? `?next=${encodeURIComponent(next)}` : ""}`}>{t.continue_phone}</a> : null}
         {providers?.email ? (
@@ -261,7 +263,7 @@ export const addressLine = (a: any, l: Locale = "en") => {
 }
 
 export const ACCOUNT_CSS = `.auth-card{max-width:420px;margin:40px auto;padding:28px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.auth-card h1{margin:0 0 4px}
-.stack{display:grid;gap:10px}.btn.sso{width:100%;background:#000;color:#fff}.btn.sso.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0}.btn.sso span{font-weight:700;margin-inline-end:6px}
+.stack{display:grid;gap:10px}.btn.sso{width:100%;background:#000;color:#fff}.btn.sso.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0}.btn.sso span{font-weight:700;margin-inline-end:6px}${SIGNIN_BUTTON_CSS}
 .acct{display:grid;grid-template-columns:220px 1fr;gap:28px;margin:24px 0 48px}.acct-nav{display:flex;flex-direction:column;gap:4px}.acct-nav a{padding:8px 12px;border-radius:var(--radius);text-decoration:none}.acct-nav a.on{background:var(--surface);font-weight:600}
 .linkish{background:none;border:0;padding:8px 12px;color:var(--muted);cursor:pointer;font:inherit;text-align:start}
 .order-list{display:grid;gap:8px}.order-row{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}.order-row img,.order-row .ph{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--surface);flex:none}
@@ -311,7 +313,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
       // One sign-in screen: with the mobile number offered, go straight to it (the central page opens on the merchant's country, +973 for
       // Bahrain, and keeps the cart and the return path). A failed return shows the choices below with a plain sentence instead, never a loop.
       if (off.phone && !failed) return c.redirect(`/account/via/phone${q}`, 303)
-      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><MethodsOnly t={x} phoneHref={off.phone ? `/account/via/phone${q}` : undefined} apple={off.apple ? `/account/via/apple${q}` : undefined} google={off.google ? `/account/via/google${q}` : undefined} cartKept={!!getCookie(c, "fos_cart")} error={failed ? x.e_generic : null} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" /></d.Layout>, extra.error ? 400 : 200)
+      return c.html(<d.Layout ctx={ctx} title={x.title}><style>{raw(SIGNIN_CSS)}</style><SignInPanel t={x} methods={{ phone: off.phone ? `/account/via/phone${q}` : undefined, apple: off.apple ? `/account/via/apple${q}` : undefined, google: off.google ? `/account/via/google${q}` : undefined }} recoveryHref={`${HUB}/earlier`} cartKept={!!getCookie(c, "fos_cart")} error={failed ? x.e_generic : null} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" /></d.Layout>, extra.error ? 400 : 200)
     }
     return c.html(<d.Layout ctx={ctx} title={t.sign_in}><style>{raw(ACCOUNT_CSS)}</style><SignInChoices t={t} providers={offeredMethods(raw_)} base="/account" next={c.req.query("next")} sedraHref="/account/via/sedra" passwordHref={v2 ? undefined : "/account/login?password=1"} guestHref={v2 ? undefined : c.req.query("next") === "/checkout" ? "/checkout" : "/"} {...extra} /></d.Layout>, extra.error ? 400 : 200)
   }
@@ -336,6 +338,9 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   })
   // Apple, Google and the central Sedra account: sign in at sedra.one/account, come back with a one-time code.
   app.get("/account/via/:provider", async (c) => {
+    // The one automatic restart from /account/sso: if the marker it set did not come back, this browser is not keeping the
+    // store's cookies (the verifier would be lost again), so stop here instead of redirecting until the browser gives up.
+    if (c.req.query("retry") === "1" && getCookie(c, SSO_RETRY_COOKIE) !== "1") return c.redirect("/account/login?error=1", 303)
     const { store } = await d.context(c)
     const { verifier, challenge } = await pkce()
     setCookie(c, "fos_pkce", verifier, { ...COOKIE, path: "/", maxAge: 600 })
@@ -361,15 +366,30 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   app.get("/account/sso", async (c) => {
     const { store } = await d.context(c)
     const code = c.req.query("code") ?? "", verifier = getCookie(c, "fos_pkce") ?? ""
+    const retried = getCookie(c, SSO_RETRY_COOKIE) === "1"
     deleteCookie(c, "fos_pkce", { path: "/" })
-    try {
-      const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
-      await d.signIn(c, r.token)
-      // D15: back to where the shopper was (their cart or checkout); the guest cart was attached to the account by signIn.
-      const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
-      deleteCookie(c, "fos_next", { path: "/" })
-      return c.redirect(back, 303)
-    } catch { return c.redirect("/account/login?error=1", 303) }
+    let reason: string | null = verifier ? null : "verifier_missing"
+    if (verifier) {
+      try {
+        const r = await store.exchangeHandoff(code, verifier, storeHostId(c))
+        await d.signIn(c, r.token)
+        // D15: back to where the shopper was (their cart or checkout); the guest cart was attached to the account by signIn.
+        const back = safeLocalPath(getCookie(c, "fos_next"), new URL(c.req.url).origin, "", "/account")
+        deleteCookie(c, "fos_next", { path: "/" })
+        if (retried) deleteCookie(c, SSO_RETRY_COOKIE, { path: "/" })
+        return c.redirect(back, 303)
+      } catch (e) { reason = (e instanceof StoreApiError ? e.body?.error?.details?.reason : null) ?? "exchange_failed" }
+    }
+    // The browser that came back is not holding this sign-in's verifier: Google or Apple handed the shopper over to another browser
+    // (an in-app browser opening Safari), or the cookie was replaced. The central session was just set in THIS browser, so one fresh
+    // start from here completes without asking again; PKCE stays enforced. Once only: a second failure shows the sign-in page.
+    console.log(JSON.stringify({ event: "store_sso_failed", reason, retried }))
+    if (!retried && SSO_RETRYABLE.has(reason)) {
+      setCookie(c, SSO_RETRY_COOKIE, "1", { ...COOKIE, path: "/", maxAge: 120 })
+      return c.redirect("/account/via/sedra?retry=1", 303)
+    }
+    if (retried) deleteCookie(c, SSO_RETRY_COOKIE, { path: "/" })
+    return c.redirect("/account/login?error=1", 303)
   })
   const authed = async (c: C) => {
     const r = await d.context(c)
@@ -588,7 +608,7 @@ export function hubApp() {
     if (!customerAuthV2(providers)) return nx()
     const next = nextOf(c), off = offeredMethods(providers), t = v2Text(L(c))
     if (off.phone) return c.redirect(`${PHONE_SIGNIN_PATH}${qsOf(next, { cc: ccOf(c) })}`, 303)
-    return si(c, <MethodsOnly t={t} {...altLinks(next, off)} cartKept={cartKeptOf(next)} error={c.req.query("error") ? t.e_generic : null} terms={TERMS} privacy={PRIVACY} />)
+    return si(c, <SignInPanel t={t} methods={altLinks(next, off)} recoveryHref="/account/earlier" cartKept={cartKeptOf(next)} error={c.req.query("error") ? t.e_generic : null} terms={TERMS} privacy={PRIVACY} />)
   })
   hub.get("/account/signin", (c) => { const e = c.req.query("error"), t = accountText(L(c)); return signinPage(c, { error: e === "link_required" ? t.link_required : e ? t.sign_in : undefined }) })
   hub.get("/account/signin/login", (c) => signinPage(c))
@@ -624,12 +644,12 @@ export function hubApp() {
     const cfg = phonePageConfig(c.env as any, core?.recaptcha?.site_key ?? null)
     const alt = altLinks(next, off)
     const e = c.req.query("e")
-    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return si(c, <MethodsOnly t={t} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
+    if (!core || (core.status !== "production" && core.qa_test_numbers_only !== true) || !cfg) return si(c, <SignInPanel t={t} methods={alt} recoveryHref="/account/earlier" cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />)
     if (c.req.query("clear") === "1") deleteCookie(c, "sedra_pf", { path: "/account/signin" })
     const pf = c.req.query("clear") === "1" ? null : unb64<{ p: string; c: string }>(getCookie(c, "sedra_pf"))
     const nonce = c.get("phoneNonce" as never) as unknown as string
     return si(c, <>
-      <PhoneEntry t={t} locale={l} countries={core.countries ?? []} defaultCountry={core.default_country ?? "BH"} country={pf?.c} phone={pf?.p} action={PHONE_SIGNIN_PATH} next={next} error={e ? v2Error(l, e) : null} {...alt} cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />
+      <PhoneEntry t={t} locale={l} countries={core.countries ?? []} defaultCountry={core.default_country ?? "BH"} country={pf?.c} phone={pf?.p} action={PHONE_SIGNIN_PATH} next={next} error={e ? v2Error(l, e) : null} {...alt} recoveryHref="/account/earlier" cartKept={cartKeptOf(next)} terms={TERMS} privacy={PRIVACY} />
       <script type="application/json" id="phone-cfg">{raw(JSON.stringify(cfg).replace(/</g, "\\u003c"))}</script>
       {FIREBASE_SCRIPTS.map((src) => <script nonce={nonce} src={src} />)}
       <script nonce={nonce} src={recaptchaScript(cfg.siteKey)} />
@@ -745,6 +765,9 @@ export function hubApp() {
       const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
       setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
+      // Owner 2026-12-04: Core did not join this sign-in to an earlier account at the same email (it could not prove it is theirs), so the
+      // person has a NEW account. Send them to the guarded claim page, with the way on to where they were (the cart is untouched).
+      if (r.claim_available === true) return c.redirect(`/account/earlier?found=1&next=${encodeURIComponent(safeNext(c, back))}`, 303)
       return c.redirect(safeNext(c, back), 303)
     } catch { return c.redirect("/account/signin?error=expired", 303) }
   })
@@ -818,19 +841,25 @@ export function hubApp() {
   hub.get("/account/orders", guard(async (c, s, t, l) => page(c, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={l} orders={(await s.customer("GET", "/account/orders?limit=50", undefined, { central: true })).orders} base="/account" showMerchant /><form method="post" action="/account/claim"><button class="btn ghost" type="submit">{t.claim}</button></form></>)))
   // Claiming an earlier account (D15 slice 4): the signed-in session proves the new method, the password or a mailed code proves the old
   // account. Core joins them (the old account keeps its orders and history) and answers a token for it; the cart follows.
-  const claimPage = (c: C, t: ReturnType<typeof accountText>, l: Locale, msg?: { ok?: boolean; text: string }, email = "") => {
+  // `next` (local path only) is where the person was going (their cart or checkout): kept through the claim, and offered as "continue without recovering".
+  const claimNext = (c: C, v?: unknown) => { const n = String(v ?? c.req.query("next") ?? "").slice(0, 1000); return n ? safeNext(c, n) : "" }
+  const claimPage = (c: C, t: ReturnType<typeof accountText>, l: Locale, msg?: { ok?: boolean; text: string }, email = "", next = claimNext(c)) => {
     const x = v2Text(l)
+    const found = c.req.query("found") === "1" && !msg
     return page(c, x.claim_title, "/security", <>
       <style>{raw(SIGNIN_CSS)}</style>
       <div class="si" style="margin:0"><div class="si-card">
         <h1>{x.claim_title}</h1><p class="lead">{x.claim_help}</p>
+        {found ? <div class="alert ok" role="status" id="claim-found">{x.claim_found}</div> : null}
         {msg ? <div class={`alert${msg.ok ? " ok" : ""}`} role={msg.ok ? "status" : "alert"}>{msg.text}</div> : null}
         <form method="post" action="/account/earlier" class="stack">
+          {next ? <input type="hidden" name="next" value={next} /> : null}
           <label for="ce">{x.claim_email}</label><input id="ce" name="email" type="email" inputmode="email" autocomplete="email" required value={email} />
           <label for="cp">{x.claim_password}</label><input id="cp" name="password" type="password" autocomplete="current-password" />
           <label for="cc">{x.claim_code}</label><input id="cc" name="code" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength={6} />
           <button class="btn" type="submit">{x.claim_submit}</button>
           <button class="btn alt" type="submit" formaction="/account/earlier/code" formnovalidate>{x.claim_send_code}</button>
+          {next ? <a class="small" id="claim-skip" href={next}>{x.claim_skip}</a> : null}
         </form>
       </div></div>
     </>)
@@ -838,17 +867,17 @@ export function hubApp() {
   const claimMsg = (e: unknown, l: Locale) => ({ text: v2Text(l)[errorKey(e instanceof StoreApiError ? e.body?.error?.details?.reason : null, CLAIM_ERROR_KEYS)] as string })
   hub.get("/account/earlier", guard(async (c, _s, t, l) => claimPage(c, t, l)))
   hub.post("/account/earlier/code", guard(async (c, s, t, l) => {
-    const email = String((await c.req.parseBody()).email ?? "").trim().slice(0, 254)
-    try { await s.customer("POST", "/account/claim/email-code", { email, locale: l }, { central: true }); return claimPage(c, t, l, { ok: true, text: v2Text(l).claim_sent }, email) }
-    catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+    const body = await c.req.parseBody(), email = String(body.email ?? "").trim().slice(0, 254), next = claimNext(c, body.next)
+    try { await s.customer("POST", "/account/claim/email-code", { email, locale: l }, { central: true }); return claimPage(c, t, l, { ok: true, text: v2Text(l).claim_sent }, email, next) }
+    catch (e) { return claimPage(c, t, l, claimMsg(e, l), email, next) }
   }))
   hub.post("/account/earlier", guard(async (c, s, t, l) => {
-    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), password = String(f.password ?? ""), code = String(f.code ?? "").trim()
+    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), password = String(f.password ?? ""), code = String(f.code ?? "").trim(), next = claimNext(c, f.next)
     try {
       const r = await s.customer("POST", "/account/claim/earlier", password ? { email, password } : { email, code }, { central: true })
       if (r.token) setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
-      return c.redirect("/account/orders?claimed=1", 303)
-    } catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+      return c.redirect(next || "/account/orders?claimed=1", 303)
+    } catch (e) { return claimPage(c, t, l, claimMsg(e, l), email, next) }
   }))
   hub.post("/account/claim", guard(async (c, s, t) => { const r = await s.customer("POST", "/account/claim-orders", {}, { central: true }); return page(c, t.orders, "/orders", <><div class="alert ok">{r.claimed} {t.claimed}</div><a class="btn" href="/account/orders">{t.orders}</a></>) }))
   hub.get("/account/orders/:id", guard(async (c, s, t, l) => {
@@ -875,8 +904,8 @@ export function hubApp() {
       {err ? <div class="alert">{linkErr[err] ?? t.last_method}</div> : null}
       {c.req.query("linked") ? <div class="alert ok">{t.linked}</div> : null}
       <div class="panel"><h2>{t.add_method}</h2>
-        {prov?.google && !has("google") ? <p><a class="btn sso google" href="/account/security/link/google">{t.add_google}</a></p> : null}
-        {prov?.apple && !has("apple") ? <p><a class="btn sso" href="/account/security/link/apple">{t.add_apple}</a></p> : null}
+        {prov?.google && !has("google") ? <p><GoogleButton href="/account/security/link/google" label={t.add_google} /></p> : null}
+        {prov?.apple && !has("apple") ? <p><AppleButton href="/account/security/link/apple" label={t.add_apple} /></p> : null}
         {prov?.email ? (sent
           ? <form method="post" action="/account/security/link/email/verify" class="row"><input type="hidden" name="email" value={sent} /><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder={t.code} style="max-width:160px" /><button class="btn" type="submit">{t.verify}</button></form>
           : <form method="post" action="/account/security/link/email" class="row"><input type="email" name="email" placeholder={t.email} style="max-width:260px" /><button class="btn ghost" type="submit">{t.add_email}</button></form>) : null}

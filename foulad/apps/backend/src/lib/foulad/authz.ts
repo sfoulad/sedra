@@ -55,8 +55,16 @@ export type Actor = {
   memberships: Record<string, Role>
   /** tenant_id -> vendor_id for marketplace vendor seats (restricts access to that vendor's data) */
   vendorScopes?: Record<string, string>
-  /** "merchant" when the app asked for Merchant View: platform powers are dropped and only memberships count. */
-  context?: "merchant"
+  /**
+   * The workspace this request runs in (P0 2026-12-05, docs/security-standards.md "Tenant authorization"):
+   * - "merchant": every merchant route, for everyone. Only memberships count; platform powers are dropped.
+   * - "platform": platform administration routes only (superAdmin app routes, platform-only capabilities). Audited.
+   */
+  context?: "merchant" | "platform"
+  /** The person is a platform administrator. Grants nothing by itself: platform powers need the platform context. */
+  platformRole?: boolean
+  /** Merchant View was asked for explicitly (X-Sedra-Context: merchant): the person sees the app as a merchant, platform status hidden. */
+  merchantView?: boolean
   /** Signed in with the QA secret (qa-auth.ts): always confined to test businesses, tagged in the audit log. */
   qaSession?: boolean
   /** The app session id of a QA session: credentials issued in it are tagged, so the same session may revoke them. */
@@ -72,13 +80,18 @@ export type Actor = {
 }
 
 /**
- * Merchant View (X-Sedra-Context: merchant, or ?context=merchant): the same person, evaluated only by their
- * memberships. A platform admin keeps no platform powers in this context.
+ * Separates merchant operations from platform administration. A merchant route (the default) evaluates every person,
+ * platform administrators included, by their memberships only: platform administrator status never silently opens
+ * another merchant's workspace. Platform powers apply only on routes that declare platform administration
+ * (`opts.platform`), and only when the person is a platform administrator and did not ask for Merchant View
+ * (X-Sedra-Context: merchant, or ?context=merchant). API credentials, devices and system actors are unchanged.
  */
-export function withRequestContext(actor: Actor, headers: Record<string, any> = {}, query: Record<string, any> = {}): Actor {
+export function withRequestContext(actor: Actor, headers: Record<string, any> = {}, query: Record<string, any> = {}, opts: { platform?: boolean } = {}): Actor {
+  if (actor.type !== "user") return actor
+  const role = actor.platformAdmin || actor.platformRole === true
   const v = String(headers["x-sedra-context"] ?? query?.context ?? "").toLowerCase()
-  if (v !== "merchant" || actor.type !== "user") return actor
-  return { ...actor, platformAdmin: false, context: "merchant" }
+  if (opts.platform && role && v !== "merchant") return { ...actor, platformAdmin: true, platformRole: true, context: "platform" }
+  return { ...actor, platformAdmin: false, platformRole: role, context: "merchant", ...(v === "merchant" ? { merchantView: true } : {}) }
 }
 
 export function vendorScopeIn(actor: Actor, tenantId: string): string | null {

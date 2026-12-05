@@ -59,11 +59,21 @@ const HEADER = `${hdr("background:color-mix(in srgb,var(--bg) 84%,transparent);c
 .ds-sedra .icon{border-radius:999px;color:var(--text)}.ds-sedra a.icon:hover,.ds-sedra summary.icon:hover{background:var(--wash)}.ds-sedra .icon .lang{font-size:13px;font-weight:600}
 .ds-sedra .badge{background:var(--primary);color:var(--on-primary);box-shadow:0 0 0 2px var(--bg)}
 .ds-sedra .bar{background:var(--wash);color:var(--text);border-bottom:1px solid var(--hairline);font-size:13px;font-weight:500;padding:8px 16px;letter-spacing:0}.ds-sedra .bar.preview{background:#7a5b00;color:#fff}
-.ds-sedra .menu-panel{margin:0;padding:6px 16px 16px;background:var(--bg);border-bottom:1px solid var(--hairline);box-shadow:var(--shadow-lg);animation:ds-sheet .22s var(--ease) both}
+html:has(> body.ds-sedra > .bar:not(.preview)){background:color-mix(in srgb,var(--text) 4%,var(--bg))}
+/* Phone menu: a side drawer from the start edge (right in Arabic) over a dimmed page; no script. The open summary becomes the full-screen backdrop (tap outside closes) and its X sits above the drawer. */
+.ds-sedra header.site:has(> .hdr > .menu[open]){z-index:100;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--bg)!important}
+html:has(body.ds-sedra .menu[open]){overflow:hidden}
+.ds-sedra .menu[open]>summary::before{content:"";position:fixed;inset:0;z-index:59;background:rgb(0 0 0/.38);cursor:default;animation:ds-fade .2s ease both}
+.ds-sedra .menu[open]>summary .x{display:block;position:fixed;z-index:61;top:calc(env(safe-area-inset-top) + 8px);inset-inline-start:calc(env(safe-area-inset-left) + 8px);box-sizing:content-box;padding:11px;border-radius:999px;color:var(--text)}
+.ds-sedra .menu[open]>summary>svg:first-child{visibility:hidden}
+.ds-sedra .menu-panel{position:fixed;top:0;bottom:0;inset-inline-start:0;inset-inline-end:auto;z-index:60;width:min(86vw,340px);height:100vh;height:100dvh;max-height:none;box-sizing:border-box;margin:0;padding:calc(env(safe-area-inset-top) + 4px) 20px calc(env(safe-area-inset-bottom) + 24px);padding-inline-start:calc(env(safe-area-inset-left) + 20px);background:var(--bg);border:0;border-inline-end:1px solid var(--hairline);box-shadow:var(--shadow-lg);overflow-y:auto;overscroll-behavior:contain;animation:ds-drawer .28s var(--ease) both}
+[dir=rtl] .ds-sedra .menu-panel{animation-name:ds-drawer-rtl}
+.ds-sedra .menu-title{display:flex;align-items:center;min-height:60px;padding-inline-start:44px;margin-bottom:4px;font-size:17px;font-weight:600;border-bottom:1px solid var(--hairline)}
 .ds-sedra .menu-panel a{min-height:52px;font-size:17px;font-weight:500;border-bottom:1px solid var(--hairline)}
+@keyframes ds-drawer{from{transform:translateX(-100%)}to{transform:none}}@keyframes ds-drawer-rtl{from{transform:translateX(100%)}to{transform:none}}@keyframes ds-fade{from{opacity:0}to{opacity:1}}
 .ds-sedra .tabbar{background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(18px);backdrop-filter:saturate(1.8) blur(18px);border-top:1px solid var(--hairline)}
+.ds-sedra{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}.ds-sedra .tabbar{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .ds-sedra .tabbar a{font-size:11px;font-weight:500;gap:3px;transition:color .15s}.ds-sedra .tabbar a.on{color:var(--text);font-weight:600}
-@keyframes ds-sheet{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media (max-width:760px){.ds-sedra header.site .wrap.hdr{padding-inline:8px}.ds-sedra header.site .logo{padding-inline:6px}}`
 
 const CARDS = `.ds-sedra .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 12px;margin:20px 0 var(--space-section)}
@@ -115,7 +125,21 @@ const HERO = `.ds-sedra .hero{padding:clamp(24px,6vw,72px) 0 0}.ds-sedra .hero h
 @media (min-width:761px){.ds-sedra .photo-frame{aspect-ratio:16/7}}
 @keyframes ds-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@keyframes ds-art{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:no-preference){body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>*{animation:ds-in .7s var(--ease) both}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(2){animation-delay:.07s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(3){animation-delay:.14s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(4){animation-delay:.21s}body.ds-sedra:not(.motion-none) .hero-art .art,body.ds-sedra:not(.motion-none) .hero-photo .photo-frame{animation:ds-art .9s var(--ease) .1s both}}
-@media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel{animation:none}}`
+/* Quick add: a round bag button at the end of the card's price row, expanding to "Add to cart" on wide screens; the confirmation slides up above the tab bar. */
+.ds-sedra .card-qa{position:relative;scroll-margin-top:88px}
+.ds-sedra .card-qa .qa{position:absolute;bottom:0;inset-inline-end:0;margin:0}.ds-sedra .card-qa .card .body{padding-inline-end:52px}@media (min-width:900px){.ds-sedra .card-qa .card .body{padding-inline-end:0;padding-bottom:52px}}
+.ds-sedra .qa-btn{position:relative;z-index:2;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;height:44px;padding:0 12px;border:0;border-radius:999px;background:var(--text);color:var(--bg);box-shadow:0 1px 2px rgb(0 0 0/.08),0 6px 16px -6px rgb(0 0 0/.3);font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;transition:transform .15s var(--ease),background .15s,color .15s}
+.ds-sedra .qa-btn:hover{background:color-mix(in srgb,var(--text) 82%,var(--bg))}.ds-sedra .qa-btn:active{transform:scale(.92)}
+.ds-sedra .qa-btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.ds-sedra .qa-lbl{display:none}@media (min-width:900px){.ds-sedra .qa-lbl{display:inline}.ds-sedra .qa-btn{padding:0 16px 0 12px}}
+.ds-sedra .card-qa:target .card .img{box-shadow:inset 0 0 0 2px var(--text)}
+.ds-sedra .added-toast{position:fixed;z-index:40;inset-inline:12px;bottom:calc(env(safe-area-inset-bottom) + 76px);display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:480px;margin-inline:auto;padding:12px 12px 12px 16px;border-radius:16px;background:var(--text);color:var(--bg);box-shadow:var(--shadow-lg);font-size:15px;font-weight:500;pointer-events:none}
+@media (prefers-reduced-motion:no-preference){.ds-sedra .added-toast{animation:ds-toast 4.5s var(--ease) both}}
+.ds-sedra .added-toast span::before{content:"\\2713";display:inline-block;margin-inline-end:8px;font-weight:700}
+.ds-sedra .added-toast a{pointer-events:auto;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;background:var(--bg);color:var(--text);font-weight:600;text-decoration:none;white-space:nowrap}
+@media (min-width:1180px){.ds-sedra .added-toast{bottom:24px}}
+@keyframes ds-toast{0%{opacity:0;transform:translateY(16px)}8%{opacity:1;transform:none}85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(16px);visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel,.ds-sedra .menu[open]>summary::before{animation:none}}`
 
 const SECTIONS = `.ds-sedra .features{display:grid;grid-template-columns:1fr;gap:0;margin:0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
 .ds-sedra .feature{display:grid;grid-template-columns:36px 1fr;column-gap:14px;align-items:start;padding:18px 0;border:0;border-radius:0;background:none;border-bottom:1px solid var(--hairline)}.ds-sedra .feature:last-child{border-bottom:0}
@@ -167,7 +191,17 @@ const PAGES = `.ds-sedra h1{font-size:clamp(28px,6vw,44px)}
 .ds-sedra .coming-soon h1{font-size:clamp(32px,7vw,52px)}
 .ds-sedra footer.site{margin-top:calc(var(--space-section)*.6);border-top:1px solid var(--hairline);padding:20px 0 24px;color:var(--muted);font-size:14px;background:var(--wash)}
 .ds-sedra footer.site .foot-col a{color:var(--text);font-weight:500;text-decoration:none}.ds-sedra footer.site .foot-col a:hover{text-decoration:underline}.ds-sedra .foot-col h2{font-family:var(--font);font-size:13px;font-weight:600;letter-spacing:0}.ds-sedra .foot-base{border-top-color:var(--hairline)}
-.ds-sedra .footer-site{gap:0;margin-bottom:8px}.ds-sedra .foot-col .seller-identity{margin:0 0 2px}.ds-sedra .verified-badge{font-size:13px;margin:0 0 6px}`
+.ds-sedra .footer-site{gap:0;margin-bottom:8px}
+.ds-sedra .fc-groups{display:grid}.ds-sedra .fc-acc{border-bottom:1px solid var(--hairline)}
+.ds-sedra .fc-acc>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:52px;color:var(--text);font-size:15px;font-weight:600;cursor:pointer}.ds-sedra .fc-acc>summary::-webkit-details-marker{display:none}
+.ds-sedra .fc-acc>summary::after{content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg);margin-top:-4px;transition:transform .2s var(--ease)}.ds-sedra .fc-acc[open]>summary::after{transform:rotate(225deg);margin-top:4px}
+.ds-sedra .fc-acc ul{list-style:none;margin:-4px 0 12px;padding:0}.ds-sedra footer.site .fc-acc a{display:flex;align-items:center;min-height:40px;color:var(--muted);font-weight:400;font-size:15px;text-decoration:none}.ds-sedra footer.site .fc-acc a:hover{color:var(--text)}
+.ds-sedra .fc-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 14px}
+.ds-sedra .fc-contact{display:flex;gap:10px;margin:0;padding:0}.ds-sedra footer.site .fc-contact a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;border-radius:999px;background:var(--bg);border:1px solid var(--hairline);color:var(--text);transition:background .15s}.ds-sedra footer.site .fc-contact a:hover{background:var(--surface)}
+.ds-sedra .fc-social{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0}.ds-sedra footer.site .fc-social a{color:var(--text);font-size:14px;font-weight:500;text-decoration:none}
+.ds-sedra .fc-legal{color:var(--muted);font-size:12px;line-height:1.5}.ds-sedra footer.site .foot-base{font-size:12px;gap:2px 12px}.ds-sedra footer.site .foot-base .small{font-size:12px}.ds-sedra .fc-legal p{margin:0;font-size:12px}.ds-sedra .fc-legal .verified-badge{margin:6px 0 0}
+@media (min-width:760px){.ds-sedra .fc-groups{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 32px;border-top:0}.ds-sedra .fc-acc{border-bottom:0}.ds-sedra .fc-acc>summary{min-height:40px;font-size:13px}
+@supports selector(::details-content){.ds-sedra .fc-acc::details-content{content-visibility:visible;display:contents}.ds-sedra .fc-acc>summary{pointer-events:none}.ds-sedra .fc-acc>summary::after{display:none}}}.ds-sedra .foot-col .seller-identity{margin:0 0 2px}.ds-sedra .verified-badge{font-size:13px;margin:0 0 6px}`
 
 /** Glyphs (24 px, one shape each) used as CSS masks: product placeholders and empty states. Original drawings. */
 const GLYPHS: Record<string, string> = {

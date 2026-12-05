@@ -202,34 +202,56 @@ describe("international numbers", () => {
     expect(() => parseShopperPhone("+44 7400 123456")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported" }) }))
     expect(parseShopperPhone("+44 7400 123456", null, {}, ["GB"])).toMatchObject({ e164: "+447400123456", country: "GB" })
   })
-  it("flag on: the platform default allows Bahrain (+973) only; every other country, other GCC included, only through the admin setting (none by default)", () => {
+  it("flag on (owner correction 2026-12-04): all six GCC countries from launch, with their own prices; only non-GCC countries need the admin setting", () => {
     ON()
-    expect(supportedPhoneCountries().map((x) => x.iso2)).toEqual(["BH"])
+    expect(supportedPhoneCountries().map((x) => x.iso2)).toEqual(["BH", "SA", "AE", "KW", "QA", "OM"])
     expect(parseShopperPhone("+973 3600 0001")).toMatchObject({ country: "BH", e164: "+97336000001" })
-    for (const raw of ["+966 50 123 4567", "+971 50 123 4567", "+965 5012 3456", "+974 3312 3456", "+968 9212 3456", "+44 7400 123456"]) {
-      expect(() => parseShopperPhone(raw)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported", supported: ["BH"] }) }))
-    }
-    // Added by the administrator: another GCC country keeps its own price, an international one gets the top-of-range estimate.
-    expect(supportedPhoneCountries(["SA", "GB", "BH"]).map((x) => x.iso2)).toEqual(["BH", "SA", "GB"])
-    expect(supportedPhoneCountries(["SA"]).find((x) => x.iso2 === "SA")).toMatchObject({ dial_code: "+966", price_usd: 0.18 })
-    expect(parseShopperPhone("+966 50 123 4567", null, {}, ["SA"])).toMatchObject({ country: "SA" })
+    expect(parseShopperPhone("+966 50 123 4567")).toMatchObject({ country: "SA", e164: "+966501234567" })
+    for (const raw of ["+971 50 123 4567", "+965 5012 3456", "+974 3312 3456", "+968 9212 3456"]) expect(() => parseShopperPhone(raw)).not.toThrow()
+    expect(supportedPhoneCountries().find((x) => x.iso2 === "SA")).toMatchObject({ dial_code: "+966", price_usd: 0.18 })
+    // Non-GCC: refused by default, enabled only by the administrator (top-of-range estimate). A GCC code in extra_countries is a no-op.
+    expect(() => parseShopperPhone("+44 7400 123456")).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported", supported: ["BH", "SA", "AE", "KW", "QA", "OM"] }) }))
+    expect(supportedPhoneCountries(["SA", "GB", "BH"]).map((x) => x.iso2)).toEqual(["BH", "SA", "AE", "KW", "QA", "OM", "GB"])
     expect(parseShopperPhone("07400 123456", "GB", {}, ["GB"]).e164).toBe("+447400123456")
   })
-  it("a start for an enabled extra country sends (and counts against the same plan); a disabled one is refused before anything is sent", async () => {
+  it("a start for a GCC number sends under v2 (no setting needed); a non-GCC country is refused before anything is sent unless enabled", async () => {
     ON()
     const fb = firebase()
-    await expect(start(container({ ...OPEN }), "+966501234567")).rejects.toMatchObject({ details: { reason: "phone_country_not_supported" } })
-    await expect(start(container({ ...OPEN, extra_countries: ["SA"] }), "+966501234567")).resolves.toBeTruthy()
+    await expect(start(container({ ...OPEN }), "+966501234567")).resolves.toBeTruthy()
     await expect(start(container({ ...OPEN }), "+447400123456")).rejects.toMatchObject({ details: { reason: "phone_country_not_supported" } })
-    expect(fb.calls.filter((x) => x.path === "accounts:sendVerificationCode")).toHaveLength(1) // only the enabled Saudi number
+    expect(fb.calls.filter((x) => x.path === "accounts:sendVerificationCode")).toHaveLength(1) // only the Saudi number
     await expect(start(container({ ...OPEN, extra_countries: ["GB"] }), "+447400123456")).resolves.toBeTruthy()
     expect(fb.sends()).toHaveLength(2)
+  })
+  it("owner condition 2026-12-04: the settings save refuses the US and every NANP (+1) country (phone_country_not_allowed), in every mode; other countries still save", async () => {
+    for (const mode of ["off", "on"]) {
+      if (mode === "on") ON()
+      const c = container({ sms_enabled: true })
+      for (const list of [["US"], ["GB", "CA"], ["PR"], ["JM", "DO"], ["BS"]]) {
+        await expect(updatePhoneSmsSettings(c, "admin", { extra_countries: list }, "x")).rejects.toMatchObject({ code: "invalid_input", details: expect.objectContaining({ reason: "phone_country_not_allowed" }) })
+      }
+      await expect(updatePhoneSmsSettings(c, "admin", { extra_countries: ["GB", "FR"] }, "x")).resolves.toMatchObject({ extra_countries: ["GB", "FR"] })
+    }
+  })
+  it("owner condition 2026-12-04: parsing ignores a stored US or NANP entry; a real +1 number is refused before anything is sent; the fictional 555-01XX path is unchanged", async () => {
+    for (const on of [false, true]) {
+      if (on) ON()
+      expect(supportedPhoneCountries(["US", "CA", "GB"]).map((x) => x.iso2)).toEqual(["BH", "SA", "AE", "KW", "QA", "OM", "GB"])
+      expect(() => parseShopperPhone("+1 415 555 2671", null, {}, ["US"])).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported" }) }))
+      expect(() => parseShopperPhone("(415) 555-2671", "US", {}, ["US"])).toThrow()
+      expect(() => parseShopperPhone("+1 416 555 2671", null, {}, ["CA"])).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "phone_country_not_supported" }) }))
+    }
+    const fb = firebase()
+    await expect(start(container({ ...OPEN, extra_countries: ["US"] }), "+14155552671")).rejects.toMatchObject({ details: { reason: "phone_country_not_supported" } })
+    expect(fb.sends()).toHaveLength(0)
+    // The fictional QA number, when configured, still parses (it sends no SMS).
+    expect(parseShopperPhone("+16505550123", null, { FIREBASE_TEST_PHONE_NUMBERS: "+16505550123" })).toMatchObject({ test_number: true })
   })
   it("the default country: the shopper's choice, then the MERCHANT's country, then region, locale, Bahrain", () => {
     expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("SA")
     expect(defaultPhoneCountry({ country: "KW", merchant: "SA" })).toBe("KW")
     ON()
-    expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("BH") // not enabled: Bahrain
+    expect(defaultPhoneCountry({ merchant: "SA", region: "AE", locale: "ar-KW" })).toBe("SA") // GCC countries are all enabled under v2
     expect(defaultPhoneCountry({ merchant: "SA" }, ["SA"])).toBe("SA")
     delete process.env[FLAG]
     expect(defaultPhoneCountry({ merchant: "GB" })).toBe("BH") // not enabled: falls through

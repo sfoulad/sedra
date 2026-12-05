@@ -63,7 +63,7 @@ and `layout: "center"` opts out of it. Section types: `hero`, `announcement`, `p
 | Duplicate | Insert a copy of the section (without its `id`) after the original; Core assigns the new id. |
 | Hide or show | Set or clear `hidden`. |
 | Delete | Remove the item. |
-| Add | Insert a section of an allowed type (`website.generation_schema` lists `allowed_sections` per theme). |
+| Add | Insert a section of an allowed type. The source is `website.generation_schema` (target site), `allowed_sections` per theme; `studio` does not repeat it. |
 | Edit text or media | Set the value at the element's `data-sedra-path`. |
 
 **Default photographs** (owner decision 2026-12-02): the Sedra theme's starter draft carries a hero photograph and two banner
@@ -134,10 +134,14 @@ and never overwrites work: a website that has a published version or any recorde
 never blocks creating the business. Existing businesses are not changed; a new website row (no website yet) starts on the
 Sedra theme instead of retail, services or hybrid.
 
-## 6. Theme Store
+## 6. Theme catalogue
+
+Policy: [ADR 0020](../adr/0020-single-sedra-theme.md) (one Sedra theme for new websites; other themes are retired for
+choosing). Section 3 describes the mechanics and applies to the Sedra theme and to a site's own current theme.
 
 `sedra` is a released theme (version 1, "Sedra" / «سيدرا») in the catalogue, listed first with `is_default: true` by
-`website.themes.list`; the earlier themes keep their order in `website.schema` and keep working. Manifest defaults gain two
+`website.themes.list`; the earlier themes keep their order in `website.schema` and keep working (`website.themes.list` marks them `retired: true`, and `selectable: true` only for Sedra and the site's
+current theme). Manifest defaults gain two
 optional keys, `spacing` and `art`.
 
 ## 7. Proposed for Apple: what Build 17 needs from this
@@ -150,6 +154,21 @@ optional keys, `spacing` and `art`.
    client JavaScript (ADR 0006), so selection must be implemented in the app's web view, reading the attributes.
 
 Open questions for Apple are listed in the PR description of the Core change.
+
+## 8. Additions requested by Apple (2026-12-03, additive)
+
+- `website.themes.list` and `website.themes.get`: each theme carries `studio: true|false`, true when its storefront renders
+  `data-sedra-id` / `data-sedra-path` (today `sedra` only). `studio.addressing.studio_themes` lists the same ids.
+- `studio.sections.fields`: per section type, every field with `type` (`text`, `enum`, `string`, `number`, `boolean`,
+  `array`, `object`, ...), `localized` (true means `{en, ar}`), `optional`, `values` for enums and `item` for arrays and
+  objects. Derived from the live section schemas.
+- `studio.profile_owned.paths`: the website paths that belong to the business profile (`/branding/store_name`,
+  `/branding/logo_url`, `/branding/favicon_url`, `/contact`, `/social`), from the same lists that refuse a draft write with
+  `profile_owned_key`.
+- Colour appearance is `branding.appearance` (`light`, `dark`, `system`). There is no `branding.color_scheme`; the branding
+  object is strict, so a write carrying it is refused. Map an earlier `auto` to `system`.
+- `website.apply_template` returns `warnings` as an array of strings (theme compatibility sentences). `website.update_draft`
+  and `website.validate_draft` return `warnings` as `{pointer, code, message}` objects.
 
 ## Tests
 

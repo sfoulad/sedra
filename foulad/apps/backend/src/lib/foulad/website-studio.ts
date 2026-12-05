@@ -1,5 +1,6 @@
 import { FEATURE_ICONS, SECTION_ANIMATIONS, Section } from "./website"
 import { PLATFORM_MEDIA_BASE, PRESET_IDS, SEDRA_PRESETS, SEDRA_THEME_ID, platformImage } from "./themes"
+import { PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS } from "./apple-fm/shapes"
 
 /**
  * Website Studio contract (docs/contracts/website-studio.md, proposed for Apple Build 17, TRACKER D17). One additive
@@ -11,6 +12,53 @@ export const STUDIO_VERSION = 1
 
 const sectionTypes = () => (Section.options as any[]).map((o) => String(o.shape.type.value))
 
+/** Themes whose storefront renders data-sedra-id / data-sedra-path (one list, read by website.themes.list and here). */
+export const STUDIO_THEME_IDS: readonly string[] = [SEDRA_THEME_ID]
+export const isStudioTheme = (id: string) => STUDIO_THEME_IDS.includes(id)
+
+/** Website paths that belong to the business profile: the same lists that produce profile_owned_key on a draft write. */
+export const profileOwnedPaths = () => [...PROFILE_OWNED_BRANDING_KEYS.map((k) => `/branding/${k}`), ...PROFILE_OWNED_SITE_KEYS.map((k) => `/${k}`)]
+
+type FieldDesc = { type: string; localized: boolean; optional: boolean; values?: string[]; item?: FieldDesc | Record<string, FieldDesc> }
+const defOf = (s: any) => s?._zod?.def ?? s?.def ?? {}
+/** A localized text is the strict object {en, ar} built by L() in website.ts. */
+const isLocalized = (s: any) => defOf(s).type === "object" && Object.keys(defOf(s).shape ?? {}).sort().join(",") === "ar,en"
+
+/** Describes one field of a section schema from its zod definition (never restated by hand, so it cannot drift). */
+export function describeField(schema: any): FieldDesc {
+  let s = schema
+  let optional = false
+  for (;;) {
+    const d = defOf(s)
+    if (d.type === "optional" || d.type === "nullable" || d.type === "default" || d.type === "prefault") { optional = true; s = d.innerType; continue }
+    if (d.type === "pipe") { s = d.in; continue }
+    break
+  }
+  const d = defOf(s)
+  if (isLocalized(s)) return { type: "text", localized: true, optional }
+  if (d.type === "enum") return { type: "enum", localized: false, optional, values: Object.values(d.entries ?? {}).map(String) }
+  if (d.type === "literal") return { type: "literal", localized: false, optional, values: (d.values ?? []).map(String) }
+  if (d.type === "array") {
+    const el = d.element
+    const item = defOf(el).type === "object" && !isLocalized(el) ? describeObject(el) : describeField(el)
+    return { type: "array", localized: false, optional, item }
+  }
+  if (d.type === "object") return { type: "object", localized: false, optional, item: describeObject(s) }
+  return { type: String(d.type ?? "unknown"), localized: false, optional }
+}
+
+function describeObject(schema: any): Record<string, FieldDesc> {
+  const shape = defOf(schema).shape ?? {}
+  return Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, describeField(v)]))
+}
+
+/** Element fields of every section type, keyed by type: { field: { type, localized, optional, values?, item? } }. */
+export const sectionFields = () =>
+  Object.fromEntries((Section.options as any[]).map((o) => {
+    const { type: _t, ...rest } = describeObject(o)
+    return [String(o.shape.type.value), rest]
+  }))
+
 export function studioContract() {
   return {
     studio_version: STUDIO_VERSION,
@@ -20,6 +68,8 @@ export function studioContract() {
       id_attribute: "data-sedra-id",
       path_attribute: "data-sedra-path",
       rendered_by: `The storefront renders both attributes on every editable region of the "${SEDRA_THEME_ID}" theme (preview and published pages). Other themes do not render them.`,
+      studio_themes: [...STUDIO_THEME_IDS],
+      studio_themes_note: "website.themes.list and website.themes.get carry studio: true for these themes.",
       path_syntax: "JSON pointer into the website configuration (website.get draft). A segment starting with @ selects the array item whose id equals the rest of the segment, so a path survives reordering; a numeric segment is a plain index.",
       id_syntax: { section: "<section id>", element: "<section id>:<field or item-N>", global: ["header", "header.logo", "announcement", "footer"] },
       examples: [
@@ -49,6 +99,8 @@ export function studioContract() {
       home_path: "/home/sections",
       page_path: "/pages/@<slug>/sections",
       types: sectionTypes(),
+      fields: sectionFields(),
+      fields_note: "Per section type, every field with its type (text, enum, string, number, boolean, array, object, ...), localized (true means {en, ar}), optional, and values for enums. Derived from the live section schemas.",
       common_fields: { id: "string, assigned by Core", anchor: "string, link target (#anchor)", hidden: "boolean, true hides the section without deleting it", style: { background: ["default", "surface", "primary", "accent", "gradient", "dark"], align: ["start", "center"], spacing: ["compact", "normal", "spacious"], width: ["contained", "full"], animation: [...SECTION_ANIMATIONS] } },
       layout_variants: { hero: ["center", "split", "overlay"], product_collection: ["grid", "carousel"], gallery: ["grid", "masonry", "carousel"], note: "A hero without an image on the Sedra theme shows the artwork set; layout center opts out of the artwork." },
       feature_icons: [...FEATURE_ICONS],
@@ -58,6 +110,7 @@ export function studioContract() {
         hide_show: "Set or clear hidden on the section.",
         delete: "Remove the item from the array.",
         add: "Insert a section object of an allowed type; get the allowed types for a theme from website.generation_schema (allowed_sections).",
+        allowed_sections_source: "website.generation_schema (target site), allowed_sections. The studio contract does not repeat it.",
         save: "website.update_draft with the whole top-level key (home, pages, branding, navigation) and if_revision; 409 revision_conflict when the draft changed.",
       },
     },
@@ -80,6 +133,7 @@ export function studioContract() {
       preview: "website.preview_link with theme_id shows another theme without changing the draft.",
     },
     presets: PRESET_IDS.map((id) => ({ id, name: SEDRA_PRESETS[id].name, art: SEDRA_PRESETS[id].art, accent: SEDRA_PRESETS[id].accent, home_order: SEDRA_PRESETS[id].order })),
+    profile_owned: { paths: profileOwnedPaths(), code: "profile_owned_key", note: "These values belong to the business profile (business.profile.update). A draft write that changes them is refused for AI with profile_owned_key; editors should send people to the business profile." },
     sample_content: "Starter copy is generic navigation text only. Sample products, reviews or prices never enter a draft or a published site; they exist only in preview fixtures.",
   }
 }

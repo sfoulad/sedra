@@ -72,7 +72,9 @@ describe("professional draft from the Sedra theme", () => {
       pages: [{ slug: "about", title: { en: "About" }, sections: [{ type: "text", id: "sec_4", body: { en: "More" } }] }],
     })
     const before = JSON.parse(JSON.stringify(site.draft))
+    // ADR 0020: another theme can only be applied by a site already on it (the mechanics are the same); sedra always.
     for (const target of ["retail", "boutique", "noir", "editorial", "sedra"]) {
+      site.theme_id = target
       const p = await professionalDraft(c, "ten_a", { theme_id: target, mode: "switch" })
       expect(p.theme_id).toBe(target)
       for (const k of ["home", "pages", "navigation", "seo", "contact", "social", "announcement", "footer"] as const) expect(p.draft[k]).toEqual(before[k])
@@ -82,6 +84,7 @@ describe("professional draft from the Sedra theme", () => {
       else expect(p.draft.branding.art).toBe("cafe")
     }
     // The tokens really change.
+    site.theme_id = "noir"
     expect((await professionalDraft(c, "ten_a", { theme_id: "noir", mode: "switch" })).draft.branding.colors).not.toEqual(before.branding.colors)
     expect((await professionalDraft(c, "ten_a", { theme_id: "noir", mode: "switch", keep_colors: true })).draft.branding.colors).toEqual(before.branding.colors)
   })

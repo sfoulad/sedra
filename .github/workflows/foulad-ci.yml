@@ -1,24 +1,272 @@
 # Foulad OS CI. Upstream Medusa workflows are disabled on this fork (see foulad/docs/upstream-sync.md).
+#
+# Required check: `ci-required` (the only foulad-ci check branch protection needs; the security, upstream-guard and
+# quality-gates workflows stay separate checks).
+#
+# What runs when:
+# - push to foulad/main, the nightly schedule, merge_group and workflow_dispatch: EVERYTHING.
+# - pull_request: the `changes` job compares the PR's whole diff (GitHub's pull request file list, i.e. against the merge
+#   base with foulad/main, never against the previous push) with an explicit allowlist. Only a PR whose files are ALL inside
+#   an allowlist may skip work: storefront only (storefront Worker checks), mcp-gateway (gateway Worker checks PLUS the full
+#   backend, because the MCP regression suite runs in backend-acceptance) or documentation only (nothing). Any other path,
+#   a lockfile, foulad/docs/contracts/**, foulad/docs/merchant/legal-templates/**, foulad/tools/**, .github/** or
+#   foulad/packages/** runs everything, as does a PR of 3000 or more files. Unmatched paths run everything (default to
+#   full). The brand-name guard (it scans every tracked file under foulad/) runs on every event in the `guards` job.
+# - Any backend change runs the FULL backend: build + unit, all four integration shards and the acceptance suites.
+# - There is no native merge queue, so: the PR run covers the changed areas, and the push to foulad/main ALWAYS runs the
+#   full suite on the merged tree (never skipped because the PR head was green on an older base). Railway "Wait for CI"
+#   (owner setting) makes that run gate the backend deploy; see foulad/docs/release-and-qa-runbook.md.
 name: foulad-ci
 on:
   push:
     branches: [foulad/main]
-    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
   pull_request:
     branches: [foulad/main]
-    paths: ["foulad/**", "!foulad/docs/**", "!foulad/**/*.md", ".github/workflows/foulad-*.yml"]
+  merge_group:
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: "Also run the finance report timing loop (SEDRA_BENCHMARK=1)"
+        type: boolean
+        default: false
 permissions:
   contents: read
+# A newer push to a pull request supersedes the older run. Runs on foulad/main (push, schedule, merge_group, dispatch)
+# are keyed by their commit and never cancelled.
 concurrency:
-  group: foulad-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: foulad-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   NODE_VERSION: "22.22"
 jobs:
-  backend:
+  changes:
+    name: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ steps.decide.outputs.backend }}
+      storefront: ${{ steps.decide.outputs.storefront }}
+      gateway: ${{ steps.decide.outputs.gateway }}
+      workers: ${{ steps.decide.outputs.workers }}
+    steps:
+      # On pull_request the action ignores `base` and lists the PR's files through the GitHub API (the whole PR diff
+      # against its merge base), which is what we want; no checkout is needed.
+      - name: Components that changed
+        id: component
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        with:
+          filters: |
+            storefront:
+              - 'foulad/apps/storefront/**'
+              - 'foulad/docs/evidence/sedra-theme/**'
+            gateway:
+              - 'foulad/apps/mcp-gateway/**'
+            force_full:
+              - '.github/**'
+              - 'foulad/tools/**'
+              - 'foulad/packages/**'
+              - 'foulad/docs/contracts/**'
+              # Documentation that unit specs or guards read as input (legal-templates specs; brand guard's naming page).
+              - 'foulad/docs/merchant/legal-templates/**'
+              - 'foulad/docs/naming.md'
+              - '**/package-lock.json'
+              - '**/npm-shrinkwrap.json'
+              - '**/yarn.lock'
+              - '**/pnpm-lock.yaml'
+      # `every`: a file matches only if it matches '**' and none of the allowlist negations, so this is true when ANY
+      # changed file lies outside the allowlists (storefront, gateway, documentation).
+      - name: Any file outside the allowlists
+        id: unlisted
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        with:
+          predicate-quantifier: every
+          filters: |
+            unlisted:
+              - '**'
+              - '!foulad/apps/storefront/**'
+              - '!foulad/apps/mcp-gateway/**'
+              - '!foulad/docs/**'
+              - '!**/*.md'
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          STOREFRONT: ${{ steps.component.outputs.storefront }}
+          GATEWAY: ${{ steps.component.outputs.gateway }}
+          FORCE_FULL: ${{ steps.component.outputs.force_full }}
+          UNLISTED: ${{ steps.unlisted.outputs.unlisted }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          full=false
+          if [ "$EVENT" != "pull_request" ] || [ "$FORCE_FULL" = "true" ] || [ "$UNLISTED" = "true" ]; then full=true; fi
+          # A very large PR: the pull request files API truncates its list (3000 files), so run everything.
+          if [ "${CHANGED_FILES:-0}" -ge 3000 ]; then full=true; fi
+          storefront=$full; gateway=$full; backend=$full
+          [ "$STOREFRONT" = "true" ] && storefront=true
+          [ "$GATEWAY" = "true" ] && gateway=true
+          # The MCP regression suite runs only in backend-acceptance (against the production-mode server), so a gateway
+          # change must run the full backend as well as the gateway Worker checks.
+          [ "$GATEWAY" = "true" ] && backend=true
+          workers=""
+          [ "$gateway" = "true" ] && workers='"mcp-gateway"'
+          if [ "$storefront" = "true" ]; then workers="${workers:+$workers,}\"storefront\""; fi
+          {
+            echo "backend=$backend"
+            echo "storefront=$storefront"
+            echo "gateway=$gateway"
+            echo "workers=[$workers]"
+          } | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "## What runs (event: $EVENT)"
+            echo "- full: \`$full\` (force_full=\`$FORCE_FULL\`, file outside the allowlists=\`$UNLISTED\`, changed files=\`${CHANGED_FILES:-n/a}\`)"
+            echo "- backend: \`$backend\`, storefront: \`$storefront\`, mcp-gateway Worker: \`$gateway\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Cheap guards that read tracked files of every kind (also documentation and the storefront), so they run on every
+  # event whatever the change filter says. backend-build repeats the brand guard on a full run.
+  guards:
+    name: guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
+        run: node --test foulad/tools/guard/brand-name.test.mjs
+
+  backend-build:
+    name: backend-build
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: foulad/apps/backend } }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: foulad, POSTGRES_PASSWORD: foulad_dev_only, POSTGRES_DB: foulad_os }
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U foulad" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+    env:
+      DATABASE_URL: postgres://foulad:foulad_dev_only@localhost:55432/foulad_os
+      REDIS_URL: redis://localhost:56379
+      JWT_SECRET: ci-jwt-secret-not-for-production
+      COOKIE_SECRET: ci-cookie-secret-not-for-production
+      FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
+      FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
+      SEDRA_SECRETS_KEY_ID: ci
+    steps:
+      - name: Per-run test secrets (masked)
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Generated per run, never committed. The database is fresh each run, so no fixed value is needed.
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "SEDRA_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+          # Sandbox webhook secret: a production runtime requires 32+ characters (see #33), so CI uses a full-length random value.
+          hook="$(openssl rand -hex 32)"
+          echo "::add-mask::$hook"
+          echo "SANDBOX_PAYMENT_WEBHOOK_SECRET=$hook" >> "$GITHUB_ENV"
+          # QA test credential, as in production (#43): the server only ever sees its SHA-256 (acceptance job).
+          qa="$(openssl rand -hex 32)"
+          echo "::add-mask::$qa"
+          echo "SEDRA_QA_AUTH_SECRET=$qa" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Upstream licence notices are intact
+        working-directory: ${{ github.workspace }}
+        run: |
+          sha256sum -c foulad/tools/ops/upstream-notices.sha256
+          cmp LICENSE foulad/apps/backend/LICENSE-MEDUSA
+          cmp foulad/NOTICE foulad/apps/backend/NOTICE
+      - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
+        working-directory: ${{ github.workspace }}
+        run: node --test foulad/tools/guard/brand-name.test.mjs
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
+      - run: npm install -g npm@11.19.1
+      - run: npm ci --no-audit --no-fund
+      - name: Production build (also generates .medusa/types, which the typecheck needs)
+        run: npm run build
+      - name: Typecheck
+        run: npx tsc --noEmit
+      # Parallel jest workers: stable (repeated runs, no failures) and about twice as fast as --runInBand on 4 vCPUs.
+      - name: Unit tests
+        run: npm run test:unit:ci
+      - name: Integration shards cover every spec exactly once (deterministic assignment)
+        run: node ../../tools/ops/check-integration-shards.mjs 4
+      - name: Changelog fragments fold into the changelog (offline)
+        working-directory: ${{ github.workspace }}
+        run: node --test foulad/tools/ops/changelog-collect.test.mjs
+
+  backend-integration:
+    name: backend-integration (shard ${{ matrix.shard }}/4)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults: { run: { working-directory: foulad/apps/backend } }
+    # Each shard is its own runner with its own postgres and redis.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: foulad, POSTGRES_PASSWORD: foulad_dev_only, POSTGRES_DB: foulad_os }
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U foulad" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+    env:
+      DATABASE_URL: postgres://foulad:foulad_dev_only@localhost:55432/foulad_os
+      REDIS_URL: redis://localhost:56379
+      JWT_SECRET: ci-jwt-secret-not-for-production
+      COOKIE_SECRET: ci-cookie-secret-not-for-production
+      FOULAD_DEV_AUTH_SECRET: ci-dev-auth-secret-not-for-production-0001
+      FOULAD_SUPERADMIN_EMAILS: superadmin@foulad-os.test
+      SEDRA_SECRETS_KEY_ID: ci
+      # The finance report timing loop (nightly and manual runs only); its equality assertions always run.
+      SEDRA_BENCHMARK: ${{ (github.event_name == 'schedule' || inputs.benchmark) && '1' || '' }}
+    steps:
+      - name: Per-run test secrets (masked)
+        working-directory: ${{ github.workspace }}
+        run: |
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "SEDRA_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+          hook="$(openssl rand -hex 32)"
+          echo "::add-mask::$hook"
+          echo "SANDBOX_PAYMENT_WEBHOOK_SECRET=$hook" >> "$GITHUB_ENV"
+          qa="$(openssl rand -hex 32)"
+          echo "::add-mask::$qa"
+          echo "SEDRA_QA_AUTH_SECRET=$qa" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
+      - run: npm install -g npm@11.19.1
+      - run: npm ci --no-audit --no-fund
+      # The integration runner loads the application from src (no build needed). Scheduled jobs are off in the test server
+      # (integration-tests/setup.js sets SEDRA_DISABLE_SCHEDULED_JOBS=1; a production runtime ignores it).
+      - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/4
+        run: npm run test:integration:http -- --shard=${{ matrix.shard }}/4
+
+  backend-acceptance:
+    name: backend-acceptance
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults: { run: { working-directory: foulad/apps/backend } }
     services:
       postgres:
@@ -56,29 +304,14 @@ jobs:
           qa="$(openssl rand -hex 32)"
           echo "::add-mask::$qa"
           echo "SEDRA_QA_AUTH_SECRET=$qa" >> "$GITHUB_ENV"
-          # Its hash is given only to the production-mode server (below), so unit tests keep their own environment.
+          # Its hash is given only to the production-mode server (below).
       - uses: actions/checkout@v4
-      - name: Upstream licence notices are intact
-        working-directory: ${{ github.workspace }}
-        run: |
-          sha256sum -c foulad/tools/ops/upstream-notices.sha256
-          cmp LICENSE foulad/apps/backend/LICENSE-MEDUSA
-          cmp foulad/NOTICE foulad/apps/backend/NOTICE
-      - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
-        working-directory: ${{ github.workspace }}
-        run: node --test foulad/tools/guard/brand-name.test.mjs
       - uses: actions/setup-node@v4
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
-      - name: Production build (also generates .medusa/types, which the typecheck needs)
+      - name: Production build
         run: npm run build
-      - name: Typecheck
-        run: npx tsc --noEmit
-      - name: Unit tests
-        run: npm run test:unit
-      - name: Integration tests (HTTP, throwaway database)
-        run: npm run test:integration:http
       - name: Migrate + seed demo data
         run: npx medusa db:migrate && npx medusa exec ./src/scripts/seed-demo.ts
         # The throwaway CI database is local development: isProductionRuntime() fails closed when NODE_ENV is unset.
@@ -88,6 +321,8 @@ jobs:
       - name: Seeded test platform admin (session in the secrets file only)
         run: npx medusa exec ./src/scripts/ci-platform-admin-session.ts
         env: { FOULAD_SEED_OUTPUT: /tmp/seed-secrets.json, NODE_ENV: development }
+      # Jobs stay ON here (SEDRA_DISABLE_SCHEDULED_JOBS is not set, and a production runtime ignores it anyway): this
+      # server is production-shaped, and the acceptance suites may meet the real schedule.
       - name: Start production server
         run: |
           cp -r node_modules .medusa/server/ 2>/dev/null || true
@@ -138,10 +373,14 @@ jobs:
         with: { name: acceptance-reports, path: "/tmp/*acceptance-report.json", if-no-files-found: ignore, retention-days: 30 }
 
   workers:
+    name: workers (${{ matrix.app }})
+    needs: changes
+    if: needs.changes.outputs.workers != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      matrix: { app: [mcp-gateway, storefront] }
+      matrix:
+        app: ${{ fromJSON(needs.changes.outputs.workers) }}
     defaults: { run: { working-directory: "foulad/apps/${{ matrix.app }}" } }
     steps:
       - uses: actions/checkout@v4
@@ -158,9 +397,77 @@ jobs:
         run: npx wrangler deploy --dry-run --outdir /tmp/bundle ${{ matrix.app == 'storefront' && '--env foulad' || '' }}
 
   docker:
+    name: docker
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Reproducible container build
         run: docker build -t foulad-os-backend:ci foulad/apps/backend
+
+  # The single check to require in branch protection. Runs always. A needed job may be skipped only when the `changes`
+  # job succeeded and said that component has nothing to run; anything failed or cancelled fails this check, and so does
+  # a failed or skipped `changes` job.
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [changes, guards, backend-build, backend-integration, backend-acceptance, workers, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every needed job passed, or was skipped by the change filter
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          status=0
+          changes_result=$(jq -r '.changes.result' <<<"$NEEDS")
+          if [ "$changes_result" != "success" ]; then
+            echo "::error::The changes job is '$changes_result'; nothing can be skipped."
+            exit 1
+          fi
+          backend=$(jq -r '.changes.outputs.backend' <<<"$NEEDS")
+          workers=$(jq -r '.changes.outputs.workers' <<<"$NEEDS")
+          check() { # job name, "true" when the filter says it must run
+            local result
+            result=$(jq -r --arg j "$1" '.[$j].result' <<<"$NEEDS")
+            case "$result" in
+              success) echo "ok       $1" ;;
+              skipped)
+                if [ "$2" = "true" ]; then echo "::error::$1 was skipped although the change filter requires it"; status=1
+                else echo "skipped  $1 (nothing to run for this change)"; fi ;;
+              *) echo "::error::$1 is '$result'"; status=1 ;;
+            esac
+          }
+          check guards true   # always runs: a skipped guards job is a failure
+          for job in backend-build backend-integration backend-acceptance docker; do check "$job" "$backend"; done
+          if [ "$workers" = "[]" ]; then check workers false; else check workers true; fi
+          exit "$status"
+
+  # A red nightly or foulad/main run must not sit unnoticed: open (or comment on) one issue. Only this job holds
+  # issues: write; it makes no pushes or pull requests.
+  notify-failure:
+    name: notify-failure
+    needs: ci-required
+    if: always() && needs.ci-required.result == 'failure' && (github.event_name == 'schedule' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the CI failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "foulad-ci is failing on foulad/main"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          body="foulad-ci failed on foulad/main (event: $EVENT, commit $GITHUB_SHA): $RUN_URL"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == env.TITLE and (.pull_request | not))][0].number // empty")
+          if [ -n "$number" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" > /dev/null
+            echo "Commented on issue #$number"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" --jq '"Opened issue #\(.number)"'
+          fi

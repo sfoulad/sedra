@@ -161,7 +161,7 @@ export async function startVend(container: Container, device: any, items: { vari
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const { data: [c] } = await query.graph({ entity: "cart", fields: ["id", "total", "currency_code"], filters: { id: cart.id } })
   const { result: pc } = await createPaymentCollectionForCartWorkflow(container).run({ input: { cart_id: cart.id } })
-  await createPaymentSessionsWorkflow(container).run({ input: { payment_collection_id: (pc as any).id, provider_id: SANDBOX_PROVIDER_ID, data: { scenario } } })
+  await createPaymentSessionsWorkflow(container).run({ input: { payment_collection_id: (pc as any).id, provider_id: SANDBOX_PROVIDER_ID, data: { scenario, capture: "manual" } } })
   const vend = await container.resolve(DEVICE_MODULE).createVendTransactions({ device_id: device.id, tenant_id: device.tenant_id, cart_id: cart.id, status: "created", items, amount: c.total, currency_code: "bhd" })
   return { vend_id: vend.id, amount: Number(c.total), currency_code: "bhd" }
 }

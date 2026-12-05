@@ -55,6 +55,13 @@ Verify on qa-shop with `tools/e2e/catalog-images-acceptance.mjs` (read-only), an
 Tag `foulad-vX.Y.Z` on `foulad/main` (no clash with upstream `vX.Y.Z` tags), with
 notes in `foulad/CHANGELOG.md`. Railway keeps each deployment's image.
 
+Pull requests do not edit `foulad/CHANGELOG.md`; each adds a fragment `foulad/changelog.d/<short-name>.md`
+(format in `foulad/changelog.d/README.md`). Before tagging, fold them in with
+`node foulad/tools/ops/changelog-collect.mjs` (`--dry-run` to preview) and commit the result with the release.
+
+While the "Production acceptance is failing" issue is open, only the fix for it may be merged to `foulad/main`: Railway
+auto-deploys every push to `foulad/main`, and only the Worker deploy workflows check the acceptance result before deploying.
+
 ## Rollback
 
 1. **Application:** Railway → Deployments → previous deployment → **Rollback** (or

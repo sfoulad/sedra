@@ -32,6 +32,8 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   order: { kind: "order", id: "order_id" },
   booking: { kind: "booking", id: "booking_id" },
   application: { kind: "application", id: "application_id" },
+  // The applicant's own decision (P0 2026-12-05): personal, not the platform reviewers' "application".
+  application_decision: { kind: "application", id: "application_id" },
   business_review: { kind: "business_review", id: "review_id" },
   onboarding: { kind: "business_setup", id: "tenant_id" },
   api_client_consent: { kind: "api_client_request", id: "api_client_id" },

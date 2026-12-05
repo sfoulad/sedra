@@ -1,0 +1,196 @@
+{
+ "order.invoiced": {
+  "type": "order.invoiced",
+  "event_id": "ord_order_01ABC:invoiced",
+  "order_id": "order_01ABC",
+  "date": "2026-12-04",
+  "customer_id": "cus_1",
+  "customer_name": "Test Shopper",
+  "lines": [
+   {
+    "sku": "SYN-WIDGET",
+    "qty": 2,
+    "price": 4.995
+   },
+   {
+    "sku": "variant_2",
+    "qty": 3,
+    "price": 0.3
+   },
+   {
+    "sku": "SEDRA-DELIVERY",
+    "qty": 1,
+    "price": 0.5
+   }
+  ]
+ },
+ "order.invoiced.walkin": {
+  "type": "order.invoiced",
+  "event_id": "ord_order_01ABC:invoiced",
+  "order_id": "order_01ABC",
+  "date": "2026-12-04",
+  "walkin_key": "walkin",
+  "customer_name": "Walk-in customer",
+  "lines": [
+   {
+    "sku": "SYN-WIDGET",
+    "qty": 2,
+    "price": 4.995
+   },
+   {
+    "sku": "variant_2",
+    "qty": 3,
+    "price": 0.3
+   },
+   {
+    "sku": "SEDRA-DELIVERY",
+    "qty": 1,
+    "price": 0.5
+   }
+  ]
+ },
+ "payment.captured": {
+  "type": "payment.captured",
+  "event_id": "pay_pay_1:captured",
+  "order_id": "order_01ABC",
+  "date": "2026-12-04",
+  "amount": 5.495,
+  "provider": "tap"
+ },
+ "order.cancelled": {
+  "type": "order.cancelled",
+  "event_id": "ord_order_01ABC:cancelled",
+  "order_id": "order_01ABC",
+  "date": "2026-12-05"
+ },
+ "order.returned": {
+  "type": "order.returned",
+  "event_id": "ret_return_01XYZ:returned",
+  "order_id": "order_01ABC",
+  "date": "2026-12-06",
+  "lines": [
+   {
+    "sku": "SYN-WIDGET",
+    "qty": 1
+   }
+  ]
+ },
+ "payment.refunded": {
+  "type": "payment.refunded",
+  "event_id": "ref_refund_01R:refunded",
+  "order_id": "order_01ABC",
+  "date": "2026-12-06",
+  "amount": 4.995
+ },
+ "deposit.received": {
+  "type": "deposit.received",
+  "event_id": "pay_pay_dep1:deposit",
+  "date": "2026-12-04",
+  "amount": 3,
+  "customer_id": "cus_1",
+  "customer_name": "Test Shopper"
+ },
+ "payout.settled": {
+  "type": "payout.settled",
+  "event_id": "psp_tap_settle_2026_12_07:settled",
+  "date": "2026-12-07",
+  "provider": "tap",
+  "amount": 120.5,
+  "reference": "settle_2026_12_07"
+ },
+ "chargeback.opened": {
+  "type": "chargeback.opened",
+  "event_id": "cb_dsp_01:opened",
+  "order_id": "order_01ABC",
+  "date": "2026-12-08",
+  "provider": "tap",
+  "amount": 5.495,
+  "fee": 2
+ },
+ "product.upserted": {
+  "type": "product.upserted",
+  "event_id": "prd_variant_1:v1",
+  "product_id": "prod_1",
+  "variant_id": "variant_1",
+  "sku": "SYN-WIDGET",
+  "version": 1,
+  "name_en": "Synthetic Widget - Large",
+  "name_ar": "أداة",
+  "uom": "Nos",
+  "tax_class": "standard",
+  "accounting_category": "Widgets",
+  "is_stock_item": true,
+  "cost": null
+ },
+ "product.upserted.delivery": {
+  "type": "product.upserted",
+  "event_id": "prd_delivery:v1",
+  "product_id": "delivery",
+  "variant_id": null,
+  "sku": "SEDRA-DELIVERY",
+  "version": 1,
+  "name_en": "Delivery",
+  "name_ar": "التوصيل",
+  "uom": "Nos",
+  "tax_class": "standard",
+  "accounting_category": "Services",
+  "is_stock_item": false,
+  "cost": null
+ },
+ "customer.upserted": {
+  "type": "customer.upserted",
+  "event_id": "cus_cus_1:v1",
+  "customer_id": "cus_1",
+  "version": 1,
+  "customer_type": "individual",
+  "name_en": "Test Shopper",
+  "name_ar": null,
+  "vat_number": null,
+  "billing_address": {
+   "line1": "Building 1",
+   "line2": null,
+   "city": "Manama",
+   "po_box": "123"
+  }
+ },
+ "customer.upserted.company": {
+  "type": "customer.upserted",
+  "event_id": "cus_cus_2:v3",
+  "customer_id": "cus_2",
+  "version": 3,
+  "customer_type": "company",
+  "name_en": "Gulf Trading WLL",
+  "name_ar": "الخليج",
+  "vat_number": "200000000000003"
+ },
+ "profile.updated": {
+  "type": "profile.updated",
+  "event_id": "prof_sb0123abcd:v2",
+  "profile": {
+   "names": {
+    "legal_en": "Synthetic Trading WLL",
+    "legal_ar": null,
+    "trading_en": "Synthetic",
+    "trading_ar": null
+   },
+   "cr_number": "123456-1",
+   "vat": {
+    "registered": true,
+    "number": "200000000000003",
+    "rate": 10
+   },
+   "country": "Bahrain",
+   "currency": "BHD",
+   "fiscal_year_start": "01-01",
+   "address": {
+    "line1": "Building 1, Road 2",
+    "line2": null,
+    "city": "Manama",
+    "po_box": null
+   },
+   "phone": "+97333334444",
+   "email": "ops@example.com",
+   "version": 2
+  }
+ }
+}

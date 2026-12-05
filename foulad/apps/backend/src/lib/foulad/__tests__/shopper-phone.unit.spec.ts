@@ -433,6 +433,35 @@ describe("public-key lockdown: production only once no client key can send SMS a
     setIdentityToolkitTransportForTests(async () => { throw new Error("offline") })
     expect((await probePublicKey("k")).result).toBe("unknown")
   })
+  it("Guardian F10 (2026-12-04): 403 ACCESS_DENIED for identitytoolkit.googleapis.com (domain googleapis.com) is blocked; anything less is not", async () => {
+    const answer = (status: number, json: any) => { setIdentityToolkitTransportForTests(async () => ({ status, json: async () => json })) }
+    const info = (over: any = {}) => ({ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_DENIED", domain: "googleapis.com", metadata: { service: "identitytoolkit.googleapis.com" }, ...over })
+    const msg = { "@type": "type.googleapis.com/google.rpc.LocalizedMessage", locale: "en-US", message: "Permission denied on the service." }
+    const body = (details: any[]) => ({ error: { code: 403, message: "Permission denied on the service.", status: "PERMISSION_DENIED", details } })
+    // The exact payload Google answers after Identity Toolkit was removed from the key.
+    answer(403, body([info(), msg]))
+    expect(await probePublicKey("k")).toEqual({ result: "blocked", detail: "ACCESS_DENIED" })
+    // Not all four conditions: a different service, a different domain, no metadata, a different status, a different reason.
+    answer(403, body([info({ metadata: { service: "maps.googleapis.com" } }), msg]))
+    expect((await probePublicKey("k")).result).toBe("unknown")
+    answer(403, body([info({ domain: "example.com" }), msg]))
+    expect((await probePublicKey("k")).result).toBe("unknown")
+    answer(403, body([info({ metadata: undefined }), msg]))
+    expect((await probePublicKey("k")).result).toBe("unknown")
+    answer(401, body([info(), msg]))
+    expect((await probePublicKey("k")).result).not.toBe("blocked")
+    answer(403, body([info({ reason: "SOMETHING_ELSE" }), msg]))
+    expect((await probePublicKey("k")).result).not.toBe("blocked")
+    // The application restrictions stay not_proven, and Identity Toolkit's own answers stay open.
+    for (const reason of ["API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IOS_APP_BLOCKED", "API_KEY_ANDROID_APP_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED"]) {
+      answer(403, { error: { code: 403, message: "blocked by an application restriction", details: [{ reason }] } })
+      expect(await probePublicKey("k")).toEqual({ result: "not_proven", detail: reason })
+    }
+    answer(400, { error: { code: 400, message: "API key not valid.", details: [{ reason: "API_KEY_INVALID" }] } })
+    expect((await probePublicKey("k")).result).toBe("not_proven")
+    answer(400, { error: { code: 400, message: "MISSING_PHONE_NUMBER" } })
+    expect((await probePublicKey("k")).result).toBe("open")
+  })
   it("the probe never asks for an SMS: empty body with the public key, no phone number", async () => {
     const fb = firebase()
     await ensureKeyLockdown(LIVE, true)

@@ -1,0 +1,292 @@
+import crypto from "node:crypto"
+
+/**
+ * Signed client for the private ERP gateway (sfoulad/sedra-erp gateway/sedra_erp_gateway.py and
+ * endpoint/sedra_erp/api.py, PR #9 to #12; contract in docs/contracts/erp-gateway.md, ADR 0021). Core talks to ERP
+ * only through this client, with a service identity (key id + signing secret). The originating Sedra actor travels
+ * in the request body (`actor`, `correlation_id`) and is stored by ERP on each document for its audit trail; it is
+ * never a header.
+ *
+ * Environment (names only): SEDRA_ERP_GATEWAY_URL, SEDRA_ERP_KEY_ID, SEDRA_ERP_SIGNING_SECRET. Unset means not
+ * configured: nothing is sent and outbox rows wait.
+ *
+ * Never logs or returns the secret, the signature or the request/response body (the event may hold a customer's
+ * display name). Outcomes carry reason codes only.
+ */
+
+export const APPLY_EVENT_PATH = "/api/method/sedra_erp.api.apply_event"
+export const STATUS_PATH = "/api/method/sedra_erp.api.status"
+export const RECONCILE_PATH = "/api/method/sedra_erp.api.reconcile"
+export const PROVISION_PATH = "/v1/provision"
+export const PROVISION_STATUS_PATH = "/v1/provision_status"
+export const FEED_PATH = "/api/method/sedra_erp.api.feed_events"
+export const PING_PATH = "/api/method/ping"
+/** The gateway's business id rule (BUSINESS_RE). */
+export const ERP_BUSINESS_ID_RE = /^[a-z0-9]{4,40}$/
+/** The gateway's limits: body size and the timestamp window. */
+export const ERP_MAX_BODY_BYTES = 256 * 1024
+/** The gateway allows a merchant profile (logo included) up to 1 MiB on the provisioning path. */
+export const ERP_MAX_PROVISION_BODY_BYTES = 1024 * 1024
+export const ERP_WINDOW_S = 120
+export const ERP_MAX_NONCE_CHARS = 64
+export const ERP_DEFAULT_TIMEOUT_MS = 15_000
+
+export type ErpGatewayConfig = { url: string; keyId: string; secret: string; timeoutMs: number }
+
+/**
+ * The gateway URL must be https, with no path, query or credentials (the request paths are fixed by the contract and the
+ * signature covers them). Plain http is accepted only for a loopback or private-network host (a local test gateway).
+ */
+export function gatewayUrlAllowed(raw: string): boolean {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return false
+  }
+  if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== "/")) return false
+  if (u.protocol === "https:") return true
+  if (u.protocol !== "http:") return false
+  const h = u.hostname.replace(/^\[|\]$/g, "")
+  // Railway's private network has no TLS: the gateway is reached at <service>.railway.internal over plain http.
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.railway\.internal$/.test(h)) return true
+  return h === "localhost" || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+}
+
+/** The gateway configuration from the environment, or null when any value is missing. */
+export function erpGatewayConfig(env: Record<string, string | undefined> = process.env): ErpGatewayConfig | null {
+  const url = String(env.SEDRA_ERP_GATEWAY_URL ?? "").trim().replace(/\/+$/, "")
+  const keyId = String(env.SEDRA_ERP_KEY_ID ?? "").trim()
+  const secret = String(env.SEDRA_ERP_SIGNING_SECRET ?? "")
+  if (!url || !keyId || !secret) return null
+  if (!gatewayUrlAllowed(url)) return null
+  return { url, keyId, secret, timeoutMs: ERP_DEFAULT_TIMEOUT_MS }
+}
+
+const sha256Hex = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex")
+
+/** Byte for byte the gateway's signing_string: "METHOD\nPATH\nBUSINESS\nTIMESTAMP\nNONCE\nsha256hex(body)". */
+export function signingString(method: string, path: string, business: string, ts: string, nonce: string, body: Buffer): string {
+  return [method, path, business, ts, nonce, sha256Hex(body)].join("\n")
+}
+
+/** Hex HMAC-SHA256(secret, signing string), the gateway's sign(). Secret and string are UTF-8 encoded. */
+export function signRequest(secret: string, method: string, path: string, business: string, ts: string, nonce: string, body: Buffer): string {
+  return crypto.createHmac("sha256", Buffer.from(secret, "utf8")).update(Buffer.from(signingString(method, path, business, ts, nonce, body), "utf8")).digest("hex")
+}
+
+/** A one-time nonce: 128 random bits, 32 hex characters (the gateway accepts at most 64). */
+export const newNonce = () => crypto.randomBytes(16).toString("hex")
+
+export function signedHeaders(cfg: Pick<ErpGatewayConfig, "keyId" | "secret">, method: string, path: string, business: string, body: Buffer, nowMs = Date.now(), nonce = newNonce()): Record<string, string> {
+  const ts = String(Math.floor(nowMs / 1000))
+  return {
+    "X-Sedra-Key-Id": cfg.keyId,
+    "X-Sedra-Timestamp": ts,
+    "X-Sedra-Nonce": nonce,
+    "X-Sedra-Business": business,
+    "X-Sedra-Signature": signRequest(cfg.secret, method, path, business, ts, nonce, body),
+  }
+}
+
+/**
+ * What happened to one apply_event call (contract: PR #9 status table).
+ *  - `applied`: 200 with `{"message": {"ok": true, "document": ..., "duplicate": bool}}`; `duplicate` means ERP had already
+ *    applied this event id, which is as good as applied.
+ *  - `not_provisioned`: the business has no ERP site (the app answers 404 for an unknown site). The event waits.
+ *  - `retryable`: network, timeout, 401 (key rotation or clock: a fix on Core's or the gateway's side), 408, 425, 429,
+ *    500, 502, 503, a 2xx without a document name.
+ *  - `permanent`: 403 (business binding mismatch), 422 (invalid or rejected), every other 4xx, or a request the gateway
+ *    would refuse anyway. The event goes to the dead letter.
+ */
+export type ErpOutcome =
+  | { kind: "applied"; document: string; status: number; duplicate: boolean }
+  | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
+  | { kind: "retryable"; reason: string; status: number | null }
+  | { kind: "permanent"; reason: string; status: number | null }
+
+/** A safe reason suffix: Frappe's exception class name (never its message). */
+const excType = (body: any) => {
+  const t = typeof body?.exc_type === "string" ? body.exc_type : ""
+  return /^[A-Za-z0-9_.]{1,64}$/.test(t) ? `:${t}` : ""
+}
+
+/** Frappe wraps a whitelisted method's return value as `{"message": ...}`; the gateway's own answers are flat. */
+const unwrap = (body: any) => (body && typeof body === "object" && body.message && typeof body.message === "object" ? body.message : body)
+
+/** The ERP error code words Core keeps (never the free-text `detail`, which can name documents and customers). */
+const ERP_ERRORS = new Set(["invalid", "rejected", "unauthorized", "business binding mismatch", "busy, retry", "internal, retry"])
+const errWord = (m: any) => {
+  const e = typeof m?.error === "string" ? m.error : ""
+  return ERP_ERRORS.has(e) ? `:${e.replace(/[^a-z]+/g, "_")}` : ""
+}
+
+/** Pure classification of a gateway answer to apply_event (status and parsed JSON body, or null). */
+export function classifyResponse(status: number, body: any): ErpOutcome {
+  const m = unwrap(body)
+  if (status >= 200 && status < 300) {
+    const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
+    return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true } : { kind: "retryable", reason: "missing_document_name", status }
+  }
+  if (status === 401) return { kind: "retryable", reason: "http_401", status }
+  if (status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
+  // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
+  // Any other 404 is Frappe's answer for a site that does not exist yet.
+  if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
+  return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status }
+}
+
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string> }>
+
+export type ErpSendOptions = { fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
+
+export type Transport = { kind: "response"; status: number; body: any } | { kind: "retryable" | "permanent"; reason: string; status: null }
+
+/** An unsigned trace id the gateway forwards to ERP when it matches ^[A-Za-z0-9_.:-]{8,64}$ (otherwise it derives one from the nonce). */
+export const traceId = (s: string) => String(s ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64).padEnd(8, "0")
+
+/** Sends one signed call and returns the raw status and parsed body. Never throws. */
+export async function transport(cfg: ErpGatewayConfig, method: "GET" | "POST", path: string, business: string, body: Buffer, opts: ErpSendOptions = {}): Promise<Transport> {
+  if (!ERP_BUSINESS_ID_RE.test(business)) return { kind: "permanent", reason: "invalid_business_id", status: null }
+  const maxBody = path === PROVISION_PATH ? ERP_MAX_PROVISION_BODY_BYTES : ERP_MAX_BODY_BYTES
+  if (body.length > maxBody) return { kind: "permanent", reason: "body_too_large", status: null }
+  const nonce = opts.nonce ?? newNonce()
+  if (!nonce || nonce.length > ERP_MAX_NONCE_CHARS) return { kind: "permanent", reason: "invalid_nonce", status: null }
+  const headers: Record<string, string> = { ...signedHeaders(cfg, method, path, business, body, opts.nowMs ?? Date.now(), nonce), "Content-Type": "application/json", Accept: "application/json" }
+  if (opts.requestId) headers["X-Sedra-Request-Id"] = traceId(opts.requestId)
+  const f = (opts.fetchImpl ?? (globalThis.fetch as any)) as FetchLike
+  let res: { status: number; text(): Promise<string> }
+  try {
+    // Redirects are never followed: the signature binds this exact path and host. A new nonce is used for every attempt
+    // (the gateway accepts each nonce once), so a retry is a new request that relies on ERP's idempotency by event_id.
+    res = await f(cfg.url + path, { method, headers, ...(method === "GET" ? {} : { body }), signal: AbortSignal.timeout(cfg.timeoutMs), redirect: "manual" })
+  } catch (e: any) {
+    const name = String(e?.name ?? "")
+    return { kind: "retryable", reason: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network", status: null }
+  }
+  let parsed: any = null
+  try {
+    parsed = JSON.parse(await res.text())
+  } catch {
+    parsed = null
+  }
+  return { kind: "response", status: res.status, body: parsed }
+}
+
+/** Sends one signed apply_event style call. Never throws: every failure becomes an outcome with a reason code. */
+export async function sendSigned(cfg: ErpGatewayConfig, method: "GET" | "POST", path: string, business: string, body: Buffer, opts: ErpSendOptions = {}): Promise<ErpOutcome> {
+  const t = await transport(cfg, method, path, business, body, opts)
+  return t.kind === "response" ? classifyResponse(t.status, t.body) : t
+}
+
+/** The actor sent to ERP: `{user_id, role}` matching ^[A-Za-z0-9_.:@-]{1,64}$ (ERP stores it on the document). */
+export type ErpWireActor = { user_id: string; role: string }
+const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
+const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
+const shorten = (s: string, re: RegExp, fallback: string, max: number) => {
+  const v = String(s ?? "").replace(/[^A-Za-z0-9_.:@-]/g, "_").slice(0, max)
+  return re.test(v) ? v : fallback
+}
+export const wireActor = (id: string | null | undefined, role: string): ErpWireActor => ({ user_id: shorten(id ?? "", SHORT_RE, "system", 64), role: shorten(role, SHORT_RE, "system", 64) })
+/** correlation_id must match ^[A-Za-z0-9_.:-]{8,96}$ and is required; it is stable across retries of one event. */
+export const wireCorrelation = (correlationId: string | null | undefined, eventId: string) => {
+  const v = String(correlationId ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 96)
+  if (ID_RE.test(v)) return v
+  return String(eventId).replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 96).padEnd(8, "0")
+}
+
+/**
+ * The exact request body of POST /api/method/sedra_erp.api.apply_event (PR #9): `{"event": {...}, "actor":
+ * {"user_id", "role"}, "correlation_id"}`. ERP rejects any other top-level key and any unknown field inside `event`
+ * with 422, so Core's own reconciliation figures never travel in it.
+ */
+export function applyEventBody(event: Record<string, unknown>, actor: ErpWireActor, correlationId: string): Buffer {
+  return Buffer.from(JSON.stringify({ event, actor, correlation_id: correlationId }), "utf8")
+}
+
+export function applyEvent(cfg: ErpGatewayConfig, business: string, event: Record<string, unknown>, actor: ErpWireActor, correlationId: string, opts: ErpSendOptions = {}) {
+  return sendSigned(cfg, "POST", APPLY_EVENT_PATH, business, applyEventBody(event, actor, correlationId), { requestId: correlationId, ...opts })
+}
+
+/** Provisioning agent states (sedra-erp provisioning/agent.py): requested, db_ready, registered, configured, active. */
+export const ERP_AGENT_STATES = ["requested", "db_ready", "registered", "configured", "active"] as const
+export type ErpAgentState = (typeof ERP_AGENT_STATES)[number]
+export type ProvisionOutcome =
+  | { kind: "state"; state: ErpAgentState; error: string | null; status: number }
+  | { kind: "not_started"; status: 404 }
+  | { kind: "retryable"; reason: string; status: number | null }
+  | { kind: "permanent"; reason: string; status: number | null }
+
+/** POST /v1/provision answers 200 (active) or 202 (running); GET /v1/provision_status 200, or 404 when never provisioned. Flat JSON. */
+export function classifyProvision(status: number, body: any): ProvisionOutcome {
+  if ((status === 200 || status === 202) && body?.ok === true && (ERP_AGENT_STATES as readonly string[]).includes(body.state)) {
+    const err = typeof body.error === "string" && body.error ? "step_failed" : null
+    return { kind: "state", state: body.state, error: err, status }
+  }
+  if (status === 404 && body?.error === "not provisioned") return { kind: "not_started", status: 404 }
+  if (status === 401 || status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
+  if (status >= 200 && status < 300) return { kind: "retryable", reason: "unexpected_provision_answer", status }
+  return { kind: "permanent", reason: `http_${status}${errWord(body)}`, status }
+}
+
+const fromTransport = (t: Transport, classify: (s: number, b: any) => ProvisionOutcome): ProvisionOutcome => (t.kind === "response" ? classify(t.status, t.body) : t)
+
+/** Starts or continues provisioning of a business (idempotent on the ERP side). `profile` is the merchant profile snapshot. */
+export async function provisionBusiness(cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {
+  return fromTransport(await transport(cfg, "POST", PROVISION_PATH, business, Buffer.from(JSON.stringify(profile), "utf8"), opts), classifyProvision)
+}
+
+export async function provisionStatus(cfg: ErpGatewayConfig, business: string, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {
+  return fromTransport(await transport(cfg, "GET", PROVISION_STATUS_PATH, business, Buffer.alloc(0), opts), classifyProvision)
+}
+
+export type ErpSiteStatus = { business_id: string; company: string | null; currency: string | null; schema: boolean; profile_version: number | null }
+/** GET sedra_erp.api.status: proves the site is bound to this business (business_id must equal the signed one). */
+export async function siteStatus(cfg: ErpGatewayConfig, business: string, opts: ErpSendOptions = {}): Promise<{ kind: "ok"; status: ErpSiteStatus } | { kind: "not_ready"; reason: string; status: number | null } | { kind: "retryable"; reason: string; status: number | null }> {
+  const t = await transport(cfg, "GET", STATUS_PATH, business, Buffer.alloc(0), opts)
+  if (t.kind !== "response") return { kind: t.kind === "permanent" ? "not_ready" : "retryable", reason: t.reason, status: null }
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && m.business_id === business) {
+    return { kind: "ok", status: { business_id: m.business_id, company: typeof m.company === "string" ? m.company.slice(0, 140) : null, currency: typeof m.currency === "string" ? m.currency : null, schema: m.schema === true, profile_version: Number.isInteger(m.profile_version) ? m.profile_version : null } }
+  }
+  if (t.status === 404 || t.status === 403) return { kind: "not_ready", reason: `http_${t.status}`, status: t.status }
+  return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+}
+
+export type ReconcileFound = { doctype: string; document: string; docstatus: number; posting_date: string; amount: number | null; outstanding: number | null; order_id?: string | null; is_return?: number | null; payment_type?: string | null; cancelled?: boolean; type?: string; amended_from?: string | null; currency?: string | null }
+/** Per kind (invoice | credit_note | depreciation): what the ERP feed has published (issues and cancellations, counts and amounts). */
+export type FeedTotals = Record<string, { published: number; published_amount: number; cancelled: number; cancelled_amount: number }>
+export type ReconcileResult = { kind: "ok"; found: Record<string, ReconcileFound>; missing: string[]; totals: { invoiced: number; receivable: number; invoices: number; received: number; payments: number; feed?: FeedTotals } } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+/**
+ * POST sedra_erp.api.reconcile (read-only, up to 500 event ids): which events have an accounting document, with amounts and state.
+ * Takes Core event ids (outbound) and ERP feed ids `erp:<business>:<kind>:<document>:v1|v2` (inbound), plus `totals.feed`.
+ */
+export async function reconcileEvents(cfg: ErpGatewayConfig, business: string, eventIds: string[], opts: ErpSendOptions = {}): Promise<ReconcileResult> {
+  const t = await transport(cfg, "POST", RECONCILE_PATH, business, Buffer.from(JSON.stringify({ event_ids: eventIds.slice(0, 500) }), "utf8"), opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && m.found && typeof m.found === "object" && Array.isArray(m.missing)) return { kind: "ok", found: m.found, missing: m.missing, totals: m.totals ?? { invoiced: 0, receivable: 0, invoices: 0, received: 0, payments: 0 } }
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+export type FeedPage = { kind: "ok"; events: any[]; next: string | null; has_more: boolean } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+/**
+ * POST sedra_erp.api.feed_events (contract erp-core-v1): one page of ERP-originated events after `after` (null: from the
+ * start), at most `limit` (1..100). Read-only on the ERP side; Core stores `next` only after the page is applied.
+ */
+export async function feedEvents(cfg: ErpGatewayConfig, business: string, after: string | null, limit = 100, opts: ErpSendOptions = {}): Promise<FeedPage> {
+  const body: Record<string, unknown> = { limit: Math.min(100, Math.max(1, Math.floor(limit))) }
+  if (after) body.after = after
+  const t = await transport(cfg, "POST", FEED_PATH, business, Buffer.from(JSON.stringify(body), "utf8"), opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && Array.isArray(m.events) && (m.next === null || typeof m.next === "string") && typeof m.has_more === "boolean") {
+    return { kind: "ok", events: m.events, next: m.next, has_more: m.has_more }
+  }
+  if (t.status === 200) return { kind: "permanent", reason: "feed_malformed", status: 200 }
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}

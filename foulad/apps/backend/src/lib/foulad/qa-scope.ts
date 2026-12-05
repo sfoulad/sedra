@@ -94,7 +94,7 @@ export async function isQaActor(c: C, actor: (Actor & { qaCredential?: boolean }
   }
   if (actor.type !== "user") return false
   if (actor.qaSession === true) return true
-  if (actor.platformAdmin === true) return false
+  if (actor.platformAdmin === true || actor.platformRole === true) return false
   try {
     return await hasTestIdentityFlag(c, actor.id)
   } catch {

@@ -11,7 +11,7 @@ Editable starting points for four storefront pages that a Sedra business website
 
 `pages-bundle.json` holds all four as `{ "pages": [...] }`.
 
-> **These are templates, not legal advice.** They describe how a Sedra store works today (a signed-in Sedra customer account is required to order, with mobile number, Apple or Google and no guest checkout;
+> **These are templates, not legal advice.** They describe how a Sedra store works today (a signed-in Sedra customer account is required to order, with mobile number, Apple or Google and no guest checkout, which is prohibited on all of Sedra (owner decision 2026-12-04); orders that staff take in person or by phone are identified by the phone number or email the customer gives them;
 > cash on delivery or cash at pickup, merchant-defined delivery and pickup options with fees
 > shown at checkout, refunds of cash payments by the merchant). Every business must fill in its own facts and
 > have the final English and Arabic texts reviewed by a qualified adviser in the Kingdom of Bahrain before

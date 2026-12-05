@@ -4,7 +4,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
-import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, publish, SiteConfig, themeOf } from "./website"
+import { isStudioTheme } from "./website-studio"
+import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
 
 /**
  * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
@@ -41,7 +42,8 @@ function summary(m: ThemeManifestT, ctx: { favourites: Set<string>; industry: st
   return {
     id: m.id, version: m.version, name: m.name, description: m.description, layout: m.layout, modules: m.modules,
     tags: m.tags, colors: m.defaults.colors, fonts: { latin: m.defaults.font_latin, arabic: m.defaults.font_arabic, ...(m.defaults.heading_font ? { heading: m.defaults.heading_font } : {}) },
-    variants: m.variants, is_current: m.id === ctx.currentId, is_default: m.id === DEFAULT_THEME_ID, is_favourite: ctx.favourites.has(m.id), is_new: isNew(m, ctx.now),
+    variants: m.variants, is_current: m.id === ctx.currentId, selectable: isThemeSelectable({ theme_id: ctx.currentId }, m.id), retired: m.id !== DEFAULT_THEME_ID, is_default: m.id === DEFAULT_THEME_ID, is_favourite: ctx.favourites.has(m.id), is_new: isNew(m, ctx.now),
+    studio: isStudioTheme(m.id),
     ...recommendationOf(m, ctx.industry, ctx.active), compatibility: compatibilityOf(m, ctx.draft, ctx.active), released_at: m.released_at,
   }
 }

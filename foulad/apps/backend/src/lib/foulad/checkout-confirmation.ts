@@ -41,7 +41,8 @@ export type Snapshot = {
   currency_code: string
   total: string; subtotal: string; discount_total: string; tax_total: string; shipping_total: string
   lines: Line[]
-  shipping: { id: string; name: string; amount: string }[]
+  /** Delivery by the chosen option (not the method row id: re-adding the same option replaces the row and is no change). */
+  shipping: { option_id: string; name: string; amount: string }[]
   promo_codes: string[]
   /** Lines the stock cannot cover now (the variant tracks inventory, no backorder). */
   unavailable: { line_id: string; variant_id: string; requested: number; available: number }[]
@@ -52,7 +53,7 @@ export type Snapshot = {
 const CART_FIELDS = [
   "id", "currency_code", "customer_id", "sales_channel_id", "total", "subtotal", "discount_total", "tax_total", "shipping_total",
   "items.id", "items.title", "items.variant_id", "items.quantity", "items.unit_price", "items.total", "items.variant.manage_inventory", "items.variant.allow_backorder",
-  "shipping_methods.id", "shipping_methods.name", "shipping_methods.amount", "promotions.code", "payment_collection.amount",
+  "shipping_methods.id", "shipping_methods.shipping_option_id", "shipping_methods.name", "shipping_methods.amount", "promotions.code", "payment_collection.amount",
 ]
 
 /** The authoritative snapshot of a cart (pure: the cart as read from Core and the availability per variant). */
@@ -63,7 +64,7 @@ export function snapshotOfCart(cart: any, availability: Record<string, { availab
     currency_code: cur,
     total: money(cart.total, cur), subtotal: money(cart.subtotal, cur), discount_total: money(cart.discount_total, cur), tax_total: money(cart.tax_total, cur), shipping_total: money(cart.shipping_total, cur),
     lines: items.map((i) => ({ id: i.id, variant_id: i.variant_id ?? null, title: String(i.title ?? ""), quantity: Number(i.quantity), unit_price: money(i.unit_price, cur), total: money(i.total, cur) })).sort((a, b) => (a.id < b.id ? -1 : 1)),
-    shipping: (cart.shipping_methods ?? []).map((m: any) => ({ id: m.id, name: String(m.name ?? ""), amount: money(m.amount, cur) })).sort((a: any, b: any) => (a.id < b.id ? -1 : 1)),
+    shipping: (cart.shipping_methods ?? []).map((m: any) => ({ option_id: String(m.shipping_option_id ?? m.id), name: String(m.name ?? ""), amount: money(m.amount, cur) })).sort((a: any, b: any) => (a.option_id < b.option_id ? -1 : a.option_id > b.option_id ? 1 : a.amount < b.amount ? -1 : 1)),
     promo_codes: (cart.promotions ?? []).map((p: any) => String(p.code)).sort(),
     unavailable: items.flatMap((i) => {
       const v = i.variant

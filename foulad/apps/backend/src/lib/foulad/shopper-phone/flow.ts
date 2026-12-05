@@ -4,7 +4,7 @@ import { kvDel, kvGet, kvSet } from "../onboarding/kv"
 import { verifyFirebasePhone } from "../customer-auth"
 import { clientIpDetails } from "../client-ip"
 import { appCheckRequired, checkAppCheck } from "./app-check"
-import { FICTIONAL_TEST_NUMBER, parseShopperPhone, phoneCountry, smsLocale, supportedPhoneCountries } from "./countries"
+import { FICTIONAL_TEST_NUMBER, configuredTestNumber, parseShopperPhone, phoneCountry, smsLocale, supportedPhoneCountries } from "./countries"
 import { reportSmsThresholds } from "./sms-cap"
 import { customerAuthV2, customerAuthV2Mode, inQaContext } from "../customer-auth-v2"
 import { counters, endOfUtcDay, endOfUtcMonth, hashKey, inSeconds, utcDay, utcMonth, type Reservation } from "./counters"
@@ -123,14 +123,21 @@ export async function burstEstimate(c: C) {
 /**
  * App Check is not demanded of a request that sends no token when ALL hold: shopper purpose (merchant/app phone sign-in is
  * never relaxed), a fictional test number (FICTIONAL_TEST_NUMBER; a real number listed in FIREBASE_TEST_PHONE_NUMBERS does
- * not qualify), and a QA context in qa mode (customer-auth-v2.ts inQaContext: a test business's publishable key or a signed
- * QA link). Why this is safe: a fictional number never sends an SMS (Firebase answers with its fixed code), has its own
+ * not qualify) that is also a CONFIGURED test number (configuredTestNumber), mode "qa" or "on" (production runs "1"), and a QA
+ * context (customer-auth-v2.ts inQaContext: a test business's publishable key or a signed QA link; set in both modes by qa-context.ts). Why this is safe: a fictional number never sends an SMS (Firebase answers with its fixed code), has its own
  * capped counters (the "t" scope and TEST_DAILY_CAP, untouched), and its verification only satisfies checkout for carts made
  * up entirely of test businesses (checkout-policy.ts qaPhoneContactVerified). Automated QA clients cannot mint an App Check
  * token. A token that IS sent is still verified (checkAppCheck): an invalid one is refused.
  */
 const appCheckExempt = (purpose: PhonePurpose, e164: string, testNumber: boolean, env: Env) =>
-  purpose === "shopper" && testNumber && FICTIONAL_TEST_NUMBER.test(e164) && customerAuthV2Mode(env) === "qa" && inQaContext()
+  purpose === "shopper" && testNumber && FICTIONAL_TEST_NUMBER.test(e164) && configuredTestNumber(e164, env as any)
+  && (customerAuthV2Mode(env) === "qa" || customerAuthV2Mode(env) === "on") && inQaContext()
+
+/** Condition 6: the exemption is visible. One log line per use under mode "on" (admin phone status shows it too: admin.ts qa_exemption). */
+const noteExemption = (c: C, e164: string, step: "start" | "verify", env: Env) => {
+  if (customerAuthV2Mode(env) !== "on") return
+  try { c.resolve("logger")?.info?.(`[sedra] shopper phone ${step}: App Check exemption used under SEDRA_CUSTOMER_AUTH_V2=1 (QA context, configured fictional test number ${e164.slice(0, 5)}***${e164.slice(-2)}, no SMS)`) } catch { /* logging must not fail the request */ }
+}
 
 export type StartInput = { phone: string; country?: string | null; locale?: string | null; recaptcha: Captcha & { assessment_token?: string | null }; purpose?: PhonePurpose }
 export type StartContext = { ip: string | null; appCheckHeader?: string | string[]; env?: Env }
@@ -147,7 +154,9 @@ export async function startPhoneSignIn(c: C, input: StartInput, ctx: StartContex
     if (breakerOpen(breaker)) throw unavailable("phone_sms_paused")
     throw unavailable("phone_test_only", "Phone sign-in is not available yet. Use another sign-in method.")
   }
-  const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, phone.e164, phone.test_number, env) })
+  const exempt = appCheckExempt(purpose, phone.e164, phone.test_number, env)
+  const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: exempt })
+  if (exempt && !appCheck.token) noteExemption(c, phone.e164, "start", env)
   const real = mode === "production" && !phone.test_number
   if (real && (await burstEstimate(c)) >= settings.burst_limit) {
     await openBreaker(c, settings.breaker_minutes, `${settings.burst_limit} SMS confirmed within 10 minutes`)
@@ -302,7 +311,9 @@ async function checkPhoneCode(c: C, input: VerifyInput, ctx: VerifyContext, purp
     const code = String(input.code ?? "")
     if (!/^\d{6}$/.test(code)) throw new FouladError("invalid_input", "Enter the 6-digit code", { reason: "invalid_code_format" })
     // App Check on verify too (Firebase enforcement covers signInWithPhoneNumber; Core forwards the token).
-    const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: appCheckExempt(purpose, String(pv.e164), !!pv.test_number, env) })
+    const exempt = appCheckExempt(purpose, String(pv.e164), !!pv.test_number, env)
+    const appCheck = await checkAppCheck(ctx.appCheckHeader, env, { exemptWhenAbsent: exempt })
+    if (exempt && !appCheck.token) noteExemption(c, String(pv.e164), "verify", env)
     const ph = hashKey(`p:${pv.e164}`)
     const attemptKey = `a:${sha(String(input.verification_id))}`
     const failKey = `f:${ph}:d:${utcDay()}`
@@ -384,7 +395,8 @@ export async function phoneConfig(c: C, hints: { country: string }, env: Env = p
     resend_after_s: settings.resend_cooldown_s,
     // Two tokens from the same site key: `assessment_token` with action sedra_phone_start (Core assesses it) and
     // `token` with action sendVerificationCode (Firebase checks it). A token can be assessed only once.
-    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
+    // ios_site_key (additive): the iOS reCAPTCHA Enterprise key, so the app does not compile one in; null = phone not available on iOS.
+    recaptcha: { version: "enterprise" as const, site_key: env.SEDRA_PHONE_RECAPTCHA_SITE_KEY || null, ios_site_key: env.SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY || null, action: "sendVerificationCode", assessment_action: CORE_RECAPTCHA_ACTION },
     app_check: { required: appCheckRequired(env), header: "X-Firebase-AppCheck", ...(purpose === "merchant" ? { web } : {}) },
   }
 }

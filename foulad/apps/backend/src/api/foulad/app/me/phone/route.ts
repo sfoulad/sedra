@@ -4,14 +4,19 @@ import { activePhone, attachVerifiedPhone, phoneHistory, phoneProviderStatus, ph
 import { getPolicy } from "../../../../../lib/foulad/onboarding/policy"
 import { clientIp } from "../../../../../lib/foulad/client-ip"
 import { APP_CHECK_HEADER } from "../../../../../lib/foulad/shopper-phone/app-check"
+import { clientSupportsPhoneOtp } from "../../../../../lib/foulad/app-client"
 
-/** GET /sedra/app/me/phone — my verified mobile number (masked), its verification history and what requires it. */
+/**
+ * GET /sedra/app/me/phone — my verified mobile number (masked), its verification history and what requires it.
+ * `providers` is empty for a client that cannot verify a number itself (no `X-Sedra-Client`, or iOS before Build 18,
+ * app-client.ts): Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever it is non-empty.
+ */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const policy = await getPolicy(req.scope)
   return {
     phone: phoneView(await activePhone(req.scope, ctx!.actor.id)), history: await phoneHistory(req.scope, ctx!.actor.id),
     required: { create_business: policy.phone_requirement !== "off", merchant_access: policy.phone_requirement === "enforced" },
-    providers: phoneProviderStatus().providers, test_numbers_only: phoneProviderStatus().test_only,
+    providers: clientSupportsPhoneOtp(req.headers as any) ? phoneProviderStatus().providers : [], test_numbers_only: phoneProviderStatus().test_only,
   }
 })
 

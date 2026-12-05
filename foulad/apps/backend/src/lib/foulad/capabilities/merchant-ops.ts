@@ -12,12 +12,14 @@ import { applyToMarketplace, setParticipationStatus, submitListing, unpublishLis
 import { isTestBusiness } from "../test-business"
 import { entitlementsOf, moduleStates } from "../business-modules"
 import { businessRoles, channelsFor, operatorOf } from "../architecture"
-import { addDomain, checkDomain, instructionsFor } from "../website"
+import { addDomain, checkDomain, instructionsWithProvider } from "../website"
+import { isApex, normalizeHostname, wwwOf } from "../custom-domain-policy"
+import { domainView } from "../domain-status"
 import { findOrderIds } from "../order-queries"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
-import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
+import { checkoutPolicy, guestCheckoutProhibited, setGuestCheckout } from "../checkout-policy"
 import { vatRegistrationOf } from "../vat"
 import { setOrderMetadataKey } from "../order-metadata"
 import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
@@ -306,25 +308,27 @@ defineCapability({
 defineCapability({
   name: "domains.add",
   title: "Add a website domain",
-  description: "Adds a hostname for the website (a sedra.one subdomain, or a custom domain the business owns) and returns the DNS records to create. Custom domains need the custom_domains plan feature and ownership proof (TXT record). Owners only. Supports dry_run.",
+  description: "Adds a custom domain the business owns on top of its free address sedra.one/<address> and returns the DNS instructions (EN and AR, tailored to the DNS provider when it can be detected). The default is www.<domain> (a CNAME to sites.sedra.one plus an ownership TXT record); a root domain is connected as www unless connect_apex is true, and the instructions say how to redirect the root to www at the provider. Verification, SSL and activation then run automatically (every 10 to 15 minutes); domains.check forces a re-check. The response carries step: dns_required, verifying, ssl_pending, active or error, with step_message and readable errors (en, ar). Needs the custom_domains plan feature. name.sedra.one subdomains are no longer offered. Refuses at Sedra's included custom domain capacity (owner approval needed). Owners only. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
-  input: z.object({ hostname: z.string().min(4).max(253) }).strict(),
-  preview: async (_ctx, i) => ({ will_add: i.hostname.toLowerCase() }),
+  input: z.object({ hostname: z.string().min(4).max(253), connect_apex: z.boolean().optional().describe("true connects a root domain directly (best effort, needs ALIAS or CNAME flattening); default connects www.<domain>") }).strict(),
+  preview: async (_ctx, i) => ({ will_add: (isApex(normalizeHostname(i.hostname)) && !i.connect_apex ? wwwOf(normalizeHostname(i.hostname)) : normalizeHostname(i.hostname)) }),
   handler: async (ctx, i) => {
-    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname)
-    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status }, instructions: instructionsFor(d) }
+    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname, { connect_apex: i.connect_apex })
+    const v = domainView(d)
+    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, ...(d.normalized_to_www ? { requested_hostname: d.requested_hostname, normalized_to_www: true } : {}) }, instructions: await instructionsWithProvider(d) }
   },
 })
 
 defineCapability({
   name: "domains.check",
   title: "Check a website domain",
-  description: "Checks a domain's DNS ownership record and HTTPS and reports its status (pending_verification, verified, provisioning, active, failed).",
+  description: "Re-checks a domain now: the DNS ownership record and Cloudflare's hostname and SSL status (this also runs automatically every 10 to 15 minutes). Reports status (pending_verification, verified, provisioning, active, failed) and the merchant step (dns_required, verifying, ssl_pending, active, error) with step_message and readable errors (en, ar).",
   action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
   input: z.object({ domain_id: z.string() }).strict(),
   handler: async (ctx, i) => {
     const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
-    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status }, provisioning: r.provisioning, note: r.note }
+    const v = domainView(r.domain)
+    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status, step: v.step, step_message: v.step_message, errors: v.errors }, instructions: r.instructions, provisioning: r.provisioning, note: r.note }
   },
 })
 
@@ -333,7 +337,7 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.get",
   title: "Checkout settings",
-  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
+  description: "How customers check out at this business. Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04): every online order needs a signed-in customer with a verified contact, enforced by the server on payment, cart completion and online bookings, and no business or assistant can change that. guest_checkout is always false once customer authentication v2 is on, policy reports sign_in_required, and source is platform; a stored guest_checkout=true from before is ignored (stored_guest_setting_ignored). Until v2 is switched on (policy guest_allowed_until_v2) the previous stored choice still applies. Also reports which customer sign-in methods are live (mobile number, Apple, Google; email code and password are retired for customers under v2). A required sign-in needs a verified contact; when no eligible method is available to shoppers, checkout is closed (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. Assisted and offline sales are recorded by staff with orders.create (customer identified by phone or email, no online login). vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
@@ -344,10 +348,19 @@ defineCapability({
 
 defineCapability({
   name: "checkout.settings.set",
-  title: "Change guest checkout",
-  description: "Allows or stops guest checkout. guest_checkout=false means customers sign in before placing an order; Sedra enforces it on every order, not only on the website, and never lets guests through instead. Shoppers then need a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. Requiring sign-in is refused (no_eligible_sign_in_method) while no eligible method (email code, Google or Apple; phone once the web storefront offers it) is available to shoppers; allowing guests always works. null returns to the platform default (guest checkout allowed). Managers and owners; an assistant's change waits for approval in the Sedra app.",
+  title: "Checkout sign-in setting (guest checkout is prohibited)",
+  description: "Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04), so this can no longer allow it: guest_checkout=true is refused with reason guest_checkout_prohibited (for people, assistants and API clients alike). guest_checkout=false (customers sign in before ordering; the only possible policy, accepted for compatibility) and null (clears an old stored value) are accepted; omitting guest_checkout changes nothing and returns the current policy. Sedra enforces sign-in on every online order, not only on the website. With customer authentication v2 on the stored value is ignored by the server either way. Until v2 is switched on, requiring sign-in is refused (no_eligible_sign_in_method) while no eligible method is available to shoppers. Managers and owners; an assistant's change waits for approval in the Sedra app.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, humanApproval: true,
-  input: z.object({ guest_checkout: z.boolean().nullable() }).strict(),
-  preview: async (ctx, i) => ({ current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout }),
-  handler: async (ctx, i) => setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout),
+  // guest_checkout is optional (additive): a client that omits it gets the current policy back. true is always refused (guest_checkout_prohibited).
+  input: z.object({ guest_checkout: z.boolean().nullable().optional() }).strict(),
+  preview: async (ctx, i) => {
+    // Refused at proposal time too, so an assistant cannot even queue an approval for it.
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    return { current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout ?? null }
+  },
+  handler: async (ctx, i) => {
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    if (i.guest_checkout === undefined) return checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!))
+    return setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout)
+  },
 })

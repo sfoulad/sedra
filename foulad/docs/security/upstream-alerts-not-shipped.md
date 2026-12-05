@@ -20,7 +20,7 @@ none of the affected components is part of a Sedra artefact. This page is the ev
 | Backend (Railway image) | `foulad/apps/backend/Dockerfile`: `COPY package.json package-lock.json`, `npm ci`, `npx medusa build`, then `npm ci --omit=dev` in `.medusa/server` | `foulad/apps/backend/package-lock.json`; `@medusajs/*` are installed from npm at the pinned release (2.23.1), not built from `packages/` |
 | MCP gateway (Cloudflare Worker) | `foulad-mcp-gateway-deploy.yml`: `npm ci --ignore-scripts`, `wrangler deploy` | `foulad/apps/mcp-gateway/package-lock.json` |
 | Storefront (Cloudflare Workers) | `foulad-storefront-deploy.yml`: `npm ci --ignore-scripts`, `wrangler deploy` | `foulad/apps/storefront/package-lock.json` |
-| `foulad/apps/site`, `media`, `backup-ingest` | Cloudflare Workers with no npm dependencies (`package.json` declares none) | none |
+| `media`, `backup-ingest` (the corporate site moved to `sfoulad/sedra-marketing`) | Cloudflare Workers with no npm dependencies (`package.json` declares none) | none |
 
 The only Dockerfile under `foulad/` is the backend one. No workflow, Dockerfile or Worker reads the root `package.json`,
 the root `yarn.lock`, `www/` or `packages/`.

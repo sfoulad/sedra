@@ -9,13 +9,14 @@ export { isFlaggedTestBusiness }
 /**
  * Customer authentication v2 release flag (D15, ADR 0019). Default OFF: with the flag unset, customer authentication
  * and checkout behave exactly as before (ADR 0016: guest checkout allowed unless a business opts out, email code,
- * email and password, Apple, Google and phone for shoppers).
+ * email and password, Apple, Google and phone for shoppers). That flag-off path is the rollback. The guest checkout PROHIBITION
+ * (owner decision 2026-12-04, ADR 0019 point 2) takes effect when the flag is "1" (and, with "qa", for flagged test businesses).
  *
- * SEDRA_CUSTOMER_AUTH_V2=1 switches the platform to the owner's customer authentication policy of 2026-12-02. The
- * owner sets it only after the sign-in methods are configured (a method must be live, otherwise checkout is refused,
- * never opened to guests):
- * - every storefront and marketplace checkout needs an authenticated customer (a business's guest_checkout setting
- *   is ignored and cannot be turned on);
+ * SEDRA_CUSTOMER_AUTH_V2=1 switches the platform to the owner's customer authentication policy of 2026-12-02, as
+ * amended on 2026-12-04. The owner sets it only after the sign-in methods are configured (a method must be live,
+ * otherwise a checkout that requires sign-in is refused, never opened to guests):
+ * - guest checkout is PROHIBITED for every business, marketplace cart, custom domain and online booking: sign-in is always
+ *   required and a stored settings.checkout.guest_checkout is ignored by the server (checkout-policy.ts resolveCheckoutPolicy);
  * - the only customer sign-in methods are mobile number with a code, Apple and Google;
  * - customer email codes, customer email and password sign-in and registration are closed, in the API as well as in
  *   the storefront.
@@ -59,7 +60,7 @@ export const customerAuthV2 = (env: Env = process.env): boolean => {
   return m === "on" || (m === "qa" && inQaContext())
 }
 
-/** Platform-wide D15 settings (SMS cap, Bahrain-only default countries, plan usage): only with "1". qa mode never changes them. */
+/** Platform-wide D15 settings (SMS cap, plan usage): only with "1". qa mode never changes them. */
 export const customerAuthV2Platform = (env: Env = process.env): boolean => customerAuthV2Mode(env) === "on"
 
 /** D15 for one business (tenant object): "1" yes; "qa" only when it is flagged test_business. */

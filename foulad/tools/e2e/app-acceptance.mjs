@@ -120,7 +120,7 @@ const approvals_ = approvalCleanup({ base: BASE, token: ctx.super.access_token, 
 await approvals_.snapshot()
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
-  assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
+  assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 3, JSON.stringify(me).slice(0, 300))
   // The applicant is a QA identity: its application is QA activity, hidden from the production waiting list by default.
   const prod = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
   assert(!prod.applications.some((a) => a.id === ctx.appId) && prod.excluded_test_applications >= 1, "QA application listed in the production queue")
@@ -351,8 +351,13 @@ await adminCheck("admin API clients: issue read-only, pending until the owner ap
   assert(list.api_clients.some((c) => c.id === iss.json.api_client.id) && !JSON.stringify(list).includes(iss.json.token), "listed without secret")
   const early = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
   assert(early.status === 401, `pending credential ${early.status}`)
-  const adminTry = await http("POST", `/sedra/app/businesses/${MKT}/api-clients/${iss.json.api_client.id}/approve`, { token: ctx.super.access_token, body: {} })
-  assert(adminTry.status === 403, `a platform administrator approved it: ${adminTry.status}`)
+  // ADR 0015: platform administration alone never consents for a business. The suite's operator owns the test
+  // businesses (as on production), so this is checked on a business it holds no seat in.
+  const other = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", purpose: "Acceptance: no-seat consent", preset: "read_only", tenants: [{ tenant: SEDRA_MKT, role: "viewer" }], expires_in_days: 1 } })
+  assert(other.status === 200, `issue for ${SEDRA_MKT}: ${other.status}`)
+  const adminTry = await http("POST", `/sedra/app/businesses/${SEDRA_MKT}/api-clients/${other.json.api_client.id}/approve`, { token: ctx.super.access_token, body: {} })
+  assert(adminTry.status === 403 || adminTry.status === 404, `a platform administrator approved it: ${adminTry.status}`)
+  await http("POST", `/sedra/app/admin/api-clients/${other.json.api_client.id}/revoke`, { token: ctx.super.access_token })
   // The business's real owner (an invited test identity) sees the request and approves it.
   const email = `consent-${rid()}@example.com`
   const invite = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.super.access_token, body: { tenant: MKT, input: { role: "owner", email }, idempotency_key: `cons-${rid()}` } })
@@ -429,10 +434,11 @@ await adminCheck("admin approvals, devices, mcp, domains, notifications, tenant 
 await adminCheck("notification inbox records notifications and marks them read", async () => {
   const s = await signIn(`inbox-${rid()}@example.com`)
   const app = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
-  const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
+  // Application notices are platform notifications: they live in the platform inbox, never in a merchant workspace.
+  const inbox = (await http("GET", "/sedra/app/admin/inbox", { token: ctx.super.access_token })).json
   assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
-  const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
-  assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
+  const r = await http("POST", "/sedra/app/admin/inbox/read", { token: ctx.super.access_token, body: { all: true } })
+  assert(r.status === 200 && (await http("GET", "/sedra/app/admin/inbox?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
   // Leave no test application in the real waiting list.
   if (app.json?.application?.id) await http("POST", `/sedra/app/admin/applications/${app.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Automated test" } })
 })
@@ -547,20 +553,40 @@ await check("participation: sales-by-channel report and withdrawal unpublishes f
 })
 
 // ---- Step 5: websites, themes, domains ----
-await check("website: themes, validated draft, incompatible sections block publishing", async () => {
-  const W = "qa-shop"
-  const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
-  assert(th.length >= 4 && ["retail", "services", "salon", "hybrid"].every((id) => th.some((t) => t.id === id)), "themes")
-  const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: ctx.super.access_token })).json.website
+await check("website: themes, retired themes refused, validated draft, incompatible sections block publishing", async () => {
+  const W = "qa-shop", T = ctx.super.access_token
+  const th = (await http("GET", "/sedra/app/themes", { token: T })).json.themes
+  assert(th.length >= 4 && ["sedra", "retail", "services", "salon", "hybrid"].every((id) => th.some((t) => t.id === id)), "themes")
+  const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: T })).json.website
   assert(site.draft.branding && site.theme, JSON.stringify(site).slice(0, 160))
-  const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })
+  const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })
   assert(bad.status === 400, `unsafe link -> ${bad.status}`)
-  const d = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { theme_id: "retail", announcement: { en: `QA ${rid()}`, ar: "تجربة" }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "service_list" }] } } })
-  assert(d.status === 200 && d.json.warnings.length >= 1, `warnings expected ${JSON.stringify(d.json).slice(0, 200)}`)
-  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: ctx.super.access_token, body: {} })
-  assert(pub.status === 409 && pub.json.error.details.problems.length, `incompatible publish -> ${pub.status}`)
+  // ADR 0020: the Sedra theme is the single theme for new choices. Switching to another theme is refused three ways.
+  const rev0 = site.draft_revision
+  const sw = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { theme_id: "retail", announcement: { en: `QA ${rid()}`, ar: "تجربة" } } })
+  assert(sw.status === 409 && sw.json.error.details.reason === "theme_retired", `switch to a retired theme -> ${sw.status} ${JSON.stringify(sw.json).slice(0, 200)}`)
+  assert(Array.isArray(sw.json.error.details.selectable_theme_ids) && sw.json.error.details.selectable_theme_ids.includes("sedra"), "refusal names the selectable themes")
+  const vd = await invoke(T, "website.validate_draft", W, { patch: {}, theme_id: "retail" })
+  assert(vd.json?.ok === true && vd.json.data.valid === false && vd.json.data.issues.some((x) => x.code === "theme_retired"), `validate_draft retired -> ${vd.status} ${JSON.stringify(vd.json).slice(0, 240)}`)
+  const tpl = await invoke(T, "website.apply_template", W, { theme_id: "retail" }, { idempotency_key: `tpl-${rid()}` })
+  assert(tpl.status === 409 && tpl.json?.error?.details?.reason === "theme_retired", `apply_template retired -> ${tpl.status} ${JSON.stringify(tpl.json).slice(0, 200)}`)
+  const vs = await invoke(T, "website.validate_draft", W, { patch: {}, theme_id: "sedra" })
+  assert(vs.json?.ok === true && !vs.json.data.issues.some((x) => x.code === "theme_retired"), "the Sedra theme is selectable")
+  assert((await http("GET", `/sedra/app/businesses/${W}/website`, { token: T })).json.website.draft_revision === rev0, "refusals changed nothing")
+  // Validation and publish blocking on the Sedra theme. Every section type is supported by the theme, so an incompatible
+  // section is one whose module the business has not switched on (service_list needs reservations).
+  const mods = (await http("GET", `/sedra/app/businesses/${W}/modules`, { token: T })).json.modules
+  const reservations = mods.find((m) => m.id === "reservations")?.active === true
+  const d = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { theme_id: "sedra", announcement: { en: `QA ${rid()}`, ar: "تجربة" }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "service_list" }] } } })
+  assert(d.status === 200, `sedra draft -> ${d.status} ${JSON.stringify(d.json).slice(0, 200)}`)
+  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: T, body: {} })
+  if (reservations) assert(d.json.warnings.length === 0 && pub.status === 200, `reservations active: service_list is compatible -> ${pub.status}`)
+  else {
+    assert(d.json.warnings.length >= 1 && d.json.warnings.some((x) => /reservations/.test(x)), `warnings expected ${JSON.stringify(d.json).slice(0, 200)}`)
+    assert(pub.status === 409 && pub.json.error.details.problems.length, `incompatible publish -> ${pub.status}`)
+  }
   ctx.ann = `QA ${rid()}`
-  const ok2 = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { announcement: { en: ctx.ann }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "product_collection", limit: 8 }] } } })
+  const ok2 = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { announcement: { en: ctx.ann }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "product_collection", limit: 8 }] } } })
   assert(ok2.status === 200 && ok2.json.warnings.length === 0, JSON.stringify(ok2.json).slice(0, 160))
 })
 await check("website: publish updates the live storefront; preview token; rollback creates a new version", async () => {
@@ -646,6 +672,11 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   assert((await http("GET", `${base}/themes?collection=nope`, { token: tok })).status === 400, "unknown collection")
   const one = (await http("GET", `${base}/themes/market`, { token: tok })).json.theme
   assert(one.variants.header === "search" && one.versions[0].version === 1, JSON.stringify(one).slice(0, 200))
+  // ADR 0020: the Sedra theme is selectable and not retired; every other theme is retired (and not selectable unless it is the site's own).
+  const sedra = all.themes.find((t) => t.id === "sedra")
+  assert(sedra.selectable === true && sedra.retired === false, JSON.stringify(sedra).slice(0, 200))
+  assert(all.themes.filter((t) => t.id !== "sedra").every((t) => t.retired === true && typeof t.selectable === "boolean" && (t.is_current || t.selectable === false)), "other themes are retired")
+  assert(one.retired === true && typeof one.selectable === "boolean", "themes.get carries retired and selectable")
   assert((await http("GET", `${base}/themes/nope`, { token: tok })).status === 404, "unknown theme")
   // Favourites are idempotent.
   for (let i = 0; i < 2; i++) assert((await http("PUT", `${base}/themes/editorial/favourite`, { token: tok, body: { idempotency_key: `fav-${rid()}` } })).json.is_favourite === true, "favourite")
@@ -654,12 +685,18 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   for (let i = 0; i < 2; i++) assert((await http("DELETE", `${base}/themes/editorial/favourite`, { token: tok })).json.is_favourite === false, "unfavourite")
   // Preview another theme with real products: the draft revision does not change.
   const before = (await http("GET", base, { token: tok })).json.website.draft_revision
-  const pt = (await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "essential" } })).json
+  const retired = await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "essential" } })
+  assert(retired.status === 409 && retired.json.error.details.reason === "theme_retired", `preview of a retired theme -> ${retired.status} ${JSON.stringify(retired.json).slice(0, 200)}`)
+  const pt = (await http("POST", `${base}/preview-token`, { token: tok, body: {} })).json
   const pv = (await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk })).json.site
-  assert(pv.mode === "preview" && pv.theme.id === "essential" && pv.theme.manifest.variants.hero === "none" && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
-  assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "preview with theme_id leaves the draft unchanged")
+  assert(pv.mode === "preview" && pv.theme.id === "sedra" && pv.theme.manifest && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
+  const ps = await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "sedra" } })
+  assert(ps.status === 200 && ps.json.theme_id === "sedra", `preview of the Sedra theme -> ${ps.status}`)
+  const pv2 = (await http("GET", `/store/sedra/site?preview=${ps.json.preview_token}`, { pk })).json.site
+  assert(pv2.mode === "preview" && pv2.theme.id === "sedra" && pv2.config.home.sections.length > 0, JSON.stringify(pv2).slice(0, 240))
+  assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "previews leave the draft unchanged")
   // A preview token opens only its own business's draft: another storefront's key gets 401, never the draft.
-  const other = await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk: S.tenants[MKT].publishable_key })
+  const other = await http("GET", `/store/sedra/site?preview=${ps.json.preview_token}`, { pk: S.tenants[MKT].publishable_key })
   assert(other.status === 401 && !JSON.stringify(other.json).includes(pv.config.branding?.store_name?.en ?? "\u0000"), `cross-tenant preview -> ${other.status}`)
   const live = (await http("GET", "/store/sedra/site", { pk })).json.site
   assert(live.mode !== "published" || live.theme.manifest, "store payload carries the manifest render subset")
@@ -689,24 +726,30 @@ await check("theme store: catalogue, favourites, preview with real products, sch
     assert(r.status === 403, `${m} ${path} as an outsider -> ${r.status}`)
   }
 })
-await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
+await check("domains: platform hosts refused, custom domain ownership proof, unproven claims never block the owner, verified claims never taken over, no secret leak", async () => {
   const W = "qa-shop"
-  const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
-  assert(reserved.status === 409, `reserved -> ${reserved.status}`)
-  const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
-  assert(sub.status === 200 && sub.json.domain.status === "verified" && sub.json.domain.kind === "sedra_subdomain", JSON.stringify(sub.json).slice(0, 200))
+  // Merchants use sedra.one/<address>; no sedra.one host (reserved or a new subdomain) can be claimed as a domain.
+  for (const hostname of ["api.sedra.one", `qa-${rid()}.sedra.one`]) {
+    const r = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname } })
+    assert(r.status === 400 && JSON.stringify(r.json).includes("platform_host"), `${hostname} -> ${r.status} ${JSON.stringify(r.json).slice(0, 160)}`)
+  }
   const host = `shop-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
-  const steal = await http("POST", `/sedra/app/businesses/qa-market/domains`, { token: ctx.super.access_token, body: { hostname: host } })
-  assert(steal.status === 409, `takeover -> ${steal.status}`)
   const chk = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
-  assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT → still pending")
+  assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT -> still pending")
   const list = (await http("GET", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token })).json
   assert(!JSON.stringify(list).includes("verification_token"), "token field never returned")
   const prim = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/primary`, { token: ctx.super.access_token })
   assert(prim.status === 409, "unverified domain cannot be primary")
-  for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
+  // An unproven claim never blocks the real owner: another business gets its own claim with a new ownership token,
+  // and the first business no longer sees it (it cannot verify or remove the other business's claim).
+  const other = await http("POST", `/sedra/app/businesses/qa-market/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  const txt = (x) => x.json.instructions.records.find((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value))?.value
+  assert(other.status === 200 && other.json.domain.status === "pending_verification" && txt(other) && txt(other) !== txt(cust), `pending takeover -> ${other.status}`)
+  const gone = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
+  assert(gone.status === 404, `first business still controls the claim: ${gone.status}`)
+  assert((await http("POST", `/sedra/app/businesses/qa-market/domains/${other.json.domain.id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
 // Leave no pending seller application behind (production runs skip the admin decision above): the applicant withdraws

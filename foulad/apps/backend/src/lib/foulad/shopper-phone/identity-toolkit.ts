@@ -113,8 +113,9 @@ export async function signInWithPhoneNumber(sessionInfo: string, code: string, a
  * Probes whether a PUBLIC client API key (the web or iOS key shipped in apps and pages) can still make Firebase send
  * an SMS around Core. The probe calls accounts:sendVerificationCode with that key and an EMPTY body: no phone number,
  * so nothing can ever be sent (an open key answers 400 MISSING_PHONE_NUMBER).
- * - "blocked": the key cannot call the Identity Toolkit API at all: 403 API_KEY_SERVICE_BLOCKED (API restrictions
- *   without the Identity Toolkit API, owner checklist step 10). Nothing else is a proof;
+ * - "blocked": the key cannot call the Identity Toolkit API at all: 403 API_KEY_SERVICE_BLOCKED, or 403 ACCESS_DENIED whose ErrorInfo has
+ *   domain googleapis.com and metadata.service identitytoolkit.googleapis.com (API restrictions without the Identity Toolkit API,
+ *   owner checklist step 10). Nothing else is a proof;
  * - "open": the request reached Identity Toolkit (any Identity Toolkit error, or a success);
  * - "not_proven": refused only by an APPLICATION restriction (HTTP referrer, iOS bundle id, Android app). Those are
  *   request headers anyone can forge from a script, so they are not a spending control. Also 400 API_KEY_INVALID:
@@ -136,6 +137,11 @@ export async function probePublicKey(publicKey: string): Promise<{ result: KeyPr
   const reasons: string[] = (json?.error?.details ?? []).map((d: any) => String(d?.reason ?? "")).filter(Boolean)
   const message = String(json?.error?.message ?? "")
   if (reasons.includes("API_KEY_SERVICE_BLOCKED") || (status === 403 && /are blocked\.?$/.test(message) && !/referer|referrer|ios|android/i.test(message))) return { result: "blocked", detail: "API_KEY_SERVICE_BLOCKED" }
+  // Guardian F10 (2026-12-04): once Identity Toolkit is removed from the key's API restrictions Google answers 403 ErrorInfo reason
+  // ACCESS_DENIED, domain googleapis.com, metadata.service identitytoolkit.googleapis.com ("Permission denied on the service."). All four must hold;
+  // the same reason for another service, or without the metadata, proves nothing.
+  const denied = status === 403 && (json?.error?.details ?? []).some((d: any) => d?.reason === "ACCESS_DENIED" && d?.domain === "googleapis.com" && d?.metadata?.service === "identitytoolkit.googleapis.com")
+  if (denied) return { result: "blocked", detail: "ACCESS_DENIED" }
   if (reasons.includes("API_KEY_INVALID") || /API key not valid/i.test(message)) return { result: "not_proven", detail: "API_KEY_INVALID" }
   const app = reasons.find((x) => /^API_KEY_(HTTP_REFERRER|IOS_APP|ANDROID_APP|IP_ADDRESS)_BLOCKED$/.test(x))
   if (app) return { result: "not_proven", detail: app }

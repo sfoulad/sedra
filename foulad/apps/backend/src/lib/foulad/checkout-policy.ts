@@ -16,9 +16,11 @@ export { isFlaggedTestBusiness }
  * on cart completion (POST /store/carts/:id/complete) and on completion by a payment webhook. Browsing and carts
  * never need an account.
  *
- * 1. Guest checkout is the default for new businesses. A business may require customers to sign in
- *    (settings.checkout.guest_checkout=false); its explicit choice always wins. SEDRA_SIGN_IN_REQUIRED_DEFAULT=1
- *    switches the platform default for businesses that made no choice (unset: guest checkout).
+ * 1. Flag off (SEDRA_CUSTOMER_AUTH_V2 unset: the rollback path, unchanged): guest checkout is the default for new businesses. A
+ *    business may require customers to sign in (settings.checkout.guest_checkout=false); its explicit choice wins.
+ *    SEDRA_SIGN_IN_REQUIRED_DEFAULT=1 switches the platform default for businesses that made no choice (unset: guest checkout).
+ *    SUPERSEDED by point 5 as soon as customer authentication v2 applies: guest checkout is prohibited platform-wide (owner decision
+ *    2026-12-04, ADR 0019 point 2). Nobody can newly store guest_checkout=true any more (setGuestCheckout refuses it, in every mode).
  * 2. A merchant's requirement is never bypassed. While no customer sign-in method is live, a cart that needs
  *    sign-in is refused with reason "sign_in_unavailable" (a customer who is not signed in cannot satisfy the
  *    requirement), instead of being let through as a guest.
@@ -31,13 +33,17 @@ export { isFlaggedTestBusiness }
  *    production shoppers count (liveSignInMethods = offeredSignInMethods; test-number-only phone does not). Requiring sign-in while
  *    none is operational is refused (no_eligible_sign_in_method); existing settings are never rewritten.
  * 5. Customer authentication v2 (D15, ADR 0019; release flag SEDRA_CUSTOMER_AUTH_V2=1, default off, customer-auth-v2.ts; "qa" applies it
- *    only to businesses flagged settings.test_business and to carts made up only of them, a real business is unchanged)
- *    supersedes points 1 and 4's guest allowance: every cart needs an authenticated customer with a verified contact,
- *    whatever the business's guest_checkout setting says (it cannot be turned on again), a cart that belongs to no
- *    business is held to the same rule, and email codes and passwords are no longer sign-in methods for customers
- *    (liveSignInMethods reports email as off; phone counts). With no method live checkout is refused
- *    (sign_in_unavailable), never opened to guests. Exempt, as before: in-person device vending carts (Core completes
- *    them for a device; isDeviceVendCart). Bookings and sandbox checkout are a separate decision (owner question 7).
+ *    only to businesses flagged settings.test_business and to carts made up only of them, a real business is unchanged).
+ *    Owner decision 2026-12-04 (permanent; supersedes the 2026-12-03 amendment that let a merchant allow guests): guest checkout is
+ *    PROHIBITED for every business, marketplace and custom domain. Under v2 sign-in is always required and a stored
+ *    settings.checkout.guest_checkout is ignored by the server (resolveCheckoutPolicy), whatever its value; the setting can no
+ *    longer be set to true by anyone, assistants included. A marketplace cart and a cart that belongs to no business are held to the
+ *    same rule. Sign-in needs an authenticated customer with a verified
+ *    contact, and email codes and passwords are not sign-in methods for customers (liveSignInMethods reports email as off;
+ *    phone counts; there is no password account, a guest is a guest). With no method live a cart that requires sign-in is
+ *    refused (sign_in_unavailable), never opened to guests. Exempt, as before: in-person device vending carts (Core completes
+ *    them for a device; isDeviceVendCart). Online bookings follow the same rule (booking/payment-sign-in.ts). Offline and assisted
+ *    sales are recorded by authenticated staff (capabilities/orders-manage.ts orders.create, ADR 0019 point 6), not by this policy.
  */
 export type SignInMethods = { email: boolean; apple: boolean; google: boolean; phone: boolean }
 
@@ -147,19 +153,31 @@ export function checkoutPolicySummary(t: any, methods: SignInMethods = liveSignI
 /** @deprecated name kept for callers; see CHECKOUT_AUTH_COPY.merchant_unavailable (en). */
 export const SIGN_IN_UNAVAILABLE_WARNING = CHECKOUT_AUTH_COPY.merchant_unavailable.en
 
-/** Pure policy resolution (unit-tested). The merchant's requirement is reported and enforced as set, never dropped. */
+/**
+ * Pure policy resolution (unit-tested).
+ * - v2 (D15, owner 2026-12-04): sign-in is ALWAYS required. A stored settings.checkout.guest_checkout is ignored (reported only as
+ *   stored_guest_setting_ignored). source is "platform"; guest_checkout is false; policy is "sign_in_required".
+ * - Flag off (the rollback path, ADR 0016, unchanged): the merchant's requirement is reported and enforced as set, never dropped.
+ * Additive fields since 2026-12-04: policy, guest_checkout_prohibited, stored_guest_setting_ignored and source "platform".
+ */
 export function resolveCheckoutPolicy(settings: any, methods: SignInMethods, requireByDefault: boolean, v2 = false) {
   const explicit = settings?.checkout?.guest_checkout
-  // v2: sign-in is required everywhere; a stored business choice is reported (business_setting) but never honoured.
   const signInRequired = v2 ? true : typeof explicit === "boolean" ? !explicit : requireByDefault
   const available = anyMethod(methods, v2)
   return {
     guest_checkout: !signInRequired,
     sign_in_required: signInRequired,
     sign_in_available: available,
-    source: v2 ? ("platform_policy" as const) : typeof explicit === "boolean" ? ("business" as const) : ("platform_default" as const),
-    business_setting: typeof explicit === "boolean" ? explicit : null,
+    /** "platform": the prohibition (v2). "business" and "platform_default" only describe the flag-off rollback path. */
+    source: v2 ? ("platform" as const) : typeof explicit === "boolean" ? ("business" as const) : ("platform_default" as const),
+    business_setting: v2 ? null : typeof explicit === "boolean" ? explicit : null,
     platform_default: v2 || requireByDefault ? ("sign_in_required" as const) : ("guest_allowed" as const),
+    /** The effective rule for this business: sign-in required, or (flag off only, until v2 is switched on) guests allowed. */
+    policy: signInRequired ? ("sign_in_required" as const) : ("guest_allowed_until_v2" as const),
+    /** Always true: guest checkout is prohibited platform-wide (owner 2026-12-04); it takes effect as soon as v2 applies. */
+    guest_checkout_prohibited: true as const,
+    /** v2 only: a stored guest_checkout=true that the server now ignores (the platform admin audit lists these businesses). */
+    stored_guest_setting_ignored: v2 && explicit === true,
     customer_auth_v2: v2,
     // Checkout is refused (not opened to guests) until a sign-in method is live.
     ...(signInRequired && !available ? (() => {
@@ -191,21 +209,26 @@ export function checkoutPolicy(t: any, methods: SignInMethods = liveSignInMethod
   return resolveCheckoutPolicy(settingsOf(t), methodsForTenant(t, methods, env, v2), platformDefaultRequiresSignIn(env), v2)
 }
 
+/** Reason sent when anyone tries to allow guest checkout (owner decision 2026-12-04). */
+export const GUEST_CHECKOUT_PROHIBITED = "guest_checkout_prohibited"
+
+/** The refusal for guest_checkout=true: 403, reason guest_checkout_prohibited, en/ar message. Same for the app, the admin, MCP and API clients. */
+export const guestCheckoutProhibited = () => new FouladError("forbidden", REASON_USER_MESSAGE.guest_checkout_prohibited.en, { reason: GUEST_CHECKOUT_PROHIBITED }, { ...REASON_USER_MESSAGE.guest_checkout_prohibited })
+
 /**
- * guest=false requires sign-in; true allows guests; null returns to the platform default. Only settings.checkout
- * .guest_checkout changes. Requiring sign-in while no eligible sign-in method is operational is refused (conflict,
- * reason no_eligible_sign_in_method; decision 4). Allowing guests or returning to the default is always accepted.
- * Existing stored requirements are never rewritten: they keep being enforced (sign_in_unavailable) and the policy
- * carries a persistent warning.
+ * Guest checkout can no longer be allowed (owner decision 2026-12-04, ADR 0019 point 2): guest=true is refused with
+ * guest_checkout_prohibited in EVERY mode (flag off included), so no new guest setting is ever stored, by a person or by an
+ * assistant. guest=false (requires sign-in; accepted for compatibility) and null (clears the stored value) are still accepted
+ * and change only settings.checkout.guest_checkout. Under v2 the stored value is ignored by the server either way.
+ * With the flag off, requiring sign-in while no eligible sign-in method is operational is refused (conflict,
+ * reason no_eligible_sign_in_method; decision 4). Stored values are never rewritten except by this explicit call: they keep
+ * being enforced as before (flag off) or ignored (v2).
  */
 export async function setGuestCheckout(c: any, tenantId: string, guest: boolean | null, methods: SignInMethods = liveSignInMethods()) {
-  // v2 (for this business): guest checkout cannot be turned on, and requiring sign-in is the platform rule, so nothing is stored.
-  if (await customerAuthV2ForTenantId(c, tenantId)) {
-    if (guest === true) throw new FouladError("conflict", "Guest checkout is not available: every order needs a signed-in customer.", { reason: "guest_checkout_not_available" })
-    return checkoutPolicy(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId), methods)
-  }
-  // Decision 4: requiring sign-in is refused while no eligible method is operational (turning it off always works).
-  if (guest === false && !anyMethod(methods, false)) {
+  if (guest === true) throw guestCheckoutProhibited()
+  // Decision 4: requiring sign-in is refused while no eligible method is operational (flag off only). Under v2 (for this business)
+  // sign-in is already the platform rule, so storing false adds nothing to refuse.
+  if (guest === false && !(await customerAuthV2ForTenantId(c, tenantId)) && !anyMethod(methods, false)) {
     throw new FouladError("conflict", CHECKOUT_AUTH_COPY.activation_refused.en, { reason: "no_eligible_sign_in_method", sign_in_methods: methods }, { ...CHECKOUT_AUTH_COPY.activation_refused })
   }
   const tenants = c.resolve(TENANT_MODULE)

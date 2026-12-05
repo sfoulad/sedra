@@ -1,5 +1,15 @@
 <style>.auth-card{max-width:420px;margin:40px auto;padding:28px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}.auth-card h1{margin:0 0 4px}
 .stack{display:grid;gap:10px}.btn.sso{width:100%;background:#000;color:#fff}.btn.sso.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0}.btn.sso span{font-weight:700;margin-inline-end:6px}
+.sbtn{position:relative;display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:48px;padding:0 44px;border:1px solid transparent;border-radius:12px;font-size:16px;font-weight:500;line-height:1.2;text-align:center;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.sbtn svg{position:absolute;inset-inline-start:14px;top:50%;margin-top:-10px;width:20px;height:20px;flex:none;transform:none}
+.sbtn:focus-visible{outline:3px solid #4285f4;outline-offset:2px}
+.sbtn-google{background:#fff;border-color:#747775;color:#1f1f1f;font-family:Roboto,"Helvetica Neue",Arial,system-ui,sans-serif}
+.sbtn-google:hover{background:#f8f9fa}
+.sbtn-apple{background:#000;border-color:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue",system-ui,sans-serif;font-weight:600}
+:root[data-theme=dark] .sbtn-google{background:#131314;border-color:#8e918f;color:#e3e3e3}:root[data-theme=dark] .sbtn-google:hover{background:#1e1f20}
+:root[data-theme=dark] .sbtn-apple{background:#fff;border-color:#fff;color:#000}
+@media (prefers-color-scheme:dark){:root[data-theme=system] .sbtn-google{background:#131314;border-color:#8e918f;color:#e3e3e3}:root[data-theme=system] .sbtn-google:hover{background:#1e1f20}:root[data-theme=system] .sbtn-apple{background:#fff;border-color:#fff;color:#000}}
+
 .acct{display:grid;grid-template-columns:220px 1fr;gap:28px;margin:24px 0 48px}.acct-nav{display:flex;flex-direction:column;gap:4px}.acct-nav a{padding:8px 12px;border-radius:var(--radius);text-decoration:none}.acct-nav a.on{background:var(--surface);font-weight:600}
 .linkish{background:none;border:0;padding:8px 12px;color:var(--muted);cursor:pointer;font:inherit;text-align:start}
 .order-list{display:grid;gap:8px}.order-row{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}.order-row img,.order-row .ph{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--surface);flex:none}

@@ -12,7 +12,7 @@
     "deploy:market": "wrangler deploy --env market",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
-    "test:unit": "node --test test/appearance-nav-stock.test.mjs test/redirects.test.mjs test/safe-path.test.mjs test/checkout-notice.test.mjs test/sign-in-methods.test.mjs test/client-ip.test.mjs test/unit/*.test.mjs test/phone-signin.test.mjs test/totals.test.mjs test/theme.test.mjs test/theme-golden.test.mjs test/order-prep.test.mjs test/campaign.test.mjs test/theme-store.test.mjs test/sedra-theme.test.mjs test/session.test.mjs test/reconfirm.test.mjs test/signin-ui.test.mjs test/signin-v2.test.mjs test/checkout-v2.test.mjs test/qa-link.test.mjs test/sign-out.test.mjs",
+    "test:unit": "node --test test/appearance-nav-stock.test.mjs test/redirects.test.mjs test/safe-path.test.mjs test/checkout-notice.test.mjs test/sign-in-methods.test.mjs test/client-ip.test.mjs test/unit/*.test.mjs test/phone-signin.test.mjs test/totals.test.mjs test/theme.test.mjs test/theme-golden.test.mjs test/order-prep.test.mjs test/campaign.test.mjs test/theme-store.test.mjs test/sedra-theme.test.mjs test/session.test.mjs test/reconfirm.test.mjs test/signin-ui.test.mjs test/signin-v2.test.mjs test/checkout-v2.test.mjs test/qa-link.test.mjs test/sign-out.test.mjs test/signin-standard.test.mjs test/quick-add.test.mjs",
     "test:browser": "node --test test/browser/*.test.mjs",
     "evidence:axe": "node test/evidence/run-axe.mjs ../../docs/evidence/d16",
     "evidence:lighthouse": "node test/evidence/run-lighthouse.mjs ../../docs/evidence/d16 3"

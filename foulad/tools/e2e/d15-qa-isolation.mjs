@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 /**
- * D15 QA-mode isolation check (SEDRA_CUSTOMER_AUTH_V2=qa), and the owner's private QA storefront link.
+ * D15 checkout-policy check with guest checkout prohibited platform-wide (owner decision 2026-12-04, SEDRA_CUSTOMER_AUTH_V2=1), and
+ * the owner's private QA storefront link. Under "1" every business, real ones included, reports guest_checkout false and policy
+ * sign_in_required; the stored guest setting is ignored. (Under "qa" a real business would still report guest checkout: this check
+ * expects the "1" values, so it fails against a "qa"-mode or flag-off server, on purpose.)
  *
  * check (default):
- *   1. qa-shop: creates ONE cart with one in-stock item (store API, qa-shop's own publishable key) and reads
- *      /store/foulad/carts/:id/checkout-policy. Expects sign_in_required=true and customer_auth_v2=true.
+ *   1. qa-shop: reads the public settings (GET /store/foulad/tenant with qa-shop's own publishable key), then creates ONE cart with
+ *      one in-stock item (store API, same key) and reads /store/foulad/carts/:id/checkout-policy. Expects, on the settings,
+ *      guest_checkout=false, sign_in_required=true, policy "sign_in_required", guest_checkout_prohibited=true; on the cart,
+ *      sign_in_required=true and customer_auth_v2=true.
  *   2. Real businesses: PUBLIC reads only (GET /store/foulad/tenant with each storefront's publishable key from
- *      apps/storefront/wrangler.jsonc). Never creates a cart on a real business. Expects guest_checkout=true and
- *      sign_in_required=false, exactly as with the switch off.
+ *      apps/storefront/wrangler.jsonc). Never creates a cart on a real business. Expects the same four settings values as qa-shop. Against
+ *      https://api.sedra.one it also does one plain GET of https://<store host>/checkout/guest per store (no cart, no cookie sent): expects
+ *      404 and no fos_guest cookie (after the storefront deploy).
  * mint: POST /sedra/app/qa/storefront-link for qa-shop as a QA identity and prints the link to STDOUT only (a bearer
  *   link: never write it to a file, a log or a repository).
  *
@@ -17,6 +23,7 @@
  * Writes only to qa-shop (one cart). Prints no tokens, keys or customer data in check mode.
  */
 import fs from "node:fs"
+import { checkoutSettingsMismatches } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "https://api.sedra.one").replace(/\/$/, "")
 const MODE = process.argv[2] || "check"
@@ -50,10 +57,16 @@ if (MODE === "mint") {
 let failed = 0
 const check = (name, ok, detail) => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` ${JSON.stringify(detail)}` : ""}`); if (!ok) failed++ }
 
-// 1. qa-shop cart policy
+// 1. qa-shop settings, then cart policy
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || new URL("../../apps/backend/.seed-secrets.json", import.meta.url).pathname, "utf8"))
 const qa = S.tenants?.[QA]
 if (!qa?.publishable_key) { console.error(`${QA} publishable key missing from SECRETS`); process.exit(2) }
+{
+  const t = await http("GET", "/store/foulad/tenant", { pk: qa.publishable_key })
+  const ten = t.json.tenant ?? t.json
+  const bad = t.status === 200 ? checkoutSettingsMismatches(ten.checkout) : [`HTTP ${t.status}`]
+  check(`${QA}: checkout settings report guest_checkout false and policy sign_in_required`, bad.length === 0, bad.length ? { mismatches: bad } : { guest_checkout: ten.checkout?.guest_checkout, policy: ten.checkout?.policy })
+}
 let region = qa.region_id
 if (!region) region = (await http("GET", "/store/regions", { pk: qa.publishable_key })).json.regions?.[0]?.id
 const prods = (await http("GET", `/store/products?region_id=${region}&limit=50&fields=id,variants.id,variants.inventory_quantity,variants.manage_inventory`, { pk: qa.publishable_key })).json.products ?? []
@@ -79,7 +92,16 @@ for (const [name, v] of envs) {
   const t = await http("GET", "/store/foulad/tenant", { pk: v.vars.PUBLISHABLE_KEY })
   const ten = t.json.tenant ?? t.json
   const c = ten.checkout ?? {}
-  check(`${name} (${ten.handle}): unchanged, guest checkout and no sign-in required`, t.status === 200 && c.guest_checkout === true && c.sign_in_required === false, { guest_checkout: c.guest_checkout, sign_in_required: c.sign_in_required })
+  const bad = t.status === 200 ? checkoutSettingsMismatches(c) : [`HTTP ${t.status}`]
+  check(`${name} (${ten.handle}): guest checkout prohibited (guest_checkout false, policy sign_in_required), read-only`, bad.length === 0, bad.length ? { mismatches: bad } : { guest_checkout: c.guest_checkout, sign_in_required: c.sign_in_required, policy: c.policy })
+  // The storefront's guest entry is gone (after the storefront deploy): a plain GET, no cart, nothing written. Only against production Core, because the
+  // storefront hosts below are production's.
+  const host = v.routes?.[0]?.pattern
+  if (host && BASE === "https://api.sedra.one") {
+    const g = await fetch(`https://${host}/checkout/guest`, { redirect: "manual" })
+    const cookies = g.headers.getSetCookie?.() ?? []
+    check(`${name} (${host}): /checkout/guest is gone (404) and no fos_guest cookie is set, read-only`, g.status === 404 && !cookies.some((x) => /^\s*fos_guest=/.test(x)), { status: g.status, set_cookie_names: cookies.map((x) => x.split("=")[0]) })
+  }
 }
 
 console.log(failed ? `${failed} check(s) FAILED` : "QA isolation PASS")

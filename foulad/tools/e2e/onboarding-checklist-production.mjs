@@ -136,7 +136,11 @@ await item("A9", "Commercial lock: checkout", async () => {
 })
 await item("A10", "Commercial lock: reservations", async () => {
   const h = await http("POST", "/store/sedra/booking/bookings", { pk: c.B1.publishable_key, body: { service_id: "svc_qa", location_id: "loc_qa", starts_at: new Date(Date.now() + 864e5).toISOString(), guest: { name: "QA" } } })
-  assert(h.status === 403 && reason(h) === "business_not_verified", show(h))
+  // With mandatory customer sign-in (D15) a guest is refused before the commercial lock is reached; a signed-in
+  // customer of an unverified business gets business_not_verified. Either way no reservation is created.
+  const refused = (h.status === 403 && reason(h) === "business_not_verified") || (h.status === 401 && reason(h) === "sign_in_required")
+  assert(refused, show(h))
+  return reason(h) === "sign_in_required" ? "refused: online booking needs a signed-in customer (checked before the commercial lock)" : "refused: business_not_verified"
 })
 await item("A11", "Verification: manual submission", async () => {
   const t = c.B1.tenant_id

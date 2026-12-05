@@ -67,9 +67,13 @@ export async function isQaContext(req: MedusaRequest): Promise<boolean> {
   return link ? !!(await qaLinkBusiness(req.scope, link)) : false
 }
 
-/** Express middleware: runs the rest of the request in the QA context (qa mode only). */
+/**
+ * Express middleware: runs the rest of the request in the QA context ("qa" and "on" modes). Under "on" (production) the context is read only by the
+ * App Check exemption for a configured fictional test number (shopper-phone/flow.ts appCheckExempt); every other use of inQaContext() is also
+ * gated on mode "qa", and business- and cart-scoped decisions use the tenant-scoped functions, so nothing else changes.
+ */
 export async function qaContextMiddleware(req: MedusaRequest, _res: MedusaResponse, next: MedusaNextFunction) {
-  if (customerAuthV2Mode() !== "qa") return next()
+  if (customerAuthV2Mode() === "off") return next()
   let qa = false
   try { qa = await isQaContext(req) } catch { qa = false }
   return runInQaContext(qa, () => next())

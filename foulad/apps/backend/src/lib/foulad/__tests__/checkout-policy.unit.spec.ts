@@ -111,11 +111,39 @@ describe("setGuestCheckout", () => {
       expect(j.user_message.ar).toMatch(/لا يمكنك اشتراط تسجيل دخول العملاء/)
     }
   })
-  it("decision 4: turning the requirement off (or back to the default) always works, also with no method operational", async () => {
+  it("owner 2026-12-04: guest_checkout=true is refused in every mode with guest_checkout_prohibited (en and ar), nothing is stored", async () => {
+    for (const flag of [undefined, "qa", "1"]) {
+      const prev = process.env.SEDRA_CUSTOMER_AUTH_V2
+      if (flag) process.env.SEDRA_CUSTOMER_AUTH_V2 = flag; else delete process.env.SEDRA_CUSTOMER_AUTH_V2
+      try {
+        const f = fake({ checkout: { guest_checkout: false } })
+        await expect(setGuestCheckout(f.c, "t1", true, LIVE)).rejects.toMatchObject({ code: "forbidden", details: { reason: "guest_checkout_prohibited" } })
+        await expect(setGuestCheckout(f.c, "t1", true, NONE)).rejects.toMatchObject({ details: { reason: "guest_checkout_prohibited" } })
+        expect(f.updates).toEqual([])
+        const j = (await setGuestCheckout(f.c, "t1", true, LIVE).catch((e) => e)).toJSON()
+        expect(j.user_message.en).toMatch(/Guest checkout is not allowed on Sedra/); expect(j.user_message.ar).toMatch(/الشراء كضيف غير مسموح/)
+      } finally { if (prev === undefined) delete process.env.SEDRA_CUSTOMER_AUTH_V2; else process.env.SEDRA_CUSTOMER_AUTH_V2 = prev }
+    }
+  })
+  it("false (sign-in required) and null (clear an old value) are still accepted, also with no method operational once v2 is on", async () => {
     const f = fake({ checkout: { guest_checkout: false } })
-    expect((await setGuestCheckout(f.c, "t1", true, NONE)).guest_checkout).toBe(true)
-    await setGuestCheckout(f.c, "t1", null, NONE)
-    expect(f.updates).toHaveLength(2)
+    process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"
+    try {
+      expect((await setGuestCheckout(f.c, "t1", false, NONE)).guest_checkout).toBe(false)
+      await setGuestCheckout(f.c, "t1", null, NONE)
+      expect(f.updates).toHaveLength(2)
+    } finally { delete process.env.SEDRA_CUSTOMER_AUTH_V2 }
+  })
+  it("owner 2026-12-04: v2 ignores a stored guest_checkout=true everywhere in the policy; flag off keeps it (rollback)", () => {
+    const stored = { checkout: { guest_checkout: true } }
+    const v2: any = resolveCheckoutPolicy(stored, LIVE, false, true)
+    expect(v2).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "platform", business_setting: null, policy: "sign_in_required", guest_checkout_prohibited: true, stored_guest_setting_ignored: true, customer_auth_v2: true })
+    expect(resolveCheckoutPolicy({}, LIVE, false, true)).toMatchObject({ source: "platform", stored_guest_setting_ignored: false })
+    expect(resolveCheckoutPolicy({ checkout: { guest_checkout: false } }, LIVE, false, true).source).toBe("platform")
+    // The rollback path: unchanged, plus the additive fields.
+    expect(resolveCheckoutPolicy(stored, LIVE, false, false)).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "business", business_setting: true, policy: "guest_allowed_until_v2", guest_checkout_prohibited: true, stored_guest_setting_ignored: false })
+    // With no method live v2 refuses (never opens to guests) whatever was stored.
+    expect(resolveCheckoutPolicy(stored, NONE, false, true)).toMatchObject({ checkout_blocked_reason: "sign_in_unavailable", sign_in_required: true })
   })
   it("decision 4: platform admins see the persistent warning on the business detail", () => {
     expect(checkoutPolicySummary({ settings: { checkout: { guest_checkout: false } } }, NONE)).toEqual({ sign_in_required: true, sign_in_available: false, source: "business", checkout_blocked_reason: "sign_in_unavailable", warning: CHECKOUT_AUTH_COPY.merchant_unavailable.en, warning_user_message: CHECKOUT_AUTH_COPY.merchant_unavailable })

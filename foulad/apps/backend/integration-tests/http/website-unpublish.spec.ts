@@ -4,7 +4,7 @@ import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { generateSecret } from "../../src/lib/foulad/keys"
-import { draftRevision, getSite, publish, updateDraft } from "../../src/lib/foulad/website"
+import { THEMES, draftRevision, getSite, publish, updateDraft } from "../../src/lib/foulad/website"
 import { runDueSchedules, schedulePublish } from "../../src/lib/foulad/theme-store"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { WEBSITE_MODULE } from "../../src/modules/website"
@@ -70,6 +70,23 @@ medusaIntegrationTestRunner({
         await updateDraft(c, a.tenant.id, { announcement: { en: "unpublished draft edit" } })
         ctx.before = await kept(a.tenant.id)
         ctx.liveConfig = sha((await site()).config)
+      })
+
+      it("status reports the theme customers see: a theme switch in the draft is not live until published", async () => {
+        const c = getContainer()
+        const status = async () => (await api.post("/sedra/app/invoke/website.status", { tenant: "offco", input: {} }, H(ctx.tok_viewer))).data.data
+        const liveTheme = (await getSite(c, ctx.t.id)).theme_id
+        const before = await status()
+        expect(before).toMatchObject({ theme_id: liveTheme, draft_theme_id: liveTheme, published_theme_id: liveTheme, theme_change_unpublished: false })
+        const other = (THEMES as any[]).map((t) => t.id).find((id) => id !== liveTheme)
+        const s0 = await getSite(c, ctx.t.id)
+        // ADR 0020: choosing another theme is closed, so this simulates an existing site whose draft theme differs from the live one.
+        await (c.resolve(WEBSITE_MODULE) as any).updateWebsites({ id: s0.id, theme_id: other })
+        const switched = await status()
+        // The draft's theme changed; customers still see the published one, and the switch counts as an unpublished change.
+        expect(switched).toMatchObject({ theme_id: other, draft_theme_id: other, published_theme_id: liveTheme, theme_change_unpublished: true, draft_has_unpublished_changes: true })
+        await publish(c, ctx.t.id, "test", "theme switch", false)
+        expect(await status()).toMatchObject({ theme_id: other, published_theme_id: other, theme_change_unpublished: false })
       })
 
       it("owner round trip: dry run writes nothing; unpublish closes the store and checkout; republish restores exactly the last version", async () => {

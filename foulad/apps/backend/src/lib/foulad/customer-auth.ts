@@ -376,15 +376,18 @@ export const AMR_OF: Record<string, "email_code" | "google" | "apple" | "phone" 
  */
 export function mintCustomerToken(c: C, customerId: string, authIdentityId: string, provider: string, keep: { auth_time?: number; sf_since?: number | null } = {}) {
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
-  const authTime = keep.auth_time ?? Math.floor(Date.now() / 1000)
+  // One clock reading for the whole token: iat, auth_time (on a fresh sign-in) and the lifetime all use it, so a second
+  // boundary between two readings can never make auth_time differ from iat.
+  const issuedAt = Math.floor(Date.now() / 1000)
+  const authTime = keep.auth_time ?? issuedAt
   const amr = AMR_OF[provider]
   // D15 (flag on): every sign-in and refresh marks the account active (inactive accounts are closed after 24 months;
   // customer-lifecycle.ts). Best effort and lazy (that module imports this one), never blocks the sign-in.
   if (customerAuthV2()) { try { void (require("./customer-lifecycle") as typeof import("./customer-lifecycle")).touchLastSignIn(c, customerId).catch(() => undefined) } catch { /* ignore */ } }
   const sfSince = keep.sf_since ?? (amr === "phone" ? authTime : null)
   const token = generateJwtToken(
-    { actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: authTime, ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
-    { secret: http.jwtSecret!, expiresIn: jwtExpiresIn(http.jwtExpiresIn, authTime), jwtOptions: http.jwtOptions } as any
+    { iat: issuedAt, actor_id: customerId, actor_type: "customer", auth_identity_id: authIdentityId, auth_provider: provider, auth_time: authTime, ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { customer_id: customerId }, user_metadata: {} },
+    { secret: http.jwtSecret!, expiresIn: jwtExpiresIn(http.jwtExpiresIn, authTime, issuedAt), jwtOptions: http.jwtOptions } as any
   )
   return { token, token_type: "Bearer" }
 }
@@ -668,7 +671,7 @@ export async function removeSignInMethod(c: C, customerId: string, providerIdent
 /* ---------------------------------------------------------------- hub sign-in codes (redirect flows) */
 
 /** One-time code (2 minutes) that the central account page exchanges for a token after an Apple/Google redirect. */
-export async function issueCompletionCode(c: C, payload: { token: string; customer_id: string; return_to: string | null }) {
+export async function issueCompletionCode(c: C, payload: { token: string; customer_id: string; return_to: string | null; claim_available?: boolean }) {
   const code = `sdr_cs_${crypto.randomBytes(24).toString("base64url")}`
   await put(c, `sedra:cust:complete:${sha(code)}`, payload, 120)
   return code

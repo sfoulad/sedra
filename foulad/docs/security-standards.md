@@ -168,3 +168,59 @@ Sedra API credentials too. Nothing is billed on the Free plan.
   their bearer tokens get 401 and their refreshes `503 temporarily_unavailable` (the client keeps its refresh token).
 - `SESSION_ENCRYPTION_KEY` signs grant user ids: rotating it makes every signed grant unusable (each assistant must
   reconnect), in addition to ending gateway sessions.
+
+## Tenant authorization (business isolation)
+
+Mandatory Core architecture for every existing and future capability, route, job, subscriber, cache and notification
+(owner P0, 2026-12-05). Enforcement is in Core only; clients (Sedra Apple, storefront, MCP gateway) never filter for
+security.
+
+Code: `src/lib/foulad/authz.ts` (`withRequestContext`, `roleIn`), `tenant-access.ts` (`tenantFor`), `pipeline.ts`
+(`invoke`, `resolveTenant`), `api/foulad/app/_route.ts` (`appRoute`), `api/admin/foulad/_helpers.ts` (`adminActor`),
+`notification-scope.ts`, `push.ts`, `qa-visibility.ts`, `participation.ts` (`assert…In`),
+`incident-p0-notifications.ts`. Tests: `__tests__/tenant-route-guard.unit.spec.ts`,
+`integration-tests/http/tenant-isolation-p0.spec.ts`.
+
+### Rules
+
+1. **Membership decides access.** A person may open a business only through a current membership (role, permissions,
+   vendor seat). Memberships are read on every request: a revoked membership stops access and delivery on the next
+   request. Nothing caches an authorization decision across requests.
+2. **The active business decides what is returned.** A business-scoped response holds the active business only:
+   routes under `/businesses/:tenant`, and on account-wide routes the `tenant_id`/`tenant` parameter, or the only
+   membership when there is exactly one. Several memberships and no business selected fails closed (empty, with
+   `business_context_required: true`); a business the caller is not a member of is empty or refused. This applies to
+   the inbox, unread counts, summaries, approvals, the `/me` badge, specialist activity, dashboards, reports and every
+   business capability. Per-business counts for the business switcher (`/me` `businesses[].pending_approvals`,
+   approvals `by_business`, notifications `summary?group_by=tenant`, `unread_count_all`) are counts only, of the
+   caller's own memberships, never content.
+3. **Merchant and platform contexts are separate.** Every merchant route runs in the merchant context for everyone:
+   a platform administrator is evaluated by membership only, sees only their own businesses in the business switcher
+   and has no role in any other business. Platform powers exist only in the platform context: `/sedra/app/admin/*`
+   (`appRoute({ superAdmin: true })`), the Core Admin API `/admin/foulad/*`, and platform-only capabilities. A
+   merchant route never declares platform powers (enforced by the route-guard test).
+4. **Platform access to merchant data is explicit and audited.** Every platform-context request writes an audit row
+   (`platform.admin_access`: person, route, business named) before it runs. `X-Sedra-Context: merchant` removes
+   platform powers even on platform routes.
+5. **Business context comes from Core, and fails closed.** Routes resolve the business through `tenantFor`,
+   `resolveTenant` with a permission check, or the capability pipeline (`invoke`, `runCap`, `invokeForApp`). A
+   missing, unknown or ambiguous business is refused. The business id is never taken from a request body.
+6. **Objects belong to the business in the URL.** A route that takes an object id under `/businesses/:tenant` loads it
+   filtered by that business (or calls an `assert…In` helper) and answers 404 before any change or audit row.
+7. **Notifications are authorized at delivery and at read.** `notifyUsers` keeps only authorized recipients
+   (`authorizedRecipients`): current members for business types; platform administrators for platform types
+   (`verification_review`, `application`, `platform_alert`, `qa_monitoring`); the person for personal types
+   (`account_security`). A failed check sends nothing. `recipientsFor` returns owners and managers only. Reads apply
+   membership and the active context; platform notifications are only in the platform inbox
+   (`/sedra/app/admin/inbox`). Rows delivered earlier to someone not authorized stay stored as evidence and are
+   unreachable through every API.
+8. **Background work carries its business.** Jobs, queues and subscribers pass the business id and recipients through
+   rules 1 and 7; caches and storage keys include the business id; AI contexts are built from tenant-scoped
+   capabilities of one business.
+9. **Shoppers see only their own history.** A central customer identity returns the signed-in shopper's own orders;
+   per-business order history is limited to that business's sales channel.
+10. **Every new route is covered.** `tenant-route-guard.unit.spec.ts` fails for a `/businesses/:tenant` route without
+    a central guard, a marketplace object route without an ownership check, an inbox route without the scope rule, a
+    merchant route with platform powers, or an admin route without `superAdmin`. A business-scoped feature adds an
+    isolation case to `tenant-isolation-p0.spec.ts` (two businesses; one- and several-membership users; a platform
+    administrator; a revoked member).

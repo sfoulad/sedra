@@ -3,6 +3,7 @@ import "../../../../../lib/foulad/capabilities"
 import { appActor } from "../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../lib/foulad/authz"
 import { invoke } from "../../../../../lib/foulad/pipeline"
+import { getCapability } from "../../../../../lib/foulad/registry"
 import { sendError, statusFor } from "../../../../../lib/foulad/http"
 
 /**
@@ -11,7 +12,10 @@ import { sendError, statusFor } from "../../../../../lib/foulad/http"
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const actor = withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any)
+    // Platform powers only for platform-only capabilities (audited by the pipeline); every business capability runs in
+    // the merchant context, by membership, for platform administrators too.
+    const platform = getCapability(String(req.params.capability))?.platformOnly === true
+    const actor = withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any, { platform })
     const b = (req.body ?? {}) as any
     const r = await invoke(req.scope, actor, { capability: req.params.capability, tenant: b.tenant, input: b.input, idempotency_key: b.idempotency_key ?? (req.headers["idempotency-key"] as string), dry_run: b.dry_run, reason: b.reason }, { channel: "app" })
     res.setHeader("Cache-Control", "no-store")

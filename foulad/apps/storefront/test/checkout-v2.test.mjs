@@ -43,6 +43,7 @@ test("store sign-in (v2): mobile number first, Apple and Google, no email, no pa
   assert.match(r.html, /href="\/account\/via\/apple\?next=%2Fcheckout"/); assert.match(r.html, /href="\/account\/via\/google\?next=%2Fcheckout"/)
   assert.doesNotMatch(r.html, /password=1|\/account\/register|name="email"|continue as guest|href="\/pages\/(terms|privacy)"/i)
   assert.match(r.text, /Your cart is saved/)
+  assert.match(r.html, /href="https:\/\/sedra\.one\/account\/earlier"/)
   const ar = await sf.get("/account/login", { lang: "ar" })
   assert.match(ar.text, /سجّل الدخول للمتابعة/); assert.doesNotMatch(ar.text, /كضيف|كلمة المرور/)
   // A failed return from the central sign-in shows the choices with a plain sentence instead of bouncing again.

@@ -8,6 +8,7 @@ import { emailCodeVerifyCheck, recordEmailCodeFailure } from "./email-code-limit
 import { kvCount, kvIncrLocked, withLock } from "./onboarding/kv"
 import { customerAuthV2 } from "./customer-auth-v2"
 import { maskPhone } from "./redact"
+import { QA_CUSTOMER_FLAG } from "./qa-auth"
 
 /**
  * Explicit account claim (D15, ADR 0019 slice 4; owner decisions 2026-12-02). Existing customers (email and password,
@@ -125,6 +126,10 @@ export async function claimEarlierAccount(c: C, sessionCustomerId: string, autho
   if (!customerAuthV2()) throw notAvailable()
   requireRecentCustomerSignIn(authorization)
   const refuse = async (reason: string, e: unknown) => { await audit(c, sessionCustomerId, "customer.account.claim_refused", "denied", { reason, proof: proof.kind }); throw e }
+  // Identity containment: an account whose only proof is a test number (QA flag) never reaches a real customer's central account,
+  // not even by proving a matching email or phone.
+  const [session] = await c.resolve(Modules.CUSTOMER).listCustomers({ id: sessionCustomerId }, { take: 1 })
+  if (session?.metadata?.[QA_CUSTOMER_FLAG] === true) return refuse("qa_identity_confined", new FouladError("forbidden", "Test accounts cannot be joined to a real account", { reason: "qa_identity_test_businesses_only" }))
   let target: string
   try { target = await proveOldAccount(c, proof, ip) } catch (e: any) { return refuse(String(e?.details?.reason ?? e?.code ?? "error"), e) }
   if (target === sessionCustomerId) {

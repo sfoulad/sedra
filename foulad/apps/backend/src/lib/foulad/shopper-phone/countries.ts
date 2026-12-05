@@ -1,6 +1,5 @@
 import { getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max"
 import { FouladError } from "../errors"
-import { customerAuthV2Platform } from "../customer-auth-v2"
 
 /**
  * Countries where Sedra sends shopper sign-in SMS (owner decision 2026-11-30). Every other country is refused by
@@ -28,11 +27,12 @@ export const PHONE_COUNTRIES: PhoneCountry[] = [
 export const DEFAULT_PHONE_COUNTRY = "BH"
 const BY_ISO = new Map(PHONE_COUNTRIES.map((c) => [c.iso2, c]))
 /**
- * D15 (owner, Bahrain first; the Firebase SMS region policy is Bahrain-only): with SEDRA_CUSTOMER_AUTH_V2=1 the platform default allows
- * Bahrain (+973) only. Every other country, the other GCC ones included, is added only by the platform-admin setting `extra_countries`
- * (none by default). Flag off: the six GCC countries, unchanged.
+ * D15 (owner correction 2026-12-04, superseding the earlier Bahrain-first default): mobile OTP supports all six GCC countries (BH, SA, AE,
+ * KW, QA, OM) from launch, with the flag off and with SEDRA_CUSTOMER_AUTH_V2=1 alike. Bahrain stays the default country that preselects
+ * the picker (DEFAULT_PHONE_COUNTRY), and the per-country prices and the daily and monthly caps are unchanged. The platform-admin
+ * setting `extra_countries` now only adds NON-GCC countries (a GCC code listed there is a no-op).
  */
-const baseCountries = (): PhoneCountry[] => (customerAuthV2Platform() ? PHONE_COUNTRIES.filter((c) => c.iso2 === DEFAULT_PHONE_COUNTRY) : PHONE_COUNTRIES)
+const baseCountries = (): PhoneCountry[] => PHONE_COUNTRIES
 /**
  * International numbers (D15, ADR 0019 slice 3). The six GCC countries above are always supported. Any other country is
  * supported only when a platform administrator lists it in the SMS settings (`extra_countries`), because every country
@@ -40,10 +40,16 @@ const baseCountries = (): PhoneCountry[] => (customerAuthV2Platform() ? PHONE_CO
  * country is the top of Google's published range (EXTRA_COUNTRY_PRICE_USD). The 25 a day and 500 a month cap applies to all.
  */
 export const EXTRA_COUNTRY_PRICE_USD = 0.46
+/**
+ * Owner condition 2026-12-04: the US stays on the Firebase SMS allowlist ONLY for the fictional QA test numbers (555-01XX, which send
+ * no SMS). No real +1 number may ever be sent an SMS, so the United States and every other NANP (+1) country can never be enabled
+ * through `extra_countries`: the settings save refuses them (phone_country_not_allowed) and parsing ignores them if already stored.
+ */
+export const isNanpCountry = (iso2: string) => { try { return getCountryCallingCode(String(iso2 ?? "").toUpperCase() as CountryCode) === "1" } catch { return false } }
 const names = (iso2: string, locale: string) => { try { return new Intl.DisplayNames([locale], { type: "region" }).of(iso2) ?? iso2 } catch { return iso2 } }
 export function extraPhoneCountry(iso2: string): PhoneCountry | null {
   const code = String(iso2 ?? "").toUpperCase()
-  if (!/^[A-Z]{2}$/.test(code) || baseCountries().some((c) => c.iso2 === code)) return null
+  if (!/^[A-Z]{2}$/.test(code) || baseCountries().some((c) => c.iso2 === code) || isNanpCountry(code)) return null
   const gcc = BY_ISO.get(code)
   if (gcc) return gcc // another GCC country enabled by the administrator keeps its own price and names
   try { return { iso2: code, dial_code: `+${getCountryCallingCode(code as CountryCode)}`, name: { en: names(code, "en"), ar: names(code, "ar") }, price_usd: EXTRA_COUNTRY_PRICE_USD } } catch { return null }
@@ -53,7 +59,7 @@ export const supportedPhoneCountries = (extra: string[] = []): PhoneCountry[] =>
 export const phoneCountry = (iso2?: string | null, extra: string[] = []) => {
   if (!iso2) return null
   const code = String(iso2).toUpperCase()
-  return baseCountries().find((c) => c.iso2 === code) ?? (extra.map((x) => String(x).toUpperCase()).includes(code) ? extraPhoneCountry(code) : null)
+  return baseCountries().find((c) => c.iso2 === code) ?? (isNanpCountry(code) ? null : extra.map((x) => String(x).toUpperCase()).includes(code) ? extraPhoneCountry(code) : null)
 }
 
 /**

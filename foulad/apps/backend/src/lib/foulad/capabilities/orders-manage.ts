@@ -9,12 +9,16 @@ import { DEVICE_MODULE } from "../../../modules/device"
 import { assertCanTransact } from "../onboarding/verification"
 import { setOrderMetadataKey } from "../order-metadata"
 import { settleCancelRequests } from "../customer-requests"
+import { identifyStaffContact, requireStaffActor } from "../staff-identification"
 
 /**
  * Manual orders and cancellation for merchants (Sedra app Orders tab). A manual order is created pending and
  * NOT PAID: Sedra never marks money as received without a confirmed payment. Cancelling never moves money:
  * an order with a captured payment must be refunded first (orders.refund, approval required).
  */
+
+/** The customer's contact as the staff member enters it (receipt contact). At least a phone or an email is required (checked in the handler). */
+const StaffContact = z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict()
 
 const Address = z.object({
   first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), phone: z.string().max(40).optional(),
@@ -30,20 +34,29 @@ async function websiteChannel(c: any, tenantId: string) {
 
 defineCapability({
   name: "orders.create",
-  title: "Create a manual order",
-  description: "Creates an order for a customer or a guest (phone, walk-in, WhatsApp). It is created pending and NOT PAID, with stock reserved. Payment is never recorded by this operation. Supports dry_run.",
+  title: "Record an assisted or offline order",
+  description: "Records an order that business staff take in person or by phone, WhatsApp or at a point of sale. This is the offline path: guest checkout is prohibited online (owner decision 2026-12-04), but the customer does not have to sign in with Google, Apple or a mobile code here. Identify the customer with customer_id (an existing customer of the business) or with contact (phone and/or email for the receipt; at least one is required, otherwise staff_identification_required). When the contact matches a verified contact of a customer this business already has, the order is linked to that customer (identity customer); in every other case, including a Sedra customer of another business, it is recorded with the unverified contact and flagged identity staff_recorded, with an identical response (never merged into an account on an unproven email or number, and no business-customer link is created). contact needs a signed-in staff member (app session, operator role or higher): API credentials, AI connections and devices can only use customer_id (staff_only otherwise), so an online client cannot record an order without identity. guest is the deprecated name of contact. The order is created pending and NOT PAID, with stock reserved. Payment is never recorded by this operation. Supports dry_run.",
   action: "write",
   scope: "orders:write",
   minRole: "operator",
   tenantScoped: true,
   input: z.object({
     customer_id: z.string().optional(),
-    guest: z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
+    contact: StaffContact.optional(),
+    /** @deprecated use contact (same shape; kept for existing clients). */
+    guest: StaffContact.optional(),
     items: z.array(z.object({ variant_id: z.string(), quantity: z.number().int().min(1).max(999) }).strict()).min(1).max(50),
     shipping_address: Address.optional(),
     note: z.string().max(1000).optional(),
-  }).strict(),
-  preview: async (ctx, i) => ({ items: i.items.length, customer: i.customer_id ?? (i.guest ? "guest" : "none"), payment: "not paid (record payment separately when it is confirmed)" }),
+  }).strict().refine((b) => !(b.contact && b.guest), "send contact or guest, not both"),
+  preview: async (ctx, i) => {
+    if (!i.customer_id) {
+      requireStaffActor(ctx.actor)
+      const c = i.contact ?? i.guest
+      if (!c?.phone && !c?.email) await identifyStaffContact(ctx.container, ctx.tenantId!, c) // throws staff_identification_required
+    }
+    return { items: i.items.length, customer: i.customer_id ?? "identified by the contact entered (linked only when it matches a verified contact of an existing customer of this business)", payment: "not paid (record payment separately when it is confirmed)" }
+  },
   handler: async (ctx, i) => {
     if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot create orders")
     const c = ctx.container
@@ -58,24 +71,41 @@ defineCapability({
       const v = (variants as any[]).find((v) => v.id === x.variant_id)
       if (!v || !productIds.has(v.product_id)) throw new FouladError("not_found", `Variant ${x.variant_id} not found in this business`)
     }
-    let email = i.guest?.email ?? null
+    // Identity of the customer (ADR 0019 point 6): an existing customer of the business, or the contact entered by signed-in staff.
+    const contact = i.contact ?? i.guest
+    let email = contact?.email ?? null
+    let customerId: string | null = null
+    let identity: "customer" | "staff_recorded" = "staff_recorded"
+    let matchedBy: "email" | "phone" | "selected" | null = null
+    let contactPhone = contact?.phone ?? null
     if (i.customer_id) {
       if (!(await TenantScope.hasCustomer(c, ctx.tenantId!, i.customer_id))) throw new FouladError("not_found", "Customer not found in this business")
       const cu = await c.resolve(Modules.CUSTOMER).retrieveCustomer(i.customer_id)
-      email = cu.email ?? email
+      email = cu.email && !/\.invalid$/i.test(cu.email) ? cu.email : email
+      customerId = i.customer_id; identity = "customer"; matchedBy = "selected"
+    } else {
+      // Only a signed-in staff member may record an order from a typed contact; never a credential, a connection or a device.
+      requireStaffActor(ctx.actor)
+      const id = await identifyStaffContact(c, ctx.tenantId!, contact)
+      email = id.email; contactPhone = id.phone; identity = id.identity; customerId = id.customer_id; matchedBy = id.matched_by
     }
     const [region] = await c.resolve(Modules.REGION).listRegions({ currency_code: tenant.default_currency_code }, { take: 1 })
     const sc = await websiteChannel(c, ctx.tenantId!)
     if (!region || !sc) throw new FouladError("conflict", "This business has no storefront region or sales channel")
-    const [first, ...rest] = (i.guest?.name ?? "").trim().split(/\s+/)
-    const address = i.shipping_address ?? (i.guest?.name || i.guest?.phone ? { first_name: first || undefined, last_name: rest.join(" ") || undefined, phone: i.guest?.phone, country_code: "bh" } : undefined)
+    const [first, ...rest] = (contact?.name ?? "").trim().split(/\s+/)
+    const address = i.shipping_address ?? (contact?.name || contactPhone ? { first_name: first || undefined, last_name: rest.join(" ") || undefined, phone: contactPhone ?? undefined, country_code: "bh" } : undefined)
     const { result: order } = await createOrderWorkflow(c).run({
       input: {
         region_id: region.id, sales_channel_id: sc, currency_code: tenant.default_currency_code, status: "pending",
-        ...(i.customer_id ? { customer_id: i.customer_id } : {}), ...(email ? { email } : {}),
+        ...(customerId ? { customer_id: customerId } : {}), ...(email ? { email } : {}),
         items: i.items.map((x) => ({ variant_id: x.variant_id, quantity: x.quantity })),
         ...(address ? { shipping_address: address } : {}),
-        metadata: { channel: "manual", note: i.note ?? null, created_by: `${ctx.actor.type}:${ctx.actor.id}` },
+        metadata: {
+          channel: "manual", note: i.note ?? null, created_by: `${ctx.actor.type}:${ctx.actor.id}`,
+          // Offline identification (ADR 0019 point 6): "staff_recorded" = the contact below was typed by staff and is NOT verified.
+          identity, identity_verified: identity === "customer" && matchedBy !== "selected", identity_matched_by: matchedBy,
+          ...(identity === "staff_recorded" ? { staff_contact: { name: contact?.name ?? null, phone: contactPhone, email } } : {}),
+        },
       } as any,
     })
     // createOrderWorkflow does not reserve stock; reserve it so fulfilment works and stock is held.
@@ -88,7 +118,7 @@ defineCapability({
       for (const ii of v.inventory_items ?? []) reservations.push({ line_item_id: li.id, inventory_item_id: ii.inventory_item_id, location_id: location, quantity: Number(li.quantity) * Number(ii.required_quantity ?? 1), allow_backorder: false })
     }
     if (reservations.length) await createReservationsWorkflow(c).run({ input: { reservations } })
-    return { order_id: (order as any).id, display_id: (full[0] as any)?.display_id, status: "pending", payment_status: "not_paid", channel: "manual", reserved_items: reservations.length }
+    return { order_id: (order as any).id, display_id: (full[0] as any)?.display_id, status: "pending", payment_status: "not_paid", channel: "manual", identity, customer_linked: !!customerId, reserved_items: reservations.length }
   },
 })
 

@@ -1,6 +1,6 @@
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
-import { supportedPhoneCountries, SMS_FREE_PER_DAY_NOTE, SMS_PRICES_CHECKED_AT, SMS_PRICES_SOURCE } from "./countries"
+import { configuredTestNumber, supportedPhoneCountries, SMS_FREE_PER_DAY_NOTE, SMS_PRICES_CHECKED_AT, SMS_PRICES_SOURCE } from "./countries"
 import { counters, utcDay, utcMonth } from "./counters"
 import { burstEstimate, currentPhoneMode } from "./flow"
 import { serverKeyConfigured } from "./identity-toolkit"
@@ -39,6 +39,15 @@ export async function phoneSmsOverview(c: C, env = process.env, recheck = false)
     public_key_lockdown: { ...lockdown, required_for_production: true, merchant_phone_via_core: true },
     recaptcha_assessments: { day: rc[`rc:d:${day0}`] ?? 0, day_limit: settings.assessments_per_day, month: rc[`rc:m:${month0}`] ?? 0, month_limit: settings.assessments_per_month, free_per_month: 10_000 },
     activation: { sms_enabled: settings.sms_enabled, production_flag: env.SEDRA_PHONE_PRODUCTION === "1" },
+    // Condition 6 (QA test numbers under SEDRA_CUSTOMER_AUTH_V2=1): the App Check exemption is visible. Active in modes "qa" and "on" (production
+    // runs "on"); it covers only a configured fictional test number in a QA context, never a real number, never a merchant flow.
+    qa_exemption: {
+      app_check_for_test_numbers: customerAuthV2Mode(env) === "off" ? "off" : "active",
+      mode: customerAuthV2Mode(env),
+      configured_test_numbers: String(env.FIREBASE_TEST_PHONE_NUMBERS ?? "").split(",").map((x) => x.trim()).filter((x) => configuredTestNumber(x, env)).length,
+      conditions: "shopper purpose; exact configured fictional number; QA context (test business key or signed link); a sent token is still verified; rate limits and breaker apply; identity confined to test businesses",
+      remove_when: "Firebase App Check can be satisfied by automated QA clients, or the QA test flows move off phone sign-in (see ADR 0018 and 0019)",
+    },
     settings,
     circuit_breaker: { open: !!breaker.open_until && Date.parse(breaker.open_until) > Date.now(), ...breaker, sent_last_10_minutes: Math.round(await burstEstimate(c)) },
     usage: {

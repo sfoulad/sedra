@@ -4,7 +4,10 @@ import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
-import { deprovision, edgeConfigured, provisionCustomHostname, provisionSubdomain } from "./edge"
+import { assertCapacity, deprovision, edgeConfigured, provisionCustomHostname, readCapacity, readCustomHostname, retryValidation, type EdgeHostname } from "./edge"
+import { HOST, PLATFORM_DOMAIN, SITES_TARGET, isApex, isPlatformHost, normalizeHostname, registrableDomain, wwwOf } from "./custom-domain-policy"
+import { buildInstructions, detectDnsProvider, type ProviderId } from "./domain-instructions"
+import { domainView, errorsFromEdge, type DomainError } from "./domain-status"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
@@ -119,6 +122,16 @@ for (const t of THEMES) for (const s of t.sections) if (!ALL.includes(s)) throw 
 /** The theme every new website starts from. */
 export const DEFAULT_THEME_ID = "sedra"
 export const themeOf = (id: string) => THEMES.find((t) => t.id === id)
+
+/**
+ * ADR 0020 (single Sedra theme): a website may choose the Sedra theme, or keep the theme it already has. Any other
+ * theme is retired for choosing: refused as a switch, a draft theme, an applied template or a theme preview.
+ * History is not a choice: rollback, restore and publishing a site on its own theme never go through this check.
+ */
+export const isThemeSelectable = (site: { theme_id?: string | null } | null | undefined, themeId: string) => themeId === DEFAULT_THEME_ID || themeId === site?.theme_id
+export function assertThemeSelectable(site: { theme_id?: string | null } | null | undefined, themeId: string) {
+  if (!isThemeSelectable(site, themeId)) throw new FouladError("conflict", `The "${themeId}" theme is retired for new choices. New websites use the Sedra theme; a website already on another theme keeps it.`, { reason: "theme_retired", theme_id: themeId, selectable_theme_ids: [...new Set([DEFAULT_THEME_ID, site?.theme_id].filter(Boolean))] })
+}
 const SECTION_MODULE: Record<string, string> = { product_collection: "commerce.physical", service_list: "reservations", booking_cta: "reservations" }
 
 function defaultConfig(t: any, theme: Theme): SiteConfigT {
@@ -211,6 +224,7 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
   if (!theme) throw new FouladError("invalid_input", "Unknown theme")
+  if (themeId) assertThemeSelectable(site, themeId)
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   withIds(merged.data)
@@ -225,6 +239,7 @@ export type PreviewParams = { theme_id?: string; theme_version?: number }
 export async function createPreviewToken(c: C, tenantId: string, params: PreviewParams = {}) {
   const site = await getSite(c, tenantId)
   if (params.theme_id && !manifestOf(params.theme_id, params.theme_version ?? null)) throw new FouladError("not_found", "Theme not found", { reason: "theme_not_found" })
+  if (params.theme_id) assertThemeSelectable(site, params.theme_id)
   const token = crypto.randomBytes(24).toString("base64url")
   const expires = new Date(Date.now() + 24 * 3600 * 1000)
   const preview_params = params.theme_id ? { theme_id: params.theme_id, ...(params.theme_version ? { theme_version: params.theme_version } : {}) } : null
@@ -393,7 +408,8 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
     const pp = site.preview_params as PreviewParams | null
-    const other = pp?.theme_id ? themeOf(pp.theme_id) : null
+    // A token created before ADR 0020 may name a retired theme: it falls back to previewing the draft.
+    const other = pp?.theme_id && isThemeSelectable(site, pp.theme_id) ? themeOf(pp.theme_id) : null
     if (other) {
       // Preview of another theme: its starter built from the business's real data, rendered without writing anything.
       const { professionalDraft } = require("./website-templates")
@@ -442,33 +458,120 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
 
 /* ------------------------------------------------------------------ domains */
 
-export const PLATFORM_DOMAIN = "sedra.one"
-export const SITES_TARGET = process.env.SEDRA_SITES_TARGET || "sites.sedra.one"
+/**
+ * Merchant custom domains on Cloudflare for SaaS. The default store address stays sedra.one/<address> (free, always on);
+ * a custom domain is added on top. Merchants no longer get name.sedra.one subdomains (existing rows keep being served).
+ *
+ * Flow: add domain -> DNS instructions (www CNAME + ownership TXT) -> automatic verification -> automatic SSL -> active.
+ *  1. pending_verification: waiting for the _sedra-verify TXT (checked over DoH; this also keeps unproven claims from
+ *     using Cloudflare hostname capacity). A claim that never proved ownership never blocks another business.
+ *  2. verified: the Cloudflare custom hostname and its route are created (refused at the capacity limit).
+ *  3. provisioning: Cloudflare verifies ownership and issues the certificate; read back by checkDomain and every
+ *     10-15 minutes by the custom-domain-sync job.
+ *  4. active: ONLY when Cloudflare reports both the hostname and the certificate active. Only then is the host served.
+ */
+export { PLATFORM_DOMAIN, SITES_TARGET }
 export const RESERVED = new Set(["www", "api", "mcp", "media", "developers", "docs", "admin", "app", "apps", "mail", "smtp", "imap", "status", "sites", "cdn", "static", "assets", "help", "support", "billing", "pay", "payments", "checkout", "auth", "login", "id", "sso", "oauth", "market", "foulad", "midad", "dev", "staging", "test", "preview", "ns1", "ns2", "email", "privacy", "terms", "security", "abuse", "root", "sedra", "store", "shop"])
-const HOST = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+const PENDING_EXPIRY_MS = 7 * 24 * 3600_000
 
 const provisioningConfigured = edgeConfigured
+const log = (c: C) => { try { return c.resolve("logger") } catch { return undefined } }
 
-/** Connects a verified hostname at the edge (no-op until edge provisioning is configured). */
-async function connectEdge(c: C, d: any) {
-  const svc = c.resolve(WEBSITE_MODULE)
-  if (!edgeConfigured() || !["verified", "provisioning", "active"].includes(d.status)) return d
-  const inUse = (await svc.listDomains({ kind: "custom", provider_ref: { $ne: null }, status: { $ne: "removed" } }, { take: 1000, select: ["id"] })).length
-  const r = d.kind === "sedra_subdomain" ? await provisionSubdomain(d.hostname) : await provisionCustomHostname(d.hostname, d.provider_ref, inUse)
-  const live = r.hostname_status === "active" && r.ssl_status === "active"
-  return svc.updateDomains({ id: d.id, provider_ref: r.provider_ref, status: live ? "active" : "provisioning", ssl_status: r.ssl_status })
+/** Custom domains already connected at the edge, as Sedra's database counts them. */
+async function databaseHostnameCount(svc: any) {
+  return (await svc.listDomains({ kind: "custom", provider_ref: { $ne: null }, status: { $ne: "removed" } }, { take: 1000, select: ["id"] })).length
 }
 
-export function instructionsFor(d: any) {
-  if (d.kind === "sedra_subdomain") return { records: [], note: "Sedra subdomains need no DNS changes from you." }
-  const apex = d.hostname.split(".").length === 2
-  return {
-    records: [
-      { type: "TXT", name: `_sedra-verify.${d.hostname}`, value: `sedra-verify=${d.verification_token}`, purpose: "Proves you control this domain" },
-      { type: apex ? "CNAME (flattened / ALIAS)" : "CNAME", name: d.hostname, value: SITES_TARGET, purpose: "Routes visitors to your Sedra website" },
-    ],
-    note: apex ? "Root domains need a provider that supports CNAME flattening or ALIAS records; otherwise use www." : null,
+/** The platform status read: capacity of the included Cloudflare custom hostnames (Cloudflare's count and Sedra's, the larger decides). */
+export async function customHostnameCapacity(c: C) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  return { ...(await readCapacity(await databaseHostnameCount(svc), log(c))), edge_configured: edgeConfigured() }
+}
+
+const EDGE_TEMPORARY: DomainError = { code: "edge_unavailable", en: "Sedra could not reach Cloudflare just now. It will retry automatically.", ar: "تعذر على سيدرا الوصول إلى Cloudflare الآن وستعيد المحاولة تلقائيًا." }
+const CAPACITY_ERROR: DomainError = { code: "platform_capacity", en: "Sedra is at its included limit of custom domains right now. Connecting more needs the owner's approval; your request is kept and the team can see it.", ar: "وصلت سيدرا إلى الحد المشمول من النطاقات المخصصة حاليًا. تتطلب زيادته موافقة المالك، وطلبك محفوظ ويراه الفريق." }
+
+const CAS_COLUMNS = new Set(["status", "tenant_id", "kind", "verification_token", "is_primary", "verified_at", "ssl_status", "provider_ref", "dns_status", "last_checked_at"])
+/** Marker for casDomain: set verified_at only when it is still empty. */
+export const FIRST_VERIFIED = Symbol("first_verified")
+/**
+ * Compare-and-set write of a domain row: it only applies while the row still belongs to the same business, carries the
+ * same ownership token and is in one of the expected statuses. Returns the updated row, or null when another write
+ * (a takeover of a pending claim, a removal, a parallel check) got there first; callers then abort.
+ */
+export async function casDomain(c: C, d: { id: string; tenant_id: string; verification_token: string | null }, from: string[], set: Record<string, unknown>) {
+  const cols: string[] = [], vals: unknown[] = []
+  for (const [k, v] of Object.entries(set)) {
+    if (!CAS_COLUMNS.has(k)) throw new Error(`casDomain: column ${k} not allowed`)
+    if (k === "verified_at" && v === FIRST_VERIFIED) { cols.push("verified_at = COALESCE(verified_at, ?)"); vals.push(new Date()) }
+    else if (k === "dns_status") { cols.push("dns_status = ?::jsonb"); vals.push(v == null ? null : JSON.stringify(v)) }
+    else { cols.push(`${k} = ?`); vals.push(v) }
   }
+  cols.push("updated_at = ?"); vals.push(new Date())
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `UPDATE foulad_domain SET ${cols.join(", ")} WHERE id = ? AND tenant_id = ? AND verification_token IS NOT DISTINCT FROM ? AND status IN (${from.map(() => "?").join(", ")}) AND deleted_at IS NULL RETURNING id`,
+    [...vals, d.id, d.tenant_id, d.verification_token, ...from]
+  )
+  if (!rows?.length) return null
+  const [row] = await c.resolve(WEBSITE_MODULE).listDomains({ id: d.id }, { take: 1 })
+  return row ?? null
+}
+
+/** Reads (or creates) the Cloudflare hostname for a verified domain and updates status, certificate status and readable errors. Activates automatically when both are active. */
+export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  if (d.kind !== "custom" || !["verified", "provisioning"].includes(d.status) || !edgeConfigured()) return d
+  const now = new Date()
+  try {
+    let h: EdgeHostname | null = null
+    let row = d
+    if (d.provider_ref) {
+      h = await readCustomHostname(d.provider_ref)
+      if (!h) {
+        const back = await casDomain(c, d, ["verified", "provisioning"], { provider_ref: null, status: "verified" })
+        if (!back) return (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+        row = back
+      }
+      else if (opts.retry && /timed_out/.test(h.ssl_status ?? "")) h = await retryValidation(d.provider_ref)
+    }
+    if (!h) h = await provisionCustomHostname(d.hostname, null, await databaseHostnameCount(svc), log(c))
+    const live = h.hostname_status === "active" && h.ssl_status === "active"
+    const errors = live ? [] : errorsFromEdge(h)
+    const cf = { hostname_status: h.hostname_status, ssl_status: h.ssl_status, ownership_verification: h.ownership_verification, validation_records: h.validation_records, synced_at: now.toISOString() }
+    const updated = await casDomain(c, row, ["verified", "provisioning"], { provider_ref: h.provider_ref, status: live ? "active" : "provisioning", ssl_status: h.ssl_status, last_checked_at: now, dns_status: { ...(row.dns_status ?? {}), cf, errors } })
+    // The row changed hands or was removed while Cloudflare was called: nothing of this result applies to it.
+    if (!updated) return (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+    if (live && d.status !== "active") {
+      // First live custom domain of a business becomes its primary (canonical) address; the sedra.one address stays as the default.
+      const primary = await svc.listDomains({ tenant_id: d.tenant_id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
+      if (!primary.length) return svc.updateDomains({ id: d.id, is_primary: true })
+    }
+    return updated
+  } catch (e: any) {
+    try { log(c)?.warn?.(`[sedra] custom domain sync failed for ${d.id}: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 160)}`) } catch {}
+    const errored = await casDomain(c, d, [d.status], { last_checked_at: now, dns_status: { ...(d.dns_status ?? {}), errors: [e?.details?.reason === "custom_domain_capacity" ? CAPACITY_ERROR : EDGE_TEMPORARY] } })
+    return errored ?? (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+  }
+}
+
+export function instructionsFor(d: any, provider?: { id: ProviderId; detected: boolean } | null) {
+  if (d.kind === "sedra_subdomain") return { records: [], note: "Sedra subdomains need no DNS changes from you.", dns_provider: { id: "generic", label: "", detected: false }, steps: { en: [], ar: [] }, warnings: { en: [], ar: [] }, root_domain: null }
+  return buildInstructions(d, provider)
+}
+
+/** Instructions with the merchant's DNS provider detected from public NS records (DNS-over-HTTPS; falls back to generic wording). */
+const providerCache = new Map<string, { at: number; v: { provider: ProviderId; detected: boolean } }>()
+export async function instructionsWithProvider(d: any) {
+  if (d.kind !== "custom" || d.status === "active") return instructionsFor(d)
+  const key = registrableDomain(String(d.hostname))
+  let hit = providerCache.get(key)
+  if (!hit || Date.now() - hit.at > 10 * 60_000) {
+    const p = await detectDnsProvider(String(d.hostname))
+    hit = { at: Date.now(), v: { provider: p.provider, detected: p.detected } }
+    if (providerCache.size > 500) providerCache.clear()
+    providerCache.set(key, hit)
+  }
+  return instructionsFor(d, { id: hit.v.provider, detected: hit.v.detected })
 }
 
 async function dohTxt(name: string): Promise<string[]> {
@@ -477,65 +580,116 @@ async function dohTxt(name: string): Promise<string[]> {
   return (j.Answer ?? []).map((a: any) => String(a.data).replace(/^"|"$/g, "").replace(/" "/g, ""))
 }
 
-export async function addDomain(c: C, tenantId: string, hostnameRaw: string) {
-  const hostname = hostnameRaw.trim().toLowerCase().replace(/\.$/, "")
-  if (!HOST.test(hostname)) throw new FouladError("invalid_input", "Not a valid hostname")
+const armedAt = (d: any) => new Date(d.dns_status?.armed_at ?? d.created_at ?? Date.now()).getTime()
+
+/** Looks for the ownership TXT of a pending domain; marks it verified when found. */
+async function verifyOwnership(c: C, d: any) {
   const svc = c.resolve(WEBSITE_MODULE)
-  let kind: "sedra_subdomain" | "custom" = "custom"
-  if (hostname === PLATFORM_DOMAIN || hostname.endsWith(`.${PLATFORM_DOMAIN}`)) {
-    const label = hostname.slice(0, -(PLATFORM_DOMAIN.length + 1))
-    if (!label || label.includes(".")) throw new FouladError("invalid_input", `Only one-level subdomains of ${PLATFORM_DOMAIN} can be used`)
-    if (RESERVED.has(label) || label.length < 3) throw new FouladError("conflict", "This name is reserved")
-    kind = "sedra_subdomain"
-  } else {
-    const ent = await entitlementsOf(c, tenantId)
-    if (ent.features.custom_domains !== true) throw new FouladError("forbidden", "Custom domains are not included in this business's plan", { feature: "custom_domains" })
+  const dns: any = { ...(d.dns_status ?? {}), checked_at: new Date().toISOString() }
+  let status = d.status
+  try {
+    const txt = await dohTxt(`_sedra-verify.${d.hostname}`)
+    dns.txt_found = txt.includes(`sedra-verify=${d.verification_token}`)
+    delete dns.error
+    if (dns.txt_found) { status = "verified"; delete dns.expired; dns.errors = [] }
+  } catch (e: any) {
+    dns.error = String(e?.message ?? e).slice(0, 120)
   }
+  if (status === "pending_verification" && Date.now() - armedAt(d) > PENDING_EXPIRY_MS) dns.expired = true
+  // Compare-and-set: the proof applies only to the claim it was checked for (same business, same token, still pending).
+  // A claim taken over by another business in the meantime is left as it is.
+  const updated = await casDomain(c, d, ["pending_verification"], { status, dns_status: dns, last_checked_at: new Date(), ...(status === "verified" ? { verified_at: FIRST_VERIFIED } : {}) })
+  return updated ?? (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+}
+
+export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opts: { connect_apex?: boolean } = {}) {
+  const requested = normalizeHostname(hostnameRaw)
+  if (!HOST.test(requested)) throw new FouladError("invalid_input", "Not a valid hostname")
+  // Merchants get sedra.one/<address> for free and add a custom domain on top. No name.sedra.one subdomains any more, and no other platform host can be claimed.
+  if (isPlatformHost(requested)) throw new FouladError("invalid_input", "This is a Sedra address and cannot be used as a custom domain. Your free address is sedra.one/<your-address>; to use your own domain, enter a domain you own, for example www.yourshop.com.", { reason: "platform_host" })
+  // The default is www.<domain>: a root domain is connected only when asked (connect_apex) and then on a best-effort basis.
+  const hostname = isApex(requested) && !opts.connect_apex ? wwwOf(requested) : requested
+  const svc = c.resolve(WEBSITE_MODULE)
+  const ent = await entitlementsOf(c, tenantId)
+  if (ent.features.custom_domains !== true) throw new FouladError("forbidden", "Custom domains are not included in this business's plan", { feature: "custom_domains" })
   const [existing] = await svc.listDomains({ hostname }, { take: 1 })
   const token = crypto.randomBytes(16).toString("hex")
   if (existing && existing.status !== "removed") {
-    if (existing.tenant_id === tenantId) return existing
-    throw new FouladError("conflict", "This hostname is already used by another business")
-  }
-  const status = kind === "sedra_subdomain" ? "verified" : "pending_verification"
-  const row = existing
-    ? await svc.updateDomains({ id: existing.id, tenant_id: tenantId, kind, status, verification_token: token, is_primary: false, verified_at: kind === "sedra_subdomain" ? new Date() : null, dns_status: null, ssl_status: null, provider_ref: null })
-    : await svc.createDomains({ tenant_id: tenantId, hostname, kind, status, verification_token: token, verified_at: kind === "sedra_subdomain" ? new Date() : null })
-  const others = await svc.listDomains({ tenant_id: tenantId, is_primary: true }, { take: 1 })
-  if (!others.length && kind === "sedra_subdomain") await svc.updateDomains({ id: row.id, is_primary: true })
-  const fresh = (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
-  return kind === "sedra_subdomain" ? connectEdge(c, fresh) : fresh
-}
-
-/** Checks DNS ownership (custom domains) and reachability. Never marks a domain active without proof. */
-export async function checkDomain(c: C, tenantId: string, domainId: string) {
-  const svc = c.resolve(WEBSITE_MODULE)
-  const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
-  if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
-  const dns: any = { checked_at: new Date().toISOString() }
-  let status = d.status
-  if (d.kind === "custom" && d.status === "pending_verification") {
-    try {
-      const txt = await dohTxt(`_sedra-verify.${d.hostname}`)
-      dns.txt_found = txt.includes(`sedra-verify=${d.verification_token}`)
-      if (dns.txt_found) status = "verified"
-    } catch (e: any) {
-      dns.error = String(e?.message ?? e).slice(0, 120)
+    if (existing.tenant_id === tenantId) {
+      if (existing.status !== "failed") return withRequested(existing, requested, hostname)
+    } else if (existing.status !== "pending_verification" && existing.status !== "failed") {
+      // One business per hostname: a claim that proved ownership (and anything connected at the edge) is never taken over.
+      throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
     }
   }
-  let ssl: string | null = d.ssl_status
+  // Only claims that did not pay for Cloudflare capacity yet need the check, and it must come before any new claim is stored.
+  if (edgeConfigured()) assertCapacity(await readCapacity(await databaseHostnameCount(svc), log(c)))
+  const fields = { tenant_id: tenantId, kind: "custom" as const, status: "pending_verification", verification_token: token, is_primary: false, verified_at: null, ssl_status: null, provider_ref: null, dns_status: { armed_at: new Date().toISOString() } }
+  let row: any
   try {
-    const r = await fetch(`https://${d.hostname}/`, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5000) })
-    ssl = "valid"
-    dns.https_status = r.status
-  } catch (e: any) {
-    ssl = "unavailable"
-    dns.https_error = String(e?.cause?.code ?? e?.message ?? e).slice(0, 120)
+    if (existing) {
+      // Takeover of an unproven or failed claim: only while it is still exactly the claim read above.
+      row = await casDomain(c, existing, [existing.status], fields)
+      if (!row) throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
+    } else row = await svc.createDomains({ hostname, ...fields })
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    // Lost a race on the unique hostname index: another business claimed it first.
+    const [now] = await svc.listDomains({ hostname }, { take: 1 })
+    if (now && now.tenant_id !== tenantId) throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
+    throw e
   }
+  const fresh = (await svc.listDomains({ id: row.id }, { take: 1 }))[0]
+  // Records already in place (a hostname moved from another host): verify right away instead of waiting for the next scheduled check.
+  const verified = await verifyOwnership(c, fresh).catch(() => fresh)
+  return withRequested(await syncDomain(c, verified), requested, hostname)
+}
+const withRequested = (d: any, requested: string, hostname: string) => (requested === hostname ? d : { ...d, requested_hostname: requested, normalized_to_www: true })
+
+/** Checks DNS ownership and reads the Cloudflare hostname. Never marks a domain active without Cloudflare's confirmation. */
+export async function checkDomain(c: C, tenantId: string, domainId: string) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  const [d0] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
+  if (!d0 || d0.status === "removed") throw new FouladError("not_found", "Domain not found")
+  let d = d0
+  // A manual check re-arms a domain that stopped waiting (7 days without DNS records, or failed).
+  if (d.status === "failed" || d.dns_status?.expired) d = await svc.updateDomains({ id: d.id, status: d.provider_ref ? "provisioning" : "pending_verification", dns_status: { ...(d.dns_status ?? {}), expired: false, armed_at: new Date().toISOString() } })
+  if (d.kind === "custom" && d.status === "pending_verification") d = await verifyOwnership(c, d)
+  d = await syncDomain(c, d, { retry: true })
   const provisioning = provisioningConfigured() ? "configured" : "not_configured"
-  let updated = await svc.updateDomains({ id: d.id, status, dns_status: { ...dns, provisioning }, ssl_status: ssl, last_checked_at: new Date(), ...(status === "verified" && !d.verified_at ? { verified_at: new Date() } : {}) })
-  updated = await connectEdge(c, updated)
-  return { domain: updated, instructions: instructionsFor(updated), provisioning, note: provisioning === "not_configured" ? "Ownership is verified, but Sedra cannot serve websites on custom domains yet; the domain will start working once it is enabled." : null }
+  return { domain: d, instructions: await instructionsWithProvider(d), provisioning, note: provisioning === "not_configured" && d.status !== "pending_verification" ? "Ownership is verified, but Sedra cannot serve websites on custom domains yet; the domain will start working once it is enabled." : null }
+}
+
+/**
+ * Scheduled job body (every 10-15 minutes): for every custom domain that is waiting (pending, verified or provisioning),
+ * looks for the ownership TXT, reads the Cloudflare hostname, updates ownership/certificate/active status and the readable
+ * errors, and activates the domain once Cloudflare reports both active. Bounded per run; one failing row never stops the rest.
+ */
+export async function syncCustomDomains(c: C, max = 100) {
+  const svc = c.resolve(WEBSITE_MODULE)
+  const rows = await svc.listDomains({ kind: "custom", status: ["pending_verification", "verified", "provisioning"] }, { take: max, order: { last_checked_at: "ASC" } })
+  const out = { examined: 0, verified: 0, activated: 0, errors: 0, skipped_expired: 0 }
+  for (const row of rows) {
+    out.examined++
+    try {
+      // The list is minutes old by the time later rows are reached: work on the row as it is now.
+      const [cur] = await svc.listDomains({ id: row.id }, { take: 1 })
+      if (!cur || cur.kind !== "custom" || !["pending_verification", "verified", "provisioning"].includes(cur.status)) continue
+      let d = cur
+      if (d.status === "pending_verification") {
+        if (d.dns_status?.expired) { out.skipped_expired++; continue }
+        d = await verifyOwnership(c, d)
+        if (d.status === "verified") out.verified++
+      }
+      const next = await syncDomain(c, d)
+      if (next.status === "active" && row.status !== "active") out.activated++
+      if ((next.dns_status?.errors ?? []).length) out.errors++
+    } catch (e: any) {
+      out.errors++
+      try { log(c)?.warn?.(`[sedra] custom domain check failed for ${row.id}: ${String(e?.message ?? e).slice(0, 160)}`) } catch {}
+    }
+  }
+  return out
 }
 
 export async function setPrimary(c: C, tenantId: string, domainId: string) {
@@ -547,12 +701,14 @@ export async function setPrimary(c: C, tenantId: string, domainId: string) {
   return svc.updateDomains({ id: d.id, is_primary: true })
 }
 
+/** Releases a domain: the Cloudflare hostname and its route are deleted first, then the row is marked removed (the hostname can be claimed again). */
 export async function removeDomain(c: C, tenantId: string, domainId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
   if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
-  if (edgeConfigured() && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
-  return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null })
+  // Only custom domains own a Cloudflare hostname and route; legacy sedra.one rows are only marked removed.
+  if (edgeConfigured() && d.kind === "custom" && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
+  return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null, ssl_status: null, dns_status: null })
 }
 
 /* ------------------------------------------------------------------ review: diff and discard */
@@ -654,6 +810,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   }
   if (!revisionMatches) warnings.push({ pointer: "", code: "revision_conflict", message: "The draft changed since it was read; update_draft will refuse this if_revision" })
   if (!theme) { issues.push({ pointer: "/theme_id", code: "unknown_theme", message: "Unknown theme" }); return done(null) }
+  if (input.theme_id && !isThemeSelectable({ theme_id: row ? themeId : DEFAULT_THEME_ID }, input.theme_id)) { issues.push({ pointer: "/theme_id", code: "theme_retired", message: "This theme is retired for new choices; new websites use the Sedra theme" }); return done(null) }
   const patch = input.patch
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
   issues.push(...scanUnsafe(patch))

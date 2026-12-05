@@ -125,7 +125,11 @@ medusaIntegrationTestRunner({
         expect(refused.status).toBe(409)
         expect(refused.data.error.details.reason).toBe("occurrence_cancelled")
 
-        // A short real window, so the storefront's read-time check is observed without the job.
+        // A short real window, so the storefront's read-time check is observed without the job. The real sedra-campaigns job runs every 5
+        // minutes on the clock (*/5) in the test server too; a window that spans one of those marks lets it record "active". Start the
+        // window clear of the next mark so the test observes the read-time check alone, as it intends.
+        const toMark = 300_000 - (Date.now() % 300_000)
+        if (toMark < 20_000) await sleep(toMark + 1000)
         const cp = (await draft(ctx.tok_manager, { pack_id: "new-year", starts_at: iso(4000), ends_at: iso(9000), timezone: "Asia/Bahrain" })).data
         const prev = await api.post(`${P("campco")}/campaigns/${cp.id}/preview-token`, {}, H(ctx.tok_manager))
         expect(prev.status).toBe(200)

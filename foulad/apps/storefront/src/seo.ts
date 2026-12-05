@@ -6,7 +6,7 @@
 import type { Locale } from "./i18n"
 
 /** Query parameters that grant access or carry a person's state: never echoed into any public URL or link. */
-const PRIVATE_PARAMS = ["preview", "campaign_preview", "token", "cart_id", "customer_id"]
+const PRIVATE_PARAMS = ["preview", "campaign_preview", "token", "cart_id", "customer_id", "added"]
 /** The only parameters that change what a page is (the rest is presentation: sort, filter, variant, search text). */
 const CANONICAL_PARAMS: Record<string, string[]> = { "/products": ["category", "page"] }
 

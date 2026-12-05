@@ -10,6 +10,6 @@ export async function audit(container: any, actor: Actor, tenantId: string | nul
       status: "success", channel: `${actor.context === "merchant" ? "app.merchant" : "app"}${actor.qaSession ? ".qa" : ""}`, input_redacted: redactDeep(input) as any, result_summary: redactDeep(result) as any, duration_ms: 0,
     })
   } catch (e: any) {
-    container.resolve("logger")?.error?.(`[sedra] admin audit write failed: ${e?.message ?? e}`)
+    try { container.resolve("logger")?.error?.(`[sedra] admin audit write failed: ${e?.message ?? e}`) } catch { /* no logger */ }
   }
 }

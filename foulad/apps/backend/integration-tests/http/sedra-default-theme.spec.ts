@@ -5,6 +5,7 @@ import { issueSession } from "../../src/lib/foulad/app-auth"
 import { getSite, draftRevision } from "../../src/lib/foulad/website"
 import { createStarterDraft } from "../../src/lib/foulad/website-templates"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { WEBSITE_MODULE } from "../../src/modules/website"
 
 jest.setTimeout(300 * 1000)
 
@@ -82,12 +83,15 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         await createStarterDraft(c, ctx.t.id, "cafe")
         const draft0: any = (await getSite(c, ctx.t.id) as any).draft
-        const sw = await invoke("website.apply_template", { theme_id: "retail", mode: "switch" })
-        expect(sw.status).toBe(200)
+        // ADR 0020: a sedra site cannot switch to another theme (theme_retired); only a site already on it keeps it.
+        const refused = await api.post("/sedra/app/invoke/website.apply_template", { tenant: "cafeco", input: { theme_id: "retail", mode: "switch" }, idempotency_key: `it-${Date.now()}` }, H(ctx.tok))
+        expect(refused.status).toBe(409)
+        expect(JSON.stringify(refused.data)).toContain("theme_retired")
+        expect((await getSite(c, ctx.t.id) as any).theme_id).toBe("sedra")
+        // An existing site on another theme (set directly: there is no longer a way to choose it) can switch to sedra.
+        await (c.resolve(WEBSITE_MODULE) as any).updateWebsites({ id: (await getSite(c, ctx.t.id) as any).id, theme_id: "retail" })
         const s1: any = await getSite(c, ctx.t.id)
-        expect(s1.theme_id).toBe("retail")
         for (const k of ["home", "pages", "navigation", "seo", "contact", "announcement", "footer"]) expect(s1.draft[k]).toEqual(draft0[k])
-        expect(s1.draft.branding.art).toBeUndefined()
         const back = await invoke("website.apply_template", { theme_id: "sedra", mode: "switch" })
         expect(back.status).toBe(200)
         const s2: any = await getSite(c, ctx.t.id)

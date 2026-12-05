@@ -10,6 +10,7 @@ import { BOOKING_MODULE } from "../../../../modules/booking"
 import { publishedServices } from "../../../../lib/foulad/participation"
 import { clientIp } from "../../../../lib/foulad/client-ip"
 import { assertQaCustomerAllowed } from "../../../../lib/foulad/qa-customer"
+import { isStaffRecorded } from "../../../../lib/foulad/booking/staff-customer"
 
 export const ipOf = (req: MedusaRequest) => clientIp(req as any)
 export const visitorKey = (req: MedusaRequest) => {
@@ -67,7 +68,8 @@ export async function ownerTenantOfService(req: MedusaRequest, keyTenantId: stri
 
 export async function ownBooking(req: MedusaRequest, keyTenantId: string, id: string) {
   const [found] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ id }, { take: 1 })
-  const b = found && serviceOwner(req, keyTenantId, found.tenant_id, found.service_id) ? found : null
+  // A booking recorded by staff (staff_recorded) is never readable, payable or completable from a shopper route.
+  const b = found && !isStaffRecorded(found) && serviceOwner(req, keyTenantId, found.tenant_id, found.service_id) ? found : null
   const ctx = (req as any).auth_context
   const mine = b && ((b.customer_id && ctx?.actor_type === "customer" && ctx.actor_id === b.customer_id) || isGuestTokenValid(b, String(req.headers["x-booking-token"] ?? "")))
   if (!mine) throw new FouladError("not_found", "Booking not found")

@@ -1,3 +1,4 @@
+import { TENANT_MODULE } from "../../../modules/tenant"
 import { actionRefOf, apnsPayload, APNS_BUDGET, enrich, prominenceOf, resolveNotificationActions, senderFrom, targetOf, TARGETS, threadIdOf } from "../notification-meta"
 import { ArchiveBody, archiveQuery, compatItem, inboxItems, MarkBody, markQuery, summarySql, summaryTenantOf, inboxSummary } from "../notification-inbox"
 import { notifyUsers } from "../push"
@@ -34,6 +35,11 @@ function container(access: any, office: any = {}) {
       // No test businesses in these fixtures (qa-visibility.ts looks them up with raw SQL).
       if (k === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
       if (k === "user") return { retrieveUser: async () => ({ id: "u", metadata: {} }) }
+      // Every recipient in these fixtures is a member (and platform administrator), so the central delivery check keeps them.
+      if (k === TENANT_MODULE) return {
+        listTenantMembers: async (f: any) => [].concat(f.actor_id).map((id: string) => ({ actor_id: id, tenant_id: f.tenant_id })),
+        listPlatformAdmins: async (f: any) => [].concat(f.user_id).map((id: string) => ({ user_id: id })),
+      }
       throw new Error(`unexpected ${k}`)
     },
   }
@@ -72,7 +78,7 @@ describe("notification prominence (CORE-105)", () => {
     expect(targetOf({ type: "business_verification", tenant_id: "t1" })).toEqual({ kind: "business_verification", id: "t1" })
     expect(targetOf({ type: "account_security" })).toEqual({ kind: "account_security", id: null })
     expect(targetOf({ type: "something_new" })).toEqual({ kind: "inbox", id: null })
-    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "customer_request", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule", "website_status"])
+    expect(Object.keys(TARGETS).sort()).toEqual(["account_security", "ai_connection", "api_client_consent", "application", "application_decision", "approval", "booking", "business_review", "business_verification", "campaign", "campaign_opportunity", "customer_request", "general", "onboarding", "order", "platform_alert", "qa_monitoring", "verification_review", "website_schedule", "website_status"])
   })
 
   it("action refs identify the pending decision", () => {

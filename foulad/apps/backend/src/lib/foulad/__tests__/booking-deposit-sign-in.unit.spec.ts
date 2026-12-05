@@ -1,6 +1,7 @@
 /**
- * D15 (owner 2026-12-02): booking deposits and every other customer payment need a signed-in customer; no guest payment
- * bypass. Behind SEDRA_CUSTOMER_AUTH_V2: off, guests pay with their booking token as before.
+ * D15 (owner 2026-12-02), extended by the owner decision of 2026-12-04 (guest checkout is prohibited): every ONLINE booking step
+ * (hold, confirm, payment, reschedule), free bookings included, needs a signed-in customer. Behind SEDRA_CUSTOMER_AUTH_V2:
+ * off, guests act with their booking token as before (rollback, ADR 0016).
  */
 jest.mock("../onboarding/verification", () => ({ assertCanTransact: async () => undefined }))
 jest.mock("../sandbox-only", () => ({ assertSandboxProviderAllowed: async () => undefined }))
@@ -12,8 +13,8 @@ jest.mock("../onboarding/commercial-gate", () => ({ cartOfPaymentCollection: asy
 import crypto from "crypto"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { assertBookingPayer, attachGuestBookingForPayment, needsPayment } from "../booking/payment-sign-in"
-import { confirmHold, startPayment } from "../booking/engine"
+import { assertBookingCustomer, attachGuestBookingForCustomer, needsPayment } from "../booking/payment-sign-in"
+import { confirmHold, createHold, startPayment } from "../booking/engine"
 import { checkoutSignInSessionGuard } from "../checkout-sign-in-guards"
 
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
@@ -23,17 +24,18 @@ beforeEach(() => { delete process.env[FLAG] })
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 const guestBooking = (over: any = {}) => ({ id: "bkg_1", tenant_id: "ten_1", status: "hold", payment_mode: "deposit", customer_id: null, guest: { name: "Sam", token_hash: sha("tok") }, payment_collection_id: "pc_book", deposit_amount: "5", currency_code: "bhd", ...over })
 
-describe("assertBookingPayer", () => {
+describe("assertBookingCustomer", () => {
   it("flag off: nobody is required", async () => {
-    await expect(assertBookingPayer({}, guestBooking(), null)).resolves.toBeUndefined()
+    await expect(assertBookingCustomer({}, guestBooking(), null)).resolves.toBeUndefined()
   })
-  it("flag on: a deposit or full payment needs the signed-in owner; free bookings stay open to guests", async () => {
+  it("flag on: any online booking (deposit, full or free) needs the signed-in owner; a guest booking never proceeds", async () => {
     process.env[FLAG] = "1"
-    await expect(assertBookingPayer({}, guestBooking(), null)).rejects.toMatchObject({ code: "unauthenticated", details: expect.objectContaining({ reason: "sign_in_required" }) })
-    await expect(assertBookingPayer({}, guestBooking({ payment_mode: "full" }), null)).rejects.toBeDefined()
-    await expect(assertBookingPayer({}, guestBooking({ customer_id: "cus_1" }), "cus_1")).resolves.toBeUndefined()
-    await expect(assertBookingPayer({}, guestBooking({ customer_id: "cus_1" }), "cus_2")).rejects.toMatchObject({ code: "not_found" })
-    await expect(assertBookingPayer({}, guestBooking({ payment_mode: "none" }), null)).resolves.toBeUndefined()
+    await expect(assertBookingCustomer({}, guestBooking(), null)).rejects.toMatchObject({ code: "unauthenticated", details: expect.objectContaining({ reason: "sign_in_required" }) })
+    await expect(assertBookingCustomer({}, guestBooking({ payment_mode: "full" }), null)).rejects.toBeDefined()
+    await expect(assertBookingCustomer({}, guestBooking({ customer_id: "cus_1" }), "cus_1")).resolves.toBeUndefined()
+    await expect(assertBookingCustomer({}, guestBooking({ customer_id: "cus_1" }), "cus_2")).rejects.toMatchObject({ code: "not_found" })
+    await expect(assertBookingCustomer({}, guestBooking({ payment_mode: "none" }), null)).rejects.toMatchObject({ code: "unauthenticated", details: expect.objectContaining({ reason: "sign_in_required" }) })
+    await expect(assertBookingCustomer({}, guestBooking({ payment_mode: "none", customer_id: "cus_1" }), "cus_1")).resolves.toBeUndefined()
     expect(needsPayment({ payment_mode: "none" })).toBe(false)
   })
 })
@@ -44,10 +46,10 @@ describe("a guest hold follows the person who signs in", () => {
   it("flag on: the booking token plus a signed-in customer attach the hold; a wrong token, or no customer, do not", async () => {
     process.env[FLAG] = "1"
     const c = container()
-    await expect(attachGuestBookingForPayment(c, guestBooking(), null, "tok")).rejects.toMatchObject({ code: "unauthenticated" })
-    await expect(attachGuestBookingForPayment(c, guestBooking(), "cus_1", "wrong")).rejects.toMatchObject({ code: "not_found" })
+    await expect(attachGuestBookingForCustomer(c, guestBooking(), null, "tok")).rejects.toMatchObject({ code: "unauthenticated" })
+    await expect(attachGuestBookingForCustomer(c, guestBooking(), "cus_1", "wrong")).rejects.toMatchObject({ code: "not_found" })
     expect(c.updates).toEqual([])
-    const b = await attachGuestBookingForPayment(c, guestBooking(), "cus_1", "tok")
+    const b = await attachGuestBookingForCustomer(c, guestBooking(), "cus_1", "tok")
     expect(b.customer_id).toBe("cus_1")
     expect(c.updates).toHaveLength(1)
     expect(c.updates[0].sql).toMatch(/where id = \? and customer_id is null/)
@@ -55,15 +57,15 @@ describe("a guest hold follows the person who signs in", () => {
   })
   it("another customer's booking is never taken over, even with a token", async () => {
     process.env[FLAG] = "1"
-    await expect(attachGuestBookingForPayment(container(), guestBooking({ customer_id: "cus_9" }), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
+    await expect(attachGuestBookingForCustomer(container(), guestBooking({ customer_id: "cus_9" }), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
   })
   it("a lost race (the booking was taken between the read and the update) is refused, not overwritten", async () => {
     process.env[FLAG] = "1"
-    await expect(attachGuestBookingForPayment(container(true), guestBooking(), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
+    await expect(attachGuestBookingForCustomer(container(true), guestBooking(), "cus_1", "tok")).rejects.toMatchObject({ code: "not_found" })
   })
   it("flag off: nothing is attached", async () => {
     const c = container()
-    expect((await attachGuestBookingForPayment(c, guestBooking(), "cus_1", "tok")).customer_id).toBeNull()
+    expect((await attachGuestBookingForCustomer(c, guestBooking(), "cus_1", "tok")).customer_id).toBeNull()
     expect(c.updates).toEqual([])
   })
 })
@@ -86,6 +88,38 @@ describe("engine: the last stop for any caller", () => {
     } } }
     await expect(confirmHold(c as any, "bkg_1", "guest", { acceptPolicy: true })).rejects.toMatchObject({ details: { reason: "sign_in_required" } })
     expect(authorize).not.toHaveBeenCalled(); expect(capture).not.toHaveBeenCalled()
+  })
+})
+
+describe("engine: online holds and confirmations need a customer (owner 2026-12-04), free bookings included", () => {
+  const hold = (channel: string, customerId: string | null) => ({ serviceId: "svc_1", startsAt: new Date("2027-01-01T10:00:00Z"), channel, customerId, guest: customerId ? undefined : { name: "Sam" } })
+  const spyContainer = () => { const resolved: string[] = []; return { resolved, c: { tenantId: "ten_1", container: { resolve: (k: string) => { resolved.push(k); throw new Error(`stop:${k}`) } } } } }
+  it("flag on: a website or marketplace hold with no customer is refused before any booking work; staff channels need an identified linked customer (no guest path)", async () => {
+    process.env[FLAG] = "1"
+    for (const channel of ["website", "marketplace"]) {
+      const { c, resolved } = spyContainer()
+      await expect(createHold(c as any, hold(channel, null) as any)).rejects.toMatchObject({ code: "unauthenticated", details: { reason: "sign_in_required" } })
+      expect(resolved).toEqual([])
+    }
+    for (const channel of ["app", "mcp", "api"]) {
+      const { c, resolved } = spyContainer()
+      // Owner decision 2026-12-04: not the sign-in rule (it is for shoppers) but the staff rule, which has no guest path for any channel.
+      await expect(createHold(c as any, hold(channel, null) as any)).rejects.toMatchObject({ code: "conflict", details: { reason: "customer_identification_required" } })
+      expect(resolved).toEqual([])
+    }
+  })
+  it("flag on: an online hold with a customer is not refused by the sign-in rule", async () => {
+    process.env[FLAG] = "1"
+    await expect(createHold(spyContainer().c as any, hold("website", "cus_1") as any)).rejects.toThrow(/^stop:/)
+  })
+  it("flag off: today's behaviour, a guest website hold is not refused by the sign-in rule", async () => {
+    await expect(createHold(spyContainer().c as any, hold("website", null) as any)).rejects.toThrow(/^stop:/)
+  })
+  it("flag on: the shopper's own confirmation (online) of a guest FREE booking is refused; the staff confirmation is not", async () => {
+    process.env[FLAG] = "1"
+    const mk = () => ({ tenantId: "ten_1", container: { resolve: (k: string) => { if (k === BOOKING_MODULE) return { listBookings: async () => [guestBooking({ payment_mode: "none", hold_expires_at: null, policy_snapshot: {} })] }; throw new Error(`stop:${k}`) } } })
+    await expect(confirmHold(mk() as any, "bkg_1", "guest", { acceptPolicy: true, online: true })).rejects.toMatchObject({ details: { reason: "sign_in_required" } })
+    await expect(confirmHold(mk() as any, "bkg_1", "app", { acceptPolicy: true })).rejects.not.toMatchObject({ details: { reason: "sign_in_required" } })
   })
 })
 

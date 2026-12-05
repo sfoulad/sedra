@@ -31,7 +31,7 @@ After step 7, Sedra Apple can test the real Firebase flow end to end on TestFlig
 ## B. Production SMS (only after explicit owner approval; paid)
 
 1. Upgrade `sedra-d53d4` to **Blaze** and set a **budget alert** (Google Cloud Billing > Budgets and alerts).
-2. Authentication > Settings > **SMS region policy**: allow only Bahrain (BH), plus any other country the owner approves.
+2. Authentication > Settings > **SMS region policy**: allow the six GCC countries (BH, SA, AE, KW, QA, OM; owner correction 2026-12-04), plus any non-GCC country the owner approves.
 3. Optional: enable App Check for the iOS app (App Attest) to reduce SMS abuse.
 4. Verify with a real device and a real Bahraini number, then authorize Sedra Core to set `SEDRA_PHONE_PRODUCTION=1`
    and the policy `phone_production_ready=true`. Public registration can only be considered after this.

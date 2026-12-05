@@ -33,7 +33,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
-const SETTINGS: Record<string, any> = { shop: {}, qashop: { test_business: true }, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } } }
+const SETTINGS: Record<string, any> = { shop: {}, qashop: { test_business: true }, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } }, qashop_guest: { test_business: true, checkout: { guest_checkout: true } } }
 
 const auditLogs: any[] = []
 const warnings: string[] = []
@@ -148,17 +148,33 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
   })
 })
 
-// Customer authentication v2 (D15, ADR 0019): the same hook with SEDRA_CUSTOMER_AUTH_V2=1 has no guest path.
+// Customer authentication v2 (D15, ADR 0019): the same hook with SEDRA_CUSTOMER_AUTH_V2=1: sign-in is the default, guest checkout is prohibited (owner 2026-12-04), a stored guest_checkout=true is ignored.
 describe("completeCartWorkflow validate hook with customer authentication v2", () => {
   const PHONE = { email: false, apple: false, google: false, phone: true }
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
   afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
-  it("a guest cart is refused by webhook completion on a default business and on one that stored guest_checkout=true", async () => {
-    for (const t of ["shop", "legacy_guest"]) {
+  it("a guest cart is refused by webhook completion on a default business (no setting) and on one that set guest_checkout=false", async () => {
+    for (const t of ["shop", "strict"]) {
       tenantsOfCart.mockResolvedValue([t])
       const cart = { id: "cart_1", customer_id: null }
       await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
     }
+  })
+  it("a stored guest_checkout=true is ignored under v2 (owner 2026-12-04): the guest cart is refused, also with no sign-in method live", async () => {
+    tenantsOfCart.mockResolvedValue(["legacy_guest"])
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
+    providers.mockReturnValue(NONE)
+    await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_unavailable$/) })
+  })
+  it("a marketplace cart requires sign-in whatever any of its businesses stored", async () => {
+    tenantsOfCart.mockResolvedValue(["legacy_guest", "shop"])
+    const guest = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
+    const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
+    tenantsOfCart.mockResolvedValue(["legacy_guest", "legacy_guest"])
+    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
   })
   it("a guest record with the same email (has_account=false) is refused too", async () => {
     tenantsOfCart.mockResolvedValue(["shop"])
@@ -193,12 +209,14 @@ describe("completeCartWorkflow validate hook with customer authentication v2", (
 describe('completeCartWorkflow validate hook with customer authentication v2 in "qa" mode', () => {
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "qa"; providers.mockReturnValue(NONE) })
   afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
-  it("a real business's guest cart completes exactly as with the switch off; a test business's guest cart does not", async () => {
+  it("a real business's guest cart completes exactly as with the switch off (flag off keeps today's behaviour, ADR 0016 rollback); a test business's guest cart is refused even if it stored guest_checkout=true", async () => {
     const guest = { id: "cart_1", customer_id: null }
     for (const t of ["shop", "legacy_guest"]) { tenantsOfCart.mockResolvedValue([t]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined() }
     expect(stillConfirmed).not.toHaveBeenCalled()
-    tenantsOfCart.mockResolvedValue(["qashop"])
-    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_(unavailable|required)$/) })
+    for (const t of ["qashop", "qashop_guest"]) {
+      tenantsOfCart.mockResolvedValue([t])
+      await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_(unavailable|required)$/) })
+    }
   })
   it("a mixed cart (test and real) is not D15, and a cart of no business is as before", async () => {
     const guest = { id: "cart_1", customer_id: null }

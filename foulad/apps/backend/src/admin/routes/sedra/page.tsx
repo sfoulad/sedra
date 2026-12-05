@@ -178,6 +178,34 @@ function Audit() {
 
 const outcomeColor = (o: string) => (o === "created" ? "green" : o === "would_create" ? "blue" : o === "skipped" ? "orange" : "grey") as any
 
+/** Guest checkout audit (transition tool): production businesses whose stored guest_checkout setting is still true. Read-only; platform administrators only (server-checked). */
+function GuestCheckout() {
+  const { data, error, isLoading } = useQuery({ queryKey: ["foulad-guest-checkout-audit"], queryFn: () => fetchJson("/admin/foulad/checkout/guest-audit"), retry: false })
+  if (isLoading) return <Text size="small">Loading…</Text>
+  if (error) return <Text size="small" className="text-ui-fg-error">{(error as any).message}</Text>
+  const d: any = data ?? {}
+  return (
+    <div className="flex flex-col gap-4">
+      <Container className="flex flex-col gap-2 p-4">
+        <Heading level="h2">Guest checkout audit</Heading>
+        <Text size="small" className="text-ui-fg-subtle">Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04). These production businesses still have an old stored setting that allows guests: customer authentication v2 ignores it (they require sign-in like every other business), and only while the flag is off do they still allow guests. QA and test businesses are excluded. Read-only.</Text>
+        <Text size="small">{d.count ?? 0} of {d.checked ?? 0} production businesses still store an allow-guests setting · {d.sign_in_required_explicitly ?? 0} require sign-in explicitly · {d.platform_default ?? 0} follow the platform default · v2: {d.customer_auth_v2 ?? "–"} · generated {d.generated_at ? new Date(d.generated_at).toLocaleString() : "–"}</Text>
+        {d.truncated ? <Text size="small" className="text-ui-fg-error">More businesses exist than one read covers; this list is incomplete.</Text> : null}
+      </Container>
+      <Container className="p-0">
+        <Table>
+          <Table.Header><Table.Row><Table.HeaderCell>Business</Table.HeaderCell><Table.HeaderCell>Handle</Table.HeaderCell><Table.HeaderCell>Status</Table.HeaderCell></Table.Row></Table.Header>
+          <Table.Body>
+            {(d.businesses ?? []).length ? (d.businesses ?? []).map((b: any) => (
+              <Table.Row key={b.id}><Table.Cell>{b.name ?? b.handle}</Table.Cell><Table.Cell>{b.handle}</Table.Cell><Table.Cell>{b.status}</Table.Cell></Table.Row>
+            )) : <Table.Row><Table.Cell>No production business still stores an allow-guests setting.</Table.Cell><Table.Cell /><Table.Cell /></Table.Row>}
+          </Table.Body>
+        </Table>
+      </Container>
+    </div>
+  )
+}
+
 /** Workforce default skills: preview, then apply, for the chosen businesses. Platform administrators only (server-checked). */
 function Workforce({ tenants }: { tenants: any[] }) {
   const prompt = usePrompt()
@@ -242,12 +270,13 @@ const SedraPage = () => {
       </Container>
       {isLoading ? <Text>Loading…</Text> : error ? <Text>{(error as any).message}</Text> : (
         <Tabs defaultValue="overview">
-          <Tabs.List><Tabs.Trigger value="overview">Businesses</Tabs.Trigger><Tabs.Trigger value="approvals">Approvals</Tabs.Trigger><Tabs.Trigger value="ai">AI assistants</Tabs.Trigger><Tabs.Trigger value="workforce">Workforce</Tabs.Trigger><Tabs.Trigger value="audit">Audit log</Tabs.Trigger></Tabs.List>
+          <Tabs.List><Tabs.Trigger value="overview">Businesses</Tabs.Trigger><Tabs.Trigger value="approvals">Approvals</Tabs.Trigger><Tabs.Trigger value="ai">AI assistants</Tabs.Trigger><Tabs.Trigger value="workforce">Workforce</Tabs.Trigger><Tabs.Trigger value="guest-checkout">Guest checkout</Tabs.Trigger><Tabs.Trigger value="audit">Audit log</Tabs.Trigger></Tabs.List>
           <div className="pt-4">
             <Tabs.Content value="overview"><Overview data={data} /></Tabs.Content>
             <Tabs.Content value="approvals"><Approvals /></Tabs.Content>
             <Tabs.Content value="ai"><Credentials tenants={data.tenants} mcp={data.mcp} /></Tabs.Content>
             <Tabs.Content value="workforce"><Workforce tenants={data.tenants} /></Tabs.Content>
+            <Tabs.Content value="guest-checkout"><GuestCheckout /></Tabs.Content>
             <Tabs.Content value="audit"><Audit /></Tabs.Content>
           </div>
         </Tabs>

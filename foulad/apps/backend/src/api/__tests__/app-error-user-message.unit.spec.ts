@@ -29,7 +29,7 @@ describe("app routes keep the en/ar user_message", () => {
       expect(err).toBeInstanceOf(FouladError)
       const j = err.toJSON()
       expect(j).toMatchObject({ code: "conflict", details: { reason: "no_eligible_sign_in_method" } })
-      expect(j.user_message.ar).toBe("لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا.")
+      expect(j.user_message.ar).toBe("لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء.")
       expect(j.user_message.en).toMatch(/can't require customers to sign in yet/)
     }
   })

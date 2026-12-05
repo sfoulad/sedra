@@ -9,12 +9,14 @@ import { TENANT_MODULE } from "../../../../modules/tenant"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { publicSite } from "../../../../lib/foulad/website"
 import { qaLinkBusiness } from "../../../../lib/foulad/qa-context"
+import { SERVING_FILTER, isPlatformHost, isServable } from "../../../../lib/foulad/custom-domain-policy"
 import { ROOT_HOST, addressUrl, resolveAddress, websiteUrl } from "../../../../lib/foulad/website-address"
 
 /**
  * GET /sedra/sites/resolve?host=<hostname> — which business a verified website hostname belongs to, for the
  * Sedra sites worker. Returns only public data (handle and the storefront's publishable key, which is public
- * by design). Unverified, removed or unknown hostnames return 404.
+ * by design). A custom domain resolves only while its status is active; pending, unverified, failed, removed or unknown
+ * hostnames return 404. Additive fields: domain_kind and domain_status (the Worker re-checks them).
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
@@ -22,6 +24,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const q = req.query as any
     let tenantId: string | null = null
     let address: { address: string; redirect_to: string | null } | null = null
+    let domain: { kind: string; status: string } | null = null
     if (q.address !== undefined) {
       // sedra.one/<address>: the free default website address.
       const r = await resolveAddress(req.scope, String(q.address))
@@ -31,9 +34,11 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     } else {
       const host = String(q.host ?? "").trim().toLowerCase().replace(/\.$/, "")
       if (!/^[a-z0-9.-]{4,253}$/.test(host)) throw new FouladError("invalid_input", "host or address is required")
-      const [d] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ hostname: host, status: ["verified", "provisioning", "active"] }, { take: 1 })
-      if (!d) throw new FouladError("not_found", "Unknown hostname")
+      // A custom domain is served only when active (Cloudflare confirmed the hostname and the certificate). Platform hosts are never resolved here.
+      const [d] = await (req.scope as any).resolve(WEBSITE_MODULE).listDomains({ hostname: host, ...SERVING_FILTER }, { take: 1 })
+      if (!d || !isServable(d) || (d.kind === "custom" && isPlatformHost(host))) throw new FouladError("not_found", "Unknown hostname")
       tenantId = d.tenant_id
+      domain = { kind: d.kind, status: d.status }
     }
     const t = await (req.scope as any).resolve(TENANT_MODULE).retrieveTenant(tenantId!)
     // Internal test businesses are never served to the public; a valid draft preview token (a private,
@@ -61,7 +66,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     res.json({
       host: address ? ROOT_HOST : String(q.host).trim().toLowerCase().replace(/\.$/, ""), business: t.handle, publishable_key: keys[0].token, primary_host: primary?.hostname ?? null,
       // Additive: address routing (base path) and the canonical public URL.
-      address: address?.address ?? null, redirect_to: address?.redirect_to ? addressUrl(address.redirect_to) : null, website_url: await websiteUrl(req.scope, t.id),
+      domain_kind: domain?.kind ?? null, domain_status: domain?.status ?? null, address: address?.address ?? null, redirect_to: address?.redirect_to ? addressUrl(address.redirect_to) : null, website_url: await websiteUrl(req.scope, t.id),
     })
   } catch (e) {
     sendError(res, e)

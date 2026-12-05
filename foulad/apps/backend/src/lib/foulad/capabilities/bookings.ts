@@ -7,6 +7,7 @@ import { isPerson, withholdContact, withholdText } from "../ai-disclosure"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { computeSlots } from "../booking/availability"
+import { assertStaffConfirmable, isStaffRecorded, resolveStaffBookingIdentity } from "../booking/staff-customer"
 import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHold, createHold, paymentPlan, rescheduleBooking, transition } from "../booking/engine"
 import { bookingReport, windowFor } from "../booking/reports"
 import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
@@ -44,6 +45,7 @@ export function publicBooking(b: any, opts: { includeContact?: boolean } = {}) {
     customer: b.customer_id ? { customer_id: b.customer_id } : b.guest ? {
       name: b.guest.name, email: opts.includeContact ? b.guest.email ?? null : maskEmail(b.guest.email), phone: opts.includeContact ? b.guest.phone ?? null : maskPhone(b.guest.phone),
     } : null,
+    identity: b.customer_id ? "customer" : isStaffRecorded(b) ? "staff_recorded" : b.guest ? "legacy_guest" : null,
     customer_note: b.customer_note, policy: b.policy_snapshot, cancellation: b.cancellation, rescheduled_from_id: b.rescheduled_from_id, rescheduled_to_id: b.rescheduled_to_id,
     created_at: b.created_at,
   }
@@ -328,19 +330,33 @@ defineCapability({
   },
 })
 
+/** The customer's contact as signed-in staff enter it: resolved like orders.create (a verified contact of a customer this business already has, else staff_recorded). */
+const BookingContact = z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict()
+/** Deprecated alias of contact: the shipped Sedra app sends it. */
+const GuestAlias = z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict()
+
 defineCapability({
   name: "bookings.hold", title: "Create a booking hold",
-  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer or guest. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key.",
+  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key. "
+    + "Staff-assisted bookings are not a way round the prohibition of online guest checkout (owner decision 2026-12-04, interim rules until the next Apple build adds a customer picker and a controlled walk-in process). "
+    + "API credentials, AI connections and devices send customer_id only, and that customer must already be linked to the business (409 customer_identification_required otherwise); contact and guest are refused with 403 staff_only. "
+    + "Signed-in staff in the Sedra app (operator or higher) send customer_id, or contact (guest is its deprecated alias; the shipped app sends it) with a phone and/or an email (staff_identification_required otherwise), resolved exactly like orders.create: the booking is linked only when the contact is a verified contact of a customer this business already has; in every other case (no match, unverified, a customer of another business) it is recorded with identity staff_recorded and the typed contact, with an identical response. No customer and no business-customer link is created. "
+    + "A staff_recorded booking can never take an online payment (staff_recorded_no_online_payment), is invisible to shopper routes and is never attached to a customer account; record payment offline with payments.record.",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
   input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), starts_at: iso, customer_id: z.string().max(60).optional(),
-    guest: z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict().optional(), note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
-    .refine((b) => b.customer_id || b.guest, "customer_id or guest is required"),
+    contact: BookingContact.optional(),
+    /** @deprecated alias of contact, signed-in staff only (staff_only otherwise). */
+    guest: GuestAlias.optional(),
+    note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
+    .refine((b) => !(b.contact && b.guest), "send contact or guest, not both"),
   preview: async (ctx, i) => {
+    await resolveStaffBookingIdentity(ctx.container, ctx.tenantId!, ctx.actor, i)
     const r = await computeSlots({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, onlyStart: new Date(i.starts_at) })
     return { available: r.slots.length > 0, slot: r.slots[0] ?? null }
   },
   handler: async (ctx, i) => {
-    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: i.customer_id ?? null, guest: i.guest ?? null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
+    const who = await resolveStaffBookingIdentity(ctx.container, ctx.tenantId!, ctx.actor, i)
+    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: who.customer_id, guest: who.contact, staffRecorded: who.identity === "staff_recorded", channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
     return { booking: bookingFor(ctx.actor, r.booking) }
   },
 })
@@ -357,9 +373,15 @@ const simple = (name: string, title: string, to: any, description: string, minRo
 
 defineCapability({
   name: "bookings.confirm", title: "Confirm a booking hold",
-  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees.",
+  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees. "
+    + "Interim rules (owner decision 2026-12-04): the booking must belong to a customer already linked to this business, or be a staff_recorded booking confirmed by a signed-in staff member; API credentials and AI connections confirm only bookings of a linked customer. Anything else is refused with 409 customer_identification_required, and nothing is ever attached to a customer here. "
+    + "A staff_recorded booking is confirmed without an online payment (record any payment offline with payments.record).",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional() }).strict(),
-  handler: async (ctx, i) => ({ booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    await assertStaffConfirmable(ctx.container, ctx.tenantId!, ctx.actor, b)
+    return { booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy, staff: true })).booking) }
+  },
 })
 simple("bookings.approve", "Approve a pending booking", "confirmed", "Approves a booking waiting for merchant confirmation (services that require confirmation).", "manager")
 simple("bookings.check_in", "Check a customer in", "checked_in", "Marks the customer as arrived.")

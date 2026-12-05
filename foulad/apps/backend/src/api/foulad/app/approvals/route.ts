@@ -5,6 +5,7 @@ import { approvalPresentation } from "../../../../lib/foulad/approval-kinds"
 import { resolveTenant } from "../../../../lib/foulad/pipeline"
 import { limitOf, nextOffsetCursor, offsetFrom } from "../../../../lib/foulad/paging"
 import { approvalFeed } from "../../../../lib/foulad/qa-visibility"
+import { inboxContext } from "../../../../lib/foulad/notification-scope"
 
 /**
  * GET /foulad/app/approvals?status=pending&tenant=<id|handle>&limit=&cursor= — approvals I can decide (managers/owners;
@@ -18,13 +19,21 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const status = q.status || "pending"
   const limit = limitOf(q, 100)
   const offset = offsetFrom(q)
-  let tenantId: string | undefined
+  let requested: string | undefined
   if (q.tenant) {
     const t = await resolveTenant(req.scope as any, String(q.tenant).slice(0, 100))
     // An unknown business reads as an empty list, never a probe of what exists.
     if (!t) return { approvals: [], count: 0, next_cursor: null, by_business: [] }
-    tenantId = t.id
+    requested = t.id
   }
+  // P0 2026-12-05: membership decides which businesses; the ACTIVE business (tenant, or the only membership) decides
+  // which approvals are listed. Several memberships and no tenant: empty, business_context_required (fail closed).
+  const active = inboxContext(a, requested)
+  if (active.kind !== "business") {
+    const feed0 = await approvalFeed(req.scope, a, { status, limit: 1, offset: 0 })
+    return { approvals: [], count: 0, next_cursor: null, by_business: feed0.by_business, business_context: null, ...(active.kind === "none" && active.reason === "business_context_required" ? { business_context_required: true } : {}) }
+  }
+  const tenantId = active.tenantId
   const feed = await approvalFeed(req.scope, a, { status, tenantId, limit, offset })
   const found = feed.ids.length ? await (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: feed.ids }, { take: feed.ids.length }) : []
   const byId = new Map(found.map((r: any) => [r.id, r]))
@@ -39,6 +48,8 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
     })),
     count: feed.count,
     next_cursor: nextOffsetCursor(offset, rows.length, feed.count),
-    by_business: feed.by_business,
+    // A named business: its own figure only (owner P0 2026-12-05); the per-business list only on the account-level call.
+    by_business: q.tenant ? feed.by_business.filter((x) => x.tenant_id === tenantId) : feed.by_business,
+    business_context: tenantId,
   }
 })

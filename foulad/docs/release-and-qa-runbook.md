@@ -522,6 +522,19 @@ behind the owner's approval.
     backup-ingest). The only stricter option is a separate Cloudflare account.
   - If `wrangler deploy` asks for more, add only "Account → Account Settings → Read".
 
+### Acceptance gate and CI before deploy
+
+- **Worker deploys** (`foulad-storefront-deploy`, `foulad-mcp-gateway-deploy`): the first job, `acceptance-gate`, reads the
+  newest finished `foulad-production-acceptance` run (passed or failed) through the Actions API (`actions: read`). If it
+  failed, the deploy stops before the `production-deploy` approval is requested, until a later acceptance run succeeds.
+  To go ahead anyway, dispatch with `override_acceptance_failure` and a non-empty `override_reason`; both are written to
+  the run summary. The owner's environment approval still applies after the gate.
+- **Backend (Railway):** cannot be gated from GitHub. In the Railway service settings, the owner enables **Wait for CI**,
+  so Railway deploys a `foulad/main` commit only after its GitHub checks (`foulad-ci` and the other workflows on that
+  commit) pass. `foulad-ci` always runs in full on the push to `foulad/main` (never skipped because the PR was green on an
+  older base), so that run is the final integration check of the merged tree.
+- A red nightly or `foulad/main` `foulad-ci` run, and a failed production acceptance, open or update one GitHub issue.
+
 ### What a cloud development session can do without `RAILWAY_TOKEN` and `CLOUDFLARE_API_TOKEN`
 
 - **Can:**

@@ -40,8 +40,13 @@ A business can hold any combination of these roles:
 
 1. Apply: the owner, or a platform admin on the owner's behalf, calls `POST /sedra/app/businesses/{merchant}/marketplace/participations {marketplace}`.
 2. Decide: the operator, or a platform admin, calls `POST /sedra/app/businesses/{marketplace}/marketplace/operator/participants/{id}/decide {approve, commission_rate}`.
+   Every application is also filed as an approval request on the marketplace (capability `marketplace.participants.approve`, valid 30 days), so it appears in the operator's and platform admins' Approvals list. Approving it admits the business at its commission rate, as the approving person. Rejecting it rejects the application. Deciding or withdrawing the application by another path closes the request.
 3. List items: `POST /sedra/app/businesses/{merchant}/marketplace/listings {participation_id, kind, item_id}` creates a listing with status `pending_review`. The operator then moderates it, which publishes or rejects it.
 4. Unpublish: `POST /sedra/app/businesses/{merchant}/marketplace/listings/{id}/unpublish`. To leave the marketplace, withdraw the participation.
+
+Automatic listing of products: once a participation is approved, every published product of the merchant is listed in the marketplace without a submission or moderation step (same product, same stock; the product is linked to the marketplace sales channel and the merchant's vendor). Listings are written with status `published` and `decided_by` `system:auto_listing`. It runs on approval and on `product.created`, `product.updated` and `product.deleted`: a newly published product is listed, a product that is no longer published (or is deleted) is unpublished.
+- Operator decisions win: a rejected listing, or one unpublished by a person (operator or merchant), is never relisted automatically. A listing unpublished by the system (product no longer published, or participation withdrawn/suspended, recorded as `decided_by` `system:participation`, note `participation_<status>`) is relisted when the product is published or the participation is approved again.
+- Services are not automatic: they still go through `POST .../marketplace/listings` and moderation. Manual product submission remains possible. No new routes or contract fields.
 
 Platform directory: `GET /sedra/app/admin/marketplace/participations`.
 

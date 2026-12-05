@@ -34,7 +34,7 @@ async function assertMayBulkSet(req: any, actor: Actor) {
   const t = await resolveTenant(req.scope, req.params.tenant)
   if (!hasScope(actor, cap.scope)) throw new FouladError("forbidden", `Missing scope ${cap.scope}`)
   if (t && actor.qaBlockedTenants?.includes(t.id)) throw qaScopeError("be used")
-  if (t && actor.context === "merchant" && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${req.params.tenant}"`)
+  if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${req.params.tenant}"`)
   if (!t || !hasRole(actor, t.id, cap.minRole)) throw new FouladError("tenant_forbidden", `Not authorized for business "${req.params.tenant}" with role >= ${cap.minRole}`)
   if (vendorScopeIn(actor, t.id) && !cap.vendorAware) throw new FouladError("forbidden", "Not available to marketplace vendor accounts")
   if (t.status !== "active") throw new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" })

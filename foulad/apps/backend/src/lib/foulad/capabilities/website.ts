@@ -2,6 +2,7 @@ import { addressUrl, ensureAddress, websiteUrl } from "../website-address"
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
+import { domainView } from "../domain-status"
 import { getSite, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
@@ -51,7 +52,7 @@ export async function draftOutcome(ctx: any, i: { patch: Record<string, unknown>
 
 defineCapability({
   name: "website.update_draft", title: "Edit the website draft",
-  description: "Updates the website DRAFT in one validated step; nothing is live and nothing is published (publishing is website.publish, an approval a person gives once). AI assistants may change content and presentation directly: announcement, seo, home, pages, branding (colours, fonts, radius, header, motion; merged one level deep so send only what changes), navigation and footer; optional theme_id. A complete redesign is one call with several keys. The business name, logo, favicon, contact details, opening hours and social links belong to the business profile (business.profile.update) and are refused here for AI (profile_owned_key). Read website.schema first: every section, field, media field, animation, the mandatory rules (errors) and the advisory mobile-first recommendations (warnings), and every validation code. Pass if_revision (from website.get) so a concurrent edit is never overwritten (409 revision_conflict). dry_run returns the same outcome as website.validate_draft: valid, issues (errors), warnings, normalized_patch. A change with issues is refused (400 draft_validation_failed); warnings are saved.",
+  description: "Updates the website DRAFT in one validated step; nothing is live and nothing is published (publishing is website.publish, an approval a person gives once). AI assistants may change content and presentation directly: announcement, seo, home, pages, branding (colours, fonts, radius, header, motion; merged one level deep so send only what changes), navigation and footer; optional theme_id (only sedra, or the theme the website already has: any other theme is refused with theme_retired). A complete redesign is one call with several keys. The business name, logo, favicon, contact details, opening hours and social links belong to the business profile (business.profile.update) and are refused here for AI (profile_owned_key). Read website.schema first: every section, field, media field, animation, the mandatory rules (errors) and the advisory mobile-first recommendations (warnings), and every validation code. Pass if_revision (from website.get) so a concurrent edit is never overwritten (409 revision_conflict). dry_run returns the same outcome as website.validate_draft: valid, issues (errors), warnings, normalized_patch. A change with issues is refused (400 draft_validation_failed); warnings are saved.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ theme_id: z.string().optional(), patch: z.record(z.string(), z.unknown()), if_revision: z.string().max(32).optional(), assisted_by: z.enum(ASSISTED_BY).optional() }).strict(),
   preview: async (ctx, i) => {
@@ -103,10 +104,10 @@ defineCapability({
 })
 
 defineCapability({
-  name: "domains.list", title: "List website domains", description: "The business's hostnames with status and the DNS records needed (verification secrets are never returned).",
+  name: "domains.list", title: "List website domains", description: "The business's custom domains with status, the merchant step (dns_required, verifying, ssl_pending, active, error), step_message and readable errors (en, ar), and the DNS records needed (verification secrets are never returned). The free address sedra.one/<address> is always on and is not listed here.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, input: z.object({}).strict(),
   handler: async (ctx) => (await ctx.container.resolve(WEBSITE_MODULE).listDomains({ tenant_id: ctx.tenantId, status: { $ne: "removed" } }, { take: 50 }))
-    .map((d: any) => ({ id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose })) })),
+    .map((d: any) => { const v = domainView(d); return { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose, purpose_ar: r.purpose_ar })) } }),
 })
 
 const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
@@ -142,7 +143,7 @@ defineCapability({
 defineCapability({
   name: "website.preview_link",
   title: "Preview the website draft",
-  description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme (Theme Store) built from the business's real products and categories, without changing the draft.",
+  description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme built from the business's real products and categories, without changing the draft; only the Sedra theme or the website's own theme can be previewed (theme_retired otherwise).",
   action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
   input: z.object({ theme_id: z.string().max(40).optional(), theme_version: z.number().int().min(1).optional() }).strict(),
   handler: async (ctx, i) => {
@@ -174,7 +175,7 @@ defineCapability({
 defineCapability({
   name: "website.apply_template",
   title: "Start from a professional design",
-  description: "Builds a professional website DRAFT for a theme from the business's real data (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. The Sedra theme (the platform default) also applies the industry preset (artwork, accent, section order; pass industry to choose one). mode=switch is a theme switch that keeps all content and changes only the design tokens. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
+  description: "Builds a professional website DRAFT for a theme from the business's real data. New websites use the Sedra theme (ADR 0020); theme_id other than sedra or the website's own current theme is refused with theme_retired (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. The Sedra theme (the platform default) also applies the industry preset (artwork, accent, section order; pass industry to choose one). mode=switch is a theme switch that keeps all content and changes only the design tokens. Moving a website from a legacy theme to the Sedra theme cannot be reversed except by restoring an earlier published version: tell the merchant this and get their confirmation before switching. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry preset to use (default: the business industry)"), mode: z.enum(["replace", "switch"]).default("replace").describe("switch keeps all content and changes only design tokens (theme switching)") }).strict(),
   preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
@@ -213,7 +214,7 @@ defineCapability({
 defineCapability({
   name: "website.themes.list",
   title: "Browse website themes",
-  description: "The Theme Store catalogue: every theme with its name (en, ar), layout, modules, colours, fonts, whether it is new, recommended (with reason_code), a favourite of the person, and compatibility with the current draft (unsupported sections, missing modules). Filters: collection, industry, modules (all = every module the theme needs is active; any), favourites. Paged with cursor and limit (at most 50).",
+  description: "The theme catalogue (ADR 0020: Sedra is the single theme for new websites; the others are retired and kept only for websites already on them): every theme, with selectable and retired flags, its name (en, ar), layout, modules, colours, fonts, whether it is new, recommended (with reason_code), a favourite of the person, and compatibility with the current draft (unsupported sections, missing modules). Filters: collection, industry, modules (all = every module the theme needs is active; any), favourites. Paged with cursor and limit (at most 50).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({ collection: z.string().max(40).optional(), industry: z.string().max(40).optional(), modules: z.enum(["all", "any"]).optional(), favourites: z.boolean().optional(), cursor: z.string().max(40).optional(), limit: z.number().int().min(1).max(50).default(20) }).strict(),
   handler: async (ctx, i) => listThemes(ctx.container, ctx.tenantId!, ctx.actor.id, i),
@@ -222,7 +223,7 @@ defineCapability({
 defineCapability({
   name: "website.themes.get",
   title: "Get a website theme",
-  description: "One Theme Store theme (newest version, or the given version): default design tokens, variants, limits, starter section types, released versions, compatibility with the current draft and whether an update is available for the current theme. To try it, use website.preview_link with theme_id; to use it, website.apply_template with theme_id (a draft; nothing is published).",
+  description: "One Theme Store theme (newest version, or the given version): default design tokens, variants, limits, starter section types, released versions, compatibility with the current draft and whether an update is available for the current theme. Only a theme with selectable=true (Sedra, or the website's current theme) can be previewed with website.preview_link or applied with website.apply_template; others are refused with theme_retired.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({ theme_id: z.string().max(40), version: z.number().int().min(1).optional() }).strict(),
   handler: async (ctx, i) => getTheme(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.version),
@@ -231,7 +232,7 @@ defineCapability({
 defineCapability({
   name: "website.themes.favourite",
   title: "Mark a theme as a favourite",
-  description: "Adds or removes a Theme Store theme from the person's favourites for this business. Idempotent.",
+  description: "Adds or removes a theme from the person's favourites for this business. Idempotent.",
   action: "write", scope: "storefront:read", minRole: "viewer", tenantScoped: true, humanOnly: true,
   input: z.object({ theme_id: z.string().max(40), favourite: z.boolean() }).strict(),
   handler: async (ctx, i) => setFavourite(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.favourite),

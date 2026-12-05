@@ -148,6 +148,7 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 - The Sedra Marketplace keeps `market.sedra.one` and has no path address. Test businesses have addresses but are never served.
 - Routing: the `sedra-site` worker (sedra.one) forwards any first path segment that is not a Sedra page to the `sedra-sites` storefront worker through a service binding (no extra hosting). The storefront resolves the address (`/sedra/sites/resolve?address=`), strips the prefix, renders, and puts the prefix back on links, form actions, redirects and cookie paths.
 - HTTPS comes from the existing sedra.one certificate; no DNS records per merchant.
+- Custom domains (Cloudflare for SaaS, self-service, automatic verification and SSL): see `docs/cloudflare-custom-domains.md`. The Worker serves a custom host only when Core says it is active and the answer is for that host (`src/host-routing.ts`).
 - Canonical URL: the primary active custom domain, else the address URL (`website_url` on `/store/sedra/tenant`). Older hosts such as foulad.sedra.one keep working and point their canonical tags there.
 - Isolation on the shared origin: storefront pages run no JavaScript (CSP `script-src 'none'`), merchant content is always escaped (no raw HTML), cookies are HttpOnly and scoped to `/<address>`. Never allow merchant-supplied scripts or raw HTML on sedra.one; a merchant that needs that must use a custom domain.
 
@@ -156,7 +157,9 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 The storefront renders the website the business publishes from the app (`/store/sedra/site`): home sections (hero, text, image_banner, faq, contact/locations, product_collection, booking_cta), pages at `/pages/{slug}`, header and footer navigation, social links, contact details, logo, favicon and SEO (title, description, Open Graph image). `?preview=<token>` shows the draft for one browser session (noindex, banner). Product pages offer variant choice, a gallery and one JSON-LD offer per variant. Unpublished websites fall back to the default layout.
 
 
-### Theme Store themes and contrast (2026-12-08)
+### Theme manifests and contrast
+
+Theme choice is governed by [ADR 0020](adr/0020-single-sedra-theme.md): the Sedra theme is the single theme for new websites and the themes below are retired for choosing (kept for websites already on them). This section describes how manifests render, not which theme to pick.
 
 - Themes are repo manifests (`apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`). The site resolver layers the manifest, then the merchant's configuration, then a campaign overlay slot (`resolveSite`, backend; `resolveRender`, storefront).
 - Variants are body classes (`tsv v-<slot>-<value>`) styled in `src/theme-css.ts`. There is no per-theme code. Legacy themes use `classic` for every slot and get no classes.

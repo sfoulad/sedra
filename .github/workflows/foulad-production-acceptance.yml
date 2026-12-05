@@ -50,8 +50,11 @@ jobs:
   # On deployment_status, GITHUB_REF is the deployment's ref; check on the first chained run that the environment's
   # foulad/main branch rule accepts it (otherwise dispatch manually).
   preflight:
+    # A manual or called run on any ref other than foulad/main is skipped (not failed): the acceptance job needs this one,
+    # so it is skipped too. The shell check below stays as a second guard.
     if: >-
       github.repository == 'sfoulad/sedra' &&
+      (github.event_name == 'deployment_status' || github.ref == 'refs/heads/foulad/main') &&
       (github.event_name != 'deployment_status' ||
        (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Sedra / production'))
     runs-on: ubuntu-latest
@@ -326,3 +329,29 @@ jobs:
           [ -n "${QA_DIR:-}" ] || exit 0
           shred -u "$QA_DIR/qa.env" "$QA_DIR/redact.list" 2>/dev/null || true
           rm -rf "$QA_DIR"
+
+  # A failed production acceptance run is reported, not left red: one open issue, commented on by every later failure.
+  # No secrets here; only this job holds issues: write (no pushes, no pull requests).
+  notify-failure:
+    needs: [preflight, acceptance]
+    if: ${{ always() && (needs.preflight.result == 'failure' || needs.acceptance.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the production acceptance failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Production acceptance is failing"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          body="foulad-production-acceptance failed (event: $EVENT, commit $GITHUB_SHA): $RUN_URL"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == env.TITLE and (.pull_request | not))][0].number // empty")
+          if [ -n "$number" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" > /dev/null
+            echo "Commented on issue #$number"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" --jq '"Opened issue #\(.number)"'
+          fi

@@ -114,21 +114,25 @@ medusaIntegrationTestRunner({
         expect(sandbox.subscriptions.invoices.issued_in_period.length).toBeGreaterThan(0)
         expect(all.subscriptions.invoices.issued_in_period.length).toBeGreaterThan(0)
 
-        // Timing on the seeded data (same process, warm): previous implementation vs new, median of 5 runs each.
-        const time = async (fn: () => Promise<any>) => {
-          const runs: number[] = []
-          for (let i = 0; i < 5; i++) { const t = performance.now(); await fn(); runs.push(performance.now() - t) }
-          return Math.round(runs.sort((a, b) => a - b)[2])
+        // Benchmark only (SEDRA_BENCHMARK=1: nightly and manual runs, see .github/workflows/foulad-ci.yml). The equality
+        // assertions above run on every pull request; this part only measures and asserts nothing.
+        if (process.env.SEDRA_BENCHMARK) {
+          // Timing on the seeded data (same process, warm): previous implementation vs new, median of 5 runs each.
+          const time = async (fn: () => Promise<any>) => {
+            const runs: number[] = []
+            for (let i = 0; i < 5; i++) { const t = performance.now(); await fn(); runs.push(performance.now() - t) }
+            return Math.round(runs.sort((a, b) => a - b)[2])
+          }
+          const fo = await ref.parseFilters(c, q())
+          const oldMs = await time(async () => Promise.all([ref.salesReport(c, fo), ref.subscriptionsReport(c, fo), ref.commissionsReport(c, fo), ref.platformOverview(c, fo)]))
+          const newMs = await time(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))
+          const oldOrders = await time(async () => ref.salesRows(c, fo))
+          const newOrders = await time(async () => next.salesRows(c, await next.parseFilters(c, q())))
+          const loopOld = (await measureEventLoop(async () => Promise.all([ref.salesReport(c, fo), ref.subscriptionsReport(c, fo), ref.commissionsReport(c, fo), ref.platformOverview(c, fo)]))).loop
+          const loopNew = (await measureEventLoop(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))).loop
+          console.log(`[finance-equality] event loop during the request: old p99 ${loopOld.p99_ms} ms max ${loopOld.max_ms} ms; new p99 ${loopNew.p99_ms} ms max ${loopNew.max_ms} ms`)
+          console.log(`[finance-equality] orders=${seeded.orders} combos=${combos.length} admin finance reports: old ${oldMs} ms, new ${newMs} ms; salesRows: old ${oldOrders} ms, new ${newOrders} ms`)
         }
-        const fo = await ref.parseFilters(c, q())
-        const oldMs = await time(async () => Promise.all([ref.salesReport(c, fo), ref.subscriptionsReport(c, fo), ref.commissionsReport(c, fo), ref.platformOverview(c, fo)]))
-        const newMs = await time(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))
-        const oldOrders = await time(async () => ref.salesRows(c, fo))
-        const newOrders = await time(async () => next.salesRows(c, await next.parseFilters(c, q())))
-        const loopOld = (await measureEventLoop(async () => Promise.all([ref.salesReport(c, fo), ref.subscriptionsReport(c, fo), ref.commissionsReport(c, fo), ref.platformOverview(c, fo)]))).loop
-        const loopNew = (await measureEventLoop(async () => next.adminFinanceReports(c, await next.parseFilters(c, q())))).loop
-        console.log(`[finance-equality] event loop during the request: old p99 ${loopOld.p99_ms} ms max ${loopOld.max_ms} ms; new p99 ${loopNew.p99_ms} ms max ${loopNew.max_ms} ms`)
-        console.log(`[finance-equality] orders=${seeded.orders} combos=${combos.length} admin finance reports: old ${oldMs} ms, new ${newMs} ms; salesRows: old ${oldOrders} ms, new ${newOrders} ms`)
       })
 
       it("matches on engine edge cases (review of #66)", async () => {

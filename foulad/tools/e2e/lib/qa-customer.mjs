@@ -1,3 +1,4 @@
+import fs from "node:fs"
 // Signed-in QA customer for the acceptance suites (D15, SEDRA_CUSTOMER_AUTH_V2=qa).
 //
 // On businesses flagged settings.test_business (qa-shop, qa-market) Core refuses guest checkout (payment-session creation and
@@ -50,6 +51,20 @@ export class QaCaptchaRejectedError extends Error {
     this.reason = "captcha_failed"
   }
 }
+/**
+ * Core answered phone/start with app_check_required or app_check_invalid. The suites send no App Check token (an automated client
+ * cannot mint one). Core relaxes that only for a fictional test number in a QA context in qa mode (flow.ts appCheckExempt:
+ * customerAuthV2Mode === "qa"); with SEDRA_CUSTOMER_AUTH_V2=1 the exemption does not apply. Never retried; not a test defect.
+ */
+export class QaAppCheckRequiredError extends Error {
+  constructor(phone, reason) {
+    super(`Core refused the QA test-number sign-in for ${maskPhone(phone)} at phone/start: reason ${reason}. The suite sends no App Check token. `
+      + "Core exempts a configured fictional test number from App Check only in a QA context (a flagged test business's publishable key or a signed QA link), "
+      + "with SEDRA_CUSTOMER_AUTH_V2=qa or =1. Check that the key is a test business's and the number is configured. Not retried.")
+    this.name = "QaAppCheckRequiredError"
+    this.reason = reason
+  }
+}
 export class QaCustomerSignInError extends Error {
   constructor(step, status, reason, phone) {
     super(`QA customer sign-in failed at ${step} for ${maskPhone(phone)}: HTTP ${status}${reason ? ` reason ${reason}` : ""}`)
@@ -96,9 +111,47 @@ export function qaPhoneFromEnv(env = process.env, slot = 1) {
  *   POST /sedra/customer/auth/phone/verify { verification_id, code }                                    -> { token, customer_id, ... }
  * The publishable key (a test business's) puts the request in the QA context, where phone sign-in is open for test numbers only.
  */
-export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1 } = {}) {
+/**
+ * Session cache (QA_SESSION_CACHE): Core limits sign-ins per number (per_phone_hour, per_phone_day), test numbers included. When the
+ * variable names a file path, the first sign-in of a run is written to `<path>.slot<N>.json` (mode 600) and later calls, from this
+ * suite or another suite of the same run, reuse it while GET /store/customers/me still accepts the token. `fresh: true` always
+ * signs in anew (and replaces the cached session), e.g. after the account was deleted. Without the variable nothing is cached.
+ */
+function cacheFile(env, slot) {
+  const p = env.QA_SESSION_CACHE
+  return p ? `${p}.slot${slot}.json` : null
+}
+function readCachedSession(env, slot) {
+  const f = cacheFile(env, slot)
+  if (!f || !fs.existsSync(f)) return null
+  try {
+    const s = JSON.parse(fs.readFileSync(f, "utf8"))
+    return typeof s?.token === "string" && typeof s?.customer_id === "string" ? s : null
+  } catch { return null }
+}
+function writeCachedSession(env, slot, session) {
+  const f = cacheFile(env, slot)
+  if (!f) return
+  fs.writeFileSync(f, JSON.stringify(session), { mode: 0o600 })
+  fs.chmodSync(f, 0o600)
+}
+/** Forgets the cached session of a slot (call after deleting that account). */
+export function clearQaSessionCache({ env = process.env, slot = 1 } = {}) {
+  const f = cacheFile(env, slot)
+  if (f && fs.existsSync(f)) fs.rmSync(f)
+}
+
+export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1, fresh = false, wrongCodeFirst = false } = {}) {
   if (!base) throw new QaCustomerConfigError("signInQaCustomer: base is required")
   if (!publishableKey) throw new QaCustomerConfigError("signInQaCustomer: publishableKey is required (a test business's key puts the request in the QA context)")
+  if (!fresh && !wrongCodeFirst) {
+    const cached = readCachedSession(env, slot)
+    if (cached) {
+      const me = await call(base, "GET", "/store/customers/me", { token: cached.token, pk: publishableKey })
+      if (me.status === 200 && me.json?.customer?.id === cached.customer_id) return { token: cached.token, customer_id: cached.customer_id }
+      clearQaSessionCache({ env, slot })
+    }
+  }
   const { phone, code } = qaPhoneFromEnv(env, slot)
   const start = await call(base, "POST", "/sedra/customer/auth/phone/start", {
     pk: publishableKey,
@@ -106,8 +159,15 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
   }, { retries: 3 })
   const startReason = start.json?.error?.details?.reason
   if (startReason === "captcha_failed") throw new QaCaptchaRejectedError(phone)
+  if (startReason === "app_check_required" || startReason === "app_check_invalid") throw new QaAppCheckRequiredError(phone, startReason)
   const vid = start.json?.verification_id
   if (start.status !== 200 || typeof vid !== "string" || !vid) throw new QaCustomerSignInError("phone/start", start.status, startReason, phone)
+  // wrongCodeFirst: one code request covers the wrong-code check too (a wrong code leaves attempts on the same verification).
+  let wrongCode = null
+  if (wrongCodeFirst) {
+    const w = await call(base, "POST", "/sedra/customer/auth/phone/verify", { pk: publishableKey, body: { verification_id: vid, code: code === "000000" ? "111111" : "000000" } })
+    wrongCode = { status: w.status, reason: w.json?.error?.details?.reason ?? null }
+  }
   const verify = await call(base, "POST", "/sedra/customer/auth/phone/verify", { pk: publishableKey, body: { verification_id: vid, code } }, { retries: 2 })
   const token = verify.json?.token
   const customerId = verify.json?.customer_id
@@ -116,7 +176,8 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
     // orphan the QA account); the reason is enough for the operator.
     throw new QaCustomerSignInError("phone/verify", verify.status, verify.json?.error?.details?.reason, phone)
   }
-  return { token, customer_id: customerId }
+  writeCachedSession(env, slot, { token, customer_id: customerId })
+  return wrongCodeFirst ? { token, customer_id: customerId, wrongCode } : { token, customer_id: customerId }
 }
 
 /** Attaches an existing cart to the signed-in customer (a cart created with Authorization: Bearer is attached already). */
@@ -161,4 +222,30 @@ export async function confirmCheckout({ base, publishableKey, cartId, token }) {
   if (r.status !== 200 || !c?.token) throw new Error(`checkout confirmation for cart ${cartId} failed: HTTP ${r.status}${r.json?.error?.details?.reason ? ` reason ${r.json.error.details.reason}` : ""}`)
   if (c.can_confirm !== true) throw new Error(`checkout confirmation for cart ${cartId}: Core says the cart cannot be confirmed (stock or payment amount)`)
   return { token: c.token, headers: { [CHECKOUT_CONFIRMATION_HEADER]: c.token }, total: c.total, currency_code: c.currency_code }
+}
+
+/**
+ * Whether a response is Core's guest refusal: 401 with details.reason sign_in_required (cart payment session and completion, and
+ * online booking hold, confirm and payment all use it). Returns null when it is, else a short description of what came back, for the
+ * assertion message. Pure; never prints a body.
+ */
+export function guestRefusalMismatch(r) {
+  const reason = r?.json?.error?.details?.reason ?? null
+  if (r?.status === 401 && reason === "sign_in_required") return null
+  return `expected 401 sign_in_required, got ${r?.status ?? "no response"}${reason ? ` reason ${reason}` : ""}${r?.json?.error?.code ? ` code ${r.json.error.code}` : ""}`
+}
+
+/**
+ * What a business's public checkout settings must report once guest checkout is prohibited platform-wide (owner 2026-12-04, customer
+ * authentication v2 on): guest_checkout false, sign_in_required true, policy "sign_in_required", guest_checkout_prohibited true. Takes
+ * the `checkout` object of GET /store/foulad/tenant and returns the list of mismatches (empty when it conforms). Pure.
+ */
+export function checkoutSettingsMismatches(checkout) {
+  const c = checkout ?? {}
+  const out = []
+  if (c.guest_checkout !== false) out.push(`guest_checkout is ${JSON.stringify(c.guest_checkout)}, expected false`)
+  if (c.sign_in_required !== true) out.push(`sign_in_required is ${JSON.stringify(c.sign_in_required)}, expected true`)
+  if (c.policy !== "sign_in_required") out.push(`policy is ${JSON.stringify(c.policy)}, expected "sign_in_required"`)
+  if (c.guest_checkout_prohibited !== true) out.push(`guest_checkout_prohibited is ${JSON.stringify(c.guest_checkout_prohibited)}, expected true`)
+  return out
 }

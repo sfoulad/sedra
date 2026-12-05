@@ -1,5 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { withHeartbeat } from "../lib/foulad/jobs"
+import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { featureEnabled } from "../lib/foulad/feature-flags"
 import { runCampaignTick } from "../lib/foulad/campaigns"
 import { syncCalendar } from "../lib/foulad/calendar"
@@ -23,10 +23,12 @@ export async function runCampaigns(container: any, env: NodeJS.ProcessEnv = proc
   return { ...(calendar ? { calendar } : {}), ...(await runCampaignTick(container, now)) }
 }
 
-export default async function campaigns(container: MedusaContainer, _ctx?: { scheduledFor?: Date }, env: NodeJS.ProcessEnv = process.env) {
+async function campaigns(container: MedusaContainer, _ctx?: { scheduledFor?: Date }, env: NodeJS.ProcessEnv = process.env) {
   // Medusa calls a job as handler(container, { scheduledFor }); the environment is only a third, test-only argument.
   if (!featureEnabled("campaigns", env)) return
   await withHeartbeat(container, "sedra-campaigns", () => runCampaigns(container, env))
 }
+
+export default scheduledJob(campaigns)
 
 export const config = { name: "sedra-campaigns", schedule: "*/5 * * * *" }

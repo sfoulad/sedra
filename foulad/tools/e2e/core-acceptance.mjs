@@ -79,7 +79,8 @@ await check("sales channels: own website active, Sedra Marketplace is participat
 })
 await check("operator mode reported separately for a marketplace", async () => {
   // Production: the QA account reads the QA marketplace (it has no access to the Sedra Marketplace).
-  const r = await http("GET", `/sedra/app/businesses/${PLATFORM ? MKT : "qa-market"}/sales-channels`, { token: admin })
+  // Merchant routes never run in the platform context (P0 2026-12-05): the operator reads the marketplace it owns.
+  const r = await http("GET", `/sedra/app/businesses/${QA_MKT}/sales-channels`, { token: admin })
   assert(r.status === 200 && r.json.marketplace_operator.enabled === true && typeof r.json.marketplace_operator.accepting_vendors === "boolean", JSON.stringify(r.json.marketplace_operator))
   assert(r.json.business_roles.marketplace_operator === true, "operator role")
 })
@@ -496,11 +497,13 @@ await adminCheck("test businesses: hidden from the public and never mixed with r
 /* ---------------------------------------------------------------- merchant view (X-Sedra-Context: merchant) */
 await adminCheck("merchant view: a platform admin without a membership gets not_a_member, no platform powers", async () => {
   const H = { "x-sedra-context": "merchant" }
-  const plat = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: admin })
-  assert(plat.status === 200 && plat.json.role === "platform_admin" && plat.json.context === "platform", `platform ${plat.status} ${plat.json?.role}`)
-  const exp = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: admin, headers: H })
+  // P0 2026-12-05: merchant routes never run in the platform context, with or without Merchant View. MKT is a seeded
+  // business the operator holds no seat in.
+  const plat = await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: admin })
+  assert(plat.status === 403 && plat.json.error.code === "not_a_member", `default ${plat.status} ${plat.json?.role}`)
+  const exp = await http("GET", `/sedra/app/businesses/${MKT}/experience`, { token: admin, headers: H })
   assert(exp.status === 403 && exp.json.error.code === "not_a_member", `experience ${exp.status} ${JSON.stringify(exp.json).slice(0, 120)}`)
-  const inv = await http("POST", `/sedra/app/invoke/orders.list`, { token: admin, headers: H, body: { tenant: QA, input: {} } })
+  const inv = await http("POST", `/sedra/app/invoke/orders.list`, { token: admin, headers: H, body: { tenant: MKT, input: {} } })
   assert(inv.status === 403 && inv.json.error.code === "not_a_member", `invoke ${inv.status}`)
   const ov = await http("GET", `/sedra/app/admin/overview`, { token: admin, headers: H })
   assert(ov.status === 403, `admin route in merchant view ${ov.status}`)
@@ -515,7 +518,8 @@ await check("merchant view: a member sees their membership role and context", as
   const exp = await http("GET", `/sedra/app/businesses/${QA}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
   assert(exp.status === 200 && exp.json.role === "manager" && exp.json.context === "merchant", `${exp.status} ${exp.json?.role} ${exp.json?.context}`)
   const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/experience`, { token: s.access_token, headers: { "x-sedra-context": "merchant" } })
-  assert(other.status === 403 && other.json.error.code === "not_a_member", `other ${other.status}`)
+  // Not a platform role: the same answer as for an unknown business (no existence oracle, P0 2026-12-05).
+  assert(other.status === 403 && other.json.error.code === "tenant_forbidden", `other ${other.status} ${other.json?.error?.code}`)
 })
 
 /* ---------------------------------------------------------------- merchant app build 5 (qa-shop only) */

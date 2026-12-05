@@ -4,11 +4,18 @@ import FouladSandboxPaymentProvider from "../service"
 const provider = new FouladSandboxPaymentProvider({ logger: console } as any, { webhookSecret: "whsec_test" })
 
 describe("foulad-sandbox payment provider", () => {
-  it("authorizes the success scenario and declines the decline scenario", async () => {
+  it("captures the success scenario like a hosted gateway purchase and declines the decline scenario", async () => {
     const init = await provider.initiatePayment({ amount: 12.5, currency_code: "bhd", data: {} } as any)
     expect(init.id).toMatch(/^sbx_/)
-    expect((await provider.authorizePayment({ data: init.data } as any)).status).toBe("authorized")
+    expect((await provider.authorizePayment({ data: init.data } as any)).status).toBe("captured")
     expect((await provider.authorizePayment({ data: { ...init.data, scenario: "decline" } } as any)).status).toBe("error")
+  })
+  it("stays authorized when the flow captures later (capture: manual, e.g. a vending machine after dispensing)", async () => {
+    const init = await provider.initiatePayment({ amount: 1, currency_code: "bhd", data: { capture: "manual" } } as any)
+    expect(init.data).toMatchObject({ capture: "manual" })
+    expect((await provider.authorizePayment({ data: init.data } as any)).status).toBe("authorized")
+    expect((await provider.authorizePayment({ data: { capture: "manual", scenario: "pending", state: "authorized_by_webhook" } } as any)).status).toBe("authorized")
+    expect((await provider.authorizePayment({ data: { scenario: "pending", state: "authorized_by_webhook" } } as any)).status).toBe("captured")
   })
   it("keeps pending payments pending until a webhook authorizes them", async () => {
     expect((await provider.authorizePayment({ data: { scenario: "pending" } } as any)).status).toBe("pending")

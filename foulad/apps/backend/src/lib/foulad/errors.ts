@@ -75,18 +75,27 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
   // Checkout authentication policy (ADR 0016). The checkout copy (checkout-policy.ts CHECKOUT_AUTH_COPY) uses these
   // same texts; contact_unverified there also names the methods that are operational.
-  no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers. Guest checkout stays on.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا." },
+  no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء." },
   sign_in_unavailable: { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." },
   contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
-  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; no guest checkout.
+  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; sign-in is always required, guest checkout is prohibited (owner 2026-12-04).
   customer_sign_in_method_retired: { en: "This sign-in method is no longer available. Sign in with your mobile number, Apple or Google.", ar: "طريقة تسجيل الدخول هذه لم تعد متاحة. سجّل الدخول برقم هاتفك المحمول أو Apple أو Google." },
   // Final-confirmation revalidation (D15 criterion 8): the live texts name what changed (checkout-confirmation.ts).
   confirmation_required: { en: "Please review your order and confirm it before paying.", ar: "يُرجى مراجعة طلبك وتأكيده قبل الدفع." },
   total_changed: { en: "Your order total changed. Please review it and confirm again. You have not been charged.", ar: "تغيّر إجمالي طلبك. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
   stock_changed: { en: "Some items are no longer available in the quantity you chose. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. لم يتم خصم أي مبلغ منك." },
   payment_amount_changed: { en: "The payment amount no longer matches your order total. Please confirm again. You have not been charged.", ar: "مبلغ الدفع لم يعد يطابق إجمالي طلبك. يُرجى التأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
-  guest_checkout_not_available: { en: "Guest checkout is not available: every order needs a signed-in customer.", ar: "الشراء كضيف غير متاح: يتطلب كل طلب تسجيل دخول العميل." },
+  // Owner decision 2026-12-04: guest checkout is prohibited platform-wide. Replaces the retired guest_checkout_not_available text.
+  guest_checkout_prohibited: { en: "Guest checkout is not allowed on Sedra: every online order needs a signed-in customer. This cannot be changed for a business.", ar: "الشراء كضيف غير مسموح به في سيدرا: يتطلب كل طلب عبر الإنترنت تسجيل دخول العميل. لا يمكن تغيير ذلك لأي نشاط تجاري." },
+  // A staff-recorded (offline or assisted) order needs a way to identify the customer (ADR 0019 point 6).
+  staff_identification_required: { en: "Enter the customer's phone number or email, or choose an existing customer, to record this order.", ar: "أدخل رقم هاتف العميل أو بريده الإلكتروني، أو اختر عميلًا موجودًا، لتسجيل هذا الطلب." },
+  staff_only: { en: "Only signed-in business staff can record an order for a customer. Online customers sign in to order.", ar: "يمكن لموظفي النشاط التجاري المسجّلين فقط تسجيل طلب لعميل. يسجّل العملاء عبر الإنترنت الدخول لإتمام طلباتهم." },
+  // A staff-assisted booking: a customer_id (API credential, AI connection) must be linked to this business; a refused identity is always this one answer (owner decision 2026-12-04, interim option A).
+  customer_identification_required: { en: "To book for a customer, choose a customer of this business or enter the phone number or email they signed up with. Guest bookings are not allowed.", ar: "لإجراء حجز لعميل، اختر عميلًا من عملاء هذا النشاط التجاري أو أدخل رقم الهاتف أو البريد الإلكتروني الذي سجّل به. الحجز كضيف غير مسموح به." },
+  // A booking recorded by staff for a customer who is not verifiably a customer of this business never takes an online payment (Guardian condition, owner decision 2026-12-04).
+  staff_recorded_no_online_payment: { en: "This booking was recorded by staff and cannot be paid online. Record the payment in the Sedra app.", ar: "تم تسجيل هذا الحجز بواسطة الموظفين ولا يمكن دفعه عبر الإنترنت. سجّل الدفعة في تطبيق سيدرا." },
   // Shopper phone sign-in (ADR 0018).
+  phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
   invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },
   test_number_not_configured: { en: "This test number is not set up. Use a real mobile number", ar: "رقم الاختبار هذا غير مُعدّ. استخدم رقم هاتف محمول حقيقيًا" },

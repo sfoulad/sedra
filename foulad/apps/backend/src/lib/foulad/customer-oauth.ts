@@ -97,7 +97,7 @@ export async function finishOAuth(c: C, provider: "apple" | "google", p: { code?
       return `${ACCOUNT()}/security/link/complete?code=${encodeURIComponent(code)}`
     }
     const s = st.qa === true ? await signInWithProviderTokenQa(c, provider, idToken, st.nonce, name) : await signInWithProviderToken(c, provider, idToken, st.nonce, name)
-    const code = await issueCompletionCode(c, { token: s.token, customer_id: s.customer_id!, return_to: st.return_to })
+    const code = await issueCompletionCode(c, { token: s.token, customer_id: s.customer_id!, return_to: st.return_to, claim_available: (s as any).claim_available === true })
     return `${ACCOUNT()}/signin/complete?code=${encodeURIComponent(code)}`
   } catch (e: any) {
     if (st.link) return `${ACCOUNT()}/security?error=link_failed`

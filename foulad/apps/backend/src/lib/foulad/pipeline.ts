@@ -129,7 +129,9 @@ export async function invoke(
         // One audit row: the pipeline's own denied row (error "forbidden: ... (qa_credential_scope)").
         return await fail(require("./qa-scope").qaScopeError("be used"), "denied")
       }
-      if (t && actor.context === "merchant" && !actor.memberships[t.id]) {
+      // A platform administrator is told plainly they are not a member; anyone else gets the same answer as an unknown
+      // business (no existence oracle).
+      if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) {
         return await fail(new FouladError("not_a_member", `You are not a team member of "${req.tenant}"`), "denied")
       }
       // Unknown and unauthorized tenants produce the same error to avoid tenant enumeration.
@@ -272,7 +274,7 @@ export async function decideApproval(
   // ADR 0015: an AI or integration proposal is decided, and its money actions run, with the approver's merchant
   // permissions only. A platform administrator who is not a member of the business cannot approve it.
   const approver = apr && apr.requested_by_type === "api_client" ? merchantOnlyActor(approverIn) : approverIn
-  if (apr && approverIn.platformAdmin && !approver.platformAdmin && !hasRole(approver, apr.tenant_id, "manager")) {
+  if (apr && (approverIn.platformAdmin || approverIn.platformRole) && !approver.platformAdmin && !hasRole(approver, apr.tenant_id, "manager")) {
     // A platform administrator sees the request but holds no merchant role here: say so (403), not "not found".
     throw new FouladError("forbidden", "AI and integration proposals are decided by the business's owners or managers, by membership", { reason: "merchant_membership_required" })
   }
@@ -295,6 +297,8 @@ export async function decideApproval(
   const decided = { decided_by: approver.id, decided_at: new Date() }
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
+    const onReject = getCapability(apr.capability)?.onReject
+    if (onReject) await onReject(container, approver, apr.input, why)
     await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided, ...(why ? { result: { decision_reason: why } } : {}) })
     await resolved()
     await audit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })

@@ -25,7 +25,7 @@ let orders: Record<string, string>
 const baseCart = () => ({
   id: "cart_1", currency_code: "bhd", sales_channel_id: "sc_1", total: 13.2, subtotal: 12, discount_total: 0, tax_total: 1.2, shipping_total: 0,
   items: [{ id: "li_1", title: "Tea", variant_id: "var_1", quantity: 2, unit_price: 6, total: 12, variant: { manage_inventory: true, allow_backorder: false } }],
-  shipping_methods: [{ id: "sm_1", name: "Pickup", amount: 0 }], promotions: [], payment_collection: { amount: 13.2 },
+  shipping_methods: [{ id: "sm_1", shipping_option_id: "so_pickup", name: "Pickup", amount: 0 }], promotions: [], payment_collection: { amount: 13.2 },
 })
 const container = () => ({ resolve: (k: string) => {
   if (k === ContainerRegistrationKeys.QUERY) return { graph: async ({ entity, filters }: any) => entity === "order_cart" ? { data: orders[filters.cart_id] ? [{ order_id: orders[filters.cart_id] }] : [] } : { data: cart ? [JSON.parse(JSON.stringify(cart))] : [] } }
@@ -131,6 +131,20 @@ describe("verifyConfirmation", () => {
       expect(e.details.reason).toBe("total_changed")
       expect(e.details.changes.map((c: any) => c.kind)).toContain(kind)
     }
+  })
+  it("re-adding the same delivery option at submit (new method row, same option, name and fee) is no change: the confirmation still verifies", async () => {
+    // The storefront posts /shipping-methods again when the shopper submits; Medusa replaces the method row, so its id changes.
+    cart = baseCart(); const t = await confirmed()
+    cart.shipping_methods = [{ id: "sm_2", shipping_option_id: "so_pickup", name: "Pickup", amount: 0 }]
+    await verifyConfirmation(container(), "cart_1", "cus_1", t)
+    expect(changesBetween(snapshotOfCart(baseCart()), snapshotOfCart(cart))).toEqual([])
+  })
+  it("a different delivery option at the same fee still forces reconfirmation", async () => {
+    cart = baseCart(); const t = await confirmed()
+    cart.shipping_methods = [{ id: "sm_2", shipping_option_id: "so_courier", name: "Courier", amount: 0 }]
+    const e: any = await verifyConfirmation(container(), "cart_1", "cus_1", t).catch((x) => x)
+    expect(e?.details?.reason).toBe("total_changed")
+    expect(e.details.changes.map((c: any) => c.kind)).toContain("delivery")
   })
   it("stock sold out meanwhile: 409 stock_changed", async () => {
     const t = await confirmed()

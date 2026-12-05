@@ -354,12 +354,64 @@ const FooterGroup: FC<{ title: string; links: { label: string; href: string }[] 
  * approved central business profile: `ctx.business`), the verification badge, and the store's contact details and social
  * links (the profile's values win over the website's, Core merges them into `ctx.site`).
  */
+const ICON = (d: string) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
+const FOOT_ICONS = {
+  phone: ICON("M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"),
+  whatsapp: ICON("M4 20l1.3-3.9A8 8 0 1 1 8 19L4 20Z"),
+  email: ICON("M4 6h16v12H4zM4 7l8 6 8-6"),
+}
+
+/**
+ * The Sedra theme's footer: the link groups fold away on phones (a native <details> per group, open on wide screens),
+ * the contact details become one row of named icon buttons, and the legal identity (seller's legal name, CR, address)
+ * stays in one small line, as on most modern stores. The same links and details as FooterSite, less height.
+ */
+const FooterCompact: FC<{ ctx: Ctx; shop: any[]; help: any[]; policies: any[] }> = ({ ctx, shop, help, policies }) => {
+  const s = ctx.site
+  const l = ctx.locale
+  const c = contactOf(ctx)
+  const showContact = s?.footer?.show_locations !== false
+  const social = (s?.social ?? []).filter((x: any) => x?.url)
+  const groups = [[ctx.t.footer_shop, shop], [ctx.t.footer_help, help], [ctx.t.footer_policies, policies]] as [string, any[]][]
+  const contacts = showContact ? [
+    c.phone ? { k: "phone", href: `tel:${c.phone.replace(/[^\d+]/g, "")}`, label: `${ctx.t.call} ${c.phone}` } : null,
+    c.whatsapp ? { k: "whatsapp", href: `https://wa.me/${c.whatsapp.replace(/\D/g, "")}`, label: `${ctx.t.whatsapp} ${c.whatsapp}` } : null,
+    c.email ? { k: "email", href: `mailto:${c.email}`, label: c.email } : null,
+  ].filter(Boolean) as { k: keyof typeof FOOT_ICONS; href: string; label: string }[] : []
+  const address = showContact && c.address ? tx(l, c.address) : ""
+  return (
+    <div class="footer-site fc">
+      <div class="fc-groups">
+        {groups.filter(([, links]) => links.length).map(([title, links]) => (
+          <details class="fc-acc">
+            <summary>{title}</summary>
+            <nav aria-label={title}><ul>{links.map((n) => <li><a href={n.href}>{n.label}</a></li>)}</ul></nav>
+          </details>
+        ))}
+      </div>
+      {contacts.length || social.length ? (
+        <div class="fc-row">
+          {contacts.length ? <ul class="plain fc-contact" aria-label={ctx.t.contact_us}>{contacts.map((x) => <li><a href={x.href} aria-label={x.label} title={x.label} rel={x.k === "whatsapp" ? "noopener" : undefined}>{FOOT_ICONS[x.k]}</a></li>)}</ul> : null}
+          {social.length ? <ul class="plain fc-social" aria-label={ctx.t.social}>{social.map((x: any) => <li><a href={x.url} rel="noopener me">{SOCIAL[x.network]?.[l] ?? x.network}</a></li>)}</ul> : null}
+        </div>
+      ) : null}
+      <div class="fc-legal">
+        <SellerIdentity ctx={ctx} />
+        {address ? <p class="small"><bdi>{address}</bdi></p> : null}
+        <VerifiedBadge ctx={ctx} />
+      </div>
+      {s?.footer?.text ? <p class="small foot-text">{tx(l, s.footer.text)}</p> : null}
+    </div>
+  )
+}
+
 export const FooterSite: FC<{ ctx: Ctx }> = ({ ctx }) => {
   const s = ctx.site
   const l = ctx.locale
   const g = footerGroups(s, ctx.navCategories, l)
   const help = [...g.help, { label: ctx.t.account, href: ctx.loggedIn ? "/account" : "/account/login", children: [] }]
   const shop = [{ label: ctx.t.all_products, href: "/products", children: [] }, ...g.shop]
+  if (ctx.render?.design === "sedra") return <FooterCompact ctx={ctx} shop={shop} help={help} policies={g.policies} />
   const c = contactOf(ctx)
   const showContact = s?.footer?.show_locations !== false && !!(c.email || c.phone || c.whatsapp || c.address || c.opening_hours)
   const legal = !!(tx(l, ctx.business?.legal_name) || ctx.business?.cr_number)

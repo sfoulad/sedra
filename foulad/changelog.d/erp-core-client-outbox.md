@@ -1,0 +1,9 @@
+Core to ERP integration: signed gateway client, financial event outbox, provisioning, master data and catch-up sweep (off by default)
+
+- Core ([ADR 0021](docs/adr/0021-core-to-erp-financial-event-outbox.md)): module `foulad_erp` with `foulad_erp_business` (stable ERP business id per tenant, provisioning state and agent step) and `foulad_erp_outbox` (durable events, unique deterministic `event_id`, actor attribution, `depends_on`, `meta`, `pending`/`sent`/`applied`/`failed_permanent`, backoff). Migration generated with `medusa db:generate foulad_erp` (additive).
+- Client aligned with sedra-erp PR #9: envelope `{event, actor, correlation_id}`, Frappe-wrapped answers, signed headers, per-attempt nonce, 401 and 5xx retried, 403/422 permanent. Provisioning, status and reconcile calls per PR #10.
+- Events (PR #9 to #12): order.invoiced, payment.captured, deposit.received, order.cancelled, order.returned, payment.refunded, product.upserted, customer.upserted, profile.updated; payout.settled and chargeback.opened builders are ready but Core has no source data yet. Delivery is dependency-ordered; Core mirrors ERP's validator before sending.
+- Jobs: `sedra-erp-outbox` (provisioning step then delivery, every minute) and `sedra-erp-sweep` (catch-up of facts whose subscriber enqueue failed, plus reconcile, every 10 minutes).
+- Gates: `SEDRA_ERP_SYNC` (unset = off) AND `settings.test_business === true`; gateway variables `SEDRA_ERP_GATEWAY_URL`, `SEDRA_ERP_KEY_ID`, `SEDRA_ERP_SIGNING_SECRET` (names only). Real merchants are not approved.
+- Capabilities (additive, behind the flag): `accounting.sync_status` (read) and `accounting.retry_failed` (approval; also asks for provisioning again). No existing contract changes.
+- Docs: `docs/contracts/erp-gateway.md`. Tests: `erp-client.unit.spec.ts`, `erp-events.unit.spec.ts` (golden events validated by ERP's own validator), `integration-tests/http/erp-outbox.spec.ts`.

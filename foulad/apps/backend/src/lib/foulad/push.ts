@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { isTestTenantId, recipientsAllowedWithStats } from "./qa-visibility"
+import { authorizedRecipients } from "./notification-scope"
 
 /**
  * Apple Push Notification service (token-based auth, HTTP/2). Configure:
@@ -70,6 +71,14 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
   let ids = [...new Set(userIds)].filter(Boolean)
   if (!ids.length) return { sent: 0 }
   const n = await enrich(container, input)
+  // Tenant isolation (notification-scope.ts): only people entitled to this notification receive it. Fails closed.
+  try {
+    ids = await authorizedRecipients(container, n.tenant_id, ids, String(n.data.type ?? "general"))
+  } catch (e: any) {
+    logger.warn(`[sedra] notification recipients check failed, nothing sent: ${e?.message ?? e}`)
+    ids = []
+  }
+  if (!ids.length) return { sent: 0 }
   // Test-business activity reaches QA identities only (qa-visibility.ts); account-level and platform alerts are unaffected.
   if (n.tenant_id && !ACCOUNT_LEVEL_TYPES.has(String(n.data.type))) {
     try {
@@ -112,14 +121,13 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
   return { sent }
 }
 
-/** Humans who should hear about a business event: platform admins + tenant managers/owners (+ the vendor's team for vendor events). */
+/**
+ * Humans who should hear about a business event: that business's managers and owners (+ the vendor's team for vendor
+ * events). Platform administrators are never added for their platform role (tenant isolation, notification-scope.ts);
+ * one who is a member of the business is included as a member.
+ */
 export async function recipientsFor(container: any, tenantId: string, vendorId?: string | null) {
   const tenants = container.resolve(TENANT_MODULE)
-  // A test business's events go to its own (QA) members only: platform administrators are not added (qa-visibility.ts).
-  const admins = (await isTestTenantId(container, tenantId)) ? [] : await tenants.listPlatformAdmins({}, { take: 50 })
   const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: ["manager", "owner"] }, { take: 200 })
-  return [
-    ...admins.map((a: any) => a.user_id),
-    ...members.filter((m: any) => !m.vendor_id || (vendorId && m.vendor_id === vendorId)).map((m: any) => m.actor_id),
-  ]
+  return members.filter((m: any) => !m.vendor_id || (vendorId && m.vendor_id === vendorId)).map((m: any) => m.actor_id)
 }

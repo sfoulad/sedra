@@ -46,6 +46,7 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
   "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
   "business.profile.update": { en: "Business profile change proposed by an assistant: review and approve (legal identity: owner)", ar: "تغيير مقترح في ملف النشاط التجاري: راجعه ووافق عليه (الهوية القانونية: المالك)" },
+  "marketplace.participants.approve": { en: "A business applied to sell in the marketplace: review and admit it", ar: "نشاط تجاري طلب البيع في السوق: راجعه ووافق على انضمامه" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

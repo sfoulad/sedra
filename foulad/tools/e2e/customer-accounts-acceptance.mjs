@@ -18,7 +18,7 @@ import fs from "node:fs"
 import { allowPermanentQaId, guardSecrets } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
-import { QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER, confirmCheckout, qaCheckoutPolicy, qaPhoneFromEnv, signInQaCustomer } from "./lib/qa-customer.mjs"
+import { QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER, checkoutSettingsMismatches, confirmCheckout, guestRefusalMismatch, qaCheckoutPolicy, qaPhoneFromEnv, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
@@ -79,7 +79,9 @@ await check("providers and passwordless email: real addresses need an email prov
   if (D15) {
     // D15: in the QA context customer email codes and passwords are closed; mobile number with a code is the way in.
     const p = await http("GET", "/sedra/customer/auth/providers", { pk: PK })
-    assert(p.status === 200 && p.json.customer_auth_v2 === true && p.json.email === false && p.json.phone === true, JSON.stringify(p.json).slice(0, 300))
+    // Email is off for customers (reason not_offered_to_customers). Phone is a boolean: it reads true in qa mode and, with SEDRA_CUSTOMER_AUTH_V2=1,
+    // only once production SMS is activated; the QA test-number sign-in below works either way, so its value is not asserted here.
+    assert(p.status === 200 && p.json.customer_auth_v2 === true && p.json.email === false && typeof p.json.phone === "boolean" && p.json.methods?.email?.reason === "not_offered_to_customers", JSON.stringify(p.json).slice(0, 300))
     const email = `cust-${rid()}@example.com`
     const closed = await http("POST", "/sedra/customer/auth/email/start", { pk: PK, body: { email }, dev: true })
     assert(closed.status === 403 && closed.json.error.details.reason === "customer_sign_in_method_retired" && closed.json.test_code === undefined, `email start ${closed.status} ${JSON.stringify(closed.json).slice(0, 200)}`)
@@ -90,12 +92,11 @@ await check("providers and passwordless email: real addresses need an email prov
     const login = await http("POST", "/auth/customer/emailpass", { pk: PK, body: { email, password: `Qa-${rid()}-pass` } })
     assert(login.status === 403 && login.json.code === "customer_sign_in_method_retired", `password sign-in ${login.status}`)
     // A wrong code is refused (the code is never printed); the right one signs in; a second sign-in is the same account.
-    const q = qaPhoneFromEnv()
-    const start = await http("POST", "/sedra/customer/auth/phone/start", { pk: PK, body: { phone: q.phone, recaptcha: { version: "v2", token: QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER } } })
-    assert(start.status === 200 && start.json.verification_id, `phone start ${start.status} reason ${start.json?.error?.details?.reason}`)
-    const wrong = await http("POST", "/sedra/customer/auth/phone/verify", { pk: PK, body: { verification_id: start.json.verification_id, code: q.code === "000000" ? "111111" : "000000" } })
-    assert(wrong.status === 401 && wrong.json.error.details.reason === "invalid_code", `wrong code ${wrong.status}`)
-    const first = await signInQaCustomer({ base: BASE, publishableKey: PK })
+    // Sign in first: a refusal here (missing variables, captcha, App Check) is reported by name, not as a bare status.
+    // One code request (per-number limits apply to test numbers too): the wrong code is refused on the same verification, then the
+    // right one signs in; a later sign-in (the cached session of this run) is the same account.
+    const first = await signInQaCustomer({ base: BASE, publishableKey: PK, wrongCodeFirst: true })
+    assert(first.wrongCode.status === 401 && first.wrongCode.reason === "invalid_code", `wrong code ${first.wrongCode.status} ${first.wrongCode.reason}`)
     const again = await signInQaCustomer({ base: BASE, publishableKey: PK })
     assert(first.customer_id === again.customer_id, "second sign-in made a duplicate account")
     ctx.A = { ...again }
@@ -276,6 +277,16 @@ await check("wishlist per store, marketing consent by the customer, sign-in meth
   assert(last.status === 409 && last.json.error.details.reason === "last_method", `last method ${last.status}`)
 })
 
+// Guest checkout is prohibited platform-wide (owner 2026-12-04): a read-only look at what qa-shop publishes (no cart, no write).
+if (D15) {
+  await check("guest checkout prohibited: qa-shop's public checkout settings report guest_checkout false and policy sign_in_required", async () => {
+    const t = await http("GET", "/store/sedra/tenant", { pk: PK })
+    assert(t.status === 200, `tenant ${t.status}`)
+    const bad = checkoutSettingsMismatches(t.json.tenant?.checkout)
+    assert(bad.length === 0, bad.join("; "))
+  })
+}
+
 await check("guest orders are claimed only after the email is proved", async () => {
   const email = `guest-${rid()}@example.com`
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
@@ -291,9 +302,12 @@ await check("guest orders are claimed only after the email is proved", async () 
     // D15: no guest orders exist on a test business, so there is nothing to claim: a guest can neither start a payment session nor
     // complete the cart. (Claiming by a proved email has no equivalent here: email cannot be proved for customers.)
     const gs = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
-    assert(gs.status === 401 && gs.json?.code === "sign_in_required" && gs.json?.error?.details?.reason === "sign_in_required", `D15: guest payment session ${gs.status} ${JSON.stringify(gs.json).slice(0, 200)}`)
+    assert(!guestRefusalMismatch(gs) && gs.json?.code === "sign_in_required", `D15: guest payment session refused? ${guestRefusalMismatch(gs)}`)
     const gc = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
-    assert(gc.status === 401 && gc.json?.code === "sign_in_required", `D15: guest completion ${gc.status} ${JSON.stringify(gc.json).slice(0, 200)}`)
+    assert(!guestRefusalMismatch(gc) && gc.json?.code === "sign_in_required", `D15: guest completion refused? ${guestRefusalMismatch(gc)}`)
+    // The refused guest cart did not turn into an order: it is still open.
+    const still = await http("GET", `/store/carts/${cart.id}?fields=id,completed_at`, { pk: PK })
+    assert(still.status === 200 && !still.json.cart?.completed_at, `D15: refused guest cart was completed ${still.status}`)
     return
   }
   await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
@@ -334,7 +348,7 @@ await check("data export and account deletion (orders stay with the store; signi
   assert(no.status === 400, "delete without confirmation")
   const del = await me(target.token, "/account/delete", { method: "POST", body: { confirm: "DELETE" } })
   assert(del.status === 200, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
-  const fresh = D15 ? await signInQaCustomer({ base: BASE, publishableKey: PK, slot: ctx.B ? 2 : 1 }) : await emailSignIn(ctx.B.email)
+  const fresh = D15 ? await signInQaCustomer({ base: BASE, publishableKey: PK, slot: ctx.B ? 2 : 1, fresh: true }) : await emailSignIn(ctx.B.email)
   assert(fresh.customer_id !== target.customer_id, "deleted account came back")
 })
 

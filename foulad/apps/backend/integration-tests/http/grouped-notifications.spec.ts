@@ -58,8 +58,9 @@ medusaIntegrationTestRunner({
       })
 
       it("returns prominence, grouping keys and targets; never a flat display_name", async () => {
-        const r = await inbox(ctx.tA)
-        expect(r.notifications).toHaveLength(4)
+        // A belongs to two businesses: each inbox call names one (P0 2026-12-05); account items are their own context.
+        const r = { notifications: [...(await inbox(ctx.tA, `?tenant_id=${ctx.t.id}`)).notifications, ...(await inbox(ctx.tA, "?tenant_id=account")).notifications] }
+        expect(r.notifications).toHaveLength(3)
         const apr = r.notifications.find((n: any) => n.type === "approval")
         expect(apr).toMatchObject({ tenant_id: ctx.t.id, specialist: "finance", severity: "info", requires_action: true, action_resolved_at: null, target: { kind: "approval", id: ctx.apr.id } })
         expect(apr.data.sender).toMatchObject({ key: "finance", display_name: "Zain", role: { en: "Finance", ar: "المالية" }, avatar_ref: expect.stringMatching(/^look:v1:/) })
@@ -76,9 +77,9 @@ medusaIntegrationTestRunner({
       it("Sedra-Apple compat: top-level specialist and origin are strings or null, also for malformed legacy rows", async () => {
         // A legacy row written before CORE-105 with a non-string data.specialist and no new columns set.
         await (getContainer().resolve(APP_ACCESS_MODULE) as any).createAppNotifications({ user_id: ctx.a, tenant_id: null, type: "general", title: "Legacy", body: "b", data: { type: "general", specialist: { key: "finance" }, display_name: "Flat" } })
-        const r = await api.get("/sedra/app/notifications", H(ctx.tA))
+        const r = await api.get("/sedra/app/notifications?tenant_id=account", H(ctx.tA))
         expect(r.status).toBe(200)
-        expect(r.data.notifications).toHaveLength(5)
+        expect(r.data.notifications).toHaveLength(2)
         for (const n of r.data.notifications) {
           expect(n.specialist === null || typeof n.specialist === "string").toBe(true)
           if ("origin" in n) expect(n.origin === null || typeof n.origin === "string").toBe(true)
@@ -103,22 +104,33 @@ medusaIntegrationTestRunner({
         expect((await sum(ctx.tB, `?tenant_id=${ctx.t.id}`)).totals).toEqual({ unread: 3, requires_action: 1 })
         // Unknown tenant: empty totals, the same as the list's empty page.
         const unk = await sum(ctx.tA, "?tenant_id=ten_does_not_exist")
-        expect(unk).toEqual({ group_by: "specialist", groups: [], totals: { unread: 0, requires_action: 0 } })
+        expect(unk).toMatchObject({ group_by: "specialist", groups: [], totals: { unread: 0, requires_action: 0 } })
         expect((await inbox(ctx.tA, "?tenant_id=ten_does_not_exist")).notifications).toEqual([])
-        // Without tenant_id nothing changes.
-        expect((await sum(ctx.tA, "")).totals).toEqual({ unread: 4, requires_action: 1 })
+        // Without tenant_id, someone with two businesses gets no business figures (fail closed, P0 2026-12-05).
+        expect(await sum(ctx.tA, "")).toMatchObject({ totals: { unread: 0, requires_action: 0 }, business_context_required: true })
         expect((await api.get("/foulad/app/notifications/summary?tenant_id=" + ctx.t.id, H(ctx.tA))).data.totals).toEqual({ unread: 2, requires_action: 1 })
       })
 
+      it("the list's unread_count follows its business selection; unread_count_all only on the account-level call", async () => {
+        expect(await inbox(ctx.tA)).toMatchObject({ notifications: [], unread_count: 0, unread_count_all: 4, business_context_required: true })
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t.id}`)).toMatchObject({ unread_count: 2, unread_count_all: 2 })
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t2.id}`)).toMatchObject({ unread_count: 1, unread_count_all: 1 })
+        expect(await inbox(ctx.tA, "?tenant_id=account")).toMatchObject({ unread_count: 1, unread_count_all: 1 })
+        // unread=1 narrows the list, not the count.
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t.id}&unread=1`)).toMatchObject({ unread_count: 2 })
+        expect(await inbox(ctx.tA, "?tenant_id=ten_does_not_exist")).toMatchObject({ unread_count: 0, unread_count_all: 0 })
+        // B's count is B's own only.
+        expect(await inbox(ctx.tB, `?tenant_id=${ctx.t.id}`)).toMatchObject({ unread_count: 3, unread_count_all: 3 })
+      })
+
       it("summary counts unread and requires_action per specialist and per tenant, for the caller only", async () => {
-        const s = (await api.get("/sedra/app/notifications/summary?group_by=specialist", H(ctx.tA))).data
+        const s = (await api.get(`/sedra/app/notifications/summary?group_by=specialist&tenant_id=${ctx.t.id}`, H(ctx.tA))).data
         expect(s.group_by).toBe("specialist")
         expect(s.groups).toEqual(expect.arrayContaining([
           { key: "finance", unread: 1, requires_action: 1 },
-          { key: "sales", unread: 2, requires_action: 0 },
-          { key: "general", unread: 1, requires_action: 0 },
+          { key: "sales", unread: 1, requires_action: 0 },
         ]))
-        expect(s.totals).toEqual({ unread: 4, requires_action: 1 })
+        expect(s.totals).toEqual({ unread: 2, requires_action: 1 })
         const t = (await api.get("/sedra/app/notifications/summary?group_by=tenant", H(ctx.tA))).data
         expect(t.groups).toEqual(expect.arrayContaining([
           { key: ctx.t.id, tenant_id: ctx.t.id, unread: 2, requires_action: 1 },
@@ -133,13 +145,13 @@ medusaIntegrationTestRunner({
       })
 
       it("marks read and unread by ids and by filter; another person's ids are ignored", async () => {
-        const mine = (await inbox(ctx.tA)).notifications
+        const mine = (await inbox(ctx.tA, `?tenant_id=${ctx.t.id}`)).notifications
         const theirs = (await inbox(ctx.tB)).notifications
         // B tries to mark A's notifications: nothing changes for A.
         let r = await api.post("/sedra/app/notifications/read", { ids: mine.map((n: any) => n.id) }, H(ctx.tB))
         expect(r.status).toBe(200)
         expect(r.data).toEqual({ marked_read: 0 })
-        expect((await inbox(ctx.tA)).unread_count).toBe(4)
+        expect((await inbox(ctx.tA)).unread_count_all).toBe(4)
 
         // Legacy body still works (Build 12/13): ids.
         r = await api.post("/sedra/app/notifications/read", { ids: [mine[0].id, theirs[0].id] }, H(ctx.tA))
@@ -164,22 +176,29 @@ medusaIntegrationTestRunner({
         // Unread by filter, then all read (legacy body).
         r = await api.post("/sedra/app/notifications/unread", { tenant_id: ctx.t.id }, H(ctx.tA))
         expect(r.data).toEqual({ marked_unread: 1 })
+        // "All" without a business is refused for someone with two (fail closed); per business it acts there only.
         r = await api.post("/sedra/app/notifications/read", { all: true }, H(ctx.tA))
-        expect(r.data).toEqual({ marked_read: 3 }) // approval, order_1 (marked unread again) and order_2
-        expect((await inbox(ctx.tA, "?unread=1")).notifications).toHaveLength(0)
+        expect(r.data).toEqual({ marked_read: 0 })
+        r = await api.post("/sedra/app/notifications/read", { all: true, tenant_id: ctx.t.id }, H(ctx.tA))
+        expect(r.data).toEqual({ marked_read: 2 }) // approval and order_1 (marked unread again)
+        expect((await inbox(ctx.tA, `?tenant_id=${ctx.t2.id}`)).unread_count).toBe(1)
+        r = await api.post("/sedra/app/notifications/read", { all: true, tenant_id: ctx.t2.id }, H(ctx.tA))
+        expect(r.data).toEqual({ marked_read: 1 })
+        expect((await inbox(ctx.tA)).unread_count_all).toBe(0)
         expect((await inbox(ctx.tB)).unread_count).toBe(3)
 
         // Validation: an empty body and someone else's user_id are refused.
         expect((await api.post("/sedra/app/notifications/unread", {}, H(ctx.tA))).status).toBe(400)
         expect((await api.post("/sedra/app/notifications/read", { all: true, user_id: ctx.b }, H(ctx.tA))).status).toBe(400)
         // The /foulad alias behaves identically.
-        expect((await api.post("/foulad/app/notifications/unread", { all: true }, H(ctx.tA))).data).toEqual({ marked_unread: 4 })
+        expect((await api.post("/foulad/app/notifications/unread", { all: true, tenant_id: ctx.t.id }, H(ctx.tA))).data).toEqual({ marked_unread: 2 })
       })
 
       it("list filters by group and requires_action, within the caller's own notifications", async () => {
         expect((await inbox(ctx.tA, `?tenant_id=${ctx.t2.id}`)).notifications.map((n: any) => n.data.order_id)).toEqual(["order_2"])
-        expect((await inbox(ctx.tA, "?specialist=general")).notifications.map((n: any) => n.type)).toEqual(["account_security"])
-        expect((await inbox(ctx.tA, "?requires_action=1")).notifications.map((n: any) => n.type)).toEqual(["approval"])
+        expect((await inbox(ctx.tA, "?tenant_id=account&specialist=general")).notifications.map((n: any) => n.type)).toEqual(["account_security"])
+        expect((await inbox(ctx.tA, `?tenant_id=${ctx.t.id}&requires_action=1`)).notifications.map((n: any) => n.type)).toEqual(["approval"])
+        expect((await inbox(ctx.tA, "?requires_action=1")).notifications).toEqual([])
         expect((await inbox(ctx.tB, `?tenant_id=${ctx.t2.id}`)).notifications).toHaveLength(0)
       })
 
@@ -187,12 +206,12 @@ medusaIntegrationTestRunner({
         const r = await api.post(`/sedra/app/approvals/${ctx.apr.id}/decide`, { decision: "reject" }, H(ctx.tB))
         expect(r.status).toBe(200)
         for (const token of [ctx.tA, ctx.tB]) {
-          const apr = (await inbox(token)).notifications.find((n: any) => n.type === "approval")
+          const apr = (await inbox(token, `?tenant_id=${ctx.t.id}`)).notifications.find((n: any) => n.type === "approval")
           expect(apr.requires_action).toBe(false)
           expect(apr.action_resolved_at).toBeTruthy()
-          expect((await inbox(token, "?requires_action=1")).notifications).toHaveLength(0)
+          expect((await inbox(token, `?tenant_id=${ctx.t.id}&requires_action=1`)).notifications).toHaveLength(0)
         }
-        const s = (await api.get("/sedra/app/notifications/summary?group_by=specialist", H(ctx.tA))).data
+        const s = (await api.get(`/sedra/app/notifications/summary?group_by=specialist&tenant_id=${ctx.t.id}`, H(ctx.tA))).data
         expect(s.totals.requires_action).toBe(0)
       })
 

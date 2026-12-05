@@ -7,6 +7,7 @@ import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
 import { customerAuthV2ForTenantId } from "../customer-auth-v2"
+import { customerIdentificationRequired, isLinkedCustomer, isStaffRecorded, staffRecordedNoOnlinePayment } from "./staff-customer"
 
 /**
  * Booking engine. Invariants:
@@ -68,15 +69,38 @@ const lock = (trx: any, ids: string[]) => Promise.all([...new Set(ids)].sort().m
 
 export type HoldInput = {
   serviceId: string; locationId: string; staffId?: string; startsAt: Date
-  customerId?: string | null; guest?: { name: string; email?: string; phone?: string } | null
+  customerId?: string | null; guest?: { name?: string | null; email?: string | null; phone?: string | null } | null
+  /** Interim (owner 2026-12-04, option A): a booking recorded by signed-in staff with a typed contact that matched no customer of this business ("staff_recorded"). Needs guest with a phone or an email and a `user:` createdBy. */
+  staffRecorded?: boolean
   channel: string; createdBy: string; idempotencyKey?: string; customerNote?: string
   holdMinutes?: number; now?: Date
   /** Rescheduling: the booking being moved does not block its own new time. */
   excludeBookingId?: string
 }
 
-/** Creates a temporary hold (or replays an idempotent request). Returns the booking and, for guests, a one-time access token. */
+/** Online booking channels (the shopper's own device): guest checkout is prohibited there (owner 2026-12-04). Staff channels (app, mcp, api) are the offline path. */
+export const ONLINE_BOOKING_CHANNELS = ["website", "marketplace"]
+
+/** v2 (flag on, for the booking's business): no online booking without a signed-in customer. The last stop for any caller; the store routes check first. */
+async function assertOnlineCustomer(c: Ctx, tenantId: string | null | undefined, customerId: string | null | undefined) {
+  if (!customerId && (await customerAuthV2ForTenantId(c.container, tenantId ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to book", { reason: "sign_in_required" })
+}
+
+/** Creates a temporary hold (or replays an idempotent request). Returns the booking and, for a legacy online guest (flag off), a one-time access token. */
 export async function createHold(c: Ctx, inp: HoldInput) {
+  // D15 (flag on): a hold made on an online channel belongs to a signed-in customer.
+  if (ONLINE_BOOKING_CHANNELS.includes(inp.channel)) {
+    await assertOnlineCustomer(c, c.tenantId, inp.customerId)
+  }
+  // Owner decision 2026-12-04 (option A, interim): a hold made from the merchant side (app, API credential, AI connection, any other non-online channel)
+  // names a customer already linked to this business, or is recorded by a signed-in staff member as "staff_recorded" with the typed contact (a phone or an
+  // email). Nothing else: no guest for an API credential or AI connection. The last stop for any caller; the capability resolves the identity first.
+  // Moving an existing booking (excludeBookingId) carries its identity over unchanged: it creates no new booking identity.
+  else if (!inp.excludeBookingId) {
+    const recorded = !inp.customerId && !!inp.staffRecorded && String(inp.createdBy).startsWith("user:") && !!(inp.guest?.phone || inp.guest?.email)
+    const linked = !!inp.customerId && !inp.guest && !inp.staffRecorded && (await isLinkedCustomer(c.container, c.tenantId, inp.customerId))
+    if (!recorded && !linked) throw customerIdentificationRequired()
+  }
   const svc = c.container.resolve(BOOKING_MODULE)
   const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   if (inp.idempotencyKey) {
@@ -99,10 +123,11 @@ export async function createHold(c: Ctx, inp: HoldInput) {
   const reqs: Array<{ type: string; quantity: number }> = service.resource_requirements ?? []
   const resources = reqs.length ? await svc.listBookingResources({ tenant_id: c.tenantId, location_id: location.id, type: reqs.map((r) => r.type), status: "active" }, { take: 500 }) : []
   const candidates = inp.staffId ? [inp.staffId] : slot.staff.map((s) => s.id)
-  const accessToken = inp.guest ? crypto.randomBytes(24).toString("base64url") : null
+  const accessToken = inp.guest && !inp.staffRecorded ? crypto.randomBytes(24).toString("base64url") : null
   const id = generateEntityId(undefined, "bkg")
   const holdMs = Math.min(Math.max(inp.holdMinutes ?? 10, 2), 30) * MIN
-  const needsPayment = plan.mode === "deposit" || plan.mode === "full"
+  // A staff_recorded booking never gets an online payment collection (no payment session can exist for it).
+  const needsPayment = (plan.mode === "deposit" || plan.mode === "full") && !inp.staffRecorded
 
   await knex.transaction(async (trx: any) => {
     await lock(trx, [...candidates, ...resources.map((r: any) => r.id)])
@@ -129,7 +154,7 @@ export async function createHold(c: Ctx, inp: HoldInput) {
     await trx("foulad_booking").insert({
       id, tenant_id: c.tenantId, reference: reference(), location_id: location.id, service_id: service.id, staff_id: staffId,
       resource_ids: JSON.stringify(picks.map((p) => p.id)), customer_id: inp.customerId ?? null,
-      guest: inp.guest ? JSON.stringify({ ...inp.guest, token_hash: accessToken ? sha(accessToken) : null }) : null,
+      guest: inp.guest ? JSON.stringify({ ...inp.guest, ...(inp.staffRecorded ? { identity: "staff_recorded" } : {}), token_hash: accessToken ? sha(accessToken) : null }) : null,
       starts_at: b.starts_at, ends_at: b.ends_at, block_starts_at: b.block_starts_at, block_ends_at: b.block_ends_at,
       status, hold_expires_at: new Date(Date.now() + holdMs),
       price: MathBN.convert(service.price).toString(), raw_price: raw(service.price), currency_code: service.currency_code,
@@ -188,6 +213,8 @@ async function emitStatus(c: Ctx, bookingId: string, from: string | null, to: st
 
 /** Creates a payment session on the booking's collection with a provider the business has enabled. */
 export async function startPayment(c: Ctx, booking: any, providerId: string, tenantProviders: string[], data?: Record<string, unknown>) {
+  // A staff_recorded booking (typed contact, unverified) never takes an online payment, whoever calls (owner 2026-12-04, Guardian condition).
+  if (isStaffRecorded(booking)) throw staffRecordedNoOnlinePayment()
   if (!["deposit", "full"].includes(booking.payment_mode)) throw new FouladError("conflict", "This booking does not take online payment")
   if (booking.status !== "hold") throw new FouladError("conflict", "Payment can only be started while the booking is on hold")
   // D15 (flag on): no guest payment bypass, whoever calls (routes check the requester; this is the last stop for any caller).
@@ -204,10 +231,21 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
  * Confirms a hold. For deposit/full bookings the payment session is authorized and captured server-side;
  * a browser redirect is never taken as proof of payment.
  */
-export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean } = {}) {
+export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean; online?: boolean; staff?: boolean } = {}) {
   const svc = c.container.resolve(BOOKING_MODULE)
   const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
   if (!b) throw new FouladError("not_found", "Booking not found")
+  // D15 (flag on): the shopper's own confirmation (online: true, set by the store route) needs a booking that belongs to a signed-in customer, also when no money is due.
+  if (o.online) {
+    await assertOnlineCustomer(c, b.tenant_id, b.customer_id)
+  }
+  // A staff_recorded booking is never reachable by the shopper's own (online) confirmation or payment.
+  if (o.online && isStaffRecorded(b)) throw staffRecordedNoOnlinePayment()
+  // Merchant-side confirmation (staff: true, set by bookings.confirm): a customer linked to this business, or a staff_recorded booking confirmed by a signed-in staff member.
+  if (o.staff) {
+    const ok = b.customer_id ? await isLinkedCustomer(c.container, c.tenantId, b.customer_id) : isStaffRecorded(b) && String(actor).startsWith("user:")
+    if (!ok) throw customerIdentificationRequired()
+  }
   if (b.status !== "hold") throw new FouladError("conflict", `Booking is ${b.status}`)
   if (b.hold_expires_at && new Date(b.hold_expires_at) < new Date()) {
     await transition(c, b.id, "expired", "system:hold-expiry")
@@ -217,7 +255,8 @@ export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: {
   if (fees && !o.acceptPolicy) throw new FouladError("invalid_input", "The cancellation policy must be accepted", { reason: "policy_not_accepted", policy: b.policy_snapshot.cancellation })
   let paid = MathBN.convert(0)
   let paymentStatus = b.payment_status
-  if (["deposit", "full"].includes(b.payment_mode) && !o.skipPayment) {
+  // A staff_recorded booking takes no online payment: it confirms without one, and staff record any payment offline (payments.record).
+  if (["deposit", "full"].includes(b.payment_mode) && !o.skipPayment && !isStaffRecorded(b)) {
     if (!b.customer_id && (await customerAuthV2ForTenantId(c.container, b.tenant_id ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to pay for this booking", { reason: "sign_in_required" })
     const pay = c.container.resolve(Modules.PAYMENT)
     const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payment_sessions"] })
@@ -289,7 +328,7 @@ export async function rescheduleBooking(c: Ctx, bookingId: string, actor: string
   }
   if (new Date(b.starts_at).getTime() === o.startsAt.getTime() && (!o.staffId || o.staffId === b.staff_id)) throw new FouladError("conflict", "The booking is already at that time")
   // Hold the new time; the booking being moved does not block it (its time is released below).
-  const held = await createHold(c, { serviceId: b.service_id, locationId: b.location_id, staffId: o.staffId, startsAt: o.startsAt, customerId: b.customer_id, guest: b.guest ? { name: b.guest.name, email: b.guest.email, phone: b.guest.phone } : null, channel: o.channel, createdBy: actor, excludeBookingId: b.id })
+  const held = await createHold(c, { serviceId: b.service_id, locationId: b.location_id, staffId: o.staffId, startsAt: o.startsAt, customerId: b.customer_id, guest: b.guest ? { name: b.guest.name, email: b.guest.email, phone: b.guest.phone } : null, staffRecorded: isStaffRecorded(b), channel: o.channel, createdBy: actor, excludeBookingId: b.id })
   const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   await knex.transaction(async (trx: any) => {
     const old = (await trx.raw(`select status from foulad_booking where id = ? for update`, [b.id])).rows[0]

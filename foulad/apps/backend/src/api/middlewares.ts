@@ -319,7 +319,8 @@ export default defineMiddlewares({
       { matcher: `${p}/auth/handoff`, methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     ] as any[]),
     { matcher: "/store/sedra/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
-    // Booking: signed-in customers book as themselves; guests are allowed (token-based access).
+    // Booking: signed-in customers book as themselves. Anonymous requests reach the route only for browsing (services, availability) and, with customer
+    // authentication v2 off (rollback), token-based guest access; with v2 on the routes refuse holds, confirmation and payment without a customer.
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },

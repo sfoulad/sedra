@@ -4,6 +4,94 @@
 
 - Docs: `docs/capability-matrix.md` is now the single production capability registry, built from the code on `foulad/main` and the production switches read on 2026-12-03: every capability's production state, its exact gate, credentials, spend, whether it is safe to switch on, the permanent QA and money controls, and the ordered owner actions. `production-readiness.md` and `limitations.md` now point to it; stale statuses corrected in the README, `environment-inventory.md` (customer Google and Apple credentials are set, `SEDRA_CUSTOMER_AUTH_V2=qa`), `living-office-contracts.md`, `mcp-authorization.md`, `living-workforce-engine.md` (workforce is off in production) and `claude-api-product-intelligence-config.md` (`SEDRA_OWNER_ACTOR_IDS` is set). No code change.
 
+## Unreleased (staff-assisted bookings: interim rules, option A, owner decision 2026-12-04)
+
+- Core: staff-assisted bookings are not a workaround for the prohibition of online guest checkout. `bookings.hold` from an API credential, AI connection or device accepts `customer_id` of a customer already linked to the business only (`contact` and `guest`: 403 `staff_only`; missing or unlinked: 409 `customer_identification_required`). Signed-in staff may send `contact` (or the deprecated `guest`, which the shipped Sedra app sends and which keeps working; a phone or an email is required): a verified contact of a customer already linked to the business links the booking, anything else records it as `staff_recorded` with the typed contact and an identical response. No customer and no business-customer link is created.
+- `staff_recorded` bookings never take an online payment (409 `staff_recorded_no_online_payment`: no payment collection, payment route, deposit checkout or payment session), are never attached or claimed without the customer's own sign-in and claim proof, and are invisible to storefront and shopper routes. Staff confirm them without online money; offline payment recording stays. `createHold` and `confirmHold` re-check as the last stop. Rescheduling or reassigning keeps a booking's identity.
+- Contract (additive; compat suite unchanged): `bookings.hold` gains optional `contact`; the booking view gains `identity`; `bookings.confirm` keeps `{ id, accept_policy }`; the schema refinement "customer_id or guest is required" is replaced by the checks above. MCP `bookings_hold` gains only the optional `contact` property (`mcp-tools-baseline.json`). Existing app builds keep working. Interim until the next Apple build (centralized customer picker and controlled walk-in process), then the contract becomes strict; see `docs/contracts/staff-booking-identification.md`.
+- Docs: ADR 0019 offline amendment points 6 and 7, `docs/app-api.md`, `docs/contracts/staff-booking-identification.md`, `docs/contracts/guest-checkout-prohibited.md`. Tests: `staff-booking-identification.unit.spec.ts`, `staff-recorded-shopper-routes.unit.spec.ts`; `tools/e2e/booking-acceptance.mjs` covers each rule.
+
+## Unreleased (QA test numbers under SEDRA_CUSTOMER_AUTH_V2=1, production blocker)
+
+- Core: under mode `1` (production) the QA context is now set by the middleware too, and the App Check exemption for a fictional test number holds in modes `qa` and `1`, only when: shopper purpose, the exact fictional pattern AND a configured test number, and a QA context (a flagged test business's publishable key, or a signed, unexpired QA link). A real number is never exempt; a token that is sent is still verified; rate limits still apply on the exempt path.
+- Containment on the identity: a test-number-only customer cannot be handed off to, linked to, check out at, pay at or book at a real business (`startHandoff`, `exchangeHandoff`, `POST /store/foulad/customers/link` now check `assertQaCustomerAllowed`), and cannot claim or merge into a real customer's central account (`claimEarlierAccount`). The admin phone status adds `qa_exemption` and each use logs one line under `1`. The US stays out of the offered countries. ADR 0018 (exception) and ADR 0019 point 7 record the exception and its removal condition. No contract change beyond the additive `qa_exemption` field.
+
+## Unreleased (guest checkout is prohibited, owner decision 2026-12-04)
+
+- Core, behind `SEDRA_CUSTOMER_AUTH_V2` (`1`, and `qa` for flagged test businesses; flag off is unchanged and is the ADR 0016 rollback): guest checkout is prohibited platform-wide. `resolveCheckoutPolicy` always requires sign-in and ignores a stored `guest_checkout` (additive fields `policy`, `guest_checkout_prohibited`, `stored_guest_setting_ignored`; `source` is `platform`). Enforced on payment sessions, `POST /store/carts/:id/complete`, the `completeCartWorkflow` validate hook, marketplace carts and online bookings (hold, confirm, payment, reschedule, free bookings included).
+- `checkout.settings.set { guest_checkout: true }` is refused with `guest_checkout_prohibited` (403) in every mode, also for AI connections; `guest_checkout` is now optional in the input (additive). `checkout.settings.get` reports `guest_checkout: false` and `policy: "sign_in_required"` under v2. The reason `guest_checkout_not_available` stays retired. The public tenant `checkout` object also exposes `policy` and `guest_checkout_prohibited`.
+- `orders.create` (offline path): new optional `contact` (`name`, `email`, `phone`); `guest` stays as a deprecated alias. A phone or email is required, only authenticated staff may use it (`staff_only`, `staff_identification_required`), linked to a customer only by a verified contact of a customer this business already has, otherwise `staff_recorded` (identical response; no business-customer link is created, so a manual order cannot reveal or attach a Sedra customer). The response adds `identity` and `customer_linked`.
+- Customer sign-in under v2: a non-authoritative email over an existing account creates a new identity (placeholder email) with `claim_available`, and `POST /sedra/customer/auth/complete` returns `claim_available`; the hub sends the person to `/account/earlier` (en/ar message, way back to the cart kept).
+- Storefront: `GET /checkout/guest`, the `fos_guest` cookie, the guest branch of the checkout gate and the guest link are removed; the cart survives sign-in and the SSO retry.
+- Mobile OTP (owner correction 2026-12-04): all six GCC countries from launch, flag off or on; Bahrain stays the default; prices and the 25/500 caps are unchanged. US condition: the settings save refuses the US and every +1 (NANP) country (`phone_country_not_allowed`), and parsing ignores stored ones; the fictional 555-01XX QA path is unchanged.
+- Docs: ADR 0019 point 2 and 4 amended, offline and POS amendment added; ADR 0016 guest points marked superseded.
+
+## Unreleased (one Sedra theme for every new website, ADR 0020)
+
+- Core, owner decision 2026-12-03 ([ADR 0020](docs/adr/0020-single-sedra-theme.md), supersedes the multi-theme Theme Store direction): the Sedra theme is the single theme for new websites. A website may select `sedra` or keep the theme it already has; any other theme is refused with `409 conflict`, `details.reason: "theme_retired"` in `website.update_draft` / `POST website/draft` (`theme_id`), `website.preview_link` (`theme_id`), `website.apply_template` (`theme_id`, including `mode: "switch"`); `website.validate_draft` reports an issue with code `theme_retired` at `/theme_id`. A stale preview token that names a retired theme previews the draft instead. Nothing changes published websites; websites on another theme keep editing, previewing, scheduling and publishing on it, and rollback or restore of their own versions is not blocked.
+- Additive: every theme in `website.themes.list` and `website.themes.get` gains `selectable` (Sedra and the website's current theme) and `retired` (every theme other than Sedra). No theme is removed from the list. MCP and capability descriptions now tell assistants that new websites use the Sedra theme. Docs now point to the ADR instead of restating the policy.
+
+## Unreleased (Website Studio: contract additions requested by Apple)
+
+- Core, additive: `website.themes.list` / `website.themes.get` carry `studio: true|false` (the theme renders `data-sedra-id` / `data-sedra-path`; today `sedra`). `website.schema` part `studio` adds `addressing.studio_themes`, `sections.fields` (per section type: field `type`, `localized`, `optional`, enum `values`, derived from the live schemas) and `profile_owned.paths` (from the lists behind `profile_owned_key`). The contract now names `website.generation_schema` as the source of `allowed_sections`, states that the appearance key is `branding.appearance` (no `color_scheme`), and gives the `warnings` shapes of `apply_template` (strings) and `update_draft` (objects). No existing field changes.
+
+## Unreleased (guest checkout audit for the platform admin)
+
+- Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
+  `platform.guest_checkout_audit` (Sedra app channel only, never AI connections; ADR 0015). Read-only. Lists the production
+  businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
+  authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
+  `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
+  `name`, `status` (the business status). `truncated` is true when there are more businesses than one read covers.
+- Web admin (api.sedra.one/app, Sedra page): a **Guest checkout** tab shows the same report from
+  `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
+  function as the app endpoint). Merchants, API clients and AI connections are refused.
+
+## Unreleased (storefront: official Google and Apple buttons and the checkout sign-in page)
+
+- Storefront, customer authentication v2 (owner, 2026-12-03). **One sign-in component everywhere.** The store's `/account/login`, the central `sedra.one/account/signin` (and the alternates under its mobile number page) and the new checkout sign-in page all render the same `SignInPanel`: the mobile number first (only when Core reports it operational), then Google, then Apple. The "Sedra account" button and any password entry are gone from this experience; a small line, "Had an account with an email and password? Recover it", leads to the guarded `sedra.one/account/earlier` page where an earlier account is connected after signing in with a new method.
+- **Official buttons.** Google appears with Google's own web branding (the four-colour "G", white on light and #131314 on dark, Roboto) and Apple as the Sign in with Apple button (black on light, white on dark). They are drawn inline: no image, font or script is loaded. They also replace the old text-glyph buttons on the earlier (flag off) login page; its other entries and behaviour are unchanged. English and Arabic (right-to-left, logos never mirrored), mobile and desktop, light, dark and system appearance.
+- **Checkout sign-in page.** A signed-out shopper who selects checkout now sees a dedicated sign-in page before being asked for any customer, delivery or payment detail, with every method Core reports operational. **Continue as guest** appears only when the merchant explicitly permits guest checkout (it opens `/checkout/guest`, which sets a one-hour cookie that only chooses the screen; Core still enforces the policy at completion). After signing in the shopper returns to checkout with the cart kept and saved details and addresses prefilled; a signed-in shopper goes straight to checkout. The earlier inline sign-in block above the details form is removed. With customer authentication v2 off, checkout is unchanged.
+
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
+## Unreleased (phone verification: never offered to an app build that cannot do it)
+
+- Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
+  (`X-Sedra-App-Build`, app-client.ts). Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever the
+  list is non-empty, so turning on phone verification (`SEDRA_PHONE_VERIFICATION=1`) no longer shows them a dead option.
+  Build 18 sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: 18`. The headers only hide options; `required` and the
+  `verify_phone` routing are unchanged. Additive: `recaptcha.ios_site_key` in the phone `config` endpoints
+  (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`, null when unset), so the app does not compile the key in.
+
+## Unreleased (customer tokens: one clock reading)
+
+- Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
+
+## Unreleased (storefront: the Sedra sign-in standard at checkout)
+
+- Storefront, customer authentication v2 (owner, 2026-12-03: mobile number with a one-time code, Google and Apple on every storefront, marketplace, custom domain and theme): a shopper who is not signed in now sees **Continue with mobile number**, **Continue with Google** and **Continue with Apple** directly at checkout (only the methods Core reports live for the cart), each returning to the same checkout. The guest form follows under "or check out as a guest" only when the cart's checkout policy allows guests; otherwise nothing else is offered. Signed-in customers see no sign-in choices. One implementation for every theme. Regression: `test/signin-standard.test.mjs` (checkout EN and AR, guest allowed or not, live methods only, signed in, store sign-in entry points, every theme manifest). With v2 off, nothing changes.
+
+## Unreleased (storefront: Google or Apple sign-in that comes back in another browser)
+
+- Storefront (owner report 2026-12-03: Google sign-in on an iPhone did not sign in to Foulad Store). Production logs showed the central sign-in succeeded (Google callback 303, `auth/complete` 200, `auth/handoff` 200). The store exchange then failed with 401: the browser that returned to `/<address>/account/sso` did not hold the PKCE verifier cookie (`fos_pkce`), and the request was sent with an empty `code_verifier`. This happens when Google or Apple hands the shopper to another browser (an in-app browser opening Safari) or when the cookie is replaced. `/account/sso` now handles a missing verifier, `code_mismatch` or `invalid_code` by restarting the store sign-in once from the browser that came back. That browser already holds the central session, so the restart completes without asking again. PKCE stays enforced. A second failure, or a signed-out session (`session_revoked`), shows the sign-in page as before. The failure reason is logged (`store_sso_failed`, no personal data). No empty verifier is sent to Core.
+
+## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
+
+- Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
+
+## Unreleased (website.status: report the published theme)
+
+- Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
+
+## Unreleased (storefront: VAT shown, said and charged consistently)
+
+- Storefront (owner report 2026-12-03: a Foulad Store checkout showed VAT BHD 0.180 next to "No VAT is charged"): a cart that carries VAT for a business Core reports as not VAT registered and not charging VAT (not a marketplace) has tax lines from before its current VAT status. The cart and checkout pages now have Core recalculate them (`POST /store/carts/:id/taxes`, which also updates the payment amount) before showing the totals, and placing the order recalculates first and returns the shopper to review the new total ("You have not been charged"). "No VAT is charged" is never shown next to a VAT line. No Core change.
+
 ## Unreleased (production acceptance: QA customer secrets, unattended runs)
 
 - CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, and, while they are missing, holds the six suites that sign in a QA customer (onboarding-prod, address, core, customer-accounts, booking, offline-payments), reported as HELD, never PASS (owner decision 2026-12-03); the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.

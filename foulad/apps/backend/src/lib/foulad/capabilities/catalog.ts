@@ -1,3 +1,4 @@
+import { reconcileProductListing } from "../participation"
 import crypto from "crypto"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -244,6 +245,9 @@ defineCapability({
       locIds.forEach((loc, i) => levels.push({ inventory_item_id: item, location_id: loc, stocked_quantity: i === 0 ? spec?.initial_stock ?? 0 : 0 }))
     }
     if (levels.length) await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: levels } })
+    // product.created fires before the tenant link exists, so an approved marketplace participant's new published
+    // product is listed here (the subscriber covers later changes). Never fails the create.
+    if (product.status === "published") await reconcileProductListing(c, product.id, ctx.tenantId).catch(() => undefined)
     return { id: product.id, handle: product.handle, status: product.status, variants: vars.map((v: any) => ({ id: v.id, title: v.title })) }
   },
 })

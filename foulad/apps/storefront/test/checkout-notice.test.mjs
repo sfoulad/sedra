@@ -62,6 +62,13 @@ test("signed-in owner: no notice, no guest option", () => {
   assert.deepEqual([n.block, n.guestAllowed, n.message], [false, false, null])
 })
 
+test("guest checkout is prohibited (owner 2026-12-04): with customer authentication v2 a policy that did not require sign-in still offers no guest option", () => {
+  const n = checkoutNotice({ ...base, sign_in_required: false, customer_auth_v2: true, may_checkout: true, refusal_reason: null }, "en", false)
+  assert.equal(n.guestAllowed, false)
+  // Flag off (rollback path, ADR 0016): unchanged.
+  assert.equal(checkoutNotice({ ...base, sign_in_required: false, may_checkout: true, refusal_reason: null }, "en", false).guestAllowed, true)
+})
+
 test("v2 (D15): every cart needs sign-in, so no guest option is offered and no password registration", () => {
   const v2 = { ...base, customer_auth_v2: true, password_registration: false, registration_note: null, sign_in_methods: { email: false, apple: true, google: true, phone: true } }
   const n = checkoutNotice(v2, "en", false)

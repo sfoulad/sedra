@@ -18,15 +18,17 @@ import { storeAccountRoutes, addressLine, HUB } from "./account"
 import { customerAuthV2 } from "./sign-in-methods"
 import { cookieMaxAge, isV2Token, rollSession, supersededBySignOut, SIGNED_OUT_COOKIE } from "./session"
 import { revokeSessionsBestEffort, setsSessionCookie, STORE_SESSION_COOKIES, waitUntilOf } from "./sign-out"
-import { v2Text } from "./signin-ui"
+import { SIGNIN_CSS, SignInPanel, v2Text } from "./signin-ui"
+import { raw } from "hono/html"
 import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm"
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
-import { cartTotalsNote, priceBasis, shippingChosen } from "./totals"
+import { cartTotalsNote, priceBasis, shippingChosen, vatStale } from "./totals"
 import { applyUnavailable, pageOf, parsePage, parseSort, sortListing, unavailablePolicy } from "./listing"
 import { descendantIds } from "./nav"
 import { alternates, clip, defaultLocaleOf, publicPath, variantUrl } from "./seo"
+import { keyForHost } from "./host-routing"
 import { breadcrumbJsonLd, compact, productJsonLd } from "./jsonld"
 
 type C = Context<{ Bindings: Env }>
@@ -48,7 +50,7 @@ app.use("*", async (c, next) => {
   let hit = hostCache.get(host)
   if (!hit || Date.now() - hit.at > 60_000) {
     const j: any = await resolveSite(c.env, { host }, { host, base: "", locale: "default", currency: "default" })
-    hit = { at: Date.now(), key: j?.publishable_key ?? null }
+    hit = { at: Date.now(), key: keyForHost(host, j) }
     if (hostCache.size > 1000) hostCache.clear()
     hostCache.set(host, hit)
   }
@@ -173,6 +175,7 @@ async function context(c: C) {
   else if (cart) cartCount = ((cart as any).items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0)
   const url = new URL(c.req.url)
   const ctx: Ctx = { tenant, locale, t: t(locale), path: publicPath(url), cartCount, loggedIn: !!sessionToken && !store.sessionRejected, origin: siteOrigin(c, tenant), site: site?.config ?? null, preview: site?.mode === "preview", verification, navCategories: Array.isArray(navCategories) ? navCategories : [], business: site?.business ?? null, render: resolveRender(tenant, site), ...(campaignToken && site?.campaign ? { campaignPreview: true } : {}) }
+  if (url.searchParams.get("added") === "1") ctx.added = true
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
@@ -212,6 +215,12 @@ async function canTakeOrders(store: Store, ctx: Ctx, started?: Promise<[any[], a
   return sandboxCheckout(ctx)
 }
 
+/** Product cards get the quick Add-to-cart button: Sedra theme only, and only where the store can take an order (fails closed). */
+async function withQuickAdd(store: Store, ctx: Ctx, canOrder?: boolean) {
+  if (ctx.render?.design !== "sedra") return
+  ctx.quickAdd = canOrder ?? (await canTakeOrders(store, ctx).catch(() => false))
+}
+
 async function ensureCart(c: C, store: Store, regionId: string) {
   const id = getCookie(c, "fos_cart")
   if (id) {
@@ -248,7 +257,7 @@ const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
 }
 
 /** Error codes travel in the query string (`?error=stock`); the text shown always comes from the dictionary. */
-const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", pending: "error_pending", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
+const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", pending: "error_pending", stock: "error_stock", details: "error_details", unavailable: "error_unavailable", changed: "error_total_changed" } as const
 type ErrorCode = keyof typeof ERRORS
 const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(Object.hasOwn(ERRORS, code) ? code : "generic") as ErrorCode]] : null)
 /** Maps a Store API failure to a code; Core's own message is never shown to shoppers. */
@@ -313,8 +322,9 @@ async function campaignOf(store: Store, ctx: Ctx): Promise<{ c: Campaign; produc
 }
 
 const sitePage = async (c: C, store: Store, ctx: Ctx, page: { title?: any; sections: any[]; seo?: any }, isHome: boolean) => {
-  const [products, categories, services, cmp] = await Promise.all([
+  const [products, , categories, services, cmp] = await Promise.all([
     sectionProducts(store, ctx, page.sections),
+    withQuickAdd(store, ctx),
     page.sections.some((x: any) => x.type === "category_grid") ? store.categories().catch(() => []) : Promise.resolve([]),
     page.sections.some((x: any) => x.type === "service_list" || (x.type === "booking_cta" && x.service_id)) ? store.bookingServices() : Promise.resolve([]),
     isHome ? campaignOf(store, ctx) : Promise.resolve(null),
@@ -356,7 +366,7 @@ app.get("/", async (c) => {
     return sitePage(c, store, ctx, ctx.site.home, true)
   }
   // Default home: the product read itself says whether the store is empty (no extra round trip).
-  const [cats, prods, cmp] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 48, order: "-created_at" }), campaignOf(store, ctx)])
+  const [cats, prods, cmp] = await Promise.all([store.categories(), store.products(ctx.tenant.region_id, { limit: 48, order: "-created_at" }), campaignOf(store, ctx), withQuickAdd(store, ctx)])
   if (Number(prods.count ?? prods.products?.length ?? 0) === 0) return comingSoonPage(c, ctx)
   const tn = ctx.tenant
   return c.html(
@@ -405,7 +415,7 @@ app.get("/products", async (c) => {
   const sort = parseSort(c.req.query("sort"))
   const inStockOnly = c.req.query("in_stock") === "1"
   if (q.trim()) setCookie(c, "fos_recent", [q.trim().replace(/\|/g, " ").slice(0, 40), ...(getCookie(c, "fos_recent") ?? "").split("|").filter((x) => x && x !== q.trim())].slice(0, 6).join("|"), { ...COOKIE, maxAge: 60 * 60 * 24 * 90 })
-  const cats = await catsP
+  const [cats] = await Promise.all([catsP, withQuickAdd(store, ctx)])
   // A category this store does not have is a 404, not an empty page (only when the category list was read).
   if (category && catsOk && !cats.some((k: any) => k.id === category)) return errorPage(c, ctx, ctx.t.not_found, 404)
   // Core matches Arabic and English (Arabic folded) and returns the ids; an older Core answers nothing and Medusa's own filter is used.
@@ -516,6 +526,7 @@ app.get("/products/:handle", async (c) => {
   const catName = cat ? loc(ctx.locale, cat.name, cat.name_ar) : ""
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
   const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx, ordersP as Promise<[any[], any[]]>), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
+  await withQuickAdd(store, ctx, canOrder as boolean)
   const cheapest = (delivery as any[]).filter((o) => o.kind === "delivery" && Number.isFinite(Number(o.amount))).sort((x, y) => Number(x.amount) - Number(y.amount))[0]
   const jsonLd = [
     productJsonLd({
@@ -604,7 +615,18 @@ app.post("/cart/add", async (c) => {
     return c.redirect(`/cart?error=${codeOf(e)}`, 303)
   }
   if (ctx.loggedIn) await store.customer("POST", "/account/cart", { cart_id: cart.id }).catch(() => undefined)
-  return c.redirect(f.buy_now ? "/checkout" : "/cart", 303)
+  if (f.buy_now) return c.redirect("/checkout", 303)
+  // A quick add from a product card returns to that card with a confirmation (?added=1); otherwise the cart.
+  if (typeof f.back === "string" && f.back) {
+    const back = safeLocalPath(f.back, new URL(c.req.url).origin, "", "/cart")
+    if (back !== "/cart") {
+      const [pathq, hash] = back.split("#")
+      const u = new URL(pathq, "https://x")
+      u.searchParams.set("added", "1")
+      return c.redirect(u.pathname + u.search + (hash ? `#${hash}` : ""), 303)
+    }
+  }
+  return c.redirect("/cart", 303)
 })
 
 app.post("/cart/update", async (c) => {
@@ -632,10 +654,16 @@ app.post("/cart/promo", async (c) => {
   return c.redirect("/cart", 303)
 })
 
+/** The cart with tax lines that match the business's current VAT status (see vatStale); on a failed refresh, the cart as read. */
+async function currentTaxCart(store: any, ctx: any, cart: any) {
+  if (!cart || !vatStale(cart, ctx.tenant)) return cart
+  return (await store.refreshTaxes(cart.id).catch(() => null)) ?? cart
+}
+
 app.get("/cart", async (c) => {
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
-  const cart = id ? await store.cart(id).catch(() => null) : null
+  const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   const err = errorText(ctx, c.req.query("error"))
   const promoErr = c.req.query("error") === "promo"
   const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
@@ -688,7 +716,7 @@ app.get("/cart", async (c) => {
         <div class="panel">
           <Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />
           <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.charges_vat === true)}</p>
-          {priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}
+          {priceBasis(ctx.locale, ctx.tenant, cart) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant, cart)}</p> : null}
           {open ? <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a> : null}
         </div>
       </div>
@@ -699,7 +727,8 @@ app.get("/cart", async (c) => {
 /**
  * Checkout: one page with progressive sections (customer & delivery method → address or pickup point → payment →
  * review). State lives on the Medusa cart (email, address, shipping method, metadata.sedra_checkout); totals,
- * eligibility and stock are always computed by the server. Guests never have to create an account.
+ * eligibility and stock are always computed by the server. With customer authentication v2 on, checkout needs a signed-in customer (guest
+ * checkout is prohibited, owner 2026-12-04); the flag-off path below is the rollback and still lets a guest through.
  */
 type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string; addr?: Record<string, string | null> | null }
 const stateOf = (cart: any): CheckoutState => cart?.metadata?.sedra_checkout ?? {}
@@ -720,7 +749,7 @@ app.get("/checkout", async (c) => {
   if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
   const id = getCookie(c, "fos_cart")
-  const cart = id ? await store.cart(id).catch(() => null) : null
+  const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   if (!cart?.items?.length) return c.redirect("/cart", 303)
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
@@ -764,6 +793,24 @@ app.get("/checkout", async (c) => {
   const changed = v2 ? reconfirmNotice(getCookie(c, "fos_reconfirm"), ctx.locale) : null
   if (changed) deleteCookie(c, "fos_reconfirm", { path: "/" })
   const vt = v2Text(ctx.locale)
+  // The Sedra sign-in standard (owner, 2026-12-03; guest checkout prohibited, owner 2026-12-04): with customer authentication v2 a signed-out
+  // shopper first sees a DEDICATED sign-in page (the one shared SignInPanel) with every method Core reports operational, before any customer or
+  // delivery detail is asked. There is no guest branch: Core refuses the payment and the completion without a signed-in customer anyway. After
+  // sign-in the shopper returns here with the cart kept; saved details are prefilled below.
+  const live = policy?.sign_in_methods ?? {}
+  // checkoutNotice() reports block=true for a signed-out shopper whose cart requires sign-in: that is exactly when the gate is shown. Only a store
+  // with no operational sign-in method at all falls through to the notice below (nothing to offer).
+  const noSignIn = policy?.reason === "sign_in_unavailable" || policy?.sign_in_available === false
+  if (v2 && !ctx.loggedIn && !noSignIn && (live.phone || live.google || live.apple)) {
+    const q = "?next=%2Fcheckout"
+    return c.html(
+      <Layout ctx={ctx} title={`${vt.title} · ${ctx.tenant.name}`} noindex>
+        <style>{raw(SIGNIN_CSS)}</style>
+        <SignInPanel t={vt} heading="h1" cartKept methods={{ phone: live.phone ? `/account/via/phone${q}` : undefined, google: live.google ? `/account/via/google${q}` : undefined, apple: live.apple ? `/account/via/apple${q}` : undefined }} recoveryHref={`${HUB}/earlier`} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" />
+        <p class="small" style="text-align:center"><a href="/cart">{ctx.t.cart}</a></p>
+      </Layout>
+    )
+  }
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.checkout} · ${ctx.tenant.name}`} noindex>
       <h1 class="co-title">{ctx.t.checkout}</h1>
@@ -839,7 +886,7 @@ app.get("/checkout", async (c) => {
           ) : null}
           </>}
         </div>
-        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />{priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}</aside>
+        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />{priceBasis(ctx.locale, ctx.tenant, cart) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant, cart)}</p> : null}</aside>
       </div>
     </Layout>
   )
@@ -932,6 +979,12 @@ app.post("/checkout/complete", async (c) => {
   // placed with the saved choice, never a form field, so a shopper cannot swap in a pickup or hidden option here.
   const cart = await store.cart(id).catch(() => null)
   if (!cart) return c.redirect("/cart", 303)
+  // VAT that no longer applies is recalculated first, and the shopper reviews the new total before anything is charged.
+  if (vatStale(cart, ctx.tenant)) {
+    const fresh = await store.refreshTaxes(cart.id).catch(() => null)
+    // Recalculated: the shopper reviews the new total. Refresh failed or still stale: nothing can be placed now (never a loop).
+    return c.redirect(fresh && !vatStale(fresh, ctx.tenant) ? "/checkout?error=changed" : "/checkout?error=unavailable", 303)
+  }
   const optionId = String(stateOf(cart).option_id ?? "")
   if (!optionId) return c.redirect("/checkout?edit=2&error=generic", 303)
   const live = await store.deliveryOptionsLive().catch(() => [] as any[])

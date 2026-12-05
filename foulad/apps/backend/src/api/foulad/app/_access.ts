@@ -13,26 +13,37 @@ import { activePhone, phoneView } from "../../../lib/foulad/onboarding/phone"
 import { commercialState } from "../../../lib/foulad/onboarding/verification"
 import { applicationView, currentApplication, eligibility } from "../../../lib/foulad/onboarding/provisioning"
 import { pendingApplicationsSplit } from "../../../lib/foulad/production-metrics"
-import { visiblePendingApprovals } from "../../../lib/foulad/qa-visibility"
+import { visiblePendingApprovalsByBusiness } from "../../../lib/foulad/qa-visibility"
+import { contextLabel, inboxContext } from "../../../lib/foulad/notification-scope"
 
-/** What the app should show for this person: super admin, merchant/vendor seats, or the waiting-list flow. */
-export async function describeAccess(container: any, actor: Actor) {
+/**
+ * What the app should show for this person: super admin, merchant/vendor seats, or the waiting-list flow.
+ * P0 2026-12-05: `businesses` (the merchant business switcher) lists only businesses where the person holds a
+ * membership, platform administrators included; the platform-wide business list is GET /sedra/app/admin/tenants.
+ * `pending_approvals` counts the active business (`tenant` query, or the only membership); per-business counts are on
+ * each business. Platform administrator status shows as is_super_admin/experience and grants no merchant access.
+ */
+export async function describeAccess(container: any, actor: Actor, o: { tenant?: string } = {}) {
+  // Merchant View hides platform status (the switch in the apps); membership answers are unchanged.
+  const platformRole = (actor.platformAdmin || actor.platformRole === true) && actor.merchantView !== true
   const users = container.resolve(Modules.USER)
   const tenants = container.resolve(TENANT_MODULE)
   const mk = container.resolve(MARKETPLACE_MODULE)
   const access = container.resolve(APP_ACCESS_MODULE)
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
   const [u] = await users.listUsers({ id: actor.id }, { take: 1 })
-  const tenantIds = actor.platformAdmin ? undefined : Object.keys(actor.memberships)
-  const rows = tenantIds && !tenantIds.length ? [] : await tenants.listTenants(tenantIds ? { id: tenantIds } : {}, { take: 200, order: { name: "ASC" } })
+  const tenantIds = Object.keys(actor.memberships)
+  const rows = !tenantIds.length ? [] : await tenants.listTenants({ id: tenantIds }, { take: 200, order: { name: "ASC" } })
+  const pendingBy = await visiblePendingApprovalsByBusiness(container, actor)
   const vendorIds = Object.values(actor.vendorScopes ?? {})
   const vendors = vendorIds.length ? await mk.listVendors({ id: vendorIds }) : []
   const businesses = rows.map((t: any) => {
-    const vid = actor.platformAdmin ? null : actor.vendorScopes?.[t.id] ?? null
+    const vid = actor.vendorScopes?.[t.id] ?? null
     const v = vendors.find((x: any) => x.id === vid)
     return {
       tenant_id: t.id, handle: t.handle, name: t.name, mode: t.mode, status: t.status, is_test_business: isTestBusiness(t), currency_code: t.default_currency_code,
-      role: actor.platformAdmin ? "owner" : actor.memberships[t.id],
+      role: actor.memberships[t.id],
+      pending_approvals: pendingBy[t.id] ?? 0,
       vendor: v ? { id: v.id, name: v.name, name_ar: v.name_ar, status: v.status } : null,
       primary_color: t.theme?.colors?.primary ?? null,
       // Additive (2026-12-02): my effective business permissions (payments.record, payments.confirm, ...), so the app can hide actions I cannot use.
@@ -41,21 +52,23 @@ export async function describeAccess(container: any, actor: Actor) {
   })
   const [app] = await access.listVendorApplications({ applicant_user_id: actor.id }, { take: 1, order: { created_at: "DESC" } })
   // The badge equals what GET /approvals lists for this person: test-business approvals only for QA sessions.
-  const pending = await visiblePendingApprovals(container, actor)
-  const applicationsPending = actor.platformAdmin ? (await pendingApplicationsSplit(container)).production.pending : 0
-  const status = actor.platformAdmin || businesses.length ? "active" : app?.status === "pending" ? "application_pending" : app?.status === "rejected" ? "application_rejected" : "no_access"
+  const active = inboxContext(actor, o.tenant)
+  const pending = active.kind === "business" ? pendingBy[active.tenantId] ?? 0 : 0
+  const applicationsPending = platformRole ? (await pendingApplicationsSplit(container)).production.pending : 0
+  const status = platformRole || businesses.length ? "active" : app?.status === "pending" ? "application_pending" : app?.status === "rejected" ? "application_rejected" : "no_access"
   // Additive (2026-11-29): account routing for onboarding, phone verification and business verification.
   const routing = await accountRouting(container, actor, businesses, app, u)
   return {
     routing,
     user: { id: actor.id, name: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, email: /@users\.(sedra|foulad-os)\.invalid$/.test(u?.email ?? "") ? null : u?.email ?? null },
     status,
-    is_super_admin: actor.platformAdmin,
-    experience: actor.platformAdmin ? "super_admin" : businesses.length ? "merchant" : "applicant",
+    is_super_admin: platformRole,
+    experience: platformRole ? "super_admin" : businesses.length ? "merchant" : "applicant",
     businesses,
     application: app ? { id: app.id, kind: app.kind, business_name: app.business_name, status: app.status, created_at: app.created_at, decision_note: app.decision_note } : null,
     pending_approvals: pending,
-    pending_applications: actor.platformAdmin ? applicationsPending : undefined,
+    business_context: contextLabel(active),
+    pending_applications: platformRole ? applicationsPending : undefined,
   }
 }
 
@@ -99,7 +112,7 @@ async function accountRouting(container: any, actor: Actor, businesses: any[], l
     pending_verification: businesses.filter((b) => PENDING_VERIFICATION.has(b.verification_status)).map((b) => ({ tenant_id: b.tenant_id, status: b.verification_status })),
     incomplete_onboarding: !!app,
   }
-  if (actor.platformAdmin) return { ...base, route: "platform_admin", reasons: [] as string[], eligibility: null }
+  if ((actor.platformAdmin || actor.platformRole === true) && actor.merchantView !== true) return { ...base, route: "platform_admin", reasons: [] as string[], eligibility: null }
   if (businesses.length) {
     if (phoneRequiredForMerchant && !phone) return { ...base, route: "verify_phone", reasons: ["phone_verification_required"], eligibility: null }
     return { ...base, route: businesses.length > 1 ? "choose_business" : "merchant", reasons: [] as string[], eligibility: null }

@@ -36,9 +36,10 @@ function groupFilters(base: Record<string, any>, f: { tenant_id?: string | null;
  * The single UPDATE behind mark read / unread: `WHERE user_id = ? AND deleted_at IS NULL AND <read state> AND <ids>
  * AND <filters>`. The caller's user_id is always the first condition; nothing in the body can widen it.
  */
-export function markQuery(knex: any, userId: string, b: z.infer<typeof MarkBody>, read: boolean, now = new Date()) {
+export function markQuery(knex: any, userId: string, b: z.infer<typeof MarkBody>, read: boolean, now = new Date(), visible?: { sql: string; bindings: any[] }) {
   if (!userId) throw new FouladError("unauthenticated", "Sign in required")
   const q = knex("foulad_app_notification").where("user_id", userId).whereNull("deleted_at")
+  if (visible) q.whereRaw(visible.sql, visible.bindings)
   if (read) q.whereNull("read_at")
   else q.whereNotNull("read_at")
   if (b.ids?.length) q.whereIn("id", b.ids)
@@ -65,9 +66,10 @@ export const ArchiveBody = z
  * are skipped unless `include_action_required` is set, so a bulk archive never hides a pending decision. Archived rows
  * leave the list, the unread count and the summary; nothing else about the notification or its subject changes.
  */
-export function archiveQuery(knex: any, userId: string, b: z.infer<typeof ArchiveBody>, now = new Date()) {
+export function archiveQuery(knex: any, userId: string, b: z.infer<typeof ArchiveBody>, now = new Date(), visible?: { sql: string; bindings: any[] }) {
   if (!userId) throw new FouladError("unauthenticated", "Sign in required")
   const q = knex("foulad_app_notification").where("user_id", userId).whereNull("deleted_at")
+  if (visible) q.whereRaw(visible.sql, visible.bindings)
   if (b.ids?.length) q.whereIn("id", b.ids)
   if (b.tenant_id !== undefined) {
     if (b.tenant_id === null || b.tenant_id === "account") q.whereNull("tenant_id")
@@ -83,16 +85,16 @@ export function archiveQuery(knex: any, userId: string, b: z.infer<typeof Archiv
 }
 
 /** Archives the caller's own notifications by ids and/or filters. Returns the count archived. */
-export async function archiveNotifications(c: C, userId: string, b: z.infer<typeof ArchiveBody>) {
+export async function archiveNotifications(c: C, userId: string, b: z.infer<typeof ArchiveBody>, visible?: { sql: string; bindings: any[] }) {
   const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
-  const changed = await archiveQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b)
+  const changed = await archiveQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b, new Date(), visible)
   return Number(changed) || 0
 }
 
 /** Marks the caller's notifications read or unread by ids and/or filters (intersection). Returns the count changed. */
-export async function markNotifications(c: C, userId: string, b: z.infer<typeof MarkBody>, read: boolean) {
+export async function markNotifications(c: C, userId: string, b: z.infer<typeof MarkBody>, read: boolean, visible?: { sql: string; bindings: any[] }) {
   const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
-  const changed = await markQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b, read)
+  const changed = await markQuery(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), userId, b, read, new Date(), visible)
   return Number(changed) || 0
 }
 
@@ -157,7 +159,7 @@ export function compatItem<T extends Record<string, any>>(item: T): T {
  * the list's `tenant_id` filter does: "account" selects account-level rows, any other id matches only that tenant, so an
  * unknown or foreign id matches none of the caller's rows and yields empty totals. Test businesses stay hidden (`hideTest`).
  */
-export function summarySql(userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string } = {}) {
+export function summarySql(userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string; visible?: { sql: string; bindings: any[] } } = {}) {
   const col = groupBy === "specialist" ? `coalesce(specialist, data->>'specialist')` : `tenant_id`
   const params: any[] = [userId]
   let scope = ""
@@ -169,8 +171,9 @@ export function summarySql(userId: string, groupBy: "specialist" | "tenant", o: 
             count(*) filter (where read_at is null)::int as unread,
             count(*) filter (where requires_action and action_resolved_at is null)::int as requires_action
        from foulad_app_notification
-      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${scope}${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}
+      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${scope}${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}${o.visible ? ` and ${o.visible.sql}` : ""}
       group by 1`
+  if (o.visible) params.push(...o.visible.bindings)
   return { sql, params }
 }
 
@@ -185,7 +188,7 @@ export function summaryTenantOf(q: Record<string, any>): string | undefined {
  * Unread and requires_action counts per group (specialist or tenant) for the caller only. One grouped query over the
  * caller's unread or action-required rows (index user_id, read_at).
  */
-export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string } = {}) {
+export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string; visible?: { sql: string; bindings: any[] } } = {}) {
   if (!userId) throw new FouladError("unauthenticated", "Sign in required")
   const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
   const { sql, params } = summarySql(userId, groupBy, o)

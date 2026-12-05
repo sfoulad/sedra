@@ -14,6 +14,8 @@ export type CartCheckoutPolicy = {
   verified_contact_required?: boolean
   reason: null | "business_policy" | "marketplace_strictest" | "sign_in_unavailable"
   businesses: { handle: string; name: string }[]
+  /** The sign-in methods live for this cart (Core: production only). */
+  sign_in_methods?: { phone?: boolean; apple?: boolean; google?: boolean; email?: boolean }
   /** Email and password registration is open (the account still has to verify a contact before ordering). */
   password_registration?: boolean
   /** Customer authentication v2 is on (D15): sign-in only by mobile number, Apple or Google; checkout needs a confirmation. */
@@ -35,7 +37,7 @@ export type CheckoutNotice = {
   verify: boolean
   /** true: offer the email and password registration link (/account/register?next=/checkout). */
   register: boolean
-  /** true: guests may check out (show "or continue as a guest"). */
+  /** true: guests may check out (flag-off rollback only; always false with customer authentication v2). */
   guestAllowed: boolean
   message: string | null
 }
@@ -46,7 +48,9 @@ const NONE: CheckoutNotice = { block: false, signIn: false, verify: false, regis
 
 export function checkoutNotice(p: CartCheckoutPolicy | null, locale: "en" | "ar" | string, loggedIn: boolean): CheckoutNotice {
   const ar = locale === "ar"
-  if (!p || !p.sign_in_required) return { ...NONE, signIn: !loggedIn, guestAllowed: true }
+  // Guest checkout is prohibited under customer authentication v2 (owner 2026-12-04): never offered there, whatever Core says. Only the flag-off
+  // rollback path (ADR 0016) still reports guestAllowed.
+  if (!p || !p.sign_in_required) return { ...NONE, signIn: !loggedIn, guestAllowed: !p?.customer_auth_v2 }
   if (p.may_checkout) return NONE
   if (p.reason === "sign_in_unavailable" || !p.sign_in_available) {
     // Wording comes from Core (CHECKOUT_AUTH_COPY); the fallback only covers an older API. No registration link:

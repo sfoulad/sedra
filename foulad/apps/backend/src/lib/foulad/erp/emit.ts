@@ -1,0 +1,253 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { TenantScope } from "../scope"
+import { vatRegistrationOf } from "../vat"
+import {
+  ORDER_FIELDS, PAYMENT_FIELDS, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildSettledEvent,
+  cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, localDate, type Built,
+} from "./events"
+import { ensureOrderMaster, foreignProductsOf } from "./master"
+import { actorFrom, enqueueErpEvent, findByEventId, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor } from "./outbox"
+import { ensureErpBusiness } from "./business"
+
+/**
+ * Emitters called by the subscribers right after the commerce event, and by the catch-up sweep (ADR 0021). The tenant is
+ * always derived from server data (the order's sales channel, the booking's tenant), never from client input. Every
+ * emitter is idempotent: the event id comes from the source record, so a second call for the same fact returns the existing
+ * outbox row. Logs carry ids and reason codes only.
+ *
+ * Order of facts in ERP: customer and items, then the invoice, then payment / credit note, then refund. The outbox
+ * enforces it with `depends_on` (the credit note and refund of one order also wait on each other, see outbox.ts).
+ */
+const log = (c: any) => c.resolve("logger")
+const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+
+/** A refund waits this long so the credit note that must precede it (same Medusa workflow) is enqueued first. */
+export const REFUND_SETTLE_MS = 90_000
+
+type Gate = { tenantId: string; tenant: any }
+
+async function orderOf(c: any, orderId: string, fields = ORDER_FIELDS) {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [order] } = await query.graph({ entity: "order", fields, filters: { id: orderId } })
+  return order ?? null
+}
+
+async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate | { status: "skipped"; reason: string }> {
+  if (!order?.sales_channel_id) return { status: "skipped", reason: "order_not_found" }
+  const tenantId = await TenantScope.tenantOfSalesChannel(c, order.sales_channel_id)
+  if (!tenantId) return { status: "skipped", reason: "no_tenant" }
+  const gate = await erpEligible(c, tenantId, env)
+  if (!gate.ok) return { status: "skipped", reason: gate.reason }
+  return { tenantId, tenant: gate.tenant }
+}
+const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
+
+async function enqueueBuilt<T extends { event_id: string; type: string }>(
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string } = {},
+): Promise<EnqueueResult> {
+  const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
+  const r = await enqueueErpEvent(c, {
+    tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
+    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore,
+  }, env)
+  if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
+  return r
+}
+
+/** The id of an event that could not be built (a dead letter row still needs the deterministic id of its source). */
+function fallbackId(type: string, sourceId: string) {
+  switch (type) {
+    case "order.invoiced": return invoicedEventId(sourceId)
+    case "payment.captured": return capturedEventId(sourceId)
+    case "order.cancelled": return cancelledEventId(sourceId)
+    case "order.returned": return returnedEventId(sourceId)
+    case "payment.refunded": return refundedEventId(sourceId)
+    case "deposit.received": return depositEventId(sourceId)
+    default: return `${type.replace(/\W/g, "_")}_${sourceId}:unbuildable`.slice(0, 96)
+  }
+}
+
+/** order.invoiced for an order placed or completed (ERP facts: customer, items and delivery item first). */
+export async function emitOrderInvoiced(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const order = await orderOf(c, orderId)
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return g
+  await ensureErpBusiness(c, g.tenantId)
+  const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: vatRegistrationOf(g.tenant).registered })
+  // An order with an item of another business (marketplace) cannot be posted to one ledger: kept as a dead letter with the
+  // reason, never touching the vendor's outbox (ensureOrderMaster would otherwise emit the vendor's items for the vendor).
+  if (built.ok && (await foreignProductsOf(c, g.tenantId, order)).length) {
+    return enqueueBuilt(c, g, { ok: false, reason: "marketplace_unsupported" }, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env)
+  }
+  const dependsOn = built.ok ? await ensureOrderMaster(c, g.tenantId, order, env) : []
+  return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn })
+}
+
+async function orderOfPayment(c: any, payment: any): Promise<string | null> {
+  const { rows } = await pg(c).raw(`select order_id from order_payment_collection where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
+  return rows[0]?.order_id ?? null
+}
+
+async function offlineMethodOf(c: any, paymentId: string): Promise<string | null> {
+  const { rows } = await pg(c).raw(`select method from foulad_payment_record where medusa_payment_id = ? and kind = 'payment' and deleted_at is null limit 1`, [paymentId])
+  return rows[0]?.method ?? null
+}
+
+/**
+ * payment.captured for a payment of an order (after its invoice). A captured payment of a booking becomes deposit.received
+ * (a customer advance: a booking has no invoice). A collection with neither is not a ledger fact.
+ */
+export async function emitPaymentCaptured(c: any, paymentId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult[]> {
+  if (!erpSyncEnabled(env)) return [{ status: "skipped", reason: "disabled" }]
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [payment] } = await query.graph({ entity: "payment", fields: PAYMENT_FIELDS, filters: { id: paymentId } })
+  if (!payment?.payment_collection_id) return [{ status: "skipped", reason: "payment_not_found" }]
+  const capturedBy = (payment.captures ?? []).map((x: any) => x.created_by).filter(Boolean).pop()
+  const actor = actorFrom(capturedBy, correlationId ?? payment.id)
+  const orderId = await orderOfPayment(c, payment)
+  if (!orderId) return [await emitBookingDeposit(c, payment, actor, env)]
+  const order = await orderOf(c, orderId, ["id", "sales_channel_id"])
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return [g]
+  await ensureErpBusiness(c, g.tenantId)
+  const offline = await offlineMethodOf(c, payment.id)
+  // One event per capture: a later (partial) capture of the same payment is its own fact and is posted too. A payment with
+  // no capture rows keeps the single event of its amount. A row emitted before per-capture ids carried the capture sum at
+  // that time: captures up to that sum are already posted under it, so they are not posted again.
+  const caps = capturesOf(payment)
+  if (!caps.length) {
+    const built = buildCapturedEvent(payment, order.id, { timeZone: g.tenant.timezone, offlineMethod: offline })
+    return [await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)] })]
+  }
+  const legacy = await findByEventId(c, capturedEventId(payment.id))
+  let covered = legacy?.payload?.amount !== undefined ? Number(legacy.payload.amount) : 0
+  const out: EnqueueResult[] = []
+  for (const [i, cap] of caps.entries()) {
+    const ref = { id: String(cap.id ?? i), amount: cap.amount, created_at: cap.created_at, first: i === 0 }
+    if (i > 0 && covered > 0 && covered + 1e-9 >= caps.slice(0, i + 1).reduce((s: number, x: any) => s + Number(x.amount ?? 0), 0)) continue
+    const built = buildCapturedEvent(payment, order.id, { timeZone: g.tenant.timezone, offlineMethod: offline, capture: ref })
+    out.push(await enqueueBuilt(c, g, built, "payment.captured", payment.id, actor, env, { dependsOn: [invoicedEventId(order.id)], fallbackEventId: captureEventId(payment.id, ref.id, ref.first) }))
+  }
+  return out
+}
+
+async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
+  const { rows } = await pg(c).raw(`select tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
+  const b = rows[0]
+  if (!b) return { status: "skipped", reason: "no_order" }
+  const gate = await erpEligible(c, b.tenant_id, env)
+  if (!gate.ok) return { status: "skipped", reason: gate.reason }
+  await ensureErpBusiness(c, b.tenant_id)
+  let name: string | null = null
+  if (b.customer_id) {
+    const query = c.resolve(ContainerRegistrationKeys.QUERY)
+    const { data: [cu] } = await query.graph({ entity: "customer", fields: ["first_name", "last_name"], filters: { id: b.customer_id } })
+    name = [cu?.first_name, cu?.last_name].filter(Boolean).join(" ") || null
+  }
+  const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
+  return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env)
+}
+
+/** order.cancelled: a full credit note after the invoice. */
+export async function emitOrderCancelled(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const order = await orderOf(c, orderId, ["id", "currency_code", "canceled_at", "sales_channel_id", "metadata"])
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return g
+  await ensureErpBusiness(c, g.tenantId)
+  const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone })
+  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)] })
+}
+
+/** order.returned: the received lines of one return as a credit note after the invoice. */
+export async function emitOrderReturned(c: any, orderId: string, returnId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const order = await orderOf(c, orderId)
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return g
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [ret] } = await query.graph({ entity: "return", fields: ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"], filters: { id: returnId } })
+  if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
+  await ensureErpBusiness(c, g.tenantId)
+  const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
+  return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)] })
+}
+
+/**
+ * payment.refunded: one event per refund row of the payment (the Medusa event only names the payment). A refund waits for
+ * the order's invoice and for any open credit note of the same order (ERP refuses a refund without a credit note balance,
+ * so the VAT is reversed first). A refund of an order that has no return or cancellation is refused by ERP with 422 and
+ * lands in the dead letter, where a person decides.
+ */
+export async function emitPaymentRefunded(c: any, paymentId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult[]> {
+  if (!erpSyncEnabled(env)) return [{ status: "skipped", reason: "disabled" }]
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [payment] } = await query.graph({ entity: "payment", fields: ["id", "currency_code", "payment_collection_id"], filters: { id: paymentId } })
+  if (!payment?.payment_collection_id) return [{ status: "skipped", reason: "payment_not_found" }]
+  const orderId = await orderOfPayment(c, payment)
+  if (!orderId) return [{ status: "skipped", reason: "no_order" }]
+  const order = await orderOf(c, orderId, ["id", "sales_channel_id"])
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return [g]
+  await ensureErpBusiness(c, g.tenantId)
+  const { rows } = await pg(c).raw(
+    `select id, amount::text as amount, created_at, created_by from refund where payment_id = ? and deleted_at is null and status <> 'failed' order by created_at asc`, [paymentId])
+  const out: EnqueueResult[] = []
+  for (const r of rows) {
+    const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone })
+    out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS) }))
+  }
+  return out
+}
+
+/**
+ * payout.settled: a PSP paid its net into the bank. Core has no settlement source yet (no provider settlement report or
+ * webhook is ingested), so nothing calls this; it is the enqueue point for the day that source exists.
+ */
+export async function emitPayoutSettled(c: any, tenantId: string, s: { provider: string; reference: string; amount: unknown; settled_at: string | Date }, actor: ErpActor = { type: "system", id: null, correlation_id: null }, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const gate = await erpEligible(c, tenantId, env)
+  if (!gate.ok) return { status: "skipped", reason: gate.reason }
+  await ensureErpBusiness(c, tenantId)
+  const built = buildSettledEvent(s, { timeZone: gate.tenant.timezone })
+  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "payout.settled", `${s.provider}_${s.reference}`, actor, env)
+}
+
+/** chargeback.opened: a provider took a disputed payment back. Core does not record disputes yet (the CrediMax DISPUTED status is read, never stored): the enqueue point for when it does. */
+export async function emitChargebackOpened(c: any, tenantId: string, d: { id: string; order_id: string; provider: string; amount: unknown; fee?: unknown; opened_at: string | Date }, actor: ErpActor = { type: "system", id: null, correlation_id: null }, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const gate = await erpEligible(c, tenantId, env)
+  if (!gate.ok) return { status: "skipped", reason: gate.reason }
+  await ensureErpBusiness(c, tenantId)
+  const built = buildChargebackEvent(d, { timeZone: gate.tenant.timezone })
+  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)] })
+}
+
+/**
+ * Rebuilds a dead letter that holds no ERP event (see outbox.isUnbuilt) from its source: the emitter of its type runs again,
+ * and enqueueErpEvent fills the existing row in place when the event can be built now. Master data rows (customers, items,
+ * profile) are not rebuilt here: the next master data emit creates their next version. Never throws for a missing source.
+ */
+export async function rebuildUnbuilt(c: any, row: any, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const src = String(row.source_id)
+  switch (row.type) {
+    case "order.invoiced": await emitOrderInvoiced(c, src, row.correlation_id, env); return
+    case "order.cancelled": await emitOrderCancelled(c, src, row.correlation_id, env); return
+    case "payment.captured":
+    case "deposit.received": await emitPaymentCaptured(c, src, row.correlation_id, env); return
+    case "order.returned": {
+      const { rows } = await pg(c).raw(`select order_id from "return" where id = ? and deleted_at is null limit 1`, [src])
+      if (rows[0]?.order_id) await emitOrderReturned(c, rows[0].order_id, src, row.correlation_id, env)
+      return
+    }
+    case "payment.refunded": {
+      const { rows } = await pg(c).raw(`select payment_id from refund where id = ? and deleted_at is null limit 1`, [src])
+      if (rows[0]?.payment_id) await emitPaymentRefunded(c, rows[0].payment_id, row.correlation_id, env)
+      return
+    }
+    default: return
+  }
+}
+
+export { localDate }

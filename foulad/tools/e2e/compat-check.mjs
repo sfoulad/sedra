@@ -34,7 +34,9 @@ const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BAS
 // non-local target always reads the QA businesses with the session, even with PLATFORM_ADMIN_TESTS=1, and the real
 // business is only reached through its public publishable key (GET /store/sedra/*) and the public site resolver.
 const LOCAL_TARGET = isLocalBase(BASE)
-const T = process.env.COMPAT_TENANT || (PLATFORM && LOCAL_TARGET ? "midad-store" : "qa-shop")
+// Merchant routes never run in the platform context (P0 2026-12-05): the suite reads the QA businesses its operator
+// owns, locally as on production.
+const T = process.env.COMPAT_TENANT || "qa-shop"
 if (!LOCAL_TARGET && !isPermanentQaBusiness(T)) { console.error(`Refusing: COMPAT_TENANT ${T} is not a permanent QA business`); process.exit(2) }
 // Publishable keys are public; Midad Store is a real business and is not in test secrets.
 const PUBLIC_PK = { "midad-store": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
@@ -42,7 +44,7 @@ const PUBLIC_PK = { "midad-store": "pk_7228499889dc4775b091c98dfcd9703734b05a3db
 // Locally the production key does not exist, so a seeded key is used.
 const LOCAL_BASE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 const PK = LOCAL_BASE ? (S.tenants[T]?.publishable_key ?? S.tenants["qa-shop"].publishable_key) : PUBLIC_PK["midad-store"]
-const MKT = PLATFORM && LOCAL_TARGET ? "foulad-market" : "qa-market"
+const MKT = "qa-market"
 // Reservation reads use a QA business with reservations enabled (read only); real businesses may switch modules off.
 const BOOKING_T = process.env.COMPAT_BOOKING_TENANT || "qa-shop"
 

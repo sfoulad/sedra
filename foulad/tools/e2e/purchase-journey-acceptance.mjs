@@ -4,7 +4,12 @@
  * businesses only (qa-shop and qa-market), driven the way a shopper's browser drives the live storefront (HTML pages
  * and form posts, cookies, 303 redirects) and checked through the API.
  *
- *   browse -> inventory (sold out, no oversell) -> cart (add, change, remove, delivery fee) -> guest checkout ->
+ *   browse -> inventory (sold out, no oversell) -> cart (add, change, remove, delivery fee) -> signed-in checkout ->
+ *   (guest checkout is prohibited, owner 2026-12-04: with customer authentication v2 the QA customer signs in with a Firebase test number,
+ *   QA_PHONE_NUMBER / QA_PHONE_CODE, and step 4s asserts the refusals: signed-out checkout shows only sign-in, /checkout/guest is gone,
+ *   a guest cart cannot start a payment or complete; 5e: items added signed out survive the sign-in with the same cart id, lines, quantities and
+ *   totals, and the order is completed; 5f: the SSO retry (fos_sso_retry, /account/via/sedra?retry=1) keeps the cart too; flag off, the guest
+ *   journey runs as before) ->
  *   cash on delivery / cash at pickup (and the server refusing the wrong pairing) -> sandbox online payment ->
  *   confirmation (page + API, totals, VAT) -> merchant (see, record cash, fulfil, delivered, cancel, refund) ->
  *   marketplace cart with two vendors (qa-market)
@@ -24,6 +29,7 @@ import crypto from "node:crypto"
 import { guardSecrets, isPermanentQaBusiness } from "./qa-allowlist.mjs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import { approvalCleanup } from "./lib/approval-cleanup.mjs"
+import { confirmCheckout, guestRefusalMismatch, qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
@@ -57,9 +63,9 @@ async function step(id, name, fn) {
 }
 
 // ---------- API ----------
-async function api(method, path, { token, pk, body } = {}) {
+async function api(method, path, { token, pk, body, headers } = {}) {
   for (let i = 0; ; i++) {
-    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
     const text = await r.text()
     let json = null
     try { json = JSON.parse(text) } catch {}
@@ -150,11 +156,29 @@ const created = [] // { id, tenant, keep, why }
 const approvals = [] // AI proposals this run opened (rejected at the end)
 const ev = {}
 
-async function openStore(h) {
+// Guest checkout is prohibited (owner 2026-12-04): when the server reports customer authentication v2 for qa-shop, every shopper browser below
+// carries the store session of the QA customer (a Firebase test number, QA_PHONE_NUMBER / QA_PHONE_CODE, signed in by step 0), exactly the
+// fos_ct cookie a phone sign-in sets. Flag off (local runs): the guest journey, unchanged.
+const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK[SHOP], regionId: tn[SHOP].region_id })).customer_auth_v2
+console.log(`customer_auth_v2 reported by the server: ${D15}`)
+let QA = null
+const qaToken = () => (D15 ? QA?.token : undefined)
+
+// A site has ONE active preview token: every website.preview_link call replaces the previous one (website.ts createPreviewToken), so an
+// earlier browser's fos_preview is rejected and its store answers 404 "This website is not available.". One link per business per run.
+const PREVIEW_LINKS = new Map()
+async function previewUrl(h) {
+  if (PREVIEW_LINKS.has(h)) return PREVIEW_LINKS.get(h)
   const r = await invoke(h === SHOP ? "ai" : "owner", "website.preview_link", {}, { tenant: h, write: true })
   if (!r.json?.data?.preview_url) throw new Error(`preview link for ${h}: ${brief(r)}`)
+  PREVIEW_LINKS.set(h, r.json.data.preview_url)
+  return r.json.data.preview_url
+}
+async function openStore(h, { signedIn = true } = {}) {
+  const r = { json: { data: { preview_url: await previewUrl(h) } } }
   const u = new URL(r.json.data.preview_url)
   const b = new Browser(u.origin, "/" + u.pathname.split("/")[1], h)
+  if (D15 && signedIn && QA) b.jar.set("fos_ct", QA.token)
   const home = await b.get(r.json.data.preview_url)
   assert(home.status === 200 && b.jar.has("fos_preview"), `preview open ${home.status}`)
   b.preview = r.json.data.preview_url
@@ -198,6 +222,13 @@ for (const p of [CABLE, PLUG]) if (Number(p.variants[0].inventory_quantity) < 20
 const delivery = (await api("GET", "/store/sedra/delivery-options", { pk: PK[SHOP] })).json?.options ?? []
 const STANDARD = delivery.find((o) => o.kind === "delivery" && o.name === "Standard delivery") ?? delivery.find((o) => o.kind === "delivery" && Number(o.amount) > 0)
 const PICKUP = delivery.find((o) => o.kind === "pickup")
+
+// =============== 0. The shopper ===============
+await step("0", "shopper: the QA customer signs in with a Firebase test number (customer authentication v2), or the guest journey when it is off", async () => {
+  if (!D15) return "customer authentication v2 is off on this server: the guest journey runs as before"
+  QA = await signInQaCustomer({ base: BASE, publishableKey: PK[SHOP] })
+  return `signed in as QA customer ${QA.customer_id} (phone code, test number; no token printed)`
+})
 
 // =============== 1. Browse ===============
 const { b: shopper, home } = await openStore(SHOP)
@@ -268,7 +299,7 @@ await step("2c", "inventory: more than the available stock is refused (no overse
 })
 
 // =============== 3. Cart ===============
-const cartApi = async (id = ev.cart, h = SHOP) => (await api("GET", `/store/carts/${id}?fields=*items,*shipping_methods,total,subtotal,item_total,tax_total,shipping_total,discount_total,currency_code`, { pk: PK[h] })).json?.cart
+const cartApi = async (id = ev.cart, h = SHOP, token) => (await api("GET", `/store/carts/${id}?fields=*items,*shipping_methods,total,subtotal,item_total,tax_total,shipping_total,discount_total,currency_code`, { token, pk: PK[h] })).json?.cart
 await step("3a", "cart: add a second item, change a quantity, remove a line", async () => {
   await shopper.post("/cart/add", { variant_id: PLUG.variants[0].id, quantity: "1" })
   let c = await cartApi()
@@ -291,14 +322,40 @@ async function details(b, mode, email) {
   return r
 }
 const ADDRESS = { area: "Block 338", road: "Road 3803", building: "Building 1234", city: "Manama", instructions: "QA journey test order" }
-await step("4a", "guest checkout: no account needed; customer details and delivery method", async () => {
+/** The sign-in gate a signed-out shopper gets at /checkout under v2: a sign-in choice, and no details form and no guest entry. */
+const isSignInGate = (html) => /\/account\/via\/(phone|google|apple)/.test(html) && !/action="[^"]*\/checkout\/details"/.test(html) && !/continue as (a )?guest/i.test(text(html)) && !/\/checkout\/guest/.test(html)
+if (D15) {
+  await step("4s", "guest checkout is gone: signed out, checkout shows only sign-in; /checkout/guest is gone; a guest cart cannot start a payment or complete", async () => {
+    const { b: guest } = await openStore(SHOP, { signedIn: false })
+    await guest.post("/cart/add", { variant_id: CABLE.variants[0].id, quantity: "1" })
+    const co = await guest.get("/checkout")
+    assert(co.status === 200 && isSignInGate(co.html), `signed-out checkout is not the sign-in gate: ${co.status} "${text(co.html).slice(0, 160)}"`)
+    // /checkout/guest was the guest entry. Accepted: 404 (route removed), or a redirect that ends at the sign-in gate with no guest cookie set.
+    const g = await guest.get("/checkout/guest")
+    const gone = g.status === 404
+    const toSignIn = !gone && g.hops.length > 0 && g.status === 200 && isSignInGate(g.html) && !guest.jar.has("fos_guest")
+    assert(gone || toSignIn, `/checkout/guest still offers a guest path: ${g.status} ${g.hops.join(" > ")}`)
+    const guestRoute = gone ? "404" : `redirect ${g.hops.join(" > ")} ending at the sign-in gate`
+    // Core refuses a signed-out cart at payment-session creation and at completion; no order is made.
+    const a = await apiCart(STANDARD)
+    const ses = await api("POST", `/store/payment-collections/${a.pc.id}/payment-sessions`, { pk: PK[SHOP], body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+    const done = await api("POST", `/store/carts/${a.cart.id}/complete`, { pk: PK[SHOP] })
+    if (done.json?.type === "order") created.push({ id: done.json.order.id, tenant: SHOP, keep: false, why: "guest order accepted" })
+    assert(!guestRefusalMismatch(ses), `guest payment session refused? ${guestRefusalMismatch(ses)}`)
+    assert(!guestRefusalMismatch(done), `guest completion refused? ${guestRefusalMismatch(done)}`)
+    return `signed-out /checkout = sign-in gate; /checkout/guest -> ${guestRoute}; guest payment session ${brief(ses)}; guest completion ${brief(done)}`
+  })
+}
+await step("4a", D15 ? "signed-in checkout: the QA customer sees the details form (no sign-in gate, no guest entry); customer details and delivery method" : "guest checkout: no account needed; customer details and delivery method", async () => {
   const co = await shopper.get("/checkout")
-  assert(co.status === 200 && /continue as a guest/.test(text(co.html)), `checkout ${co.status} ${alertOf(co.html)}`)
+  if (D15) assert(co.status === 200 && shopper.jar.has("fos_ct") && /action="[^"]*\/checkout\/details"/.test(co.html) && !isSignInGate(co.html) && !/continue as (a )?guest/i.test(text(co.html)), `signed-in checkout ${co.status} ${alertOf(co.html)} "${text(co.html).slice(0, 160)}"`)
+  else assert(co.status === 200 && /continue as a guest/.test(text(co.html)), `checkout ${co.status} ${alertOf(co.html)}`)
   ev.email = `qa-journey-${rid()}@example.com`
   await details(shopper, "delivery", ev.email)
-  const c = await api("GET", `/store/carts/${ev.cart}?fields=email,customer_id`, { pk: PK[SHOP] })
+  // The Store API silently drops a field that is not in the route's allowed list: `customer_id` is not, `customer.id` is.
+  const c = await api("GET", `/store/carts/${ev.cart}?fields=email,customer.id`, { token: qaToken(), pk: PK[SHOP] })
   assert(c.json.cart.email === ev.email, "email not on the cart")
-  return `guest prompt shown; cart email set, customer_id ${c.json.cart.customer_id ?? "none"}`
+  return `${D15 ? "signed-in checkout shown" : "guest prompt shown"}; cart email set, customer ${c.json.cart.customer?.id ?? "none"}`
 })
 await step("4b", "checkout lists only real delivery options (no vending machine)", async () => {
   const co = await shopper.get("/checkout")
@@ -336,8 +393,11 @@ async function completeVia(b, provider) {
   const p = await b.post("/checkout/payment", { provider })
   assert(p.status === 200 && !alertOf(p.html), `payment ${provider}: ${p.status} "${alertOf(p.html)}"`)
   const review = await b.get("/checkout")
-  const form = { option_id: hidden(review.html, "option_id"), provider: hidden(review.html, "provider"), submit_key: hidden(review.html, "submit_key") }
-  assert(form.provider === provider && form.option_id, `review step: ${JSON.stringify(form)}`)
+  // D15: the review step carries the confirmation Core issued for the cart as it stands; the form sends it back with the order.
+  const confirmation = hidden(review.html, "confirmation_token")
+  assert(!D15 || confirmation, "review step has no checkout confirmation (customer authentication v2)")
+  const form = { option_id: hidden(review.html, "option_id"), provider: hidden(review.html, "provider"), submit_key: hidden(review.html, "submit_key"), ...(confirmation ? { confirmation_token: confirmation } : {}) }
+  assert(form.provider === provider && form.option_id, `review step: ${JSON.stringify({ ...form, confirmation_token: confirmation ? "[present]" : undefined })}`)
   return b.post("/checkout/complete", form)
 }
 const orderIdOf = (r) => (/\/order\/(order_[0-9A-Z]+)/.exec(r.final ?? "") ?? [])[1]
@@ -361,7 +421,7 @@ await step("5b", "inventory is reserved by the order", async () => {
   return `cable: reserved ${row.reserved_quantity}, available now ${after.inventory_quantity}`
 })
 
-// Pickup: a second guest browser.
+// Pickup: a second shopper browser (the QA customer when v2 is on, else a guest).
 const { b: pickupShopper } = await openStore(SHOP)
 await step("5c", "cash at pickup with a pickup option (storefront)", async () => {
   assert(PICKUP, "qa-shop has no pickup option")
@@ -389,29 +449,113 @@ await step("5c", "cash at pickup with a pickup option (storefront)", async () =>
 })
 
 /** An API cart with one cable line, a Bahrain address and the given delivery option (no storefront). */
-async function apiCart(option) {
-  const cart = (await api("POST", "/store/carts", { pk: PK[SHOP], body: { region_id: tn[SHOP].region_id, email: `qa-journey-${rid()}@example.com` } })).json.cart
-  await api("POST", `/store/carts/${cart.id}/line-items`, { pk: PK[SHOP], body: { variant_id: CABLE.variants[0].id, quantity: 1 } })
+async function apiCart(option, token) {
+  const cart = (await api("POST", "/store/carts", { token, pk: PK[SHOP], body: { region_id: tn[SHOP].region_id, email: `qa-journey-${rid()}@example.com` } })).json.cart
+  await api("POST", `/store/carts/${cart.id}/line-items`, { token, pk: PK[SHOP], body: { variant_id: CABLE.variants[0].id, quantity: 1 } })
   const addr = { first_name: "QA", last_name: "Journey", address_1: "Building 1234, Road 3803, Block 338", city: "Manama", country_code: "bh", phone: "+97336000000" }
-  await api("POST", `/store/carts/${cart.id}`, { pk: PK[SHOP], body: { shipping_address: addr, billing_address: addr } })
-  const sm = await api("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK[SHOP], body: { option_id: option.id } })
+  await api("POST", `/store/carts/${cart.id}`, { token, pk: PK[SHOP], body: { shipping_address: addr, billing_address: addr } })
+  const sm = await api("POST", `/store/carts/${cart.id}/shipping-methods`, { token, pk: PK[SHOP], body: { option_id: option.id } })
   assert(sm.status === 200, `shipping method ${brief(sm)}`)
-  const pc = (await api("POST", "/store/payment-collections", { pk: PK[SHOP], body: { cart_id: cart.id } })).json.payment_collection
+  const pc = (await api("POST", "/store/payment-collections", { token, pk: PK[SHOP], body: { cart_id: cart.id } })).json.payment_collection
   return { cart, pc }
 }
 await step("5d", "server refuses cash on delivery with a pickup option, and cash at pickup with delivery", async () => {
-  const a = await apiCart(PICKUP)
-  const cod = await api("POST", `/store/payment-collections/${a.pc.id}/payment-sessions`, { pk: PK[SHOP], body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
-  const done = cod.status < 400 ? await api("POST", `/store/carts/${a.cart.id}/complete`, { pk: PK[SHOP] }) : null
+  // D15: signed-in carts (the QA customer) with the checkout confirmation, so the refusal under test is the pairing and not the missing sign-in.
+  const tok = qaToken()
+  const confirmed = async (cart) => (D15 ? (await confirmCheckout({ base: BASE, publishableKey: PK[SHOP], cartId: cart.id, token: tok })).headers : undefined)
+  const a = await apiCart(PICKUP, tok)
+  const ha = await confirmed(a.cart)
+  const cod = await api("POST", `/store/payment-collections/${a.pc.id}/payment-sessions`, { token: tok, pk: PK[SHOP], headers: ha, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const done = cod.status < 400 ? await api("POST", `/store/carts/${a.cart.id}/complete`, { token: tok, pk: PK[SHOP], headers: ha }) : null
   if (done?.json?.type === "order") created.push({ id: done.json.order.id, tenant: SHOP, keep: false, why: "mismatch accepted" })
-  const b = await apiCart(STANDARD)
-  const cap = await api("POST", `/store/payment-collections/${b.pc.id}/payment-sessions`, { pk: PK[SHOP], body: { provider_id: "pp_offline_sedra", data: { method: "cash_at_pickup" } } })
-  const done2 = cap.status < 400 ? await api("POST", `/store/carts/${b.cart.id}/complete`, { pk: PK[SHOP] }) : null
+  const b = await apiCart(STANDARD, tok)
+  const hb = await confirmed(b.cart)
+  const cap = await api("POST", `/store/payment-collections/${b.pc.id}/payment-sessions`, { token: tok, pk: PK[SHOP], headers: hb, body: { provider_id: "pp_offline_sedra", data: { method: "cash_at_pickup" } } })
+  const done2 = cap.status < 400 ? await api("POST", `/store/carts/${b.cart.id}/complete`, { token: tok, pk: PK[SHOP], headers: hb }) : null
   if (done2?.json?.type === "order") created.push({ id: done2.json.order.id, tenant: SHOP, keep: false, why: "mismatch accepted" })
   assert(cod.status >= 400 || done?.json?.type !== "order", `COD + pickup accepted: session ${brief(cod)}, complete ${done && brief(done)}`)
   assert(cap.status >= 400 || done2?.json?.type !== "order", `cash at pickup + delivery accepted: session ${brief(cap)}, complete ${done2 && brief(done2)}`)
+  if (D15) for (const [what, r] of [["COD + pickup", cod.status >= 400 ? cod : done], ["cash at pickup + delivery", cap.status >= 400 ? cap : done2]]) assert(r?.json?.error?.details?.reason !== "sign_in_required", `${what} was refused for sign-in, not for the pairing: ${brief(r)}`)
   return `COD+pickup: session ${brief(cod)}; pickup-cash+delivery: session ${brief(cap)}`
 })
+
+// =============== 5e/5f. The cart survives sign-in (customer authentication v2) ===============
+// The phone code itself is entered through the API (signInQaCustomer): the web phone page needs a browser reCAPTCHA and App Check. What the
+// browser then does is the storefront's own sign-in return: the central session cookie (sedra_ct) the page would leave is set in the browser's
+// jar, and the store's /account/via/phone -> central /account/authorize -> /account/sso handoff (PKCE) is followed for real, with its cookies.
+const cartSnapshot = async (id) => {
+  const c = await cartApi(id, SHOP, qaToken())
+  assert(c?.items, `cart ${id} not readable`)
+  return { id, lines: c.items.map((i) => `${i.variant_id}x${Number(i.quantity)}`).sort(), totals: ["item_total", "subtotal", "tax_total", "total"].map((k) => `${k}=${Number(c[k])}`).join(" ") }
+}
+const sameCart = (a, b) => a.id === b.id && JSON.stringify(a.lines) === JSON.stringify(b.lines) && a.totals === b.totals
+/** One GET that does not follow redirects (the storefront's own redirect chain is walked step by step), keeping the jar. */
+async function rawGet(b, url) {
+  const res = await fetch(url, { redirect: "manual", headers: { cookie: b.cookieHeader() } })
+  b.store(res)
+  const loc = res.headers.get("location")
+  return { status: res.status, location: loc ? new URL(loc, url).toString() : null }
+}
+if (D15) {
+  await step("5e", "cart preserved: signed out with items, /checkout is the sign-in gate and the cart is intact; sign in; back at checkout with the SAME cart; order completed", async () => {
+    const { b } = await openStore(SHOP, { signedIn: false })
+    await b.post("/cart/add", { variant_id: CABLE.variants[0].id, quantity: "2" })
+    await b.post("/cart/add", { variant_id: PLUG.variants[0].id, quantity: "1" })
+    const cartId = b.jar.get("fos_cart")
+    assert(cartId, "no cart cookie after adding items")
+    const before = await cartSnapshot(cartId)
+    assert(before.lines.length === 2 && before.lines.some((l) => l.endsWith("x2")), `cart before: ${before.lines}`)
+    const gate = await b.get("/checkout")
+    assert(gate.status === 200 && isSignInGate(gate.html), `signed-out /checkout is not the sign-in gate: ${gate.status} ${gate.hops.join(" > ")}`)
+    const how = gate.hops.length ? `redirect ${gate.hops.join(" > ")}` : "the sign-in gate is rendered at /checkout itself (no redirect)"
+    assert(b.jar.get("fos_cart") === cartId && sameCart(await cartSnapshot(cartId), before), "the cart changed at the sign-in gate")
+    // Sign in: the central session the phone page would leave, then the gate's own phone link (it carries next=/checkout).
+    b.jar.set("sedra_ct", QA.token)
+    const link = (/href="([^"]*\/account\/via\/phone[^"]*)"/.exec(gate.html) ?? [])[1]
+    assert(link, "the gate has no phone sign-in link")
+    const back = await b.get(link.replace(/&amp;/g, "&"))
+    assert(back.status === 200 && /\/checkout$/.test(new URL(back.url).pathname) && b.jar.has("fos_ct"), `sign-in did not return to checkout: ${back.status} ${back.hops.join(" > ")} fos_ct ${b.jar.has("fos_ct")}`)
+    assert(/action="[^"]*\/checkout\/details"/.test(back.html) && !isSignInGate(back.html), "checkout after sign-in is not the signed-in checkout")
+    const after = await cartSnapshot(cartId)
+    assert(b.jar.get("fos_cart") === cartId && sameCart(after, before), `cart after sign-in differs: ${JSON.stringify(before)} -> ${JSON.stringify(after)} (cookie ${b.jar.get("fos_cart")})`)
+    // `customer.id`, not `customer_id`: the Store API drops fields outside the route's allowed list, so `customer_id` always reads undefined.
+    const owner_ = (await api("GET", `/store/carts/${cartId}?fields=id,customer.id`, { token: qaToken(), pk: PK[SHOP] })).json?.cart
+    assert(owner_?.customer?.id === QA.customer_id, `the cart was not attached to the signed-in customer: ${owner_?.customer?.id}`)
+    // Complete with the cash-on-delivery path used above.
+    await details(b, "delivery", `qa-journey-${rid()}@example.com`)
+    const ad = await b.post("/checkout/address", { ...ADDRESS, option_id: STANDARD.id })
+    assert(!alertOf(ad.html), `address "${alertOf(ad.html)}"`)
+    const r = await completeVia(b, "offline:cash_on_delivery")
+    const id = orderIdOf(r)
+    assert(id, `complete -> ${r.hops.join(" > ")} "${alertOf(r.html)}"`)
+    created.push({ id, tenant: SHOP, keep: false, why: "cart preserved across sign-in" })
+    const so = (await api("GET", `/store/orders/${id}?fields=id,*items`, { token: qaToken(), pk: PK[SHOP] })).json?.order
+    const lines = (so?.items ?? []).map((i) => `${i.variant_id}x${Number(i.quantity)}`).sort()
+    assert(JSON.stringify(lines) === JSON.stringify(before.lines), `order lines ${lines} differ from the cart ${before.lines}`)
+    return `cart ${cartId} (${before.lines.length} lines, ${before.totals}); /checkout signed out: ${how}; after sign-in back at ${new URL(back.url).pathname} with the same cart, same lines and totals, attached to the customer; order ${id} has the same lines`
+  })
+  await step("5f", "SSO retry: a sign-in handed over without the store's verifier restarts once (fos_sso_retry, /account/via/sedra?retry=1) and still lands at checkout with the same cart", async () => {
+    const { b } = await openStore(SHOP, { signedIn: false })
+    await b.post("/cart/add", { variant_id: CABLE.variants[0].id, quantity: "1" })
+    const cartId = b.jar.get("fos_cart")
+    assert(cartId, "no cart cookie")
+    const before = await cartSnapshot(cartId)
+    const start = await rawGet(b, `${b.origin}${b.base}/account/via/phone?next=%2Fcheckout`)
+    assert(start.status === 302 && /\/account\/authorize\?/.test(start.location ?? "") && b.jar.has("fos_pkce") && b.jar.has("fos_next"), `via/phone ${start.status} ${start.location} pkce ${b.jar.has("fos_pkce")} next ${b.jar.has("fos_next")}`)
+    // The browser that comes back does not hold the verifier (an in-app browser handed over to another one).
+    b.jar.delete("fos_pkce")
+    b.jar.set("sedra_ct", QA.token)
+    const auth = await rawGet(b, start.location)
+    assert(auth.status === 302 && /\/account\/sso\?code=/.test(auth.location ?? ""), `central authorize ${auth.status} ${auth.location?.replace(/code=.*/, "code=…")}`)
+    const back = await b.get(auth.location)
+    assert(back.hops.some((h) => /\/account\/via\/sedra\?retry=1/.test(h)), `no automatic restart through /account/via/sedra?retry=1: ${back.hops.join(" > ")}`)
+    assert(back.status === 200 && /\/checkout$/.test(new URL(back.url).pathname) && b.jar.has("fos_ct"), `retry did not end signed in at checkout: ${back.status} ${back.hops.join(" > ")}`)
+    assert(!b.jar.has("fos_sso_retry"), "the retry marker was not cleared after the sign-in")
+    const after = await cartSnapshot(cartId)
+    assert(b.jar.get("fos_cart") === cartId && sameCart(after, before), `cart after the retry differs: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`)
+    return `verifier dropped -> ${back.hops.join(" > ")}; signed in, same cart ${cartId}, retry marker cleared`
+  })
+}
 
 // =============== 6. Sandbox online payment ===============
 const { b: cardShopper } = await openStore(SHOP)
@@ -455,7 +599,7 @@ await step("6d", "a successful online payment counts as paid for the merchant (c
 async function confirmation(label, rec, b, offline) {
   const page = rec.page
   const o = await order(rec.id)
-  const store = await api("GET", `/store/orders/${rec.id}?fields=id,display_id,total,subtotal,item_total,item_subtotal,item_tax_total,shipping_total,shipping_subtotal,shipping_tax_total,tax_total,discount_total`, { pk: PK[SHOP] })
+  const store = await api("GET", `/store/orders/${rec.id}?fields=id,display_id,total,subtotal,item_total,item_subtotal,item_tax_total,shipping_total,shipping_subtotal,shipping_tax_total,tax_total,discount_total`, { token: qaToken(), pk: PK[SHOP] })
   const so = store.json?.order
   assert(new RegExp(`#${o.display_id}\\b`).test(text(page)) && /Order received/.test(text(page)), `${label} page misses #${o.display_id}`)
   if (offline) assert(/Payment pending/.test(text(page)), "no payment-pending note")
@@ -581,7 +725,7 @@ await step("8g", "refund path for a captured online payment (orders.refund, appr
 })
 
 // =============== 9. Marketplace (qa-market, two vendors) ===============
-await step("9", "marketplace: one cart with two vendors' items, guest checkout, split by vendor", async () => {
+await step("9", "marketplace: one cart with two vendors' items, signed-in checkout (guest when v2 is off), split by vendor", async () => {
   if (!tn[MARKET]) throw new NotAvailable("qa-market not in the fixtures")
   const mp = await storeProducts(MARKET)
   const a = mp.find((p) => /vendor-a/.test(p.handle)), bb = mp.find((p) => /vendor-b/.test(p.handle))

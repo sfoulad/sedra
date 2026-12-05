@@ -1,6 +1,6 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { withHeartbeat } from "../lib/foulad/jobs"
+import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { notifyUsers } from "../lib/foulad/push"
 import { BOOKING_MODULE } from "../modules/booking"
 
@@ -8,7 +8,7 @@ import { BOOKING_MODULE } from "../modules/booking"
  * Staff reminders ~60 minutes before an appointment (push + inbox), sent once per booking.
  * Customer reminders need an email/SMS provider, which is not configured (no paid service is added).
  */
-export default async function bookingReminders(container: MedusaContainer) {
+async function bookingReminders(container: MedusaContainer) {
   await withHeartbeat(container, "booking-reminders", async () => {
     const knex: any = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
     const rows = (await knex.raw(
@@ -26,5 +26,7 @@ export default async function bookingReminders(container: MedusaContainer) {
     return { reminded: rows.length }
   })
 }
+
+export default scheduledJob(bookingReminders)
 
 export const config = { name: "sedra-booking-reminders", schedule: "*/5 * * * *" }

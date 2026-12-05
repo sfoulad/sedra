@@ -1,7 +1,7 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { BUSINESS_MEMORY_MODULE } from "../modules/business-memory"
-import { withHeartbeat } from "../lib/foulad/jobs"
+import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { lastCompletePeriod, prepareReview } from "../lib/foulad/business-review"
 import { notifyUsers } from "../lib/foulad/push"
 import { TENANT_MODULE } from "../modules/tenant"
@@ -66,11 +66,13 @@ export async function runBusinessWorkspace(container: any, now = new Date(), env
   return out
 }
 
-export default async function businessWorkspace(container: MedusaContainer, _ctx?: { scheduledFor?: Date }, env: NodeJS.ProcessEnv = process.env) {
+async function businessWorkspace(container: MedusaContainer, _ctx?: { scheduledFor?: Date }, env: NodeJS.ProcessEnv = process.env) {
   // Medusa calls a job as handler(container, { scheduledFor }); the environment is only a third, test-only argument.
   // Release flag off: no job-health row either (no writes at all on the schedule).
   if (!featureEnabled("business_workspace", env)) return
   await withHeartbeat(container, "business-workspace", () => runBusinessWorkspace(container, _ctx?.scheduledFor ?? new Date(), env))
 }
+
+export default scheduledJob(businessWorkspace)
 
 export const config = { name: "sedra-business-workspace", schedule: "30 4 * * *" }

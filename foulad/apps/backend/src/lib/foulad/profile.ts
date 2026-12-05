@@ -1,3 +1,5 @@
+import { inboxVisibilityFilter } from "./notification-scope"
+import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
@@ -276,12 +278,20 @@ export async function revokeAllSessions(c: C, actor: Actor, current: string, kee
 
 /* ---------------------------------------------------------------- data requests and deletion */
 
+async function exportableNotifications(c: C, actor: Actor) {
+  const hide = (await seesTestBusinesses(c, actor)) ? [] : await testTenantIds(c)
+  const guard: any[] = [inboxVisibilityFilter(actor), ...(hide.length ? [{ $or: [{ tenant_id: null }, { tenant_id: { $nin: hide } }] }] : [])]
+  return c.resolve(APP_ACCESS_MODULE).listAppNotifications({ user_id: actor.id, $and: guard }, { take: 500, order: { created_at: "DESC" } })
+}
+
 export async function exportMyData(c: C, actor: Actor) {
   const access = c.resolve(APP_ACCESS_MODULE)
   const [profile, identities, sessions, memberships, notifications] = await Promise.all([
     getProfile(c, actor.id), listIdentities(c, actor.id), listSessions(c, actor.id, "", true),
     c.resolve(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 }),
-    access.listAppNotifications({ user_id: actor.id }, { take: 500, order: { created_at: "DESC" } }),
+    // Same visibility as the inbox (P0 2026-12-05): businesses the person belongs to now, their account items, never
+    // rows of another business (old fan-out or a revoked membership) and never hidden test-business rows.
+    exportableNotifications(c, actor),
   ])
   await audit(c, actor, null, "me.data_export", "sensitive", {}, { identities: identities.length })
   return {
@@ -299,7 +309,8 @@ export async function exportMyData(c: C, actor: Actor) {
  */
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
-  if (actor.platformAdmin) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
+  // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
+  if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
   const tenants = c.resolve(TENANT_MODULE)
   const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
   const soleOwner: string[] = []

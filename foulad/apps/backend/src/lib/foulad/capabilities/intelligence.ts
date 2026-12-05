@@ -11,6 +11,7 @@ import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
 import { getSite, publicSite } from "../website"
 import { availabilityView } from "../website-availability"
+import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
 import { decimalsOf } from "../offline-payments"
 import { withExpenses } from "../expenses"
@@ -102,11 +103,18 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
 export async function websiteStatus(c: any, tenantId: string) {
   const site = await getSite(c, tenantId)
   const pub = await publicSite(c, tenantId).catch(() => null)
-  const drafted = JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
+  // The theme customers see is the published version's, not the draft's (site.theme_id is the draft's selection).
+  const [live] = site.published_version ? await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 }) : []
+  const publishedTheme: string | null = live?.theme_id ?? null
+  const themeChanged = !!publishedTheme && publishedTheme !== site.theme_id
+  const drafted = themeChanged || JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
   return {
     // published: customers see the website now (false while it is taken offline; published_version is kept).
     published: !!site.published && !site.unpublished_at, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
-    draft_has_unpublished_changes: drafted, theme_id: site.theme_id, url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
+    // theme_id is the DRAFT's theme (kept for existing clients). Additive: published_theme_id is what customers see;
+    // draft_theme_id equals theme_id; theme_change_unpublished is true while the selected theme is not live yet.
+    draft_has_unpublished_changes: drafted, theme_id: site.theme_id, draft_theme_id: site.theme_id, published_theme_id: publishedTheme, theme_change_unpublished: themeChanged,
+    url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
     // Additive (website.unpublish): live | unpublished (taken offline; the version is kept) | never_published.
     ...availabilityView(site),
   }
@@ -253,7 +261,7 @@ defineCapability({
 defineCapability({
   name: "website.status",
   title: "Website status",
-  description: "Whether the website is published, its address, theme, last publication, whether the draft has unpublished changes, and published_state (live, unpublished = taken offline, never_published).",
+  description: "Whether the website is published, its address, the theme customers see (published_theme_id) and the draft's theme (theme_id, draft_theme_id; theme_change_unpublished when they differ), last publication, whether the draft has unpublished changes (a theme switch counts), and published_state (live, unpublished = taken offline, never_published).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => websiteStatus(ctx.container, ctx.tenantId!),

@@ -80,9 +80,98 @@ describe("App Check for fictional test numbers in a QA context", () => {
     await expect(start(container(), FICTIONAL, { qa: false })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
     expect(sends).toHaveLength(0)
   })
-  it("start: the 'on' mode (not qa) is unchanged, even inside a QA context", async () => {
-    firebase()
-    await expect(start(container(), FICTIONAL, { env: { ...BASE, SEDRA_CUSTOMER_AUTH_V2: "1" } })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
+  describe("mode on (production runs SEDRA_CUSTOMER_AUTH_V2=1)", () => {
+    const ON = { ...BASE, SEDRA_CUSTOMER_AUTH_V2: "1" }
+    it("a configured fictional number in a QA context is exempt, and no App Check token is forwarded", async () => {
+      const sends = firebase()
+      await expect(start(container(), FICTIONAL, { env: ON })).resolves.toMatchObject({ verification_id: expect.stringMatching(/^pv_/) })
+      expect(sends).toHaveLength(1)
+      expect(sends[0]["X-Firebase-AppCheck"]).toBeUndefined()
+    })
+    it("the same number without a QA context still needs App Check (nothing sent)", async () => {
+      const sends = firebase()
+      await expect(start(container(), FICTIONAL, { env: ON, qa: false })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
+      expect(sends).toHaveLength(0)
+    })
+    it("a fictional number that is not configured as a test number is refused (nothing sent)", async () => {
+      const sends = firebase()
+      await expect(start(container(), "+16505550177", { env: ON })).rejects.toMatchObject({ details: { reason: "test_number_not_configured" } })
+      expect(sends).toHaveLength(0)
+    })
+    it("a real number in a QA context is not exempt", async () => {
+      const sends = firebase()
+      // Refused before anything is sent: phone_test_only while production SMS is off, app_check_required once it is on; never exempt.
+      const refused = { details: { reason: expect.stringMatching(/^(app_check_required|phone_test_only)$/) } }
+      await expect(start(container(), "+97336001299", { env: ON })).rejects.toMatchObject(refused)
+      await expect(start(container(), REAL, { env: ON })).rejects.toMatchObject(refused)
+      expect(sends).toHaveLength(0)
+    })
+    it("merchant purpose is never exempt; an invalid token that is sent is still refused", async () => {
+      firebase()
+      await expect(start(container(), FICTIONAL, { env: ON, purpose: "merchant" })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
+      setAppCheckVerifierForTests(async () => { throw new Error("bad signature") })
+      await expect(start(container(), FICTIONAL, { env: ON, token: TOKEN })).rejects.toMatchObject({ details: { reason: "app_check_invalid" } })
+    })
+    it("condition 1: exact match only; a prefix, an extra digit, a different area code or a lookalike is never exempt", async () => {
+      const sends = firebase()
+      for (const n of ["+1650555010", "+165055501022", "+16505550103", "+1650555010a", "+26505550102", "+16505550102 9"]) {
+        await expect(start(container(), n, { env: ON })).rejects.toBeDefined()
+      }
+      expect(sends).toHaveLength(0)
+      // The configured one is exempt; formatting characters are normalised before the exact comparison.
+      await expect(start(container(), "+1 (650) 555-0102", { env: ON })).resolves.toMatchObject({ verification_id: expect.stringMatching(/^pv_/) })
+      expect(sends).toHaveLength(1)
+    })
+    it("condition 5: rate limits apply on the exempt path (a fixed number or network is refused after its limit)", async () => {
+      firebase(); const c = container()
+      const many = Array.from({ length: 8 }, (_, i) => `+165055501${String(i + 1).padStart(2, "0")}`)
+      const env = { ...ON, FIREBASE_TEST_PHONE_NUMBERS: many.join(",") }
+      const results: any[] = []
+      // Distinct configured numbers from one network, no token (all exempt): the per-network limit still stops them.
+      for (const phone of many) results.push(await runInQaContext(true, () => startPhoneSignIn(c, { phone, recaptcha: CAPTCHA }, { ip: "203.0.113.7", env })).then(() => "ok", (e: any) => e?.details?.reason))
+      expect(results.slice(0, 5)).toEqual(["ok", "ok", "ok", "ok", "ok"])
+      expect(results.slice(5).every((r) => r === "ip_rate_limited")).toBe(true)
+      // The same number again from another network hits the resend cooldown / per-number limit.
+      const again = await runInQaContext(true, () => startPhoneSignIn(c, { phone: many[0], recaptcha: CAPTCHA }, { ip: "203.0.113.99", env })).then(() => "ok", (e: any) => e?.details?.reason)
+      expect(again).not.toBe("ok")
+    })
+    it("condition 5: no real-SMS counter or circuit breaker is touched by the exempt path (a test number sends no SMS), and a real number is still gated", async () => {
+      firebase()
+      await start(container(), FICTIONAL, { env: ON })
+      // The breaker and the burst estimate count real sends only; the real number path stays refused before App Check (phone_test_only).
+      await expect(start(container(), "+97336001299", { env: ON })).rejects.toMatchObject({ details: { reason: expect.stringMatching(/app_check_required|phone_test_only/) } })
+    })
+    it("condition 6: using the exemption under mode on is logged, and the admin status shows it", async () => {
+      firebase()
+      const info = jest.fn()
+      const c: any = container()
+      const base = c.resolve
+      c.resolve = (k: string) => (k === "logger" ? { info, warn: jest.fn(), error: jest.fn() } : base(k))
+      await start(c, FICTIONAL, { env: ON })
+      expect(info).toHaveBeenCalledWith(expect.stringContaining("App Check exemption used under SEDRA_CUSTOMER_AUTH_V2=1"))
+      expect(JSON.stringify(info.mock.calls)).not.toContain(FICTIONAL)
+      const saved = process.env.SEDRA_CUSTOMER_AUTH_V2; process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"
+      try {
+        const { phoneSmsOverview } = require("../shopper-phone/admin")
+        const o = await phoneSmsOverview(c, { ...ON })
+        expect(o.qa_exemption).toMatchObject({ app_check_for_test_numbers: "active", mode: "on", configured_test_numbers: 2 })
+        expect(o.qa_exemption.remove_when).toEqual(expect.any(String))
+      } finally { if (saved === undefined) delete process.env.SEDRA_CUSTOMER_AUTH_V2; else process.env.SEDRA_CUSTOMER_AUTH_V2 = saved }
+    })
+    it("condition 7: the United States and every +1 country stay out of the countries offered, and a real US number is never parseable", () => {
+      const { supportedPhoneCountries, phoneCountry, parseShopperPhone, isNanpCountry } = require("../shopper-phone/countries")
+      expect(supportedPhoneCountries().map((x: any) => x.iso2)).not.toContain("US")
+      expect(supportedPhoneCountries(["US", "CA", "PR"]).filter((x: any) => isNanpCountry(x.iso2))).toEqual([])
+      expect(phoneCountry("US", ["US"])).toBeNull()
+      for (const real of ["+12125551234", "+14155552671", "+16505551234"]) expect(() => parseShopperPhone(real, "US", ON, ["US"])).toThrow()
+      expect(() => parseShopperPhone("+16505550102", null, ON)).not.toThrow()
+    })
+    it("verify: exempt in a QA context, required outside one", async () => {
+      firebase(); const c = container()
+      const { verification_id } = await start(c, FICTIONAL, { env: ON })
+      await expect(verify(c, verification_id, { env: ON, qa: false })).rejects.toMatchObject({ details: { reason: "app_check_required" } })
+      await expect(verify(c, verification_id, { env: ON })).resolves.toMatchObject({ customer_id: "cus_1" })
+    })
   })
   it("start: a real number in a QA context is refused as phone_test_only (never reaches App Check)", async () => {
     const sends = firebase()

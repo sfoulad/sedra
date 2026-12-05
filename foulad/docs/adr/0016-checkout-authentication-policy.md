@@ -7,7 +7,7 @@ sign-in method was live, a "sign-in required" choice was reported as not enforce
 check out. Marketplace carts can contain products from several businesses with different choices.
 
 **Decisions.**
-1. **Guest checkout is the default for new businesses.** Merchants can explicitly require customer
+1. **[Superseded by ADR 0019 point 2 once the flag is 1: guest checkout is prohibited, owner 2026-12-04. Kept as the flag-off rollback.]** **Guest checkout is the default for new businesses.** Merchants can explicitly require customer
    authentication. `SEDRA_SIGN_IN_REQUIRED_DEFAULT` stays unset (guest); setting it to `1` changes
    only businesses that made no choice. A business's explicit choice always wins.
 2. **A merchant's sign-in requirement is never silently bypassed.** Checkout that cannot meet the
@@ -22,7 +22,7 @@ Owner decisions, 2026-11-30 (second set, quoted):
 >    verification must be fully operational, not restricted to test numbers.
 > 3. Unverified email-and-password accounts must not satisfy mandatory sign-in until they verify an
 >    eligible contact method.
-> 4. Guest checkout remains the default. If a merchant requires sign-in but no eligible authentication
+> 4. [Superseded by ADR 0019 point 2 (flag 1): guest checkout is prohibited, 2026-12-04.] Guest checkout remains the default. If a merchant requires sign-in but no eligible authentication
 >    method is operational, show a clear warning and prevent activation of that checkout policy. Handle
 >    existing configurations safely without silently changing them.
 >
@@ -63,7 +63,7 @@ How they are implemented:
    no eligible method is operational is refused: `409 conflict`, reason `no_eligible_sign_in_method`,
    with an en/ar message ("You can't require customers to sign in yet: no eligible sign-in method
    (email code, Google or Apple) is available for customers. Guest checkout stays on.").
-   Allowing guests (`true`) or returning to the default (`null`) is always accepted.
+   Allowing guests (`true`) or returning to the default (`null`) is always accepted. [Superseded by ADR 0019 point 4: `true` is refused with `guest_checkout_prohibited` in every mode, 2026-12-04; `false` and `null` stay accepted.]
 7. **Existing configurations (decision 4).** A stored setting is never rewritten. A business that
    already requires sign-in while no eligible method is operational keeps its requirement, and it is
    still enforced: new or unverified shoppers can't check out (`sign_in_unavailable`, never opened to

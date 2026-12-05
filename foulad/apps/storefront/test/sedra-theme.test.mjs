@@ -152,9 +152,9 @@ test("motion: animation exists only under prefers-reduced-motion: no-preference 
   const css = out.match(/<style>([\s\S]*?)<\/style>/)[1]
   const sedra = css.slice(css.indexOf(".ds-sedra{--r-sm"))
   for (const line of sedra.split("\n").filter((l) => /animation:/.test(l))) {
-    assert.ok(line.startsWith("@media (prefers-reduced-motion:no-preference)") || line.startsWith("@keyframes") || /animation:none/.test(line) || /\.menu-panel\{[^}]*animation:ds-sheet/.test(line), `animation only in the no-preference block: ${line.slice(0, 80)}`)
+    assert.ok(line.startsWith("@media (prefers-reduced-motion:no-preference)") || line.startsWith("@keyframes") || /animation:none/.test(line) || /\.menu-panel\{[^}]*animation:ds-drawer|\.menu\[open\]>summary::before\{[^}]*animation:ds-fade/.test(line), `animation only in the no-preference block: ${line.slice(0, 80)}`)
   }
-  assert.match(sedra, /@media \(prefers-reduced-motion:reduce\)\{\.ds-sedra \.menu-panel\{animation:none\}\}/)
+  assert.match(sedra, /@media \(prefers-reduced-motion:reduce\)\{\.ds-sedra \.menu-panel,\.ds-sedra \.menu\[open\]>summary::before\{animation:none\}\}/)
   assert.doesNotMatch(out, /<script(?![^>]*ld\+json)/)
 })
 

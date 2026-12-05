@@ -6,6 +6,7 @@ import { open } from "./secret-box"
 import { FouladError } from "./errors"
 import { type Mode, sanitizeDetail, sha256 } from "./gateways"
 import { isLocalDevelopment } from "./runtime-env"
+import { SERVING_FILTER } from "./custom-domain-policy"
 
 /**
  * Glue between Medusa payment sessions and a merchant's own gateway account. The business is always derived on
@@ -64,7 +65,7 @@ export async function assertReturnUrl(c: C, tenantId: string, raw: unknown) {
   const localOk = isLocalDevelopment() && ["localhost", "127.0.0.1"].includes(u.hostname)
   if (u.protocol !== "https:" && !localOk) throw new FouladError("invalid_input", "return_url must use https", { reason: "return_url" })
   if (localOk || u.hostname === "sedra.one" || u.hostname.endsWith(".sedra.one")) return u.toString()
-  const own = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, hostname: u.hostname, status: ["verified", "provisioning", "active"] }, { take: 1 })
+  const own = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, hostname: u.hostname, ...SERVING_FILTER }, { take: 1 })
   if (!own.length) throw new FouladError("invalid_input", "return_url must be on this business's website", { reason: "return_url" })
   return u.toString()
 }

@@ -4,10 +4,11 @@ import { invoke } from "../../../../../../lib/foulad/pipeline"
 import { FouladError } from "../../../../../../lib/foulad/errors"
 
 /**
- * GET  …/checkout-settings — checkout sign-in policy (guest checkout allowed or sign-in required) and the live
- *      customer sign-in methods (team members).
- * POST …/checkout-settings { guest_checkout: true | false | null, idempotency_key? } — managers and owners.
- *      null returns to the platform default.
+ * GET  …/checkout-settings — the checkout sign-in policy (guest checkout is prohibited platform-wide: guest_checkout false and
+ *      policy "sign_in_required" once customer authentication v2 is on) and the live customer sign-in methods (team members).
+ * POST …/checkout-settings { guest_checkout?: false | null, idempotency_key? } — managers and owners. guest_checkout=true is
+ *      refused (403, reason guest_checkout_prohibited, owner decision 2026-12-04); false is accepted for compatibility, null
+ *      clears an old stored value, and omitting it changes nothing.
  * Thin wrappers over checkout.settings.get / .set (same rules, audit and errors).
  */
 const run = async (req: any, ctx: any, capability: string, input: any, key?: string) => {

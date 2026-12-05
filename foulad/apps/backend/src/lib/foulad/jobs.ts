@@ -1,4 +1,28 @@
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { isProductionRuntime } from "./runtime-env"
+
+/**
+ * Test-only switch: SEDRA_DISABLE_SCHEDULED_JOBS=1 makes the Medusa scheduler's calls to a job a no-op, so an
+ * integration test server never runs a cron job in the middle of a test. Tests that exercise a job call its handler
+ * (or its exported run function) directly, which this never affects. A production runtime (isProductionRuntime)
+ * ignores the flag, so it can never switch the real schedule off.
+ */
+export function scheduledJobsDisabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.SEDRA_DISABLE_SCHEDULED_JOBS === "1" && !isProductionRuntime(env)
+}
+
+type JobHandler = (container: any, ctx?: any, ...rest: any[]) => Promise<any>
+
+/**
+ * Wraps a job's default export. Medusa's scheduler always calls handler(container, { scheduledFor }); a direct call
+ * (a test, an operator script) passes no scheduling context, so only the scheduler's call is skipped.
+ */
+export function scheduledJob<T extends JobHandler>(handler: T): T {
+  return (async (container: any, ctx?: any, ...rest: any[]) => {
+    if (ctx?.scheduledFor && scheduledJobsDisabled()) return
+    return handler(container, ctx, ...rest)
+  }) as T
+}
 
 /** Records start/finish of a background job so operators and agents can monitor it (jobs.status). */
 export async function withHeartbeat(container: any, name: string, fn: () => Promise<any>) {
