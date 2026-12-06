@@ -203,6 +203,41 @@ export async function reconciliationRequiredCount(c: any, tenantId: string): Pro
   return rows[0]?.n ?? 0
 }
 
+export type ReconcilingItem = { event_id: string; type: string; source_id: string; amount: string; currency: string; date: string | null; direction: "in" | "out" }
+export type ReconcilingTotal = { currency: string; count: number; in: string; out: string }
+export const RECONCILING_ITEMS_LIMIT = 200
+
+/**
+ * The unposted reconciling items of a business: money that moved after its books started for an order invoiced before
+ * them (refunds, chargebacks), kept as `reconciliation_required` with Core's figures because the ledger has no invoice
+ * to post them against. Bank reconciliation lists them so the statement and the ledger never differ unexplained.
+ * Items dated after `toDate` (YYYY-MM-DD, UTC) are left out. Totals cover every item; the list shows the oldest
+ * RECONCILING_ITEMS_LIMIT.
+ */
+export async function reconcilingItems(c: any, tenantId: string, toDate?: string): Promise<{ items: ReconcilingItem[]; totals: ReconcilingTotal[]; count: number; has_more: boolean }> {
+  const { MathBN } = require("@medusajs/framework/utils")
+  const { rows } = await pg(c).raw(
+    `select event_id, type, source_id, meta from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required' order by created_at asc, id asc`,
+    [tenantId],
+  )
+  const all: ReconcilingItem[] = rows
+    .map((r: any) => {
+      const meta = typeof r.meta === "string" ? JSON.parse(r.meta) : r.meta
+      const m = meta?.movement ?? {}
+      return { event_id: r.event_id, type: r.type, source_id: r.source_id, amount: String(m.amount ?? ""), currency: String(m.currency ?? ""), date: m.at ?? null, direction: m.direction === "in" ? "in" : "out" } as ReconcilingItem
+    })
+    .filter((i: ReconcilingItem) => !toDate || !i.date || i.date.slice(0, 10) <= toDate)
+  const byCurrency = new Map<string, { count: number; in: any; out: any }>()
+  for (const i of all) {
+    const t = byCurrency.get(i.currency) ?? { count: 0, in: MathBN.convert(0), out: MathBN.convert(0) }
+    t.count++
+    if (i.amount !== "") t[i.direction] = MathBN.add(t[i.direction], i.amount)
+    byCurrency.set(i.currency, t)
+  }
+  const totals = [...byCurrency].map(([currency, t]) => ({ currency, count: t.count, in: t.in.toString(), out: t.out.toString() }))
+  return { items: all.slice(0, RECONCILING_ITEMS_LIMIT), totals, count: all.length, has_more: all.length > RECONCILING_ITEMS_LIMIT }
+}
+
 /** Audit entry for a skipped (pre-ledger) fact: status success, so it is a record, not an entry of operations.failed. */
 export async function auditSkipped(c: any, row: any) {
   try {
