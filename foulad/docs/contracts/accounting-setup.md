@@ -1,7 +1,7 @@
 # Accounting setup status (merchant-facing)
 
-Owner direction (2026-12-05): eligible businesses get accounting automatically, in the background, and the merchant
-can always see where it stands. Ownership: [accounting-ownership.md](accounting-ownership.md). Transport and
+Owner direction (2026-12-05, amended 2026-12-06): eligible businesses get accounting lazily, on their first financial fact,
+and the merchant can always see where it stands. Real merchant activation waits for the owner's approval. Ownership: [accounting-ownership.md](accounting-ownership.md). Transport and
 provisioning: [erp-gateway.md](erp-gateway.md). Sync health: [accounting-sync.md](accounting-sync.md).
 Additive change: new capability, new route, new optional response fields, new outbox status.
 
@@ -12,13 +12,17 @@ entitlements; no package name is hardcoded anywhere in the decision) (an existin
 a Bahrain business trading in BHD (registration country `bh`, or timezone Asia/Bahrain), a live merchant (not a test
 or demo business). Test businesses behave as before (`settings.test_business`, opt-in by `settings.erp_profile.auto_provision`).
 
-Triggers, all through the idempotent `ensureErpBusiness`: business creation (onboarding step 8), a plan change
-that grants `features.erp_accounting` (`assignPlan`, plan migration, admin entitlement override, convert-to-merchant),
-the first financial fact, and a background backfill of existing businesses (3 ledger requests per 10-minute sweep).
-When the merchant saves a missing detail (profile, VAT number, branch address), the next provisioning pass starts it
-at once instead of waiting for the 15-minute re-check.
+Lazy provisioning (owner decision 2026-12-06; supersedes the automatic triggers of 2026-12-05): a ledger is created only by
+the business's **first financial fact** (an invoiced order, a captured payment or a deposit), through the idempotent
+`ensureErpBusiness`, when the business is eligible. Registration, business creation, login, a plan change, a profile, VAT
+or branch address save and the background sweep never create a ledger. When the merchant saves a missing detail of a
+queued ledger, the next provisioning pass checks it at once instead of waiting for the 15-minute re-check.
 
-Emergency switch: server env `SEDRA_DISABLE_ERP_AUTO_PROVISION` (default: automatic provisioning on). When set, no new
+Real merchant activation gate: server env `SEDRA_ERP_REAL_MERCHANT_ACTIVATION` (default **off**). Until the owner approves
+the ERP architecture and this is set, no ledger of a real merchant is requested or started; test businesses and existing
+ledgers are not affected. Clients see the same states and reasons as with the emergency switch below.
+
+Emergency switch: server env `SEDRA_DISABLE_ERP_AUTO_PROVISION` (always wins over the activation gate). When set, no new
 ledger of a real merchant is requested AND no queued request is started at ERP (no `POST /v1/provision`, including the
 restart of one ERP forgot). It is independent of existing accounting: a provisioning already in progress is still polled,
 and every ledger keeps receiving events, reports and reconciliation. A queued business reports `state: "setting_up"`,
@@ -29,7 +33,7 @@ Limits (owner decision 2026-12-05; server env, a positive integer, anything else
 
 | Env | Default | Meaning |
 | --- | --- | --- |
-| `SEDRA_ERP_BACKFILL_PER_PASS` | 3 | ledger requests per 10-minute sweep (existing businesses) |
+| `SEDRA_ERP_BACKFILL_PER_PASS` | 3 | ledger requests per pass of the explicit backfill operation (not scheduled since 2026-12-06) |
 | `SEDRA_ERP_STARTS_PER_HOUR` | 20 | starts at ERP in any hour |
 | `SEDRA_ERP_STARTS_PER_PASS` | 1 | starts per provisioning pass (every minute) |
 | `SEDRA_ERP_MAX_CONCURRENT` | 3 | provisionings in flight |
@@ -49,8 +53,8 @@ rewritten.
 
 ## Books start (financial integrity)
 
-`books_start_at` is written once, with the ledger row, and never moves. A ledger requested by business creation, a plan
-change or the backfill starts then. A ledger requested by a financial fact starts at that fact's order (or, for a booking
+`books_start_at` is written once, with the ledger row, and never moves. A ledger requested other than by a financial fact
+(the explicit backfill operation) starts then. A ledger requested by a financial fact starts at that fact's order (or, for a booking
 deposit, its capture) when that was within the last hour, else at the request: so whichever fact of an order arrives first
 (invoice, payment, deposit, refund), and also when several arrive at once, the order is inside the books, and every fact
 of one order is compared with the same stored boundary (all inside, or all before). Nothing older is replayed.

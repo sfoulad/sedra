@@ -4,7 +4,6 @@ import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type Reconcil
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded } from "./emit"
 import { seedMasterData } from "./master"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
-import { requestAutoProvisioning } from "./provision"
 import { pullErpFeeds, reconcileInboundAll } from "./feed"
 
 /**
@@ -22,10 +21,8 @@ import { pullErpFeeds, reconcileInboundAll } from "./feed"
  * back in the outbox (idempotent); an amount that differs from Core's own figures is recorded as `mismatch` and audited (it
  * appears in operations.failed). Core's tax is never recomputed: the comparison uses the figures Core stored at emit time.
  *
- * Ledger backfill (provision.ts requestAutoProvisioning): every pass also asks for a ledger for the eligible businesses that
- * have none (live merchants in the plan, Bahrain/BHD; a few per pass), so existing merchants are provisioned without any
- * action of theirs. Books start when the ledger is requested: orders placed before are not invoiced (the invoice query is
- * bounded by books_start_at) and their money events become skipped `pre_ledger` rows.
+ * No ledger backfill: a ledger is created only by a business's first financial fact (lazy provisioning, owner decision
+ * 2026-12-06). Orders placed before the books start are not invoiced and their money events become skipped `pre_ledger` rows.
  *
  * Not covered, by design: a fact of a business that has no ERP row yet (it is not eligible, or the backfill has not reached
  * it yet; its first fact creates the row, and an event-bus failure before that is retried by the bus).
@@ -107,9 +104,7 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
   const env = opts.env ?? process.env
   const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, errors: 0, seeded: 0, requested: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
-  const auto = await requestAutoProvisioning(c, env)
-  out.requested = auto.requested
-  if (auto.waiting) out.backfill_waiting = auto.waiting
+  // No backfill: the sweep never creates a ledger (lazy provisioning). `requested` stays 0 (kept for the summary shape).
   const now = opts.now ?? new Date()
   const since = new Date(now.getTime() - (opts.lookbackDays ?? SWEEP_LOOKBACK_DAYS) * 86_400_000)
   const limit = opts.batch ?? SWEEP_BATCH

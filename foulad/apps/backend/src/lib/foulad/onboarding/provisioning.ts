@@ -396,9 +396,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     }
     // 7. Personal details on the account.
     if (d.personal?.first_name) await c.resolve(Modules.USER).updateUsers({ id: actor.id, first_name: d.personal.first_name, last_name: d.personal.last_name ?? null }).catch(() => undefined)
-    // 8. Accounting is set up automatically: the ledger is requested now (idempotent, best effort; what is still missing
-    // is shown by accounting.setup_status and completed by the merchant whenever convenient). A test business is not requested.
-    await require("../erp/hooks").afterBusinessCreated(c, tenant.id)
+    // 8. No accounting infrastructure at registration: a ledger is created lazily by the first financial fact (ERP lazy provisioning).
     const done = await s.updateOnboardingApplications({ id: app.id, status: "provisioned", tenant_id: tenant.id, provisioned_at: new Date(), error: null, data: { ...app.data, registration_invitation_id: invitation?.id ?? app.data?.registration_invitation_id ?? null } })
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actor.id, tenant_id: tenant.id, capability: "onboarding.business.provision", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: app.id, country: country.code, activities: d.business!.activities }, result_summary: { tenant_id: tenant.id, handle, plan_code: fp.plan.code }, duration_ms: 0 }).catch(() => undefined)
     await notifyUsers(c, [actor.id], { title: "Your business is ready", body: `${d.business!.name} was created. Continue with the setup checklist.`, data: { type: "onboarding", tenant_id: tenant.id, deep_link: `sedra://business/${tenant.id}/setup`, route: "business.setup" } }).catch(() => undefined)

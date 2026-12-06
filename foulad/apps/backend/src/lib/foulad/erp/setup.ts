@@ -4,7 +4,6 @@ import { erpBusinessOf } from "./business"
 import { buildProfile } from "./events"
 import { profileInputOf } from "./master"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness, type ErpIneligibleReason } from "./outbox"
-import { requestLedger } from "./provision"
 
 /**
  * Accounting setup status for the merchant (capability accounting.setup_status, GET accounting/setup). Accounting is set up
@@ -189,17 +188,15 @@ export async function erpSetupStatus(c: any, tenantId: string, env: NodeJS.Proce
 
 /**
  * The merchant has just saved something the ledger's profile uses (business profile, verified identity, VAT registration, a
- * branch address) or its plan changed: the waiting ledger is checked at once instead of at the next 15 minute check, and a
- * business that is eligible but has no ledger yet gets one requested. Best effort and silent: it never fails the merchant's save.
+ * branch address) or its plan changed: the waiting ledger is checked at once instead of at the next 15 minute check. A business
+ * without a ledger gets none from this (lazy provisioning). Best effort and silent: it never fails the merchant's save.
  */
 export async function onMerchantDetailsChanged(c: any, tenantId: string, trigger: "profile_updated" | "plan_changed" = "profile_updated", env: NodeJS.ProcessEnv = process.env): Promise<void> {
   try {
     if (!erpSyncEnabled(env)) return
+    // Lazy provisioning: a save or a plan change never creates a ledger; only the first financial fact does.
     const row = await erpBusinessOf(c, tenantId)
-    if (!row) {
-      await requestLedger(c, tenantId, trigger, env)
-      return
-    }
+    if (!row) return
     if (row.state === "requested" && row.provision_next_at && String(row.last_error_reason ?? "").startsWith("profile_incomplete")) {
       await c.resolve(ERP_MODULE).updateErpBusinesses({ id: row.id, provision_next_at: null })
     }
