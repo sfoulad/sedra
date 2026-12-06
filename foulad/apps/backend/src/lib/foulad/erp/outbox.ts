@@ -68,8 +68,14 @@ const settingsOf = (t: any) => {
   }
 }
 
-/** Server-side kill switch for NEW ledgers of real merchants (SEDRA_DISABLE_ERP_AUTO_PROVISION=1|true|on|yes). On by default. */
-export const erpAutoProvisionEnabled = (env: NodeJS.ProcessEnv = process.env) => !/^(1|true|on|yes)$/i.test(String(env.SEDRA_DISABLE_ERP_AUTO_PROVISION ?? "").trim())
+const truthy = (v: unknown) => /^(1|true|on|yes)$/i.test(String(v ?? "").trim())
+/**
+ * Whether NEW ledgers of real merchants may be created. Off by default (owner decision 2026-12-06: real merchant accounting
+ * activation waits for the approved ERP architecture). It needs the approval gate SEDRA_ERP_REAL_MERCHANT_ACTIVATION=1, and
+ * the emergency switch SEDRA_DISABLE_ERP_AUTO_PROVISION=1 always wins. Existing ledgers and test businesses are not affected.
+ */
+export const erpAutoProvisionEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  truthy(env.SEDRA_ERP_REAL_MERCHANT_ACTIVATION) && !truthy(env.SEDRA_DISABLE_ERP_AUTO_PROVISION)
 
 export type ErpIneligibleReason = "disabled" | "unknown_tenant" | "not_bahrain" | "not_in_plan" | "auto_provision_disabled" | "not_live_business"
 

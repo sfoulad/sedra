@@ -307,7 +307,8 @@ async function auditRequested(c: any, tenantId: string, trigger: string) {
 }
 
 /**
- * The background backfill and the test opt-in trigger (called by the sweep): requests a ledger for every eligible business that
+ * NOT SCHEDULED (lazy provisioning, owner decision 2026-12-06): no job or hook calls this. Kept as the explicit operation for
+ * when activation is approved, and for tests. It requests a ledger for every eligible business that
  * has none. Real merchants are throttled (BACKFILL_PER_PASS rows per pass; the provisioner's own limits are applied again at
  * start time in provisionPass). Only eligible businesses are touched; an existing row is never changed or deleted.
  */

@@ -413,11 +413,11 @@ medusaIntegrationTestRunner({
           expect(biz).toMatchObject({ state: "failed", last_error_reason: "provision:http_422:invalid" })
         })
 
-        it("the sweep requests a ledger only for test businesses that opted in with auto_provision", async () => {
+        it("the sweep never requests a ledger, not even for a test business that opted in (lazy provisioning)", async () => {
           await setErpProfile(t.A.tenant.id, { ...complete, auto_provision: true })
           const out = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
-          expect(out.requested).toBe(1)
-          expect((await erp().listErpBusinesses({}, { take: 10 })).map((b: any) => b.tenant_id)).toEqual([t.A.tenant.id])
+          expect(out.requested).toBe(0)
+          expect(await erp().listErpBusinesses({}, { take: 10 })).toHaveLength(0)
         })
       })
 

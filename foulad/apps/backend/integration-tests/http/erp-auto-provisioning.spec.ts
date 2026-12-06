@@ -10,11 +10,10 @@ import { assignPlan } from "../../src/lib/foulad/plans"
 import { allErpBusinesses, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { erpEligible, erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
-import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
+import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, requestLedger, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
-import { afterBusinessCreated } from "../../src/lib/foulad/erp/hooks"
 
 jest.setTimeout(240 * 1000)
 
@@ -28,7 +27,8 @@ medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ getContainer }) => {
     describe("Accounting auto-provisioning", () => {
-      const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "", SEDRA_DISABLE_ERP_AUTO_PROVISION: "" } as NodeJS.ProcessEnv
+      const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "", SEDRA_DISABLE_ERP_AUTO_PROVISION: "", SEDRA_ERP_REAL_MERCHANT_ACTIVATION: "1" } as NodeJS.ProcessEnv
+      const UNAPPROVED = { ...ON, SEDRA_ERP_REAL_MERCHANT_ACTIVATION: "" } as NodeJS.ProcessEnv
       const PAUSED = { ...ON, SEDRA_DISABLE_ERP_AUTO_PROVISION: "1" } as NodeJS.ProcessEnv
       const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
       const c = () => getContainer() as any
@@ -89,22 +89,34 @@ medusaIntegrationTestRunner({
 
       /* ------------------------------------------------------------------ triggers */
 
-      it("business creation, a plan that starts to include accounting and the first financial fact each request one ledger, idempotently", async () => {
-        // Creation (onboarding path hook).
-        await afterBusinessCreated(c(), t.A.tenant.id)
-        await afterBusinessCreated(c(), t.A.tenant.id)
-        expect(await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }, { take: 5 })).toHaveLength(1)
-        expect((await rowOf(t.A.tenant.id)).books_start_at).toBeTruthy()
-        // Plan change: a plan without the feature requests nothing, one with it does (assignPlan is the one plan writer).
+      it("real merchant activation is off unless approved: no new ledger, existing ledgers keep flowing", async () => {
+        expect(await erpEligible(c(), t.A.tenant.id, UNAPPROVED)).toEqual({ ok: false, reason: "auto_provision_disabled" })
+        expect(await requestLedger(c(), t.A.tenant.id, "plan_changed", UNAPPROVED)).toMatchObject({ status: "skipped", reason: "auto_provision_disabled" })
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+        await requestLedger(c(), t.A.tenant.id, "plan_changed", ON)
+        expect(await erpEligible(c(), t.A.tenant.id, UNAPPROVED)).toMatchObject({ ok: true })
+        // A queued request of a real merchant is not started while activation is unapproved.
+        const deps = { start: jest.fn(), status: jest.fn() }
+        await provisionPass(c(), { env: UNAPPROVED, config: CFG, deps: deps as any })
+        expect(deps.start).not.toHaveBeenCalled()
+        expect((await erpSetupStatus(c(), t.A.tenant.id, UNAPPROVED)).reason).toBe("paused")
+      })
+
+      it("lazy: business creation, profile saves, plan changes and the sweep create no ledger", async () => {
+        // Profile save of a business without a ledger.
+        await require("../../src/lib/foulad/erp/setup").onMerchantDetailsChanged(c(), t.A.tenant.id, "profile_updated", ON)
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+        // The sweep (catch-up) never creates a ledger.
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).requested).toBe(0)
+        expect(await erp().listErpBusinesses({}, { take: 10 })).toHaveLength(0)
+        // Plan change: neither a plan without the feature nor one with it creates a ledger (assignPlan is the one plan writer).
         const svc = c().resolve(BUSINESS_MODULE)
         await svc.createPlans({ code: "auto-none", name: "None", version: 1, status: "active", classification: "commercial", entitlements: { modules: {}, features: { erp_accounting: false }, limits: {} }, prices: null })
         await svc.createPlans({ code: "auto-pro", name: "Pro", version: 1, status: "active", classification: "commercial", entitlements: { modules: {}, features: { erp_accounting: true }, limits: {} }, prices: null })
         await assignPlan(c(), t.B.tenant.id, "auto-none")
         expect(await rowOf(t.B.tenant.id)).toBeUndefined()
         await assignPlan(c(), t.B.tenant.id, "auto-pro")
-        expect(await rowOf(t.B.tenant.id)).toMatchObject({ state: "requested" })
-        await assignPlan(c(), t.B.tenant.id, "auto-pro")
-        expect(await erp().listErpBusinesses({ tenant_id: t.B.tenant.id }, { take: 5 })).toHaveLength(1)
+        expect(await rowOf(t.B.tenant.id)).toBeUndefined()
       })
 
       it("a test business is not requested unless it opted in; a real merchant of another country is never touched", async () => {
@@ -137,11 +149,11 @@ medusaIntegrationTestRunner({
         expect(await erp().listErpBusinesses({}, { take: 50 })).toHaveLength(6)
         expect(await rowOf(t.A.tenant.id)).toMatchObject({ id: before.id, state: "ready", requested_at: before.requested_at })
         expect((await requestAutoProvisioning(c(), ON)).requested).toBe(0)
-        // The sweep runs the backfill too.
+        // The sweep never runs the backfill (lazy provisioning).
         const extra = await merchant("auto-bf-late")
         const sw = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
-        expect(sw.requested).toBe(1)
-        expect(await rowOf(extra.tenant.id)).toBeTruthy()
+        expect(sw.requested).toBe(0)
+        expect(await rowOf(extra.tenant.id)).toBeUndefined()
       })
 
       /* ------------------------------------------------------------------ provisioner limits */
