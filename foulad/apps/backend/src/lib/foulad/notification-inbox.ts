@@ -155,12 +155,30 @@ export function compatItem<T extends Record<string, any>>(item: T): T {
 }
 
 /**
+ * The one definition of a notification's specialist for every view: the stored `specialist` column when it is a known
+ * key, otherwise "general" (null). The list's `specialist=` filter, its `unread_count`, mark/archive by specialist and
+ * this summary all read the column, so they always agree. Older rows that carried the key only in data.specialist, or
+ * an unknown value in the column, are normalised once by normalizeNotificationSpecialists (deploy script).
+ */
+const KEYS_SQL = (SPECIALIST_KEYS as string[]).map((k) => `'${k}'`).join(", ")
+export const SPECIALIST_SQL = `(case when specialist in (${KEYS_SQL}) then specialist end)`
+
+/** Idempotent: copies a known data.specialist into an empty column and clears unknown column values. Returns row counts. */
+export async function normalizeNotificationSpecialists(pg: any): Promise<{ filled: number; cleared: number }> {
+  const filled = await pg.raw(`update foulad_app_notification set specialist = data->>'specialist'
+     where specialist is null and data->>'specialist' in (${KEYS_SQL})`)
+  const cleared = await pg.raw(`update foulad_app_notification set specialist = null
+     where specialist is not null and specialist not in (${KEYS_SQL})`)
+  return { filled: filled?.rowCount ?? 0, cleared: cleared?.rowCount ?? 0 }
+}
+
+/**
  * The summary query. The caller's user_id is always bound first. `tenantId` (optional) scopes to one business exactly as
  * the list's `tenant_id` filter does: "account" selects account-level rows, any other id matches only that tenant, so an
  * unknown or foreign id matches none of the caller's rows and yields empty totals. Test businesses stay hidden (`hideTest`).
  */
 export function summarySql(userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string; visible?: { sql: string; bindings: any[] } } = {}) {
-  const col = groupBy === "specialist" ? `coalesce(specialist, data->>'specialist')` : `tenant_id`
+  const col = groupBy === "specialist" ? SPECIALIST_SQL : `tenant_id`
   const params: any[] = [userId]
   let scope = ""
   if (o.tenantId !== undefined) {
