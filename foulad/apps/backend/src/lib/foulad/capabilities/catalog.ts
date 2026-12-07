@@ -16,7 +16,7 @@ import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct }
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { assertChangedCurrencyPrecision, assertCurrencyPrecision } from "../money-precision"
+import { assertChangedCurrencyPrecision, assertCurrencyPrecision, moneyInput } from "../money-precision"
 import { listingStatus, stockState, variantStock } from "../catalog-extras"
 import { assertUsage, withUsageLock } from "../usage-limits"
 
@@ -325,7 +325,7 @@ defineCapability({
 })
 
 const priceChanges = z.object({
-  changes: z.array(z.object({ variant_id: z.string(), amount: money })).min(1).max(500),
+  changes: z.array(z.object({ variant_id: z.string(), amount: z.union([money, z.string().trim().min(1).max(40)]).describe("Amount in major units: a JSON number or an exact decimal string such as \"12.345\"") })).min(1).max(500),
 }).strict()
 
 async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
@@ -338,8 +338,11 @@ async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
     if (!v || !productIds.includes(v.product_id)) throw new FouladError("not_found", `Variant ${ch.variant_id} not found in this business`)
     const old = v.prices?.find((p: any) => p.currency_code === currency)
     // Only a changed amount is checked; a stored price that exceeds the precision is shown as it is, never rewritten.
-    assertChangedCurrencyPrecision(ch.amount, old ? Number(old.amount) : null, currency, "amount")
-    return { variant_id: v.id, product: v.product?.title, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: ch.amount, prices: v.prices }
+    // A decimal string is parsed exactly (too_many_decimals, never rounded).
+    const amount = typeof ch.amount === "string" ? moneyInput(ch.amount, currency, "amount", { allowZero: true })! : ch.amount
+    if (typeof amount === "number" && amount > 1_000_000) throw new FouladError("invalid_input", "The amount is too large", { reason: "amount_too_large", field: "amount" })
+    assertChangedCurrencyPrecision(amount, old ? Number(old.amount) : null, currency, "amount")
+    return { variant_id: v.id, product: v.product?.title, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: amount, prices: v.prices }
   })
 }
 

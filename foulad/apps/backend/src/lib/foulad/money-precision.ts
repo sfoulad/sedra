@@ -65,3 +65,26 @@ export function assertChangedCurrencyPrecision(next: number | undefined | null, 
   if (stored !== undefined && stored !== null && Number(stored) === Number(next)) return
   assertCurrencyPrecision(next, currency, field)
 }
+
+/**
+ * A money amount being WRITTEN, sent either as a JSON number (unchanged behaviour) or as an exact decimal string
+ * ("12.345"). A string is parsed without rounding: more decimals than the currency allows is refused with
+ * `too_many_decimals` (details: decimals, currency_code, field), anything that is not a plain decimal with
+ * `invalid_amount`. Returns the number the commerce workflows take; `undefined`/`null` pass through.
+ */
+export function moneyInput(value: number | string | undefined | null, currency: string, field = "amount", opts: { allowZero?: boolean } = {}): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === "number") {
+    assertCurrencyPrecision(value, currency, field)
+    return value
+  }
+  const text = String(value).trim()
+  if (!/^\d+(\.\d+)?$/.test(text)) throw new FouladError("invalid_input", "The amount must be a decimal number such as 12.345", { reason: "invalid_amount", field })
+  const d = currencyDecimals(currency)
+  if ((text.split(".")[1] ?? "").length > d) {
+    throw new FouladError("invalid_input", `At most ${d} decimals`, { reason: "too_many_decimals", decimals: d, currency_code: String(currency).toLowerCase(), field })
+  }
+  const n = Number(text)
+  if (!opts.allowZero && n === 0) throw new FouladError("invalid_input", "The amount must be more than zero", { reason: "invalid_amount", field })
+  return n
+}

@@ -15,7 +15,7 @@ import { hasRole, hasScope, vendorScopeIn } from "../authz"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 import { contentView, storefrontContentPatch } from "../storefront-content"
-import { assertCurrencyPrecision } from "../money-precision"
+import { assertCurrencyPrecision, moneyInput } from "../money-precision"
 import { entitlementsOf } from "../business-modules"
 
 /* ---------------- Promotions ---------------- */
@@ -37,6 +37,15 @@ defineCapability({
   },
 })
 
+/** Promotion value as a number: a fixed discount is money in the business currency (exact decimals); a percentage is not money. */
+function promotionValue(ctx: any, i: { type: "percentage" | "fixed"; value: number | string }, currency?: string): any {
+  if (i.type === "fixed") {
+    if (currency !== undefined) return moneyInput(i.value, currency, "value")
+    return ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!).then((t: any) => moneyInput(i.value, t.default_currency_code, "value"))
+  }
+  return currency !== undefined ? Number(i.value) : Promise.resolve(Number(i.value))
+}
+
 defineCapability({
   name: "promotions.create",
   title: "Create a promotion code",
@@ -48,20 +57,22 @@ defineCapability({
   input: z.object({
     code: z.string().regex(/^[A-Z0-9_-]{3,32}$/).describe("Upper-case code, 3-32 chars"),
     type: z.enum(["percentage", "fixed"]),
-    value: z.number().positive().max(100000),
+    value: z.union([z.number().positive().max(100000), z.string().trim().regex(/^\d{1,6}(\.\d+)?$/)]).describe("A JSON number or an exact decimal string; a fixed value has at most the currency's decimals"),
     activate: z.boolean().default(false),
-  }).strict().refine((v) => v.type !== "percentage" || v.value <= 90, "Percentage promotions are capped at 90%"),
+  }).strict()
+    .refine((v) => Number(v.value) > 0 && Number(v.value) <= 100000, { message: "The value must be more than zero and at most 100000", path: ["value"] })
+    .refine((v) => v.type !== "percentage" || Number(v.value) <= 90, "Percentage promotions are capped at 90%"),
   // An active discount code lowers what customers pay: activating needs approval for API clients (MCP-S-02 review).
   apiClientApproval: { reason: "creating an active promotion", when: (_ctx, i) => i.activate === true },
   preview: async (ctx, i) => {
     // A fixed discount is money in the business currency; a percentage is not.
-    if (i.type === "fixed") assertCurrencyPrecision(i.value, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code, "value")
-    return { will_create: { code: i.code, type: i.type, value: i.value, status: i.activate ? "active" : "draft" } }
+    const value = await promotionValue(ctx, i)
+    return { will_create: { code: i.code, type: i.type, value, status: i.activate ? "active" : "draft" } }
   },
   handler: async (ctx, input) => {
     const c = ctx.container
     const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
-    if (input.type === "fixed") assertCurrencyPrecision(input.value, t.default_currency_code, "value")
+    const value = promotionValue(null, input, t.default_currency_code)
     // Promotion codes are global in Medusa; prefix with the tenant handle to avoid collisions
     // and to make sure a code can only be redeemed where it was created (see cart guard).
     const code = `${t.handle.toUpperCase().replace(/-/g, "")}-${input.code}`
@@ -75,7 +86,7 @@ defineCapability({
           application_method: {
             type: input.type,
             target_type: "order",
-            value: input.value,
+            value,
             allocation: "across",
             ...(input.type === "fixed" ? { currency_code: t.default_currency_code } : {}),
           },
