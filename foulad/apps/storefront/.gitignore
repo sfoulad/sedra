@@ -1,3 +1,6 @@
 node_modules
 .wrangler
 .dev.vars
+bench/.base/
+bench/wasm-probe/target/
+bench/wasm-probe/Cargo.lock
