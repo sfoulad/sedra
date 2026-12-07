@@ -40,6 +40,10 @@ The query parameters are all optional:
 - `requires_action=1` returns only notifications whose action is still open.
 - `tenant_id=account` selects account-level notifications.
 - `specialist=general` selects notifications that Sedra itself sends.
+- One specialist per notification, the same everywhere: the item's top-level `specialist` (a key, or null for
+  general). The list filter `specialist=`, `unread_count`, the summary groups and mark/archive by specialist all use
+  it, so a summary group's `unread` equals the number of unread items the list returns for the same business and
+  specialist. Clients that count per specialist group by this field (not by `type` or `data`).
 
 `limit` and `cursor` work as before.
 
