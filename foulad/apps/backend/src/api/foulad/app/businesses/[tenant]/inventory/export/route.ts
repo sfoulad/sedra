@@ -2,6 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import "../../../../../../../lib/foulad/capabilities"
 import { appActor } from "../../../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../../../lib/foulad/authz"
+import { applyActAs } from "../../../../../../../lib/foulad/act-as"
 import { invoke } from "../../../../../../../lib/foulad/pipeline"
 import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { sendError } from "../../../../../../../lib/foulad/http"
@@ -23,7 +24,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       throw new FouladError("rate_limited", "Too many requests", { retry_after_ms: rl.retryAfterMs ?? 60_000, limit: 30, window_seconds: 60, per: "ip_and_endpoint" })
     }
     if (looksLikeApiCredential(req.headers.authorization)) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
-    const actor = withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any)
+    const actor = await applyActAs(req.scope, withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any), req.headers as any)
     const q = req.query as Record<string, unknown>
     const input: Record<string, string> = {}
     for (const k of ["product_id", "location_id"]) if (typeof q[k] === "string" && q[k]) input[k] = q[k] as string

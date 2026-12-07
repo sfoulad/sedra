@@ -1,0 +1,5 @@
+platform: Act as Business (Beta)
+
+- Platform administrators can work inside one business without becoming a member: `POST /sedra/app/admin/act-as { tenant_id, reason }` starts an audited 30 minute grant (manager role, that business only), `GET /sedra/app/admin/act-as` lists the active ones and `POST /sedra/app/admin/act-as/{id}/end` ends one. Merchant requests send `X-Sedra-Act-As: <grant id>` with the normal session; invalid headers are refused with `403` `details.reason` `act_as_invalid`, `act_as_expired`, `act_as_ended` or `act_as_not_platform_admin`.
+- Business owners see every session in `GET /sedra/app/businesses/{tenant}/act-as-sessions` and are notified when one starts. Audit rows written while acting keep the administrator as the actor and add `result_summary.act_as_grant` with channel `act_as`.
+- Owner-only actions, team, credentials, payment gateway credentials, other businesses and deciding approvals stay refused while acting. New table `foulad_act_as_grant` (agent-governance module migration). Additive: no existing route, field or MCP tool changes. Contract: `foulad/docs/contracts/act-as-business.md`.

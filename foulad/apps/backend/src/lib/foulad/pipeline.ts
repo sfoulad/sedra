@@ -6,6 +6,7 @@ import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { tagActAs } from "./act-as-audit"
 import { Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
@@ -51,7 +52,7 @@ export async function resolveTenant(container: Container, ref?: string | null) {
   return t ?? null
 }
 
-async function audit(container: Container, row: Record<string, any>) {
+async function writeAudit(container: Container, row: Record<string, any>) {
   try {
     const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
     const created = await gov.createAuditLogs(row)
@@ -85,6 +86,8 @@ export async function invoke(
   // QA sessions (qa-auth.ts) are tagged on every audit row with a ".qa" channel suffix.
   const channel = `${actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel}${actor.qaSession ? ".qa" : ""}`
   const base = { actor_type: actor.type, actor_id: actor.id, channel, request_id: requestId }
+  // "Act as Business": every audit row written while acting carries the grant (result_summary.act_as_grant, channel act_as).
+  const audit = (c: Container, row: Record<string, any>) => writeAudit(c, tagActAs(actor, row))
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
     const audit_id = await audit(container, {
@@ -224,7 +227,7 @@ export async function invoke(
         preview: redactDeep(preview),
         reason: req.reason ?? null,
         // Confined requesters stay confined when the approved action runs (see decideApproval).
-        requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type,
+        requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type === "user" && actor.actingAs ? "user.act_as" : actor.type,
         requested_by_id: actor.id,
         expires_at: new Date(Date.now() + APPROVAL_TTL_MS),
       })
@@ -290,6 +293,8 @@ export async function decideApproval(
   approvalId: string,
   decision: "approve" | "reject"
 , reason?: string) {
+  // "Act as Business": an administrator acting in a business may propose, never decide: the business's own owners and managers decide.
+  if (approverIn.actingAs) throw new FouladError("forbidden", "An act-as session cannot decide approvals", { reason: "act_as_cannot_decide" })
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   const [apr] = await gov.listApprovalRequests({ id: approvalId }, { take: 1 })
@@ -323,7 +328,7 @@ export async function decideApproval(
     if (onReject) await onReject(container, approver, apr.input, why)
     await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided, ...(why ? { result: { decision_reason: why } } : {}) })
     await resolved()
-    await audit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })
+    await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })
     return { id: apr.id, status: "rejected" }
   }
 
@@ -340,8 +345,9 @@ export async function rebuildRequester(container: Container, apr: any, approver:
   const tenants = container.resolve(TENANT_MODULE)
   let requester: Actor
   const capDef = getCapability(apr.capability)
-  if (capDef?.humanApproval) {
-    // Money actions proposed by AI run as the approving person (their own permission is checked).
+  if (capDef?.humanApproval || apr.requested_by_type === "user.act_as") {
+    // Money actions proposed by AI run as the approving person (their own permission is checked). So do requests made
+    // by a platform administrator acting in the business (no membership of their own): the deciding member runs them.
     requester = approver
   } else if (apr.requested_by_type === "api_client") {
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
