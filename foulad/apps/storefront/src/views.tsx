@@ -15,6 +15,15 @@ import { appearanceOf, logoPlan } from "./appearance"
 import { LogoImg } from "./logo"
 import { headerNav, visibleCount, type NavNode } from "./nav"
 
+/**
+ * A <link> inside <head>, rendered as an escaped string. Hono's intrinsic <link> registers a callback that, once the
+ * page is complete, rewrites the whole document (replaceAll + replace) to hoist the tag into <head>; for tags that are
+ * already in <head> that is pure cost, paid once per link on every page. Output is the same markup Hono writes.
+ */
+const escAttr = (v: string) => v.replace(/[&<>"']/g, (ch) => (ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"))
+export const HeadLink = (props: Record<string, string | undefined>) =>
+  raw(`<link${Object.entries(props).map(([k, v]) => (v === undefined || v === null ? "" : ` ${k}="${escAttr(String(v))}"`)).join("")}/>`)
+
 export type Ctx = {
   /** The store's active categories (Core's /store/sedra/categories), for the automatic header menu and the footer's Shop group. */
   navCategories?: any[]
@@ -108,7 +117,21 @@ export function statusBarColor(design: string | null | undefined, appearance: st
   const k = themeTokens(theme)
   return mixHex(k.text, k.background, 0.04) ?? primary
 }
+/**
+ * The theme stylesheet is a pure function of the theme and the Arabic heading font, yet costs parsing and contrast maths for
+ * every colour. Isolates serve many requests for few stores, so each result is kept (strings are immutable; bounded).
+ */
+const themeCssMemo = new Map<string, string>()
 function themeCss(theme: any, headingArabic: string | null = null) {
+  const key = JSON.stringify([theme ?? null, headingArabic])
+  const hit = themeCssMemo.get(key)
+  if (hit !== undefined) return hit
+  const css = themeCssUncached(theme, headingArabic)
+  if (themeCssMemo.size >= 64) themeCssMemo.delete(themeCssMemo.keys().next().value!)
+  themeCssMemo.set(key, css)
+  return css
+}
+function themeCssUncached(theme: any, headingArabic: string | null) {
   const k = themeTokens(theme)
   const latin = theme?.font_latin ?? "Inter"
   const arabic = theme?.font_arabic ?? "IBM Plex Sans Arabic"
@@ -335,25 +358,25 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <meta name="twitter:title" content={fullTitle} />
         <meta name="twitter:description" content={metaDescription} />
         {ogImage ? <meta name="twitter:image" content={ogImage} /> : null}
-        <link rel="canonical" href={canonicalHref} />
-        {alternates(ctx.origin, canon, defLocale).map((a) => <link rel="alternate" hreflang={a.hreflang} href={a.href} />)}
-        <link rel="icon" href={iconHref} />
+        <HeadLink rel="canonical" href={canonicalHref} />
+        {alternates(ctx.origin, canon, defLocale).map((a) => <HeadLink rel="alternate" hreflang={a.hreflang} href={a.href} />)}
+        <HeadLink rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
-        {heroPre.map(([u, media, sizes]) => <link rel="preload" as="image" href={u} {...(responsiveSrcset(u) ? { imagesrcset: responsiveSrcset(u)!, imagesizes: sizes } : {})} {...(media ? { media } : {})} fetchpriority="high" />)}
+        {heroPre.map(([u, media, sizes]) => <HeadLink rel="preload" as="image" href={u} {...(responsiveSrcset(u) ? { imagesrcset: responsiveSrcset(u)!, imagesizes: sizes } : {})} {...(media ? { media } : {})} fetchpriority="high" />)}
         <meta name="theme-color" content={statusBarColor(r.design, appearance, theme, !!announce && !cmp && !ctx.preview)} />
         {ctx.fontFaces ? (
           <>
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-            {ctx.fontFaces.preload.map((href) => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin="" />)}
+            <HeadLink rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+            {ctx.fontFaces.preload.map((href) => <HeadLink rel="preload" as="font" type="font/woff2" href={href} crossorigin="" />)}
           </>
         ) : (
           <>
-            <link rel="preconnect" href="https://fonts.googleapis.com" />
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-            {fonts.url ? <link rel="stylesheet" href={fonts.url} /> : null}
+            <HeadLink rel="preconnect" href="https://fonts.googleapis.com" />
+            <HeadLink rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+            {fonts.url ? <HeadLink rel="stylesheet" href={fonts.url} /> : null}
           </>
         )}
-        {(ctx.preload ?? []).map((p, i) => <link rel="preload" as="image" href={p.href} imagesrcset={p.srcset} imagesizes={p.sizes} fetchpriority={i === 0 ? "high" : undefined} />)}
+        {(ctx.preload ?? []).map((p, i) => <HeadLink rel="preload" as="image" href={p.href} imagesrcset={p.srcset} imagesizes={p.sizes} fetchpriority={i === 0 ? "high" : undefined} />)}
         {ctx.fontFaces?.css ? <style>{raw(ctx.fontFaces.css)}</style> : null}
         <style>{raw(themeCss(theme, r.headingArabic) + BASE_CSS + (hasVariants ? "\n" + VARIANT_CSS : "") + (r.design === "sedra" ? "\n" + SEDRA_CSS : ""))}</style>
         {cmp ? <style>{raw(campaignCss(cmp, theme.colors?.accent))}</style> : null}
