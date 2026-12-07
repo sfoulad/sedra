@@ -55,14 +55,14 @@ HTML pages use 13–37% less CPU. The control routes did not change, which is th
 grid. It runs that job in V8 and in Rust compiled to Wasm (serde, typed structs that skip unused fields, the Marketing release profile),
 with the string crossing both ways. The output is identical.
 
-| 48 products, 32 KB in, 10 KB out | CPU µs per call |
-|---|---:|
-| V8 (`JSON.parse` + template) | 100.4 |
-| Rust/Wasm (copy in, serde, render, copy out) | 107.5 |
-| of which V8 `JSON.parse` alone | 67.0 |
+| 48 products, 32 KB in, 10 KB out | run 1: CPU µs per call | run 2: CPU µs per call |
+|---|---:|---:|
+| V8 (`JSON.parse` + template) | 100.4 | 111.6 |
+| Rust/Wasm (copy in, serde, render, copy out) | 107.5 | 108.4 |
+| of which V8 `JSON.parse` alone | 67.0 | 82.8 |
 
 What this means:
-- V8's `JSON.parse` is most of the data cost, and Wasm does not beat it once the data has to cross the boundary.
+- The two are the same within run-to-run noise (about ±7%). V8's `JSON.parse` is most of the data cost, and Wasm gains nothing measurable once the data has to cross the boundary.
 - Rust pays off only when the whole response is built inside Wasm from bytes. Marketing can do that because its pages are
   pre-rendered at build time. Storefront pages cannot be: prices, stock, sessions and checkout must stay live.
 - Moving page rendering into Rust would mean porting every page template, the i18n dictionary and BHD/Arabic-numeral `Intl`
