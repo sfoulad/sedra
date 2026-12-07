@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
-import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
+import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpEntitlement, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness } from "./outbox"
@@ -173,11 +173,16 @@ async function runPass(c: any, rows: any[], out: ProvisionSummary, now: Date, en
 
 type Step = "started" | "polled" | "ready" | "waiting_profile" | "failed" | "capacity" | "deferred" | "paused"
 
+/** Core's own reason for enabling accounting, sent so the ERP provisions lazily: eligibility already requires the plan feature, so a live merchant is paid_plan; a test business that opted in is opt_in. */
+export const entitlementOf = (tenant: any, tenantId: string): ErpEntitlement =>
+  isErpTestBusiness(tenant) ? { basis: "opt_in", reference: `test_business:${tenantId}` } : { basis: "paid_plan", reference: `erp_accounting:${tenantId}` }
+
 async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, env: NodeJS.ProcessEnv, deps: ProvisionDeps, hooks: { canStart: () => boolean; spendStart: () => void } = { canStart: () => true, spendStart: () => undefined }): Promise<Step> {
   const gate = await erpEligible(c, biz.tenant_id, env)
   // Flag off: nothing is sent; the row waits as it is. A business with a ledger row is always eligible (outbox.ts erpEligible).
   if (!gate.ok) return "waiting_profile"
-  const start = deps.start ?? ((cf, b, p) => provisionBusiness(cf, b, p))
+  const entitlement = entitlementOf(gate.tenant, biz.tenant_id)
+  const start = deps.start ?? ((cf, b, p) => provisionBusiness(cf, b, p, {}, entitlement))
   const status = deps.status ?? ((cf, b) => provisionStatus(cf, b))
   const site = deps.site ?? siteStatus
   // Emergency switch (SEDRA_DISABLE_ERP_AUTO_PROVISION): no ledger of a real merchant is STARTED at ERP (a queued request

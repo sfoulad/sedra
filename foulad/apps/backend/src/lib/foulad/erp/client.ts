@@ -246,9 +246,14 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
 
 const fromTransport = (t: Transport, classify: (s: number, b: any) => ProvisionOutcome): ProvisionOutcome => (t.kind === "response" ? classify(t.status, t.body) : t)
 
+/** Why accounting is being enabled for this business (sedra-erp contract): a paid plan, an explicit opt-in, or the first qualifying activity. */
+export type ErpEntitlement = { basis: "paid_plan" | "opt_in" | "first_activity"; reference: string }
+
 /** Starts or continues provisioning of a business (idempotent on the ERP side). `profile` is the merchant profile snapshot. */
-export async function provisionBusiness(cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {
-  return fromTransport(await transport(cfg, "POST", PROVISION_PATH, business, Buffer.from(JSON.stringify(profile), "utf8"), opts), classifyProvision)
+export async function provisionBusiness(cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, opts: ErpSendOptions = {}, entitlement?: ErpEntitlement): Promise<ProvisionOutcome> {
+  // sedra-erp shared-database provisioning is lazy: the ERP creates a company only when Core states why accounting is enabled (422 entitlement_required otherwise).
+  const body = entitlement ? { ...profile, entitlement } : profile
+  return fromTransport(await transport(cfg, "POST", PROVISION_PATH, business, Buffer.from(JSON.stringify(body), "utf8"), opts), classifyProvision)
 }
 
 export async function provisionStatus(cfg: ErpGatewayConfig, business: string, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {

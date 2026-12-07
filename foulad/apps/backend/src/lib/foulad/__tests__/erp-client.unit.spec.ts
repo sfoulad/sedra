@@ -152,6 +152,13 @@ describe("the calls", () => {
     // The actor travels in the body, never in a header.
     expect(Object.values(seen[0].init.headers).join(" ")).not.toContain("user_01")
   })
+  it("provisioning states its entitlement (lazy shared-database provisioning) next to the profile", async () => {
+    const { seen, f } = capture()
+    await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: f }, { basis: "paid_plan", reference: "erp_accounting:t1" })
+    expect(JSON.parse(Buffer.from(seen[0].init.body as any).toString("utf8"))).toEqual({ names: { legal_en: "T" }, entitlement: { basis: "paid_plan", reference: "erp_accounting:t1" } })
+    await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: f })
+    expect(JSON.parse(Buffer.from(seen[1].init.body as any).toString("utf8"))).toEqual({ names: { legal_en: "T" } })
+  })
   it("provisioning posts the profile to /v1/provision (1 MiB allowed) and reads the agent's state", async () => {
     const { seen, f } = capture()
     const out = await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: reply(202, { ok: true, state: "requested", error: null, steps: [] }) as any })
