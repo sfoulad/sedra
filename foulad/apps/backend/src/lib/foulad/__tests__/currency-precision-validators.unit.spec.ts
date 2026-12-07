@@ -149,6 +149,31 @@ describe("manual refund and promotions", () => {
   })
 })
 
+describe("decimal strings on refunds, promotions and bulk prices (Apple)", () => {
+  it("orders.refund accepts an exact decimal string and refuses extra digits", async () => {
+    const ctx = ctxFor("bhd")
+    mockOrder.currency_code = "bhd"
+    expect(await reason(run("orders.refund", ctx, { order_id: "ord_1", amount: "1.500" }))).toBeNull()
+    expect(await reason(run("orders.refund", ctx, { order_id: "ord_1", amount: "1.5" }))).toBeNull()
+    expect(await reason(run("orders.refund", ctx, { order_id: "ord_1", amount: "1.0005" }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("orders.refund", ctx, { order_id: "ord_1", amount: "1e3" }))).toEqual({ code: "invalid_input", reason: "invalid_amount" })
+    expect(await reason(run("orders.refund", ctx, { order_id: "ord_1", amount: "0" }))).toEqual({ code: "invalid_input", reason: "invalid_amount" })
+  })
+  it("promotions.create accepts a decimal string value", async () => {
+    expect(await reason(run("promotions.create", ctxFor("bhd"), { code: "SAVE", type: "fixed", value: "1.250" }))).toBeNull()
+    expect(await reason(run("promotions.create", ctxFor("bhd"), { code: "SAVE", type: "fixed", value: "1.2505" }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("promotions.create", ctxFor("sar"), { code: "SAVE", type: "fixed", value: "1.005" }))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+    expect(await reason(run("promotions.create", ctxFor("sar"), { code: "SAVE", type: "percentage", value: "12.5" }))).toBeNull()
+  })
+  it("catalog.prices.bulk_update accepts decimal strings", async () => {
+    const legacy = [{ currency_code: "bhd", amount: 2 }]
+    const ch = (amount: string) => ({ changes: [{ variant_id: "var_1", amount }] })
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("bhd", legacy), ch("2.125")))).toBeNull()
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("bhd", legacy), ch("0")))).toBeNull()
+    expect(await reason(run("catalog.prices.bulk_update", ctxFor("bhd", legacy), ch("2.1255")))).toEqual({ code: "invalid_input", reason: "too_many_decimals" })
+  })
+})
+
 describe("apple contract: tenant.config.get and tenants.list", () => {
   it("adds currency_decimals (the business currency) and currency_precision (the table) without changing existing fields", async () => {
     const cap = getCapability("tenant.config.get") as any

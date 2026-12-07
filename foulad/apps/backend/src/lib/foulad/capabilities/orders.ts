@@ -10,7 +10,7 @@ import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
-import { assertCurrencyPrecision } from "../money-precision"
+import { assertCurrencyPrecision, moneyInput } from "../money-precision"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -241,23 +241,23 @@ defineCapability({
   scope: "payments:sensitive",
   minRole: "manager",
   tenantScoped: true,
-  input: z.object({ order_id: z.string(), amount: z.number().positive().optional(), note: z.string().max(500).optional() }).strict(),
+  input: z.object({ order_id: z.string(), amount: z.union([z.number().positive(), z.string().trim().min(1).max(40)]).optional().describe("Amount in major units: a JSON number or an exact decimal string such as \"12.345\" (at most the currency's decimals)"), note: z.string().max(500).optional() }).strict(),
   preview: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "display_id", "total", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
     const o = rows[0]
-    assertCurrencyPrecision(input.amount, o.currency_code, "amount")
+    const amount = moneyInput(input.amount, o.currency_code, "amount")
     const pay = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
-    return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: input.amount ?? (pay ? Number(pay.amount) : null) }
+    return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: amount ?? (pay ? Number(pay.amount) : null) }
   },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
-    assertCurrencyPrecision(input.amount, rows[0].currency_code, "amount")
+    const amount = moneyInput(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
-    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount: input.amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
-    return { payment_id: pay.id, refunded: input.amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
+    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+    return { payment_id: pay.id, refunded: amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
   },
 })
 
