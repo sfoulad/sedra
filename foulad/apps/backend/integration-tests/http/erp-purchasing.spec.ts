@@ -321,6 +321,29 @@ medusaIntegrationTestRunner({
         expect(((await A("finance.bank.clear", { date: "2026-12-12", items: ["dep_it_clr_2:received"] })) as any).ok).toBe(true)
       })
 
+      it("suppliers: one row per supplier_id of this business's bills (party_id for the supplier statement), failed bills excluded, q and isolation", async () => {
+        // Real bills through finance.purchases.invoice (the only writer of supplier ids).
+        const pb = async (bill_no: string, date: string, supplier_id: string, supplier_name?: string) =>
+          (await A("finance.purchases.invoice", bill({ bill_no, date, supplier_id, supplier_name }))) as any
+        await pb("S-1", "2026-12-01", "sup_gulf", "Gulf Supplies WLL")
+        await pb("S-2", "2026-12-03", "sup_gulf", "Renamed later")
+        await pb("S-3", "2026-12-02", "sup_noname")
+        const dead: any = await pb("S-4", "2026-12-04", "sup_dead", "Failed Co")
+        const [deadRow] = await rows({ event_id: dead.data.event_id })
+        await erp().updateErpOutboxEvents({ id: deadRow.id, status: "failed_permanent", last_error_reason: "http_422" })
+        await run(ownerB(), "finance.purchases.invoice", bill({ supplier_id: "sup_other", supplier_name: "Other", bill_no: "B1" }), { tenant: "pur-b" })
+        const r: any = await run(owner(), "finance.purchases.suppliers", {}, { tenant: "pur-a" })
+        expect(r.data.suppliers).toEqual([
+          { supplier_id: "sup_gulf", party_id: "sup_gulf", name: "Gulf Supplies WLL", bills: 2, last_bill_date: "2026-12-03" },
+          { supplier_id: "sup_noname", party_id: "sup_noname", name: null, bills: 1, last_bill_date: "2026-12-02" },
+        ])
+        const q: any = await run(owner(), "finance.purchases.suppliers", { q: "GULF" }, { tenant: "pur-a" })
+        expect(q.data.suppliers.map((x: any) => x.supplier_id)).toEqual(["sup_gulf"])
+        const none: any = await run(owner(), "finance.purchases.suppliers", { q: "100%_" }, { tenant: "pur-a" })
+        expect(none.data.suppliers).toEqual([])
+        expect(((await run(viewer(), "finance.purchases.suppliers", {}, { tenant: "pur-a" })) as any).error.code).toMatch(/forbidden/)
+      })
+
       it("clearable items: dead letters are listed as not clearable, filters, paging, viewers and a business without ERP", async () => {
         const base = [["pay_it_clr_p1:captured", "2026-12-01"], ["pay_it_clr_p2:captured", "2026-12-02"], ["pay_it_clr_p3:captured", "2026-12-03"]]
         for (const [id, date] of base) await seed(t.A.tenant.id, "payment.captured", id, { order_id: "order_it_1", date, amount: 1, provider: "tap" })

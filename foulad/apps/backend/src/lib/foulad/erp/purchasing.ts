@@ -321,3 +321,33 @@ export async function listClearableItems(c: any, tenantId: string, i: ClearableI
   const items = page.map(shapeClearable)
   return { available: true, beta: true, count: items.length, items, next_cursor: rows.length > limit && last ? encodeClearableCursor(last.created_at_txt, last.id) : null }
 }
+
+/**
+ * This business's suppliers, as accounting knows them: one row per supplier_id used on a supplier bill
+ * (finance.purchases.invoice) that is not a dead letter. ERP creates the supplier from the first bill, so this is the
+ * list of ids that `finance.erp_report` `supplier_statement` accepts as `party_id`. Read from Core's own outbox (no ERP
+ * call). The name is the one sent with the earliest bill that carried a name (ERP's name for it); null when none did.
+ */
+export async function listSuppliers(c: any, tenantId: string, i: { q?: string; limit?: number }, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
+  const limit = Math.min(Math.max(i.limit ?? 100, 1), 500)
+  const q = i.q?.trim().toLowerCase()
+  const { rows } = await db.raw(
+    `select supplier_id, name, bills, last_bill_date from (
+       select payload->>'supplier_id' as supplier_id,
+              (array_agg(payload->>'supplier_name' order by created_at asc) filter (where coalesce(payload->>'supplier_name', '') <> ''))[1] as name,
+              count(*)::int as bills,
+              max(payload->>'date') as last_bill_date
+         from foulad_erp_outbox
+        where tenant_id = ? and type = 'purchase.invoiced' and deleted_at is null and status <> 'failed_permanent'
+        group by 1) s
+      where supplier_id is not null${q ? ` and (lower(supplier_id) like ? or lower(coalesce(name, '')) like ?)` : ""}
+      order by last_bill_date desc nulls last, supplier_id
+      limit ?`,
+    [tenantId, ...(q ? [`%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`] : []), limit]
+  )
+  return {
+    suppliers: (rows as any[]).map((r) => ({ supplier_id: r.supplier_id, party_id: r.supplier_id, name: r.name ?? null, bills: Number(r.bills), last_bill_date: r.last_bill_date ?? null })),
+    count: rows.length,
+    beta: true,
+  }
+}

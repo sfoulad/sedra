@@ -9,6 +9,11 @@ Access: manager or owner (scope `reports:read`); vendor seats refused. The VAT r
 
 Query: either `period` (`today`, `this_month` (default), `last_month`, `this_quarter`, `last_quarter`, `this_year`, `last_year`; business timezone) or `from` and `to` (YYYY-MM-DD, inclusive; at most 400 days). Reports as of a date (`trial_balance`, `balance_sheet`, `receivables`, `bank_reconciliation`) use only the end date. Also: `party_id` (required for the two statements), `account` (required for `general_ledger`), `statement_balance` (decimal string, `bank_reconciliation` only).
 
+`party_id` (definitive; ERP matches it against the party's Sedra id):
+- `customer_statement`: the Sedra customer id (`cus_...`), as `customers.list` / `GET .../customers` return it in `customers[].id`. Walk-in sales are booked to ERP's walk-in customer and have no statement.
+- `supplier_statement`: the `supplier_id` the business used on its supplier bills, as `finance.purchases.suppliers` (`GET .../finance/purchasing/suppliers`) returns it in `suppliers[].party_id`.
+- An id ERP has no party for answers like any other ERP refusal of the request (no made-up figures).
+
 ## Response (200)
 Active ledger:
 `{ available: true, status: "beta", source: "erp", report, currency: "BHD", period: { preset, from_date, to_date }, data: { ...ERP figures }, notes? }`. Every amount in `data` is a decimal string with 3 decimals; ERP's own fields are kept (see sedra-erp `reports.py`). `vat`: `output[]`, `input[]`, `total_output`, `total_input`, `net_payable`, and `notes: { computed_from: "ledger", filing_supported: false }`. Never add amounts of different currencies.
