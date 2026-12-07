@@ -25,6 +25,7 @@ const EX = {
 
 export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET ai/activity": { capability: "operations.audit_log" },
+  "GET activity": { capability: "operations.activity" },
   "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
   // ADR 0015: owner consent for console-issued credentials (people only, never MCP).

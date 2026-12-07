@@ -10,6 +10,7 @@ import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
 import { CURRENCY_DECIMALS, DEFAULT_CURRENCY_DECIMALS, currencyDecimals } from "../money-precision"
 import { guestCheckoutAudit } from "../guest-checkout-audit"
+import { listBusinessActivity } from "../business-activity"
 
 const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
@@ -157,6 +158,22 @@ defineCapability({
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, ...(input.actor_id ? { actor_id: input.actor_id } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
     return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error }))
+  },
+})
+
+defineCapability({
+  name: "operations.activity",
+  title: "Business activity timeline",
+  description: "What happened in this business, newest first, worded for its owner: orders, payments, bookings, stock, catalogue, prices, promotions, website, delivery and finance changes, and declined requests, with who did them (a person, a specialist, an assistant or Sedra). Reads, previews, refusals and sign-ins are never listed; the complete record is operations.audit_log. Paged with an opaque cursor.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "manager",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({ limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(200).optional(), lang: z.enum(["en", "ar"]).default("en") }).strict(),
+  handler: async (ctx, input) => {
+    if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return { events: [], next_cursor: null }
+    return listBusinessActivity(ctx.container, ctx.tenantId!, { limit: input.limit, cursor: input.cursor ?? null, lang: input.lang })
   },
 })
 
