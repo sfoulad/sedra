@@ -72,44 +72,48 @@ for (const [email, count] of [[OWNER, 4], [OTHER, 1]]) {
   if (r.status !== 200) throw new Error(`cannot issue QA invitations: ${show(r)}`)
 }
 
+// Registration policy: owner decision 2026-12-05 (PR 245): public self-service registration on the free Start package.
+// Phone verification is required only once production SMS works; until then a proven sign-in email is required.
 await item("A1", "Registration policy", async () => {
   const r = await c.rv.get("/qa/policy")
   assert(r.status === 200, show(r))
   const p = r.json.policy
-  assert(p.registration_mode === "invitation_only" && p.phone_requirement === "onboarding_only" && p.verification_enforcement === "new_businesses" && r.json.history.length > 0, JSON.stringify(p))
-  return `invitation_only, onboarding_only, new_businesses; ${r.json.history.length} history entries (read-only QA view)`
+  assert(p.registration_mode === "public" && p.phone_requirement === "onboarding_only" && p.verification_enforcement === "new_businesses" && p.free_business_limit === 1 && r.json.history.length > 0, JSON.stringify(p))
+  return `public, onboarding_only, new_businesses, one free business per account; ${r.json.history.length} history entries (read-only QA view)`
 })
-await item("A2", "Public registration guard", async () => {
+await item("A2", "Registration without production SMS", async () => {
   const r = await c.rv.get("/qa/policy")
-  assert(r.json.policy.phone_production_ready === false && r.json.phone_verification.production === false, "production SMS is not ready")
-  throw ownerOnly("phone_production_ready=false, so the guard is armed; attempting registration_mode=public needs a real Platform Admin (refusal proven locally: phone_verification_not_production_ready)")
+  c.phoneReady = r.json.policy.phone_production_ready === true && r.json.phone_verification?.production === true
+  return c.phoneReady ? "production SMS ready: registration requires a verified phone" : "production SMS not ready: registration requires a proven sign-in email instead (email_verification_required)"
 })
 await item("A3", "Free plan", async () => {
   const r = await c.rv.get("/qa/policy")
-  assert(r.json.policy.free_plan_code === null, `free_plan_code=${r.json.policy.free_plan_code}`)
-  throw ownerOnly("free_plan_code is not configured (owner decision on Free plan values, docs/commercial-catalog.md); real identities get free_plan_not_configured; QA identities use the internal qa-test plan")
+  assert(r.json.policy.free_plan_code === "start" && r.json.policy.qa_plan_code === "qa-test", `free_plan_code=${r.json.policy.free_plan_code} qa_plan_code=${r.json.policy.qa_plan_code}`)
+  return "real identities get the Start package; QA identities keep the internal qa-test plan (A6)"
 })
 await item("A5", "Phone requirement", async () => {
   c.o1t = await signIn(OWNER)
   c.o1 = app(c.o1t)
   const ph = await c.o1.get("/me/phone")
-  if (!ph.json.phone.verified) {
-    const before = await c.o1.get("/onboarding")
-    assert(before.json.eligibility.reasons.includes("phone_verification_required"), JSON.stringify(before.json.eligibility.reasons))
+  const before = await c.o1.get("/onboarding")
+  const reasons = before.json.eligibility.reasons
+  if (c.phoneReady && !ph.json.phone.verified) {
+    assert(reasons.includes("phone_verification_required"), JSON.stringify(reasons))
     assert((await c.o1.post("/me/phone", { provider: "dev", secret: SECRET, phone: num() })).status === 200, "verify")
+  } else {
+    assert(!reasons.includes("phone_verification_required") && !reasons.includes("email_verification_required"), JSON.stringify(reasons))
   }
   const after = await c.o1.get("/onboarding")
   assert(after.json.eligibility.eligible === true && after.json.eligibility.free_plan?.code === "qa-test", JSON.stringify(after.json.eligibility))
-  return "phone_verification_required, then eligible on the qa-test plan"
+  return c.phoneReady ? "phone_verification_required, then eligible on the qa-test plan" : "no phone needed while SMS is off (proven reserved email); eligible on the qa-test plan"
 })
-await item("A4", "Registration invitation", async () => {
+await item("A4", "Registration without invitation", async () => {
   const other = app(await signIn(suiteEmail("uninvited", rid())))
-  await other.post("/me/phone", { provider: "dev", secret: SECRET, phone: num() })
   const e = await other.get("/onboarding")
-  assert(e.json.eligibility.reasons.includes("registration_invitation_required"), JSON.stringify(e.json.eligibility.reasons))
+  assert(!e.json.eligibility.reasons.includes("registration_invitation_required"), JSON.stringify(e.json.eligibility.reasons))
   const bad = await other.post("/onboarding/invitation", { code: "SDR-R-000000000000" })
   assert(bad.status === 404 && reason(bad) === "invalid_code", show(bad))
-  return "an uninvited identity is refused; invalid code refused; the invitation bound to checklist-1 applies only to that email"
+  return "an uninvited identity needs no invitation (public registration); an invalid code is still refused. No business is created for it"
 })
 await item("A6", "Provisioning (idempotent)", async () => {
   const { p, key } = await provision(c.o1, `QA Checklist Main ${rid()}`)
