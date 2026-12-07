@@ -190,6 +190,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | office | `office.personalisation.get` | yes (`GET office/personalisation`) | yes | yes | viewer | - | - | - |
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
+| operations | `operations.activity` | yes (`GET activity`, `GET /activity?tenant_id=`) | yes | yes | manager | - | - | business-activity |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
