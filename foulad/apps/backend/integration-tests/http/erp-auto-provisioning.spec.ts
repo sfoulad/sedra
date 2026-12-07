@@ -15,6 +15,9 @@ import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 
+/** Provisioning mechanics tests: the ledger already has a reason to exist (entitlement.ts is tested on its own). */
+const ENTITLED = async () => ({ basis: "opt_in" as const, reference: "test-fixture" })
+
 jest.setTimeout(240 * 1000)
 
 /**
@@ -44,7 +47,7 @@ medusaIntegrationTestRunner({
         return r
       }
       const rowOf = async (tenantId: string) => (await erp().listErpBusinesses({ tenant_id: tenantId }, { take: 1 }))[0]
-      const noGateway = { start: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
+      const noGateway = { entitlement: ENTITLED, start: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
       const setOverride = async (tenantId: string, value: boolean) => {
         const svc = c().resolve(BUSINESS_MODULE)
         const old = await svc.listEntitlementOverrides({ tenant_id: tenantId, key: "features.erp_accounting" }, { take: 5 })
@@ -96,7 +99,7 @@ medusaIntegrationTestRunner({
         await requestLedger(c(), t.A.tenant.id, "plan_changed", ON)
         expect(await erpEligible(c(), t.A.tenant.id, UNAPPROVED)).toMatchObject({ ok: true })
         // A queued request of a real merchant is not started while activation is unapproved.
-        const deps = { start: jest.fn(), status: jest.fn() }
+        const deps = { entitlement: ENTITLED, start: jest.fn(), status: jest.fn() }
         await provisionPass(c(), { env: UNAPPROVED, config: CFG, deps: deps as any })
         expect(deps.start).not.toHaveBeenCalled()
         expect((await erpSetupStatus(c(), t.A.tenant.id, UNAPPROVED)).reason).toBe("paused")
@@ -161,7 +164,7 @@ medusaIntegrationTestRunner({
       it("a business whose profile is incomplete waits and is told what is missing; completing it is picked up at once and the ledger is started", async () => {
         await requestAutoProvisioning(c(), ON)
         const started: any[] = []
-        const deps = { start: async (_c: any, b: string, p: any) => { started.push({ b, p }); return { kind: "state", state: "requested", error: null, status: 202 } as any }, status: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
+        const deps = { entitlement: ENTITLED, start: async (_c: any, b: string, p: any) => { started.push({ b, p }); return { kind: "state", state: "requested", error: null, status: 202 } as any }, status: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
         const pass1 = await provisionPass(c(), { env: ON, config: CFG, deps })
         expect(pass1.waiting_profile).toBeGreaterThan(0)
         expect(started).toHaveLength(0)
@@ -194,12 +197,32 @@ medusaIntegrationTestRunner({
         const cfgOf = (x: any) => ({ cr_number: "123456-1", address_line1: "Road 1", city: "Manama", auto_provision: true, _t: x })
         for (const x of [t.A, t.B]) await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: cfgOf(x) } })
         const started: string[] = []
-        const deps = { start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any }, status: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
+        const deps = { entitlement: ENTITLED, start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any }, status: async () => ({ kind: "state", state: "requested", error: null, status: 202 }) as any }
         const r = await provisionPass(c(), { env: ON, config: CFG, deps })
         expect(started).toHaveLength(1)
         expect(r.deferred).toBe(1)
         // Hourly budget: businesses started within the last hour are counted.
         expect(PROVISION_STARTS_PER_HOUR).toBeLessThanOrEqual(30)
+      })
+
+      it("lazy (shared-database ERP): a start names its entitlement; without paid plan, opt-in or first activity nothing is sent", async () => {
+        const idOf = (x: any) => `sb${x.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`
+        for (const x of [t.A, t.B]) await erp().createErpBusinesses({ tenant_id: x.tenant.id, erp_business_id: idOf(x), state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+        // A: complete profile, opted in. B: complete profile, no paid plan, no opt-in, no financial fact yet.
+        await tenants().updateTenants({ id: t.A.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama", auto_provision: true } } })
+        await tenants().updateTenants({ id: t.B.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
+        const started: { b: string; e: any }[] = []
+        const deps = { start: async (_c: any, b: string, _p: any, e: any) => { started.push({ b, e }); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
+        const r = await provisionPass(c(), { env: ON, config: CFG, deps, startsPerPass: 5 })
+        expect(started).toEqual([{ b: idOf(t.A), e: { basis: "opt_in", reference: `settings.erp_profile.auto_provision:${t.A.tenant.id}` } }])
+        expect(r.waiting_profile).toBe(1)
+        const [b] = await erp().listErpBusinesses({ tenant_id: t.B.tenant.id })
+        expect(b).toMatchObject({ state: "requested", last_error_reason: "entitlement_missing", provision_started_at: null })
+        // The first financial fact gives B its reason; the next pass starts it with that fact's id.
+        await erp().createErpOutboxEvents({ event_id: "ord_first:invoiced", tenant_id: t.B.tenant.id, erp_business_id: idOf(t.B), type: "order.invoiced", source_id: "order_first", payload: {}, actor_type: "system", actor_id: "system", correlation_id: "c-1", status: "pending", attempts: 0, next_attempt_at: new Date(), depends_on: [] })
+        await erp().updateErpBusinesses({ id: b.id, provision_next_at: null })
+        await provisionPass(c(), { env: ON, config: CFG, deps, startsPerPass: 5 })
+        expect(started[1]).toEqual({ b: idOf(t.B), e: { basis: "first_activity", reference: "order_first" } })
       })
 
       it("Core never starts more ledgers than SEDRA_ERP_MAX_LEDGERS; a ledger already started is still resumed", async () => {
@@ -208,7 +231,7 @@ medusaIntegrationTestRunner({
         await erp().createErpBusinesses({ tenant_id: t.B.tenant.id, erp_business_id: idOf(t.B), state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
         for (const x of [t.A, t.B]) await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama", auto_provision: true } } })
         const started: string[] = []
-        const deps = { start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
+        const deps = { entitlement: ENTITLED, start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
         const r = await provisionPass(c(), { env: { ...ON, SEDRA_ERP_MAX_LEDGERS: "1" }, config: CFG, deps, startsPerPass: 5 })
         expect(started).toEqual([idOf(t.A)])
         expect(r.deferred).toBe(1)
@@ -227,7 +250,7 @@ medusaIntegrationTestRunner({
           await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
         }
         const calls: string[] = []
-        const full = { start: async (_c: any, b: string) => { calls.push(b); return { kind: "capacity", reason: "business_limit_reached", status: 409 } as any } }
+        const full = { entitlement: ENTITLED, start: async (_c: any, b: string) => { calls.push(b); return { kind: "capacity", reason: "business_limit_reached", status: 409 } as any } }
         const r1 = await provisionPass(c(), { env: ON, config: CFG, deps: full, startsPerPass: 5 })
         expect(r1).toMatchObject({ capacity: 1, capacity_blocked: "business_limit_reached" })
         const r2 = await provisionPass(c(), { env: ON, config: CFG, deps: full, startsPerPass: 5 })
@@ -362,6 +385,7 @@ medusaIntegrationTestRunner({
         const started: string[] = []
         const polled: string[] = []
         const deps = {
+          entitlement: ENTITLED,
           start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any },
           status: async (_c: any, b: string) => { polled.push(b); return { kind: "state", state: "registered", error: null, status: 202 } as any },
         }
@@ -389,7 +413,7 @@ medusaIntegrationTestRunner({
           await tenants().updateTenants({ id: x.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
         }
         const started: string[] = []
-        const deps = { start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
+        const deps = { entitlement: ENTITLED, start: async (_c: any, b: string) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } as any } }
         // Two workers at once: one pass runs, the other skips; the per-pass budget is not doubled.
         const [r1, r2] = await Promise.all([provisionPass(c(), { env: ON, config: CFG, deps }), provisionPass(c(), { env: ON, config: CFG, deps })])
         expect([r1.skipped, r2.skipped]).toContain("locked")
