@@ -2,7 +2,7 @@
 
 Core is a thin layer over the ERP accounting engine (ADR 0021): it checks the tenant, the permission and the ERP binding, mirrors ERP's event validation, and puts one source event into the existing ERP outbox (`lib/foulad/erp/outbox.ts`). ERP applies it and is the system of record. Core stores nothing but the outbox row: no supplier ledger, no bill list, no balances, no bank statement.
 
-Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `finance_bank_clear`, `finance_purchases_status`, `finance_bank_clearable`) and routes (all also under `/foulad/app/...`):
+Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `finance_bank_clear`, `finance_purchases_status`, `finance_purchases_suppliers`, `finance_bank_clearable`) and routes (all also under `/foulad/app/...`):
 
 | Capability | Route | ERP event |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ Capabilities (MCP tools `finance_purchases_invoice`, `finance_purchases_pay`, `f
 | `finance.purchases.pay` | `POST .../finance/purchases/payments` | `purchase.paid` |
 | `finance.bank.clear` | `POST .../finance/bank-clearances` | `bank.cleared` |
 | `finance.purchases.status` | `GET .../finance/purchasing/status` | none (reads the outbox) |
+| `finance.purchases.suppliers` | `GET .../finance/purchasing/suppliers` | none (reads the outbox) |
 | `finance.bank.clearable` | `GET .../finance/bank-clearances/clearable` | none (reads the outbox) |
 
 ## Writes
@@ -47,6 +48,15 @@ Response: the same shape with `type: "bank.cleared"`, `items: <count>`.
 
 ## ERP-owned rules
 Overpayment refusal and accounting period locking belong to ERP: Core keeps no balances and no period state, so it does not check them. ERP refuses them when the event is applied, and the event then shows as `failed` with a reason code in the status. Acceptance cases for both come with the first live-ERP test run.
+
+## Suppliers: `finance.purchases.suppliers`
+
+`GET /sedra/app/businesses/{tenant}/finance/purchasing/suppliers?q=&limit=` (also under `/foulad/app/...`). Manager or owner, scope
+`reports:read`; names are untrusted content. A supplier is identified by the `supplier_id` the business uses on its supplier
+bills (ERP creates the supplier from the first bill), and that same id is the `party_id` of `finance.erp_report`
+`supplier_statement`. Response: `{ suppliers: [{ supplier_id, party_id, name, bills, last_bill_date }], count, beta: true }`,
+newest bill first; bills that failed in ERP are not counted. `q` matches id or name (case-insensitive); `limit` 1 to 500, default 100.
+Read from Core's records only, so it answers without an ERP connection (an empty list for a business with no bills).
 
 ## Status: `finance.purchases.status`
 Query: `event_id?`, `type?` (`purchase.invoiced`, `purchase.paid`, `bank.cleared`), `state?` (`pending`, `applied`, `failed`), `limit?` (1 to 100, default 25), `verify?` (`true`). Manager or owner.
