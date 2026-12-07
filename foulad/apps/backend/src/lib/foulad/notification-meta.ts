@@ -53,6 +53,9 @@ export const TARGETS: Record<string, { kind: string; id: string | null }> = {
   campaign_opportunity: { kind: "campaign_opportunity", id: "opportunity_id" },
   // A shopper's cancellation or return request (sender: sales for cancel, support for return).
   customer_request: { kind: "customer_request", id: "request_id" },
+  // Helpdesk (docs/contracts/helpdesk.md): a support conversation, for the business (conversation) and Sedra administration (helpdesk_admin).
+  conversation: { kind: "conversation", id: "conversation_id" },
+  helpdesk_admin: { kind: "conversation", id: "conversation_id" },
   general: { kind: "inbox", id: null },
 }
 

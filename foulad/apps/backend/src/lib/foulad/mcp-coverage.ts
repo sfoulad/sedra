@@ -25,6 +25,12 @@ const EX = {
 
 export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET ai/activity": { capability: "operations.audit_log" },
+  // Helpdesk H1 (docs/contracts/helpdesk.md).
+  "GET helpdesk/conversations": { capability: "support.conversations.list" }, "POST helpdesk/conversations": { capability: "support.conversations.create" },
+  "GET helpdesk/conversations/[id]": { capability: "support.conversations.get" }, "POST helpdesk/conversations/[id]": { capability: "support.conversations.update" },
+  "GET helpdesk/conversations/[id]/messages": { capability: "support.conversations.get" }, "POST helpdesk/conversations/[id]/messages": { capability: "support.messages.send" },
+  "POST helpdesk/conversations/[id]/read": { exempt: "Marks a conversation read for the signed-in person (their own inbox state); not a business operation." },
+  "POST helpdesk/messages/[id]": { capability: "support.messages.update" },
   "GET activity": { capability: "operations.activity" },
   "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },
