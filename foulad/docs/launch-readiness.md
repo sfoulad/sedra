@@ -1,6 +1,6 @@
 # Bahrain PoC launch readiness (owner decisions and acceptance)
 
-Prepared 2026-11-29 by Sedra Core. Registration stays **invitation-only** until every gate below is signed off.
+Prepared 2026-11-29 by Sedra Core. Registration was invitation-only until the owner opened public self-service registration on the free Start package (owner decision 2026-12-05, PR 245); the A1–A5 rows below follow that decision.
 
 ## 1. Firebase phone authentication audit (production, read-only)
 
@@ -77,11 +77,11 @@ Skipped Platform Admin tests and the local-only commercial lock tests are **not*
 
 | # | Area | Steps | Expected |
 | --- | --- | --- | --- |
-| A1 | Registration policy | GET `/admin/onboarding/policy` | `registration_mode=invitation_only`, `phone_requirement=onboarding_only`, `verification_enforcement=new_businesses`, history listed |
-| A2 | Public registration guard | POST policy `registration_mode=public` | 409 `phone_verification_not_production_ready` (no change) |
-| A3 | Free plan | Create the approved `free` plan; set `free_plan_code=free`; GET `/onboarding` as the test account | eligibility shows `free_plan.code=free`, `card_required=false`; the development plan is never shown |
-| A4 | Registration invitation | Create an invitation for `qa-launch-1@example.com`; redeem it signed in as a different test account | `wrong_account`; the right account succeeds; a reused code fails with `invitation_already_redeemed` |
-| A5 | Phone requirement | Test account without a phone tries to provision | 403 `phone_verification_required`; after verifying a fictional number, eligible |
+| A1 | Registration policy | GET `/admin/onboarding/policy` | `registration_mode=public`, `phone_requirement=onboarding_only`, `verification_enforcement=new_businesses`, `free_business_limit=1`, history listed |
+| A2 | Registration without production SMS | GET policy `phone_production_ready` | while false, registration asks for a proven sign-in email (`email_verification_required`) instead of a phone; the former guard on `public` was removed in PR 245 |
+| A3 | Free plan | GET policy | `free_plan_code=start` for real identities; QA identities keep `qa_plan_code=qa-test`; the development plan is never shown |
+| A4 | Registration without invitation | GET `/onboarding` as an uninvited test account; redeem an invalid code | no `registration_invitation_required`; an invalid code is still 404 `invalid_code` (invitations remain available when Platform Admin chooses `invitation_only`) |
+| A5 | Phone requirement | Test account without a phone reads eligibility | while production SMS is off: no phone or email reason, eligible; once it is on: `phone_verification_required`, eligible after verifying a fictional number |
 | A6 | Provisioning | Save the draft; provision with an Idempotency-Key; repeat the same call | one business, `replayed=true` on repeat, `is_test_business=true`, owner membership, `free` plan, complimentary billing, sedra.one address, setup checklist |
 | A7 | Free-business limit | Second provision by the same account with limit 1 | 403 `free_business_limit_reached`; no paid plan created |
 | A8 | Commercial lock: orders | `orders.create` via app/MCP on the new unverified business | 403 `business_not_verified` |
@@ -100,7 +100,7 @@ Skipped Platform Admin tests and the local-only commercial lock tests are **not*
 
 ### 3a. Automated production runs with QA identities
 
-`tools/e2e/onboarding-checklist-production.mjs` runs A1–A20 without Platform Admin: the QA reviewer (policy `qa_reviewers`) issues email-bound invitations for fresh `qa-sedra-*@example.com` identities through `POST /sedra/app/qa/registration-invitations`, and A2 and A3 are reported as OWNER-ONLY. These are **automated regression results** on test identities and test businesses; they are not real merchant acceptance.
+`tools/e2e/onboarding-checklist-production.mjs` runs A1–A20 without Platform Admin: the QA reviewer (policy `qa_reviewers`) issues email-bound invitations for fresh `qa-sedra-*@example.com` identities through `POST /sedra/app/qa/registration-invitations`, and A1–A5 check the public-registration policy of 2026-12-05. These are **automated regression results** on test identities and test businesses; they are not real merchant acceptance.
 
 QA safeguards, checked on every run as S1–S6 (owner rules, 2026-11-30):
 
