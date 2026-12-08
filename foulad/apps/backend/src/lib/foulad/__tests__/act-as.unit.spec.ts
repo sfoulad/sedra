@@ -1,5 +1,6 @@
 import { applyActAs, grantState } from "../act-as"
 import { tagActAs } from "../act-as-audit"
+import { audit } from "../admin-audit"
 import { hasPermission, actorPermissions } from "../permissions"
 import { hasRole, roleIn, vendorScopeIn, type Actor } from "../authz"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -51,6 +52,17 @@ describe("act as business", () => {
     expect(tagActAs(acting, { channel: "app", result_summary: [1] }).result_summary).toEqual({ value: [1], act_as_grant: "aag_1" })
     const plain = { channel: "app", result_summary: { x: 1 } }
     expect(tagActAs(admin(), plain)).toBe(plain)
+  })
+
+  it("audit rows written outside the capability pipeline carry the grant too (merchant routes)", async () => {
+    const rows: any[] = []
+    const c = { resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? { createAuditLogs: async (r: any) => rows.push(r) } : null) }
+    const acting = { ...admin(), context: "merchant" as const, actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
+    await audit(c, acting, "ten_a", "website.publish", "write", { a: 1 }, { ok: true })
+    await audit(c, { ...admin(), context: "merchant" as const }, "ten_a", "website.publish", "write", {}, { ok: true })
+    expect(rows[0]).toMatchObject({ actor_id: acting.id, tenant_id: "ten_a", channel: "act_as", result_summary: { ok: true, act_as_grant: "aag_1" } })
+    expect(rows[1]).toMatchObject({ channel: "app.merchant", result_summary: { ok: true } })
+    expect(rows[1].result_summary).not.toHaveProperty("act_as_grant")
   })
 
   it("permissions: manager defaults only, per-person overrides do not apply", () => {
