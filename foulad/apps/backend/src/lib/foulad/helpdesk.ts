@@ -7,6 +7,8 @@ import { notifyUsers } from "./push"
 import { hasPermission } from "./permissions"
 import { vendorScopeIn, type Actor } from "./authz"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
+import { stableHash } from "./keys"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 
 /**
  * Helpdesk (docs/contracts/helpdesk.md). Phase H1: conversations between a business and Sedra administration
@@ -422,7 +424,10 @@ export async function createConversation(c: C, v: Viewer, i: { tenant_id?: strin
   const text = cleanText(i.text)
   if (i.idempotency_key) {
     const [dup] = await svc(c).listHelpdeskConversations({ created_by_id: v.actor.id, idempotency_key: i.idempotency_key }, { take: 1 })
-    if (dup) return { ...(await getConversation(c, v, dup.id, { limit: 20 })), already: true }
+    if (dup) {
+      if (dup.tenant_id !== tenantId || dup.subject !== subject || dup.category !== i.category) throw idemConflict()
+      return { ...(await getConversation(c, v, dup.id, { limit: 20 })), already: true }
+    }
   }
   await rateCheck(c, v, "conversation")
   const name = await actorName(c, v)
@@ -450,7 +455,10 @@ export async function sendMessage(c: C, v: Viewer, id: string, i: { text: string
   const text = cleanText(i.text)
   if (i.idempotency_key) {
     const [dup] = await svc(c).listHelpdeskMessages({ conversation_id: conv.id, sender_id: v.actor.id, idempotency_key: i.idempotency_key }, { take: 1 })
-    if (dup) return { message: (await messagesView(c, v, [dup]))[0], already: true }
+    if (dup) {
+      if (dup.text !== text || dup.visibility !== visibility) throw idemConflict()
+      return { message: (await messagesView(c, v, [dup]))[0], already: true }
+    }
   }
   await rateCheck(c, v, "message")
   const w = await writeMessage(c, v, conv, { text, visibility, attachment_ids: i.attachment_ids, idempotency_key: i.idempotency_key })
@@ -693,4 +701,40 @@ export async function businessViewer(c: C, actor: Actor, tenantId: string): Prom
 export const sedraViewer = (actor: Actor): Viewer => {
   if (actor.context !== "platform" || !actor.platformAdmin) throw new FouladError("forbidden", "Platform administrators only")
   return { party: "sedra", actor }
+}
+
+
+const idemConflict = () => new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
+
+/**
+ * Idempotency for Helpdesk writes that do not run through the capability pipeline (Sedra administration routes and
+ * attachment uploads). Same store and rule as the pipeline (foulad_idempotency_record, per actor and key): the same
+ * key with the same request returns the first result with `already: true`; the same key with a different request
+ * (operation, target or body) is 409 `idempotency_conflict`. Without a key the write simply runs.
+ */
+export async function idempotent<T>(c: C, actor: Actor, key: string | null | undefined, op: string, request: unknown, fn: () => Promise<T>): Promise<T> {
+  if (!key) return fn()
+  const k = `helpdesk-${String(key).slice(0, 100)}`
+  const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+  const actorId = `${actor.type}:${actor.id}`
+  const hash = stableHash({ op, r: request })
+  const [prev] = await gov.listIdempotencyRecords({ actor_id: actorId, key: k }, { take: 1 })
+  if (prev) {
+    if (prev.request_hash !== hash) throw idemConflict()
+    return { ...(prev.response as any), already: true }
+  }
+  const out: any = await fn()
+  try {
+    await gov.createIdempotencyRecords({ actor_id: actorId, key: k, capability: `helpdesk.${op}`, request_hash: hash, response: out })
+  } catch {
+    // A concurrent request with the same key stored its record first; the row-level duplicate checks still hold.
+  }
+  return out
+}
+
+/** The Idempotency-Key header, else body.idempotency_key. */
+export function helpdeskKey(req: any, body: any): string | null {
+  const h = req.headers?.["idempotency-key"]
+  if (typeof h === "string" && h) return h.slice(0, 100)
+  return typeof body?.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key.slice(0, 100) : null
 }

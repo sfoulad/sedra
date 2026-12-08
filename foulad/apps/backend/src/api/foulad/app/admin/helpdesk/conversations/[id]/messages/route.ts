@@ -1,5 +1,5 @@
 import { appRoute } from "../../../../../_route"
-import { getConversation, sedraViewer, sendMessage } from "../../../../../../../../lib/foulad/helpdesk"
+import { getConversation, helpdeskKey, idempotent, sedraViewer, sendMessage } from "../../../../../../../../lib/foulad/helpdesk"
 
 /** GET /sedra/app/admin/helpdesk/conversations/{id}/messages?cursor=&limit= */
 export const GET = appRoute({ superAdmin: true }, async (req: any, _b, ctx) => {
@@ -9,6 +9,7 @@ export const GET = appRoute({ superAdmin: true }, async (req: any, _b, ctx) => {
 
 /** POST /sedra/app/admin/helpdesk/conversations/{id}/messages {text, visibility?: public | sedra_internal, attachment_ids?} (Idempotency-Key). */
 export const POST = appRoute({ superAdmin: true, limit: 60 }, async (req: any, b: any, ctx) => {
-  const key = typeof req.headers?.["idempotency-key"] === "string" ? req.headers["idempotency-key"].slice(0, 100) : typeof b?.idempotency_key === "string" ? b.idempotency_key.slice(0, 100) : null
-  return sendMessage(req.scope, sedraViewer(ctx!.actor), req.params.id, { ...b, idempotency_key: key })
+  const key = helpdeskKey(req, b)
+  const { idempotency_key: _k, ...input } = b ?? {}
+  return idempotent(req.scope, ctx!.actor, key, "messages.send", { id: req.params.id, input }, () => sendMessage(req.scope, sedraViewer(ctx!.actor), req.params.id, { ...input, idempotency_key: key }))
 })

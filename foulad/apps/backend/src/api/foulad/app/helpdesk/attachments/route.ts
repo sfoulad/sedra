@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { appRoute } from "../../_route"
-import { businessViewer, uploadAttachment } from "../../../../../lib/foulad/helpdesk"
+import { businessViewer, helpdeskKey, idempotent, uploadAttachment } from "../../../../../lib/foulad/helpdesk"
 import { resolveTenant } from "../../../../../lib/foulad/pipeline"
 import { FouladError } from "../../../../../lib/foulad/errors"
 
@@ -12,5 +12,6 @@ export const POST = appRoute({ body: Body, limit: 30 }, async (req: any, b, ctx)
   if (!ref) throw new FouladError("invalid_input", "tenant_id is required", { reason: "business_context_required" })
   const t = await resolveTenant(req.scope, ref)
   if (!t) throw new FouladError("not_found", "Business not found")
-  return uploadAttachment(req.scope, await businessViewer(req.scope, ctx!.actor, t.id), b)
+  const v = await businessViewer(req.scope, ctx!.actor, t.id)
+  return idempotent(req.scope, ctx!.actor, helpdeskKey(req, null), "attachments.upload", { tenant_id: t.id, b }, () => uploadAttachment(req.scope, v, b))
 })

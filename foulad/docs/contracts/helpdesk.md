@@ -31,8 +31,10 @@ Delivery order (each phase is additive and independently usable):
 - **Creating.** `POST /sedra/app/businesses/{tenant}/helpdesk/conversations` `{ subject (3-140), category, priority?, text,
   attachment_ids? }` (capability `support.conversations.create`, `support.reply`); Sedra administration starts one with
   `POST /sedra/app/admin/helpdesk/conversations` `{ tenant_id, subject, category, priority?, text }`.
-- **Idempotency.** `Idempotency-Key` is honoured per person on create, send, update, edit and upload; a repeated key returns
-  the first result with `already: true` (the body is not compared in H1).
+- **Idempotency.** `Idempotency-Key` is honoured per person on create, send, update, edit and upload, on the business and
+  the Sedra administration routes. The same key with the same request (operation, target and body) returns the first
+  result (`already: true`, or `status: "replayed"` on capability routes); the same key with a different request is 409
+  `idempotency_conflict` (Q14.1). Keys share one store with the capability pipeline.
 - **AI assistants and integrations** hold no people permissions, so every `support.*` capability refuses them in H1
   (403 `missing_permission`); Maryam drafts come with H2. The capabilities are listed for people using MCP.
 - **Lookups.** `GET /sedra/app/helpdesk/catalog` returns statuses (with `allowed_next`), priorities and categories, en/ar.

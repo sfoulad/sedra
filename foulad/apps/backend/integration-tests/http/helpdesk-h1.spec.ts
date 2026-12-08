@@ -155,6 +155,35 @@ medusaIntegrationTestRunner({
         expect(cat.data.priorities.map((p: any) => p.id)).toEqual(["low", "normal", "high", "urgent"])
         expect(cat.data.categories.business_sedra.map((x: any) => x.id)).toContain("website")
       })
+
+      it("the same Idempotency-Key with a different request is a conflict, on every side", async () => {
+        const K = (token: string, key: string) => H(token, { "idempotency-key": key })
+        const c1 = await api.post(`${base()}/conversations`, { subject: "Refund question", category: "billing", text: "Hi" }, K(ctx.owner, "idem-create-1"))
+        expect(c1.status).toBe(200)
+        const otherBody = await api.post(`${base()}/conversations`, { subject: "Another topic", category: "billing", text: "Hi" }, K(ctx.owner, "idem-create-1"))
+        expect(otherBody.status).toBe(409)
+        expect(otherBody.data.error.code).toBe("idempotency_conflict")
+        const id = c1.data.conversation.id
+        // Business send: same body replays, different body conflicts (also across operations).
+        const s1 = await api.post(`${base()}/conversations/${id}/messages`, { text: "one" }, K(ctx.owner, "idem-send-1"))
+        const s2 = await api.post(`${base()}/conversations/${id}/messages`, { text: "one" }, K(ctx.owner, "idem-send-1"))
+        expect(s2.status).toBe(200)
+        expect(s2.data.message.id).toBe(s1.data.message.id)
+        expect((await api.post(`${base()}/conversations/${id}/messages`, { text: "two" }, K(ctx.owner, "idem-send-1"))).data.error.code).toBe("idempotency_conflict")
+        // Sedra administration: send, update and upload.
+        const a1 = await api.post(`/sedra/app/admin/helpdesk/conversations/${id}/messages`, { text: "We are on it" }, K(ctx.admin, "idem-admin-1"))
+        const a2 = await api.post(`/sedra/app/admin/helpdesk/conversations/${id}/messages`, { text: "We are on it" }, K(ctx.admin, "idem-admin-1"))
+        expect(a2.data).toMatchObject({ already: true, message: { id: a1.data.message.id } })
+        const a3 = await api.post(`/sedra/app/admin/helpdesk/conversations/${id}/messages`, { text: "Something else" }, K(ctx.admin, "idem-admin-1"))
+        expect(a3.status).toBe(409)
+        expect(a3.data.error.code).toBe("idempotency_conflict")
+        expect((await api.post(`/sedra/app/admin/helpdesk/conversations/${id}`, { priority: "high" }, K(ctx.admin, "idem-admin-2"))).status).toBe(200)
+        expect((await api.post(`/sedra/app/admin/helpdesk/conversations/${id}`, { priority: "low" }, K(ctx.admin, "idem-admin-2"))).status).toBe(409)
+        const u1 = await api.post(`/sedra/app/helpdesk/attachments?tenant_id=${ctx.biz.id}`, { filename: "a.pdf", data_base64: PDF }, K(ctx.owner, "idem-up-1"))
+        const u2 = await api.post(`/sedra/app/helpdesk/attachments?tenant_id=${ctx.biz.id}`, { filename: "a.pdf", data_base64: PDF }, K(ctx.owner, "idem-up-1"))
+        expect(u2.data.attachment.id).toBe(u1.data.attachment.id)
+        expect((await api.post(`/sedra/app/helpdesk/attachments?tenant_id=${ctx.biz.id}`, { filename: "b.pdf", data_base64: PDF }, K(ctx.owner, "idem-up-1"))).status).toBe(409)
+      })
     })
   },
 })

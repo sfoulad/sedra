@@ -1,5 +1,5 @@
 import { appRoute } from "../../../../_route"
-import { getConversation, sedraViewer, updateConversation } from "../../../../../../../lib/foulad/helpdesk"
+import { getConversation, helpdeskKey, idempotent, sedraViewer, updateConversation } from "../../../../../../../lib/foulad/helpdesk"
 
 /** GET /sedra/app/admin/helpdesk/conversations/{id}?messages_cursor=&messages_limit= */
 export const GET = appRoute({ superAdmin: true }, async (req: any, _b, ctx) =>
@@ -8,5 +8,5 @@ export const GET = appRoute({ superAdmin: true }, async (req: any, _b, ctx) =>
 /** POST /sedra/app/admin/helpdesk/conversations/{id} {status?, priority?, category?, assignee?: "me" | null | {type: "person", id}, if_updated_at?} */
 export const POST = appRoute({ superAdmin: true, limit: 60 }, async (req: any, b: any, ctx) => {
   const { idempotency_key: _k, ...input } = b ?? {}
-  return updateConversation(req.scope, sedraViewer(ctx!.actor), req.params.id, input)
+  return idempotent(req.scope, ctx!.actor, helpdeskKey(req, b), "conversations.update", { id: req.params.id, input }, () => updateConversation(req.scope, sedraViewer(ctx!.actor), req.params.id, input))
 })
