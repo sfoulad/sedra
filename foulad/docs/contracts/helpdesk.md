@@ -1,8 +1,8 @@
 # Helpdesk: conversations, escalation and Maryam (contract)
 
 Status: **contract final** (answers Sedra Apple's `HELPDESK_CONTRACT_REQUEST.md`, every question by number). Shapes, names,
-paths, enums and error reasons below are fixed; later changes are additive only. **H1 is implemented** (see "H1 as
-shipped" below); H2 and H3 routes answer 404 until the phase that ships them is deployed. Availability is announced per phase on internal-contracts issue #39 with
+paths, enums and error reasons below are fixed; later changes are additive only. **H1 and H2 are implemented** (see "H1 as
+shipped" and "H2 as shipped" below); H3 routes answer 404 until the phase that ships them is deployed. Availability is announced per phase on internal-contracts issue #39 with
 the deployed commit, and is visible to the app through `GET /sedra/app/capabilities` (`platform_capabilities`): Apple shows
 the feature only while `support.conversations.list` is listed. Apple builds against this document; nothing here depends
 on ERP.
@@ -36,10 +36,85 @@ Delivery order (each phase is additive and independently usable):
   result (`already: true`, or `status: "replayed"` on capability routes); the same key with a different request is 409
   `idempotency_conflict` (Q14.1). Keys share one store with the capability pipeline.
 - **AI assistants and integrations** hold no people permissions, so every `support.*` capability refuses them in H1
-  (403 `missing_permission`); Maryam drafts come with H2. The capabilities are listed for people using MCP.
+  (403 `missing_permission`). H2 gives them read and draft access ("H2 as shipped"). The capabilities are listed for people using MCP.
 - **Lookups.** `GET /sedra/app/helpdesk/catalog` returns statuses (with `allowed_next`), priorities and categories, en/ar.
 - **Read.** `POST .../conversations/{id}/read` marks the conversation read for the caller and marks its inbox
   notifications read.
+
+### H2 as shipped (binding; additive to H1)
+
+Parties and privacy
+- `kind: "customer_business"`: a customer and one business. Sedra administration has **no access** (404) unless the
+  conversation is escalated, and loses it again when it is de-escalated.
+- Customers see `public` messages only. Business `internal` notes, drafts, triage, tags, priority, assignee, staff names
+  and the escalation reason are never shown to customers. Business messages show the business (`sender.party:
+  "business"`, `display_name` the business name, `id` the business id); Maryam's messages carry `sender.ai: true`.
+- On an escalated customer conversation Sedra sees the public messages only; business `internal` notes stay the
+  business's and Sedra's `sedra_internal` notes stay Sedra's.
+- A customer reads only their own conversations; a store's publishable key narrows the list to that store.
+
+Customer API (customer JWT; `x-publishable-api-key` names the store; same envelope, errors and idempotency as H1)
+| Route | Notes |
+|---|---|
+| `GET /sedra/customer/helpdesk/conversations?status=&unread=1&updated_since=&cursor=&limit=` | status default `all` |
+| `POST /sedra/customer/helpdesk/conversations` `{subject, category, text, order_id?, attachment_ids?}` | categories `order`, `delivery`, `payment`, `product`, `return`, `booking`, `other`; `order_id` must be the customer's own order and decides the business; without it the store key does |
+| `GET /sedra/customer/helpdesk/conversations/{id}` | public messages, paged with `messages_cursor` |
+| `POST .../conversations/{id}/messages` `{text, attachment_ids?}` | reopens a resolved conversation |
+| `POST .../conversations/{id}/read` | |
+| `POST .../conversations/{id}/escalate` `{reason}` | allowed once 48 h have passed since the customer's last message without a business reply: otherwise 409 `escalation_too_early` with `available_at`; listed in `allowed_actions` when allowed |
+| `POST /sedra/customer/helpdesk/attachments`, `GET /sedra/customer/helpdesk/attachments/{id}` | same files and limits as H1 |
+
+The customer conversation view has `id, kind, subject, status, status_label, category, escalated, business {id,
+display_name}, parties, links {order_id}, created_at, updated_at, last_message_at, last_message_preview, unread,
+allowed_actions` (`reply`, `escalate`). Phone sign-in sessions see only conversations created after they signed in.
+
+Business API (additive; capability in brackets)
+- `POST .../helpdesk/conversations` takes `kind: "customer_business"` with `order_id` (required; the order's customer)
+  [`support.conversations.create`].
+- `GET .../helpdesk/conversations` filters: `kind` (`business_sedra` | `customer_business` | `all`, default all), `tag`,
+  `ai_state`, `escalated=1`.
+- Conversation views add `tags [{id, label}]`, `ai_state` (`active` | `handoff_requested` | `paused` | null), `ai_reason`,
+  `escalation {at, by, reason, deescalated_at}`, `triage`, `suggestion {text, confidence, source, at, draft_message_id}`.
+  `allowed_actions` adds `escalate`, `pause_ai` / `resume_ai`, `change_tags`; draft messages add `send_draft`,
+  `discard_draft`.
+- `POST .../conversations/{id}/escalate {reason (3-300)}` [`support.conversations.escalate`, support.manage]: Sedra joins;
+  a system message tells the customer that Sedra support joined. Sedra: `POST /sedra/app/admin/helpdesk/conversations/{id}/deescalate {reason}`.
+- `POST .../drafts/{message id}/send {text?}` [`support.drafts.send`] sends a draft as the person's own message (edited
+  or as written); `POST .../drafts/{id}/discard` [`support.drafts.discard`].
+- `POST .../conversations/{id}/ai {state: paused | active}` [`support.ai.set`]; 409 `ai_off` when Maryam is off.
+- `POST .../conversations/{id}/triage` [`support.conversations.triage`] re-runs classification now (a draft at most).
+- `GET/POST .../helpdesk/settings` [`support.settings.get` / `.set`]: `{ai: off | draft | auto, auto_resolve_categories,
+  auto_resolvable_categories, allowed_actions}`. Default `draft`. Turning on `auto` or adding a category is the owner's
+  decision (403 `forbidden`, reason `owner_required`); only `order`, `delivery`, `product`, `booking`, `other` can be answered
+  automatically (payment and return never).
+- `tags` on `POST .../conversations/{id}` (support.manage), max 8, from the fixed list in `GET /sedra/app/helpdesk/catalog`.
+
+Maryam (classification, drafts, automatic answers)
+- Runs after every public customer message (customer conversations) and on new business-to-Sedra conversations (rules
+  only; the business's AI credits are never spent on Sedra's queue). Core's rules classify first (English and Arabic);
+  the model, through Sedra's native AI execution with the business's AI credits, refines category, priority, tags and
+  drafts a reply. Personal data (emails, phone numbers, card-like numbers) is masked before it is sent.
+- Maryam may change the category only while no person changed it, raises priority only, and adds tags; history entries
+  carry her as the actor. Every run is audited (capability `support.triage`).
+- `draft` mode: she writes a `draft` message (business-only) unless the case involves money, a complaint or a request for
+  a person.
+- `auto` mode: she answers and resolves only when the category is enabled, the answer is marked resolvable, confidence is
+  at least 0.8, nothing sensitive is involved, and she has not answered in this conversation before. A customer reply
+  reopens it for a person.
+- Handoff (`ai_state: "handoff_requested"`, `ai_reason`): `customer_asked_for_person`, `complaint`, `refund_or_money`,
+  `customer_replied_after_ai`, `escalated`, `ai_unavailable`. The business is notified (`conversation.handoff`).
+- Credits exhausted or AI suspended: `ai_state: "paused"`, `ai_reason: "credits_exhausted"`; people answer as usual.
+
+AI assistants and integrations (MCP)
+- Machine access: `support.conversations.list`, `support.conversations.get` (read) and `support.messages.send`, which
+  always creates a `draft` a person sends or discards. Every other `support.*` capability refuses them (403). Results are
+  marked untrusted content. Business scope and the business's tenant apply as for every capability.
+
+Notifications
+- Business (`conversation`): `conversation.new`, `conversation.message`, `conversation.handoff`, `conversation.escalated`.
+- Sedra (`helpdesk_admin`): `conversation.escalated` while a customer conversation is escalated, then its messages.
+- Customer: one email per unread stretch ("You have a new reply from {business}"), with no message text, linking to
+  `https://sedra.one/account/conversations/{id}`.
 
 ## 1. Entity (R1)
 

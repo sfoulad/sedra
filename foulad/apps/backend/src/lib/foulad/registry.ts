@@ -39,6 +39,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   /** Business permission required in addition to minRole (owners can grant or withdraw it per member). */
   permission?: import("./permissions").PermissionKey
   /**
+   * AI assistants and integrations (which never hold people permissions) may call this capability with their scope
+   * and role alone; `permission` still applies to people. The handler limits what a machine can do (Helpdesk: read,
+   * and drafts that a person sends). Listed as `machine_access` in the descriptor.
+   */
+  machineAccess?: boolean
+  /**
    * Money actions AI may only *request*: for API clients the call creates an approval request (nothing changes);
    * when an authorized person approves it in the Sedra app it runs as that person, with that person's
    * permission check. People call it directly.
@@ -126,6 +132,7 @@ export function describeCapability(cap: Capability<any>) {
     requires_approval: cap.action === "sensitive" || !!cap.humanApproval,
     ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
     ...(cap.permission ? { permission: cap.permission } : {}),
+    ...(cap.machineAccess ? { machine_access: true } : {}),
     domain: cap.name.split(".")[0],
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",

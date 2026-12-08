@@ -31,6 +31,11 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET helpdesk/conversations/[id]/messages": { capability: "support.conversations.get" }, "POST helpdesk/conversations/[id]/messages": { capability: "support.messages.send" },
   "POST helpdesk/conversations/[id]/read": { exempt: "Marks a conversation read for the signed-in person (their own inbox state); not a business operation." },
   "POST helpdesk/messages/[id]": { capability: "support.messages.update" },
+  // Helpdesk H2.
+  "POST helpdesk/conversations/[id]/escalate": { capability: "support.conversations.escalate" }, "POST helpdesk/conversations/[id]/ai": { capability: "support.ai.set" },
+  "POST helpdesk/conversations/[id]/triage": { capability: "support.conversations.triage" },
+  "POST helpdesk/drafts/[id]/send": { capability: "support.drafts.send" }, "POST helpdesk/drafts/[id]/discard": { capability: "support.drafts.discard" },
+  "GET helpdesk/settings": { capability: "support.settings.get" }, "POST helpdesk/settings": { capability: "support.settings.set" },
   "GET activity": { capability: "operations.activity" },
   "GET ai/connections": { exempt: EX.credentials }, "POST ai/connections": { exempt: EX.credentials }, "POST ai/connections/[id]/revoke": { exempt: EX.credentials }, "POST ai/connections/[id]": { exempt: EX.credentials },
   "GET api-clients": { exempt: EX.credentials }, "POST api-clients": { exempt: EX.credentials }, "POST api-clients/[id]/revoke": { exempt: EX.credentials },

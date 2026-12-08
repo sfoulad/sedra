@@ -109,7 +109,7 @@ export type PhoneGate =
   | "phone_strong" // a PHONE session must make a strong, recent sign-in; other sessions pass (account changes, deletion, export)
   | "history" // a phone session is refused while older data exists in the account (the whole list is older-scoped)
   | "never" // a phone session is always refused (for example sending a link code)
-  | { table: "order" | "customer_address" | "foulad_booking"; param?: string; body?: string } // one item (from a route param or a body field): visible when created after the cutoff
+  | { table: "order" | "customer_address" | "foulad_booking" | "foulad_helpdesk_conversation"; param?: string; body?: string } // one item (from a route param or a body field): visible when created after the cutoff
 
 /** Applies a gate for a customer session (403 step_up_required, `methods` = the strong methods available). */
 export async function requirePhoneGate(ctx: PhoneCtx, gate: PhoneGate) {

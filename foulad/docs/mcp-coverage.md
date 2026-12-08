@@ -191,12 +191,19 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
 | operations | `operations.activity` | yes (`GET activity`, `GET /activity?tenant_id=`) | yes | yes | manager | - | - | business-activity |
-| support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | operator | - | AI assistants read (machine access). | helpdesk-h1, helpdesk-h2 |
 | support | `support.conversations.get` | yes (`GET helpdesk/conversations/{id}`, `.../messages`) | yes | yes | operator | - | - | helpdesk-h1 |
 | support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | yes | operator | - | - | helpdesk-h1 |
-| support | `support.messages.send` | yes (`POST helpdesk/conversations/{id}/messages`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.messages.send` | yes (`POST helpdesk/conversations/{id}/messages`) | yes | yes | operator | - | An AI assistant's call only creates a draft a person sends. | helpdesk-h1, helpdesk-h2 |
 | support | `support.messages.update` | yes (`POST helpdesk/messages/{id}`) | yes | yes | operator | - | - | helpdesk-h1 |
 | support | `support.conversations.update` | yes (`POST helpdesk/conversations/{id}`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/{id}/escalate`) | yes | yes | manager | - | - | helpdesk-h2 |
+| support | `support.drafts.send` | yes (`POST helpdesk/drafts/{id}/send`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/{id}/discard`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.ai.set` | yes (`POST helpdesk/conversations/{id}/ai`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/{id}/triage`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | yes | manager | - | - | helpdesk-h2 |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
