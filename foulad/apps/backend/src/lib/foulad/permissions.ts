@@ -1,4 +1,5 @@
 import { ROLE_RANK, roleIn, vendorScopeIn, type Actor, type Role } from "./authz"
+import { isActingIn } from "./act-as-audit"
 
 /**
  * Business permissions on top of team roles. Each permission has a default minimum role; a business owner can
@@ -38,6 +39,8 @@ export function permissionFor(role: Role | null, override: boolean | undefined, 
 export function hasPermission(actor: Actor, t: TenantLike, key: PermissionKey) {
   const role = roleIn(actor, t.id)
   if (actor.type !== "user") return false // machines never hold people permissions
+  // Act as Business: the manager role's defaults for this business and nothing more (no per-person grants or withdrawals).
+  if (isActingIn(actor, t.id)) return permissionFor(role, undefined, key)
   return permissionFor(role, overridesOf(t)[key]?.[actor.id], key)
 }
 
@@ -60,6 +63,7 @@ export function actorPermissions(actor: Actor, t: TenantLike) {
   if (actor.type !== "user") return fixed("machine")
   if (!role) return fixed("none")
   if (!actor.platformAdmin && vendorScopeIn(actor, t.id)) return fixed("vendor_seat")
+  if (isActingIn(actor, t.id)) return Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: permissionFor(role, undefined, k), source: role === "owner" ? "owner" : "role_default" }]))
   return memberPermissions(t, actor.id, role)
 }
 

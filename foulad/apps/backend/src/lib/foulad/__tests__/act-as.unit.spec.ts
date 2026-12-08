@@ -1,0 +1,64 @@
+import { applyActAs, grantState } from "../act-as"
+import { tagActAs } from "../act-as-audit"
+import { hasPermission, actorPermissions } from "../permissions"
+import { hasRole, roleIn, vendorScopeIn, type Actor } from "../authz"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+
+const future = new Date(Date.now() + 600_000)
+const admin = (o: Partial<Actor> = {}): Actor => ({ type: "user", id: "u_admin", scopes: "*", platformAdmin: false, platformRole: true, context: "merchant", memberships: {}, ...o })
+const containerWith = (grant: any) => ({ resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? { listActAsGrants: async () => (grant ? [grant] : []) } : null) })
+const grant = (o: any = {}) => ({ id: "aag_1", user_id: "u_admin", tenant_id: "ten_a", role: "manager", expires_at: future, ended_at: null, ...o })
+const reasonOf = async (p: Promise<any>) => p.then(() => null, (e) => e.details?.reason)
+
+describe("act as business", () => {
+  it("states", () => {
+    expect(grantState({ expires_at: future })).toBe("active")
+    expect(grantState({ expires_at: new Date(Date.now() - 1) })).toBe("expired")
+    expect(grantState({ expires_at: future, ended_at: new Date() })).toBe("ended")
+  })
+
+  it("no header leaves the actor unchanged; a valid grant gives manager in that business only", async () => {
+    const a = admin({ vendorScopes: { ten_a: "ven_1" } })
+    expect(await applyActAs(containerWith(grant()), a, {})).toBe(a)
+    const acting = await applyActAs(containerWith(grant()), a, { "x-sedra-act-as": "aag_1" })
+    expect(acting.memberships).toEqual({ ten_a: "manager" })
+    expect(acting.actingAs).toEqual({ grantId: "aag_1", tenantId: "ten_a" })
+    expect(vendorScopeIn(acting, "ten_a")).toBeNull()
+    expect(roleIn(acting, "ten_b")).toBeNull()
+    expect(hasRole(acting, "ten_a", "owner")).toBe(false)
+    expect(acting.platformAdmin).toBe(false)
+  })
+
+  it("keeps a higher existing role", async () => {
+    const acting = await applyActAs(containerWith(grant()), admin({ memberships: { ten_a: "owner" } }), { "x-sedra-act-as": "aag_1" })
+    expect(acting.memberships.ten_a).toBe("owner")
+  })
+
+  it("refuses with a reason", async () => {
+    const h = { "x-sedra-act-as": "aag_1" }
+    expect(await reasonOf(applyActAs(containerWith(null), admin(), h))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ user_id: "someone" })), admin(), h))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ ended_at: new Date() })), admin(), h))).toBe("act_as_ended")
+    expect(await reasonOf(applyActAs(containerWith(grant({ expires_at: new Date(Date.now() - 1) })), admin(), h))).toBe("act_as_expired")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin({ platformRole: false }), h))).toBe("act_as_not_platform_admin")
+    expect(await reasonOf(applyActAs(containerWith(grant()), { ...admin(), type: "api_client" }, h))).toBe("act_as_invalid")
+  })
+
+  it("audit rows carry the grant: merged result_summary and channel act_as", () => {
+    const acting = { ...admin(), actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
+    expect(tagActAs(acting, { channel: "app.merchant", result_summary: { x: 1 } })).toEqual({ channel: "act_as", result_summary: { x: 1, act_as_grant: "aag_1" } })
+    expect(tagActAs(acting, { channel: "app", result_summary: null }).result_summary).toEqual({ act_as_grant: "aag_1" })
+    expect(tagActAs(acting, { channel: "app", result_summary: [1] }).result_summary).toEqual({ value: [1], act_as_grant: "aag_1" })
+    const plain = { channel: "app", result_summary: { x: 1 } }
+    expect(tagActAs(admin(), plain)).toBe(plain)
+  })
+
+  it("permissions: manager defaults only, per-person overrides do not apply", () => {
+    const t = { id: "ten_a", settings: { permission_overrides: { "payments.reverse": { u_admin: true }, "payments.record": { u_admin: false } } } }
+    const acting: Actor = { ...admin({ memberships: { ten_a: "manager" } }), actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
+    expect(hasPermission(acting, t, "payments.record")).toBe(true)
+    expect(hasPermission(acting, t, "payments.reverse")).toBe(false)
+    expect(actorPermissions(acting, t)["payments.reverse"]).toMatchObject({ allowed: false, source: "role_default" })
+    expect(hasPermission(acting, { id: "ten_b" }, "payments.record")).toBe(false)
+  })
+})
