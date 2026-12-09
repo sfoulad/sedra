@@ -151,7 +151,8 @@ export async function invoke(
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot make financial changes", { reason: "act_as_financial_write" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
-      if (cap.permission && !proposal && !hasPermission(actor, t, cap.permission)) {
+      // People need the permission; machines only where the capability grants machine access (handler-limited).
+      if (cap.permission && !proposal && !(cap.machineAccess && actor.type !== "user") && !hasPermission(actor, t, cap.permission)) {
         return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
       }
       if (t.status !== "active" && cap.action !== "read") {

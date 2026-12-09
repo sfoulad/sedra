@@ -76,6 +76,8 @@ const BODY: Record<string, any> = {
   "POST /foulad/customer/account/profile": { first_name: "Mallory" },
   // Without `link` this is a sign-in (no session needed); with `link: true` it is a link and must be gated.
   "POST /foulad/customer/auth/phone/verify": { verification_id: "v".repeat(16), code: "123456", link: true },
+  // Without an order the account's history gate applies (the response names the account holder).
+  "POST /foulad/customer/helpdesk/conversations": { subject: "Hello there", category: "other", text: "Hi" },
 }
 
 describe("customer routes: every authenticated handler is gated for a phone session", () => {
