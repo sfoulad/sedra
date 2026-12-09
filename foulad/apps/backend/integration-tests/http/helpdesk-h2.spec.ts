@@ -103,6 +103,22 @@ medusaIntegrationTestRunner({
       it("customer <-> business: privacy, Maryam's draft, escalation to Sedra and back, AI assistants draft only", async () => {
         script = () => ({ structured: { category: "delivery", priority: "high", tags: ["where_is_my_order", "late_delivery"], intent: "where_is_my_order", sensitive: false, needs_person: false, confidence: 0.9, reply: "Your lamp leaves today.", reply_language: "en", resolvable: true } })
 
+        // AI is off until the business owner opts in (owner decision 2026-12-08): rules classify, no credits are spent.
+        const initial = await api.get(`${biz()}/settings`, H(ctx.owner))
+        expect(initial.data).toMatchObject({ ai: "off", auto_resolve_categories: [] })
+        const offConv = await api.post(`${cust}/conversations`, { subject: "Opt-in check", category: "order", text: "Where is my parcel?" }, C())
+        expect(offConv.status).toBe(200)
+        await triageIdle()
+        const offGot = await api.get(`${biz()}/conversations/${offConv.data.conversation.id}`, H(ctx.op))
+        expect(offGot.data.conversation).toMatchObject({ ai_state: null })
+        expect(offGot.data.conversation.triage).toMatchObject({ source: "rules" })
+        expect(offGot.data.conversation.suggestion ?? null).toBeNull()
+        // A manager cannot opt in; the owner can.
+        const noOptIn = await api.post(`${biz()}/settings`, { ai: "draft" }, H(ctx.mgr))
+        expect(noOptIn.status).toBe(403)
+        expect(noOptIn.data.error.details.reason).toBe("owner_required")
+        expect((await api.post(`${biz()}/settings`, { ai: "draft" }, H(ctx.owner))).status).toBe(200)
+
         // The customer writes about their order; the business, not Sedra, receives it.
         const created = await api.post(`${cust}/conversations`, { subject: "Where is my lamp", category: "order", text: "It has been a week.", order_id: ctx.orderId }, C())
         expect(created.status).toBe(200)
@@ -125,7 +141,7 @@ medusaIntegrationTestRunner({
         // Personal data is masked before it reaches the model.
         expect(JSON.stringify(ctx.provider.calls[0].messages)).not.toContain("hd2-shopper@example.com")
         const access: any = getContainer().resolve(APP_ACCESS_MODULE)
-        expect((await access.listAppNotifications({ user_id: ctx.ownerId, type: "conversation" }, { take: 5 }))[0]?.data).toMatchObject({ conversation_id: conv.id })
+        expect((await access.listAppNotifications({ user_id: ctx.ownerId, type: "conversation" }, { take: 20 })).map((n: any) => n.data?.conversation_id)).toContain(conv.id)
 
         // Sedra administration has no access before escalation.
         expect((await api.get(`/sedra/app/admin/helpdesk/conversations/${conv.id}`, H(ctx.admin))).status).toBe(404)
@@ -216,7 +232,7 @@ medusaIntegrationTestRunner({
           ? { structured: { category: "payment", priority: "normal", tags: ["refund_request"], intent: "refund_request", sensitive: true, needs_person: false, confidence: 0.95, reply: "We will refund you.", reply_language: "en", resolvable: true } }
           : { structured: { category: "order", priority: "normal", tags: ["where_is_my_order"], intent: "where_is_my_order", sensitive: false, needs_person: false, confidence: 0.92, reply: "Your order is being prepared.", reply_language: "en", resolvable: true } }
 
-        // A manager may change the mode but not turn on automatic answers.
+        // A manager cannot turn on automatic answers (nor AI at all).
         const denied = await api.post(`${biz()}/settings`, { ai: "auto", auto_resolve_categories: ["order"] }, H(ctx.mgr))
         expect(denied.status).toBe(403)
         expect(denied.data.error.details.reason).toBe("owner_required")

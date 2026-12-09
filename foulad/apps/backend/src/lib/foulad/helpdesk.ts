@@ -969,15 +969,18 @@ export async function tenantRow(c: C, tenantId: string) {
 }
 
 /**
- * Per-business Helpdesk AI setting (Q11.1, H2): `off`, `draft` (Maryam classifies and drafts; a person sends; the
- * default) or `auto` (owner-authorized: Maryam also answers simple questions in the listed categories herself, and
- * hands off everything else). Money categories (payment, return) are never answered automatically.
+ * Per-business Helpdesk AI setting (Q11.1, H2): `off` (the default; owner decision 2026-12-08), `draft` (Maryam
+ * classifies and drafts; a person sends) or `auto` (Maryam also answers simple questions in the listed categories
+ * herself, and hands off everything else). AI triage and drafting spend the business's AI credits, so `draft` and
+ * `auto` are an explicit opt-in by the business owner; turning AI off is open to anyone with `support.manage`. With AI
+ * off, conversations are still classified by rules (no credits). Money categories (payment, return) are never
+ * answered automatically.
  */
 export type AiMode = "off" | "draft" | "auto"
 export const AUTO_RESOLVABLE = ["order", "delivery", "product", "booking", "other"]
 export function helpdeskSettings(t: any): { ai: AiMode; auto_resolve_categories: string[] } {
   const h = t?.settings?.helpdesk ?? {}
-  const ai: AiMode = ["off", "draft", "auto"].includes(h.ai) ? h.ai : "draft"
+  const ai: AiMode = ["off", "draft", "auto"].includes(h.ai) ? h.ai : "off"
   const cats = Array.isArray(h.auto_resolve_categories) ? h.auto_resolve_categories.filter((x: string) => AUTO_RESOLVABLE.includes(x)) : []
   return { ai, auto_resolve_categories: cats }
 }
@@ -985,7 +988,7 @@ export function helpdeskSettings(t: any): { ai: AiMode; auto_resolve_categories:
 export async function getHelpdeskSettings(c: C, v: Viewer) {
   need(permsOf(v), "view")
   const s = helpdeskSettings(await tenantRow(c, v.tenantId!))
-  return { ...s, auto_resolvable_categories: AUTO_RESOLVABLE, allowed_actions: permsOf(v).manage ? ["change_ai", ...(isOwner(v) ? ["enable_auto"] : [])] : [] }
+  return { ...s, auto_resolvable_categories: AUTO_RESOLVABLE, allowed_actions: permsOf(v).manage ? ["turn_ai_off", ...(isOwner(v) ? ["enable_draft", "enable_auto"] : [])] : [] }
 }
 const isOwner = (v: Viewer) => v.party === "business" && v.actor.type === "user" && v.actor.memberships?.[v.tenantId!] === "owner"
 
@@ -996,9 +999,9 @@ export async function setHelpdeskSettings(c: C, v: Viewer, i: { ai?: AiMode; aut
   if (!["off", "draft", "auto"].includes(ai)) throw new FouladError("invalid_input", "ai is off, draft or auto", { reason: "invalid_ai_mode" })
   const cats = i.auto_resolve_categories ?? cur.auto_resolve_categories
   for (const x of cats) if (!AUTO_RESOLVABLE.includes(x)) throw new FouladError("invalid_input", `"${String(x).slice(0, 40)}" cannot be answered automatically`, { reason: "invalid_category", allowed: AUTO_RESOLVABLE })
-  // Automatic answers to customers are the owner's decision (authorization of automated resolution).
-  const widening = (ai === "auto" && cur.ai !== "auto") || (ai === "auto" && cats.some((x) => !cur.auto_resolve_categories.includes(x)))
-  if (widening && !isOwner(v)) throw new FouladError("forbidden", "Only the business owner can let Maryam answer customers automatically", { reason: "owner_required" })
+  // Spending AI credits (draft, auto) and answering customers automatically are the owner's decisions.
+  const widening = (ai !== "off" && cur.ai === "off") || (ai === "auto" && cur.ai !== "auto") || (ai === "auto" && cats.some((x) => !cur.auto_resolve_categories.includes(x)))
+  if (widening && !isOwner(v)) throw new FouladError("forbidden", ai === "auto" ? "Only the business owner can let Maryam answer customers automatically" : "Only the business owner can turn on Maryam's AI triage and drafting", { reason: "owner_required" })
   const next = { ai, auto_resolve_categories: [...new Set(cats)] }
   await writeTenantSettingKeys(c, v.tenantId!, { helpdesk: next })
   return { ...next, auto_resolvable_categories: AUTO_RESOLVABLE, changed: JSON.stringify(next) !== JSON.stringify(cur) }

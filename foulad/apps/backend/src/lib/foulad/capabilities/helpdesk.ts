@@ -144,7 +144,7 @@ defineCapability({
 defineCapability({
   name: "support.settings.set",
   title: "Change the Helpdesk AI setting",
-  description: `Sets ai (off | draft | auto) and auto_resolve_categories (subset of ${AUTO_RESOLVABLE.join(", ")}; payment and return are never answered automatically). support.manage; turning on automatic answers or adding a category is the owner's decision (403 forbidden, reason owner_required). Beta.`,
+  description: `Sets ai (off | draft | auto) and auto_resolve_categories (subset of ${AUTO_RESOLVABLE.join(", ")}; payment and return are never answered automatically). support.manage; default off. Turning on draft or auto, or adding a category, is the business owner's explicit opt-in because it spends AI credits (403 forbidden, reason owner_required); turning it off is open to managers. Beta.`,
   action: "write", scope: "orders:write", minRole: "viewer", permission: "support.manage", tenantScoped: true,
   input: z.object({ ai: z.enum(["off", "draft", "auto"]).optional(), auto_resolve_categories: z.array(z.string().max(40)).max(10).optional() }).strict(),
   handler: async (ctx, i) => setHelpdeskSettings(ctx.container, await v(ctx), i),

@@ -84,8 +84,12 @@ Business API (additive; capability in brackets)
 - `POST .../conversations/{id}/ai {state: paused | active}` [`support.ai.set`]; 409 `ai_off` when Maryam is off.
 - `POST .../conversations/{id}/triage` [`support.conversations.triage`] re-runs classification now (a draft at most).
 - `GET/POST .../helpdesk/settings` [`support.settings.get` / `.set`]: `{ai: off | draft | auto, auto_resolve_categories,
-  auto_resolvable_categories, allowed_actions}`. Default `draft`. Turning on `auto` or adding a category is the owner's
-  decision (403 `forbidden`, reason `owner_required`); only `order`, `delivery`, `product`, `booking`, `other` can be answered
+  auto_resolvable_categories, allowed_actions}`. **Default `off`** (owner decision 2026-12-08): AI triage and drafting spend
+  the business's AI credits, so moving from `off` to `draft` or `auto`, or adding an auto-resolve category, is the
+  business owner's explicit opt-in (403 `forbidden`, reason `owner_required`, also for managers). Turning AI `off` needs
+  only `support.manage`. `allowed_actions` lists `turn_ai_off` and, for owners, `enable_draft` and `enable_auto`. With AI
+  off, conversations are still classified by rules (category, priority, no credits, no drafts, `ai_state: null`).
+  Automatic customer replies stay off until the owner chooses `auto`; only `order`, `delivery`, `product`, `booking`, `other` can be answered
   automatically (payment and return never).
 - `tags` on `POST .../conversations/{id}` (support.manage), max 8, from the fixed list in `GET /sedra/app/helpdesk/catalog`.
 
@@ -356,8 +360,8 @@ and storefront account pages, not by Apple push.
 
 **Q11.1** Maryam (specialist `support`) **drafts**; a person sends. A draft is a message with `origin: "ai"`,
 `visibility: "draft"`, visible to the business only, with actions `send_draft` and `discard_draft`. Per-business setting
-`helpdesk.ai: "off" | "draft"` (default `draft` when the AI Business Partner is on). Automatic sending to customers is not
-offered in this version.
+`helpdesk.ai: "off" | "draft" | "auto"` (default `off`; the owner opts in to `draft`, and separately to `auto`, which
+answers simple non-money questions herself). Automatic customer replies are disabled by default.
 
 **Q11.2** Handoff: Maryam marks `handoff_requested` when she cannot answer (missing data, refund or money, complaint,
 customer asks for a person). Visible states on the conversation: `ai_state: "active" | "handoff_requested" | "paused"`;
