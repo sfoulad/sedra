@@ -185,8 +185,8 @@ A shared platform capability for Website Studio criterion 3. Curated, licensed i
   Each asset has `url`, `variants`, `srcset`, `title`, `alt`, `tags`, `collection` and a `licence` object (`id`, `url`, `author`,
   `source_url`, `attribution_required`, `attribution_text`, `verified_at`). Use the URL or `srcset` in the website draft as for
   any media-library image. When `attribution_required` is true the site must show `attribution_text`.
-- **Write (platform administrators only, not offered to merchants or AI connections)**: `media.library.add` (downloads an https
-  image; licence record required) and `media.library.withdraw` (stops offering an asset; sites already using it keep working
+- **Write (platform administrators only, not offered to merchants or AI connections)**: `POST /sedra/app/admin/media-library` (downloads an https
+  image; licence record required) and `POST /sedra/app/admin/media-library/{id}/retire` (stops offering an asset; sites already using it keep working
   until the business replaces it, because stored files are never deleted).
 - **Accepted licences**: CC0-1.0, PDM-1.0, CC-BY-4.0, CC-BY-SA-4.0, SEDRA-ORIGINAL, SEDRA-COMMISSIONED. Anything else is refused
   (`licence_not_accepted`); adding a licence is an owner decision. Attribution licences require `attribution_text`.

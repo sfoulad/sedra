@@ -154,4 +154,6 @@ export const HUMAN_ONLY_ONBOARDING: Record<string, string> = {
   "POST /sedra/app/onboarding/invitation": "Registration invitations are redeemed by the invited person.",
   "POST /sedra/app/admin/verifications/{tenant}/decide": "Verification decisions are made by Platform Admin reviewers.",
   "POST /sedra/app/admin/onboarding/policy": "Platform registration policy is set by Platform Admin.",
+  "POST /sedra/app/admin/media-library": "The platform licensed image library is curated by Platform Admin; merchants only search it (media.library.search).",
+  "POST /sedra/app/admin/media-library/{id}/retire": "The platform licensed image library is curated by Platform Admin; merchants only search it (media.library.search).",
 }

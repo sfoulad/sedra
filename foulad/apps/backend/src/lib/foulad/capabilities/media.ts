@@ -2,7 +2,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
-import { addPlatformImage, getPlatformMedia, searchPlatformMedia, validateLicence, withdrawPlatformMedia } from "../platform-media"
+import { getPlatformMedia, searchPlatformMedia } from "../platform-media"
 import { assetView, createUploadToken, deleteUnusedAsset, fetchExternalImage, ingestImage, MAX_INPUT_BYTES, mediaUsage, replaceInDraft, unusedAssets } from "../media-library"
 
 /**
@@ -141,32 +141,4 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ id: z.string().min(3).max(64) }).strict(),
   handler: async (ctx, i) => getPlatformMedia(ctx.container, i.id),
-})
-
-defineCapability({
-  name: "media.library.add",
-  title: "Add a licensed image to the platform library",
-  description: "Platform administrators only. Downloads an image from a public https link into the shared library with a verified licence record (CC0-1.0, PDM-1.0, CC-BY-4.0, CC-BY-SA-4.0, SEDRA-ORIGINAL or SEDRA-COMMISSIONED). Stored once and shared by every business.",
-  action: "write", scope: "platform:write", minRole: "viewer", tenantScoped: false, platformOnly: true,
-  input: z.object({
-    url: z.string().url().max(2000), licence_id: z.string().max(40), licence_url: z.string().url().max(500), author: z.string().max(200), source_url: z.string().url().max(500),
-    verified_at: z.string().max(40), attribution_text: z.string().max(300).nullable().optional(), title: Alt.optional(), alt: Alt.optional(),
-    tags: z.array(z.string().max(40)).max(10).optional(), collection: z.string().max(60).optional(),
-  }).strict(),
-  preview: async (_ctx, i) => ({ will_import: i.url, licence: i.licence_id }),
-  handler: async (ctx, i) => {
-    const { url, ...rec } = i
-    validateLicence(rec)
-    const f = await fetchExternalImage(url)
-    return addPlatformImage(ctx.container, ctx.actor, f.body, rec)
-  },
-})
-
-defineCapability({
-  name: "media.library.withdraw",
-  title: "Withdraw a licensed image",
-  description: "Platform administrators only. Stops offering an image (for example when its licence is in doubt). Websites already using it keep working until the business replaces it.",
-  action: "write", scope: "platform:write", minRole: "viewer", tenantScoped: false, platformOnly: true,
-  input: z.object({ id: z.string().min(3).max(64), reason: z.string().min(3).max(300) }).strict(),
-  handler: async (ctx, i) => withdrawPlatformMedia(ctx.container, i.id, i.reason),
 })

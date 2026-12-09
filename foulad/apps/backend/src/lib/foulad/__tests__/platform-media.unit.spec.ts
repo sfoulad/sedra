@@ -35,11 +35,9 @@ describe("platform licensed media library", () => {
     expect((await searchPlatformMedia(container(rows), { limit: 10, offset: 0 })).count).toBe(0)
     expect(platformAssetView(rows[0]).status).toBe("withdrawn")
   })
-  it("curation is platform-only; reading is open to every business", () => {
-    const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
-    expect(caps.get("media.library.add")).toMatchObject({ platformOnly: true, action: "write" })
-    expect(caps.get("media.library.withdraw")).toMatchObject({ platformOnly: true })
-    expect(caps.get("media.library.search")).toMatchObject({ action: "read", tenantScoped: true })
-    expect((caps.get("media.library.search") as any).platformOnly).toBeFalsy()
+  it("merchants can search and read the library but cannot write to it", () => {
+    const caps = listCapabilities().filter((c: any) => c.name.startsWith("media.library."))
+    expect(caps.map((c: any) => c.name).sort()).toEqual(["media.library.get", "media.library.search"])
+    for (const c of caps) expect(c).toMatchObject({ action: "read", tenantScoped: true })
   })
 })
