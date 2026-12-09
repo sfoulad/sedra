@@ -1,0 +1,1 @@
+Sedra HQ can now pause or resume the start of new accounting ledgers platform-wide, suspend or resume one business's accounting, and list businesses by accounting setup state with the last error code (`/sedra/app/admin/accounting`). Platform admins only; audited; ledgers already running are untouched.
