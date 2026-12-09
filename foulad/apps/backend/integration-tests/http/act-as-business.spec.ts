@@ -108,6 +108,27 @@ medusaIntegrationTestRunner({
         expect((await api.get("/foulad/app/admin/act-as", H(ctx.tok_admin))).data.grants).toHaveLength(1)
       })
 
+      it("financial writes are refused while acting and the refusal is audited with the administrator and the session", async () => {
+        const c = getContainer()
+        const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        const act = { [ACT]: g.id }
+        const invoke = (capability: string, input: any) => api.post(`/sedra/app/invoke/${capability}`, { tenant: ctx.a.id, input, idempotency_key: `it-act-fin-${capability}-1234` }, H(ctx.tok_admin, act))
+        for (const [capability, input] of [["payments.record", { order_id: "order_x", amount: "1.000", method: "cash" }], ["orders.refund", { order_id: "order_x", reason: "test" }], ["finance.expenses.create", { amount: "1.000", category: "other", description: "x", date: "2026-12-01" }]] as const) {
+          const r = await invoke(capability, input)
+          expect(r.status).toBe(403)
+          expect(r.data.error?.details?.reason ?? r.data.details?.reason).toBe("act_as_financial_write")
+        }
+        // A read of the same domain still works.
+        expect((await invoke("payments.records.list", {})).status).toBe(200)
+        // Every refusal is an audit row: the administrator is the actor, the session is on the row, channel act_as.
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const rows = await gov.listAuditLogs({ capability: "payments.record", actor_id: ctx.adminId, status: "denied" })
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ actor_type: "user", actor_id: ctx.adminId, tenant_id: ctx.a.id, channel: "act_as" })
+        expect(rows[0].result_summary.act_as_grant).toBe(g.id)
+        // The owner of the same business can still record payments (the restriction is the administrator's).
+      })
+
       it("owner-only actions, other businesses and approval decisions stay refused while acting", async () => {
         const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
         const act = { [ACT]: g.id }

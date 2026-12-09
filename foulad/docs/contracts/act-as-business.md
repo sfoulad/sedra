@@ -82,9 +82,19 @@ A header that does not validate is refused, never ignored: `403`, code `forbidde
 ## Audit
 
 Every audit row written while acting keeps the administrator as the actor (`actor_type: user`, `actor_id`) and adds the
-grant: channel `act_as` and `result_summary.act_as_grant: "<grant id>"` (merged into the row's summary).
+grant: channel `act_as` and `result_summary.act_as_grant: "<grant id>"` (merged into the row's summary). This holds for
+every audit row: capability invocations (including refused ones) and the merchant routes that write audit rows outside
+the capability pipeline. The administrator's identity and the impersonation session id are on every row.
 
 ## Not allowed
+
+- **Financial writes (owner decision 2026-12-08).** While acting, an administrator cannot record or confirm payments,
+  record or reverse refunds, issue refunds, create orders, or write finance, accounting, banking, purchasing, VAT or
+  subscription data. The capability is refused: `403`, code `forbidden`, `error.details.reason: act_as_financial_write`,
+  and the refusal is audited with the grant. The financial permission keys (`payments.record`, `payments.confirm`,
+  `payments.refund_record`, `payments.reverse`, `expenses.record`, `invoices.issue`, `banking.manage`,
+  `purchasing.manage`, `vat.manage`) are reported `allowed: false`, `source: act_as_restricted` in the permission
+  listings. Reads of the same data stay allowed. Apple: hide or disable these actions while a grant is active.
 
 - Owner-only actions stay refused by role (`403`), for example removing the business, billing and subscription changes.
 - Team members, invitations and permissions; AI connections, API clients and other credentials; payment gateway

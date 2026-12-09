@@ -1,5 +1,5 @@
 import { applyActAs, grantState } from "../act-as"
-import { tagActAs } from "../act-as-audit"
+import { tagActAs, actAsBlocksCapability, ACT_AS_DENIED_PERMISSIONS } from "../act-as-audit"
 import { audit } from "../admin-audit"
 import { hasPermission, actorPermissions } from "../permissions"
 import { hasRole, roleIn, vendorScopeIn, type Actor } from "../authz"
@@ -68,9 +68,28 @@ describe("act as business", () => {
   it("permissions: manager defaults only, per-person overrides do not apply", () => {
     const t = { id: "ten_a", settings: { permission_overrides: { "payments.reverse": { u_admin: true }, "payments.record": { u_admin: false } } } }
     const acting: Actor = { ...admin({ memberships: { ten_a: "manager" } }), actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
-    expect(hasPermission(acting, t, "payments.record")).toBe(true)
+    expect(hasPermission(acting, t, "quotations.manage")).toBe(true)
     expect(hasPermission(acting, t, "payments.reverse")).toBe(false)
-    expect(actorPermissions(acting, t)["payments.reverse"]).toMatchObject({ allowed: false, source: "role_default" })
+    expect(actorPermissions(acting, t)["quotations.manage"]).toMatchObject({ allowed: true, source: "role_default" })
+    // Owner decision 2026-12-08: no financial permission while acting, whatever the role defaults say.
+    for (const k of ACT_AS_DENIED_PERMISSIONS) {
+      expect(hasPermission(acting, t, k)).toBe(false)
+      expect(actorPermissions(acting, t)[k]).toMatchObject({ allowed: false, source: "act_as_restricted" })
+    }
     expect(hasPermission(acting, { id: "ten_b" }, "payments.record")).toBe(false)
+  })
+
+  it("financial write capabilities are refused while acting in that business only; reads stay", () => {
+    const acting: Actor = { ...admin({ memberships: { ten_a: "manager" } }), actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
+    for (const name of ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "payments.offline_methods.set", "orders.refund", "orders.create", "finance.expenses.create", "finance.bank.clear", "finance.purchases.pay", "accounting.retry_failed", "subscription.change"]) {
+      expect(actAsBlocksCapability(acting, "ten_a", { name, action: "write" })).toBe(true)
+    }
+    expect(actAsBlocksCapability(acting, "ten_a", { name: "x.y", action: "write", permission: "invoices.issue" })).toBe(true)
+    for (const name of ["payments.records.list", "finance.sales_report", "finance.erp_report", "orders.list", "subscription.get"]) {
+      expect(actAsBlocksCapability(acting, "ten_a", { name, action: "read" })).toBe(false)
+    }
+    expect(actAsBlocksCapability(acting, "ten_a", { name: "catalog.categories.create", action: "write" })).toBe(false)
+    expect(actAsBlocksCapability(acting, "ten_b", { name: "payments.record", action: "write" })).toBe(false)
+    expect(actAsBlocksCapability(admin(), "ten_a", { name: "payments.record", action: "write" })).toBe(false)
   })
 })
