@@ -132,6 +132,7 @@ module.exports = defineConfig({
     { resolve: "./src/modules/campaign" },
     { resolve: "./src/modules/workforce" },
     { resolve: "./src/modules/erp" },
+    { resolve: "./src/modules/helpdesk" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {

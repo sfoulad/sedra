@@ -198,6 +198,8 @@ override either value by passing `severity` or `requires_action` to `notifyUsers
 | `campaign_opportunity` with `status: "open"` | info | **true** until the opportunity is converted, dismissed or expires |
 | `campaign_opportunity` with `status: "reminder"` | warning | **true** until the opportunity is converted or dismissed; for a converted one (`campaign_id` set), until the campaign is scheduled or cancelled |
 | `customer_request` | info | **true** until a person reviews, accepts, declines or resolves the request (or cancels the order) |
+| `conversation` (Helpdesk, business members with `support.view`, specialist `support`) | info | **true** for `kind: "conversation.new"` until the conversation is read; false otherwise |
+| `helpdesk_admin` (Helpdesk, Sedra administration) | info | **true** for `kind: "conversation.new"` until the conversation is read; false otherwise |
 | every other type | info | false |
 
 ### Clearing requires_action

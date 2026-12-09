@@ -12,7 +12,7 @@ import { authorizedRecipients } from "./notification-scope"
  * APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY (contents of the .p8), APNS_BUNDLE_ID.
  * Without them, notifications are skipped (logged) and nothing else is affected.
  */
-const ACCOUNT_LEVEL_TYPES = new Set(["account_security", "platform_alert", "qa_monitoring", "verification_review", "application"])
+const ACCOUNT_LEVEL_TYPES = new Set(["account_security", "platform_alert", "qa_monitoring", "verification_review", "application", "helpdesk_admin"])
 let cached: { token: string; at: number } | null = null
 
 /** Accepts the .p8 as full PEM, as PEM with literal "\\n", or as the bare base64 body (headers omitted). */

@@ -17,7 +17,7 @@ import type { Actor } from "./authz"
 type C = any
 
 /** Notifications addressed to the platform team (may name a business), never to its merchants. */
-export const PLATFORM_AUDIENCE_TYPES = ["verification_review", "application", "platform_alert", "qa_monitoring"] as const
+export const PLATFORM_AUDIENCE_TYPES = ["verification_review", "application", "platform_alert", "qa_monitoring", "helpdesk_admin"] as const
 /** About the person themself (their sign-in, phone): always theirs, whatever business they were in. */
 export const PERSONAL_TYPES = ["account_security", "application_decision"] as const
 
