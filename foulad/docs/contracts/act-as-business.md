@@ -94,7 +94,15 @@ the capability pipeline. The administrator's identity and the impersonation sess
   and the refusal is audited with the grant. The financial permission keys (`payments.record`, `payments.confirm`,
   `payments.refund_record`, `payments.reverse`, `expenses.record`, `invoices.issue`, `banking.manage`,
   `purchasing.manage`, `vat.manage`) are reported `allowed: false`, `source: act_as_restricted` in the permission
-  listings. Reads of the same data stay allowed. Apple: hide or disable these actions while a grant is active.
+  listings. Reads of the same data stay allowed. Apple: hide or disable these actions while a grant is active. A registry test fails when a new non-read capability
+  whose name or title mentions payment, refund, payout, commission, invoice, expense, bank, billing, subscription or
+  VAT is neither blocked nor allow-listed with a reason.
+
+## Kill switch
+
+`SEDRA_ACT_AS_ENABLED=0` (also `false`, `off`, `no`) turns the feature off: start, end and list answer `404 not_found`,
+and the `X-Sedra-Act-As` header is ignored, so a running session stops at once. It is on when unset. Whether
+production should default to off is an owner decision.
 
 - Owner-only actions stay refused by role (`403`), for example removing the business, billing and subscription changes.
 - Team members, invitations and permissions; AI connections, API clients and other credentials; payment gateway

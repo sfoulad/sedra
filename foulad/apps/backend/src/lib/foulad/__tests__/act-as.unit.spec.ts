@@ -1,5 +1,7 @@
 import { applyActAs, grantState } from "../act-as"
-import { tagActAs, actAsBlocksCapability, ACT_AS_DENIED_PERMISSIONS } from "../act-as-audit"
+import { tagActAs, actAsBlocksCapability, ACT_AS_DENIED_PERMISSIONS, ACT_AS_MONEY_WORDS, ACT_AS_MONEY_WORD_ALLOWED } from "../act-as-audit"
+import { listCapabilities } from "../capabilities"
+import { actAsEnabled } from "../act-as"
 import { audit } from "../admin-audit"
 import { hasPermission, actorPermissions } from "../permissions"
 import { hasRole, roleIn, vendorScopeIn, type Actor } from "../authz"
@@ -91,5 +93,36 @@ describe("act as business", () => {
     expect(actAsBlocksCapability(acting, "ten_a", { name: "catalog.categories.create", action: "write" })).toBe(false)
     expect(actAsBlocksCapability(acting, "ten_b", { name: "payments.record", action: "write" })).toBe(false)
     expect(actAsBlocksCapability(admin(), "ten_a", { name: "payments.record", action: "write" })).toBe(false)
+  })
+
+  it("every non-read capability that looks like a money write is blocked while acting, or allow-listed with a reason", () => {
+    const acting: Actor = { ...admin({ memberships: { ten_a: "manager" } }), actingAs: { grantId: "aag_1", tenantId: "ten_a" } }
+    const open = listCapabilities()
+      .filter((c: any) => c.action !== "read" && ACT_AS_MONEY_WORDS.test(`${c.name} ${c.title ?? ""}`))
+      .filter((c: any) => !actAsBlocksCapability(acting, "ten_a", c) && !ACT_AS_MONEY_WORD_ALLOWED[c.name])
+      .map((c: any) => `${c.name} (${c.title})`)
+    // Fix: add the capability to ACT_AS_FINANCIAL_EXTRA (refused while acting) or to ACT_AS_MONEY_WORD_ALLOWED with a reason.
+    expect(open).toEqual([])
+    for (const [name, reason] of Object.entries(ACT_AS_MONEY_WORD_ALLOWED)) expect(reason.length).toBeGreaterThan(10)
+    for (const name of ["orders.customer_requests.decide", "bookings.payment.record", "marketplace.vendors.set_commission"]) {
+      expect(listCapabilities().some((c: any) => c.name === name)).toBe(true)
+      expect(actAsBlocksCapability(acting, "ten_a", { name, action: "write" })).toBe(true)
+    }
+  })
+
+  it("kill switch: act-as is on by default, off with SEDRA_ACT_AS_ENABLED=0, and the header is ignored while off", async () => {
+    expect(actAsEnabled({} as any)).toBe(true)
+    expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: "1" } as any)).toBe(true)
+    for (const v of ["0", "false", "off", "no"]) expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: v } as any)).toBe(false)
+    const prev = process.env.SEDRA_ACT_AS_ENABLED
+    process.env.SEDRA_ACT_AS_ENABLED = "0"
+    try {
+      const a = admin({ memberships: {} })
+      // Off: an act-as header is ignored (the container is never touched) and the actor comes back unchanged.
+      expect(await applyActAs({ resolve: () => { throw new Error("must not be called") } } as any, a, { "x-sedra-act-as": "aag_1" })).toBe(a)
+    } finally {
+      if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+      else process.env.SEDRA_ACT_AS_ENABLED = prev
+    }
   })
 })

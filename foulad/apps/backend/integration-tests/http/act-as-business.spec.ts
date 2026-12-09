@@ -129,6 +129,26 @@ medusaIntegrationTestRunner({
         // The owner of the same business can still record payments (the restriction is the administrator's).
       })
 
+      it("kill switch: with SEDRA_ACT_AS_ENABLED=0 start, end and list answer 404 and the header stops granting access", async () => {
+        const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        const prev = process.env.SEDRA_ACT_AS_ENABLED
+        process.env.SEDRA_ACT_AS_ENABLED = "0"
+        try {
+          expect((await api.post("/sedra/app/admin/act-as", { tenant_id: ctx.a.id, reason: "kill switch check" }, H(ctx.tok_admin))).status).toBe(404)
+          expect((await api.get("/sedra/app/admin/act-as", H(ctx.tok_admin))).status).toBe(404)
+          expect((await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))).status).toBe(404)
+          // The header is ignored: the administrator is a stranger to the business again, not acting.
+          const r = await api.get(`/sedra/app/businesses/${ctx.a.id}/act-as-sessions`, H(ctx.tok_admin, { [ACT]: g.id }))
+          expect([403, 404]).toContain(r.status)
+          expect(r.data?.error?.details?.reason).not.toBe("act_as_invalid")
+        } finally {
+          if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+          else process.env.SEDRA_ACT_AS_ENABLED = prev
+        }
+        // On again: the same grant works.
+        expect((await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))).status).toBe(200)
+      })
+
       it("owner-only actions, other businesses and approval decisions stay refused while acting", async () => {
         const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
         const act = { [ACT]: g.id }

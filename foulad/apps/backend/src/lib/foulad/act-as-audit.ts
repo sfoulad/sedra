@@ -19,8 +19,20 @@ export const isActingIn = (actor: Actor, tenantId: string) => actor.actingAs?.te
  */
 export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "expenses.record", "invoices.issue", "banking.manage", "purchasing.manage", "vat.manage"] as const
 const FINANCIAL_CAPABILITY = /^(payments|finance|accounting|subscription)\./
-const FINANCIAL_ORDER_CAPABILITIES = ["orders.refund", "orders.create"]
+/** Money writes whose names do not start with a financial domain. Everything here is refused while acting. */
+export const ACT_AS_FINANCIAL_EXTRA = [
+  "orders.refund", "orders.create",
+  "orders.customer_requests.decide", // accepts returns and cancellations that lead to refunds
+  "bookings.payment.record", "marketplace.vendors.set_commission",
+] as const
+/**
+ * Words that mark a capability as money-related. The registry guard test (act-as.unit.spec.ts) fails for any non-read
+ * capability whose name or title matches and that is neither blocked nor listed in ACT_AS_MONEY_WORD_ALLOWED.
+ */
+export const ACT_AS_MONEY_WORDS = /payment|refund|payout|commission|invoice|expense|bank|billing|subscription|\bvat\b/i
+/** Matching capabilities that are deliberately open to an acting administrator, each with the reason. */
+export const ACT_AS_MONEY_WORD_ALLOWED: Record<string, string> = {}
 export function actAsBlocksCapability(actor: Actor, tenantId: string, cap: { name: string; action: string; permission?: string | null }) {
   if (!isActingIn(actor, tenantId) || cap.action === "read") return false
-  return (ACT_AS_DENIED_PERMISSIONS as readonly string[]).includes(cap.permission ?? "") || FINANCIAL_CAPABILITY.test(cap.name) || FINANCIAL_ORDER_CAPABILITIES.includes(cap.name)
+  return (ACT_AS_DENIED_PERMISSIONS as readonly string[]).includes(cap.permission ?? "") || FINANCIAL_CAPABILITY.test(cap.name) || (ACT_AS_FINANCIAL_EXTRA as readonly string[]).includes(cap.name)
 }

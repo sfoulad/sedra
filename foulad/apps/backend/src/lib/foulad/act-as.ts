@@ -21,6 +21,20 @@ export const ACT_AS_TTL_MS = 30 * 60 * 1000
 export const ACT_AS_ROLE: Role = "manager"
 export const ACT_AS_REASONS = ["act_as_invalid", "act_as_expired", "act_as_ended", "act_as_not_platform_admin"] as const
 
+/**
+ * Kill switch. Act as Business is on unless `SEDRA_ACT_AS_ENABLED` is `0`, `false` or `off` (owner directive: ship
+ * implemented features enabled; the switch exists for security response). While off, start, end and list answer 404
+ * `not_found` and the X-Sedra-Act-As header is ignored (an acting session stops working at once). Whether production
+ * should default to off is an owner decision (see the PR description); flip `ACT_AS_DEFAULT_ENABLED` to change it.
+ */
+export const ACT_AS_DEFAULT_ENABLED = true
+export function actAsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = String(env.SEDRA_ACT_AS_ENABLED ?? "").trim().toLowerCase()
+  if (!v) return ACT_AS_DEFAULT_ENABLED
+  return !["0", "false", "off", "no"].includes(v)
+}
+const requireEnabled = () => { if (!actAsEnabled()) throw new FouladError("not_found", "Not found") }
+
 export type ActAsState = "active" | "expired" | "ended"
 
 export function grantState(g: { ended_at?: any; expires_at: any }, now = Date.now()): ActAsState {
@@ -35,6 +49,7 @@ const reject = (reason: (typeof ACT_AS_REASONS)[number], message: string) => new
  * that does not validate is refused (403 forbidden, details.reason act_as_*): it is never ignored silently.
  */
 export async function applyActAs(container: C, actor: Actor, headers: Record<string, any> = {}): Promise<Actor> {
+  if (!actAsEnabled()) return actor
   const raw = headers[ACT_AS_HEADER]
   const grantId = (Array.isArray(raw) ? raw[0] : raw)
   if (typeof grantId !== "string" || !grantId.trim()) return actor
@@ -72,6 +87,7 @@ async function governanceAudit(c: C, actor: Actor, tenantId: string, capability:
 
 /** Starts (or returns the active) act-as grant of this administrator on one business. Platform context required. */
 export async function startActAs(c: C, actor: Actor, input: { tenant_id: string; reason: string }) {
+  requireEnabled()
   if (actor.type !== "user" || actor.platformAdmin !== true || actor.context !== "platform") throw new FouladError("forbidden", "Platform administrators only")
   const t = await resolveTenant(c, input.tenant_id)
   if (!t) throw new FouladError("not_found", "Business not found")
@@ -102,6 +118,7 @@ export async function startActAs(c: C, actor: Actor, input: { tenant_id: string;
 
 /** The administrator's own active grants. */
 export async function myActiveGrants(c: C, actor: Actor) {
+  requireEnabled()
   const rows = await c.resolve(AGENT_GOVERNANCE_MODULE).listActAsGrants({ user_id: actor.id, ended_at: null }, { take: 100, order: { created_at: "DESC" } })
   const live = rows.filter((g: any) => grantState(g) === "active")
   const names = await businessNames(c, live.map((g: any) => g.tenant_id))
@@ -118,6 +135,7 @@ async function businessNames(c: C, ids: string[]) {
 
 /** Ends one of the administrator's own grants. Idempotent: an already ended or expired grant is returned as it is. */
 export async function endActAs(c: C, actor: Actor, id: string) {
+  requireEnabled()
   const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
   const [g] = await gov.listActAsGrants({ id }, { take: 1 })
   if (!g || g.user_id !== actor.id) throw new FouladError("not_found", "Act-as grant not found")
@@ -134,6 +152,7 @@ export async function endActAs(c: C, actor: Actor, id: string) {
 
 /** Act-as sessions on one business, newest first (owners only: the route checks the role). */
 export async function listTenantActAsSessions(c: C, tenantId: string, limit = 20) {
+  requireEnabled()
   const take = Math.min(100, Math.max(1, Math.floor(limit) || 20))
   const rows = await c.resolve(AGENT_GOVERNANCE_MODULE).listActAsGrants({ tenant_id: tenantId }, { take, order: { created_at: "DESC" } })
   const users = new Map<string, string>()
