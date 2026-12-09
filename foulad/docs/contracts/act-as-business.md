@@ -82,15 +82,26 @@ A header that does not validate is refused, never ignored: `403`, code `forbidde
 ## Audit
 
 Every audit row written while acting keeps the administrator as the actor (`actor_type: user`, `actor_id`) and adds the
-grant: channel `act_as` and `result_summary.act_as_grant: "<grant id>"` (merged into the row's summary).
+grant: channel `act_as` and `result_summary.act_as_grant: "<grant id>"` (merged into the row's summary). This holds for
+every audit row: capability invocations (including refused ones) and the merchant routes that write audit rows outside
+the capability pipeline. The administrator's identity and the impersonation session id are on every row.
 
 ## Not allowed
 
-- Owner-only actions stay refused by role (`403`), for example removing the business, billing and subscription changes.
-- Team members, invitations and permissions; AI connections, API clients and other credentials; payment gateway
-  credentials: owner actions, refused.
-- Any other business: `403`.
-- Deciding approvals: an acting administrator may propose an approval-gated action (for example publishing the
-  website) but never decide it (`403`, `reason: act_as_cannot_decide`). The business's owners and managers decide; the
-  approved action then runs as the person who approved it.
-- Test businesses for a caller who does not see test businesses.
+- **Financial writes (owner decision 2026-12-08).** While acting, an administrator cannot record or confirm payments,
+  record or reverse refunds, issue refunds, create orders, or write finance, accounting, banking, purchasing, VAT or
+  subscription data. The capability is refused: `403`, code `forbidden`, `error.details.reason: act_as_financial_write`,
+  and the refusal is audited with the grant. The financial permission keys (`payments.record`, `payments.confirm`,
+  `payments.refund_record`, `payments.reverse`, `expenses.record`, `invoices.issue`, `banking.manage`,
+  `purchasing.manage`, `vat.manage`) are reported `allowed: false`, `source: act_as_restricted` in the permission
+  listings. Reads of the same data stay allowed. Apple: hide or disable these actions while a grant is active. A registry test fails when a new non-read capability
+  whose name or title mentions payment, refund, payout, commission, invoice, expense, bank, billing, subscription or
+  VAT is neither blocked nor allow-listed with a reason.
+
+## Enabling and the kill switch
+
+Act as Business is **off by default** (owner decision 2026-12-09). It is enabled only with `SEDRA_ACT_AS_ENABLED=1`
+(also `true`, `on`, `yes`) on the Core service. Any other value, including `0`, and an unset variable, is off, which is
+also the emergency kill switch and takes effect on the next request. While off, start, end and list answer
+`404 not_found`, and the `X-Sedra-Act-As` header is ignored, so a running session stops at once. Apple: treat 404 on
+`POST /sedra/app/admin/act-as` as "not available"; do not show the entry point.

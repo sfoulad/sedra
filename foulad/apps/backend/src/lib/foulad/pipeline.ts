@@ -6,7 +6,7 @@ import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
-import { tagActAs } from "./act-as-audit"
+import { tagActAs, actAsBlocksCapability } from "./act-as-audit"
 import { Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
@@ -146,6 +146,9 @@ export async function invoke(
       vendorId = vendorScopeIn(actor, t.id)
       if (vendorId && !cap.vendorAware) {
         return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
+      }
+      if (actAsBlocksCapability(actor, t.id, cap)) {
+        return await fail(new FouladError("forbidden", "Administrators acting as a business cannot make financial changes", { reason: "act_as_financial_write" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
       if (cap.permission && !proposal && !hasPermission(actor, t, cap.permission)) {

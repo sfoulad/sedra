@@ -18,6 +18,9 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("Act as Business", () => {
       const ctx: Record<string, any> = {}
+      const ENV_PREV = process.env.SEDRA_ACT_AS_ENABLED
+      beforeAll(() => { process.env.SEDRA_ACT_AS_ENABLED = "1" }) // off by default: every test below runs with it explicitly on
+      afterAll(() => { if (ENV_PREV === undefined) delete process.env.SEDRA_ACT_AS_ENABLED; else process.env.SEDRA_ACT_AS_ENABLED = ENV_PREV })
       const H = (token: string, extra: Record<string, string> = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
       const ACT = "x-sedra-act-as"
       let n = 0
@@ -106,6 +109,50 @@ medusaIntegrationTestRunner({
         expect(mine.data.grants.map((x: any) => x.id)).toEqual([g.id])
         // The legacy path behaves the same.
         expect((await api.get("/foulad/app/admin/act-as", H(ctx.tok_admin))).data.grants).toHaveLength(1)
+      })
+
+      it("financial writes are refused while acting and the refusal is audited with the administrator and the session", async () => {
+        const c = getContainer()
+        const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        const act = { [ACT]: g.id }
+        const invoke = (capability: string, input: any) => api.post(`/sedra/app/invoke/${capability}`, { tenant: ctx.a.id, input, idempotency_key: `it-act-fin-${capability}-1234` }, H(ctx.tok_admin, act))
+        for (const [capability, input] of [["payments.record", { order_id: "order_x", amount: "1.000", method: "cash" }], ["orders.refund", { order_id: "order_x", reason: "test" }], ["finance.expenses.create", { amount: "1.000", category: "other", description: "x", date: "2026-12-01" }]] as const) {
+          const r = await invoke(capability, input)
+          expect(r.status).toBe(403)
+          expect(r.data.error?.details?.reason ?? r.data.details?.reason).toBe("act_as_financial_write")
+        }
+        // A read of the same domain still works.
+        expect((await invoke("payments.records.list", {})).status).toBe(200)
+        // Every refusal is an audit row: the administrator is the actor, the session is on the row, channel act_as.
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const rows = await gov.listAuditLogs({ capability: "payments.record", actor_id: ctx.adminId, status: "denied" })
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ actor_type: "user", actor_id: ctx.adminId, tenant_id: ctx.a.id, channel: "act_as" })
+        expect(rows[0].result_summary.act_as_grant).toBe(g.id)
+        // The owner of the same business can still record payments (the restriction is the administrator's).
+      })
+
+      it("off by default and kill switch: unset makes start, end and list answer 404 and the header stops granting access", async () => {
+        const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        const prev = process.env.SEDRA_ACT_AS_ENABLED
+        for (const off of [undefined]) { // "0" and other values are covered in the unit spec (the start route is rate limited)
+        if (off === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+        else process.env.SEDRA_ACT_AS_ENABLED = off
+        try {
+          expect((await api.post("/sedra/app/admin/act-as", { tenant_id: ctx.a.id, reason: "kill switch check" }, H(ctx.tok_admin))).status).toBe(404)
+          expect((await api.get("/sedra/app/admin/act-as", H(ctx.tok_admin))).status).toBe(404)
+          expect((await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))).status).toBe(404)
+          // The header is ignored: the administrator is a stranger to the business again, not acting.
+          const r = await api.get(`/sedra/app/businesses/${ctx.a.id}/act-as-sessions`, H(ctx.tok_admin, { [ACT]: g.id }))
+          expect([403, 404]).toContain(r.status)
+          expect(r.data?.error?.details?.reason).not.toBe("act_as_invalid")
+        } finally {
+          if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+          else process.env.SEDRA_ACT_AS_ENABLED = prev
+        }
+        }
+        // On again: the same grant works.
+        expect((await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))).status).toBe(200)
       })
 
       it("owner-only actions, other businesses and approval decisions stay refused while acting", async () => {
