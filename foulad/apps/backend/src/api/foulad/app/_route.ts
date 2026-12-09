@@ -9,6 +9,7 @@ import { clientIp } from "../../../lib/foulad/client-ip"
 import { looksLikeApiCredential } from "../../../lib/foulad/merchant-only"
 import { audit } from "../../../lib/foulad/admin-audit"
 import { resolveTenant } from "../../../lib/foulad/pipeline"
+import { applyActAs } from "../../../lib/foulad/act-as"
 
 /** One audit row per platform administration request: who, which route, and which business it names (if any). */
 async function auditPlatformAccess(req: MedusaRequest, actor: Actor) {
@@ -47,6 +48,8 @@ export function appRoute<T extends z.ZodTypeAny>(
         // Merchant routes run in the merchant context for everyone; only platform administration routes (superAdmin)
         // get platform powers, and every such request is audited (docs/security-standards.md "Tenant authorization").
         ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any, { platform: opts.superAdmin === true }) }
+        // "Act as Business": merchant routes only. A valid X-Sedra-Act-As grant gives manager access to its one business.
+        if (!opts.superAdmin) ctx = { ...ctx, actor: await applyActAs(req.scope, ctx.actor, req.headers as any) }
         if (opts.superAdmin && !ctx.actor.platformAdmin) throw new FouladError("forbidden", "Super admin only")
         if (opts.superAdmin) await auditPlatformAccess(req, ctx.actor)
       }

@@ -77,6 +77,12 @@ export type Actor = {
   qaCredential?: boolean
   /** API credentials: businesses where a test credential holds a seat but must be refused (403 qa_credential_scope). */
   qaBlockedTenants?: string[]
+  /**
+   * "Act as Business" (act-as.ts, docs/contracts/act-as-business.md): set only by applyActAs when a platform
+   * administrator presents a valid X-Sedra-Act-As grant. The actor then holds `memberships[tenantId]` (manager, or a
+   * higher real role) in that one business, no vendor scope, and every audit row carries the grant id.
+   */
+  actingAs?: { grantId: string; tenantId: string }
 }
 
 /**

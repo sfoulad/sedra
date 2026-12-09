@@ -20,6 +20,7 @@ const EX = {
   qaProbe: "QA check for the subscription acceptance suite (does Tap honour reference.idempotent): QA test businesses in sandbox mode, owner in a QA session or platform admin only; never a business operation.",
   uiOnly: "Sedra app screen configuration; not a business operation.",
   vat: "Recording a VAT registration is a tax declaration made by the business owner in the Sedra app; AI can read it with checkout.settings.get.",
+  actAs: "Platform administration oversight: owners see who worked in their business as a platform administrator (Act as Business). Owner-only, a people-facing audit view, not an AI operation.",
   verification: "Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status.",
 } as const
 
@@ -119,6 +120,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET campaigns/opportunities": { capability: "campaigns.opportunities.list" }, "GET campaigns/opportunities/[id]": { capability: "campaigns.opportunities.get" },
   "POST campaigns/opportunities/[id]/convert": { capability: "campaigns.opportunities.convert" }, "POST campaigns/opportunities/[id]/dismiss": { capability: "campaigns.opportunities.dismiss" },
   "POST inventory/import": { capability: "inventory.levels.bulk_set" }, "GET inventory/export": { capability: "inventory.levels.export" },
+  "GET act-as-sessions": { exempt: EX.actAs },
   "GET verification": { capability: "business.verification.status" }, "POST verification": { exempt: EX.verification },
   "POST verification/documents": { exempt: EX.verification }, "POST verification/documents/[id]/link": { exempt: EX.verification }, "POST verification/submit": { exempt: EX.verification },
 }

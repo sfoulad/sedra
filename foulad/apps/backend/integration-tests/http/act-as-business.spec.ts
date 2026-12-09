@@ -1,0 +1,206 @@
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { issueSession } from "../../src/lib/foulad/app-auth"
+import { TENANT_MODULE } from "../../src/modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
+import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
+
+jest.setTimeout(240 * 1000)
+
+/**
+ * Act as Business (Beta, docs/contracts/act-as-business.md): a platform administrator works inside one business at
+ * manager level through an explicit, audited, 30 minute grant, without becoming a member.
+ */
+medusaIntegrationTestRunner({
+  dbName: process.env.SEDRA_IT_DB_NAME,
+  env: {},
+  testSuite: ({ api, getContainer }) => {
+    describe("Act as Business", () => {
+      const ctx: Record<string, any> = {}
+      const H = (token: string, extra: Record<string, string> = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
+      const ACT = "x-sedra-act-as"
+      let n = 0
+      const category = (token: string, tenant: string, extra: Record<string, string> = {}) =>
+        api.post("/sedra/app/invoke/catalog.categories.create", { tenant, input: { name: `Cat ${++n}` }, idempotency_key: `act-as-key-${Date.now()}-${n}` }, H(token, extra))
+
+      async function user(email: string) {
+        const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email }] } as any })
+        return result[0].id as string
+      }
+      const start = (token: string, tenant_id: string, reason = "Edit the website for the owner", extra: Record<string, string> = {}) =>
+        api.post("/sedra/app/admin/act-as", { tenant_id, reason }, H(token, extra))
+
+      beforeEach(async () => {
+        const c = getContainer()
+        const tenants: any = c.resolve(TENANT_MODULE)
+        ctx.a = (await provisionTenant(c, { handle: "act-shop-a", name: "Act Shop A" })).tenant
+        ctx.b = (await provisionTenant(c, { handle: "act-shop-b", name: "Act Shop B" })).tenant
+        ctx.ownerId = await user("act-owner@merchant.test")
+        ctx.managerId = await user("act-manager@merchant.test")
+        ctx.strangerId = await user("act-stranger@merchant.test")
+        ctx.adminId = await user("act-admin@sedra.test")
+        ctx.admin2Id = await user("act-admin2@sedra.test")
+        await tenants.createTenantMembers([
+          { tenant_id: ctx.a.id, actor_type: "user", actor_id: ctx.ownerId, role: "owner" },
+          { tenant_id: ctx.a.id, actor_type: "user", actor_id: ctx.managerId, role: "manager" },
+        ])
+        await tenants.createPlatformAdmins([{ user_id: ctx.adminId }, { user_id: ctx.admin2Id }])
+        for (const k of ["owner", "manager", "stranger", "admin", "admin2"]) ctx[`tok_${k}`] = (await issueSession(c, ctx[`${k}Id`], "email")).access_token
+      })
+
+      it("a non-administrator cannot start a grant", async () => {
+        expect((await start(ctx.tok_owner, ctx.a.id)).status).toBe(403)
+        expect((await start(ctx.tok_stranger, ctx.a.id)).status).toBe(403)
+        // Merchant View is not the platform context.
+        expect((await start(ctx.tok_admin, ctx.a.id, "Edit the website for the owner", { "x-sedra-context": "merchant" })).status).toBe(403)
+        expect((await start(ctx.tok_admin, ctx.a.id, "no")).status).toBe(400)
+        expect((await start(ctx.tok_admin, "ten_does_not_exist")).status).toBe(404)
+      })
+
+      it("an administrator starts a grant: not a member, refused without the header, manager access with it", async () => {
+        const c = getContainer()
+        const r = await start(ctx.tok_admin, ctx.a.id, "  Edit the website for the owner  ")
+        expect(r.status).toBe(200)
+        expect(r.data.already).toBe(false)
+        const g = r.data.grant
+        expect(g).toMatchObject({ tenant_id: ctx.a.id, business_name: "Act Shop A", role: "manager", reason: "Edit the website for the owner" })
+        expect(g.id).toMatch(/^aag_/)
+        const ttl = new Date(g.expires_at).getTime() - new Date(g.started_at).getTime()
+        expect(ttl).toBeGreaterThan(29 * 60_000)
+        expect(ttl).toBeLessThanOrEqual(30 * 60_000 + 5_000)
+        // Never added as a member.
+        const members = await (c.resolve(TENANT_MODULE) as any).listTenantMembers({ tenant_id: ctx.a.id, actor_id: ctx.adminId })
+        expect(members).toHaveLength(0)
+
+        // Without the header the administrator still cannot open the business.
+        expect((await category(ctx.tok_admin, ctx.a.id)).status).toBe(403)
+        expect((await api.get(`/sedra/app/businesses/act-shop-a/website`, H(ctx.tok_admin))).status).toBe(403)
+
+        // With the header: a manager-level write and read.
+        const w = await category(ctx.tok_admin, ctx.a.id, { [ACT]: g.id })
+        expect(w.status).toBe(200)
+        expect(w.data.ok).toBe(true)
+        const list = await api.post("/sedra/app/invoke/catalog.categories.list", { tenant: ctx.a.id, input: {} }, H(ctx.tok_admin, { [ACT]: g.id }))
+        expect(list.status).toBe(200)
+        expect(JSON.stringify(list.data)).toContain("Cat ")
+        expect((await api.get(`/sedra/app/businesses/act-shop-a/website`, H(ctx.tok_admin, { [ACT]: g.id }))).status).toBe(200)
+
+        // Audit: the administrator is the actor; the grant is on the row; channel act_as.
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const rows = await gov.listAuditLogs({ capability: "catalog.categories.create", actor_id: ctx.adminId, status: "success" })
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ actor_type: "user", tenant_id: ctx.a.id, channel: "act_as" })
+        expect(rows[0].result_summary.act_as_grant).toBe(g.id)
+        const denied = await gov.listAuditLogs({ capability: "catalog.categories.create", actor_id: ctx.adminId, status: "denied" })
+        expect(denied).toHaveLength(1)
+        expect(denied[0].channel).not.toBe("act_as")
+        const startRows = await gov.listAuditLogs({ capability: "platform.act_as.start", actor_id: ctx.adminId })
+        expect(startRows).toHaveLength(1)
+        expect(startRows[0]).toMatchObject({ tenant_id: ctx.a.id, action_class: "sensitive", status: "success", channel: "admin" })
+        expect(startRows[0].result_summary).toEqual({ grant_id: g.id })
+
+        // My active grants.
+        const mine = await api.get("/sedra/app/admin/act-as", H(ctx.tok_admin))
+        expect(mine.status).toBe(200)
+        expect(mine.data.grants.map((x: any) => x.id)).toEqual([g.id])
+        // The legacy path behaves the same.
+        expect((await api.get("/foulad/app/admin/act-as", H(ctx.tok_admin))).data.grants).toHaveLength(1)
+      })
+
+      it("owner-only actions, other businesses and approval decisions stay refused while acting", async () => {
+        const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        const act = { [ACT]: g.id }
+        // Owner-only (credentials).
+        expect((await api.get("/sedra/app/businesses/act-shop-a/ai/connections", H(ctx.tok_admin, act))).status).toBe(403)
+        expect((await api.get("/sedra/app/businesses/act-shop-a/act-as-sessions", H(ctx.tok_admin, act))).status).toBe(403)
+        // Another business.
+        expect((await category(ctx.tok_admin, ctx.b.id, act)).status).toBe(403)
+        expect((await api.get("/sedra/app/businesses/act-shop-b/website", H(ctx.tok_admin, act))).status).toBe(403)
+        // Platform routes ignore the header; approvals are never decided while acting.
+        const dec = await api.post("/sedra/app/approvals/apr_unknown/decide", { decision: "approve" }, H(ctx.tok_admin, act))
+        expect(dec.status).toBe(403)
+        expect(dec.data.error?.details?.reason ?? dec.data.details?.reason).toBe("act_as_cannot_decide")
+      })
+
+      it("an expired grant gives act_as_expired, an ended one act_as_ended, someone else's act_as_invalid", async () => {
+        const c = getContainer()
+        const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+        const reason = (r: any) => r.data?.error?.details?.reason ?? r.data?.details?.reason
+
+        const g1 = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        // Someone else's grant (another administrator), an unknown id, a non-administrator.
+        const other = await category(ctx.tok_admin2, ctx.a.id, { [ACT]: g1.id })
+        expect(other.status).toBe(403)
+        expect(reason(other)).toBe("act_as_invalid")
+        expect(reason(await category(ctx.tok_admin, ctx.a.id, { [ACT]: "aag_unknown" }))).toBe("act_as_invalid")
+        expect(reason(await category(ctx.tok_manager, ctx.a.id, { [ACT]: g1.id }))).toBe("act_as_not_platform_admin")
+        // Someone else cannot end it either.
+        expect((await api.post(`/sedra/app/admin/act-as/${g1.id}/end`, {}, H(ctx.tok_admin2))).status).toBe(404)
+
+        // Expired.
+        await gov.updateActAsGrants({ id: g1.id, expires_at: new Date(Date.now() - 1000) })
+        const exp = await category(ctx.tok_admin, ctx.a.id, { [ACT]: g1.id })
+        expect(exp.status).toBe(403)
+        expect(reason(exp)).toBe("act_as_expired")
+        expect((await api.get("/sedra/app/admin/act-as", H(ctx.tok_admin))).data.grants).toEqual([])
+
+        // Ended (a new grant, since the first one expired): idempotent.
+        const g2 = (await start(ctx.tok_admin, ctx.a.id)).data.grant
+        expect(g2.id).not.toBe(g1.id)
+        expect((await category(ctx.tok_admin, ctx.a.id, { [ACT]: g2.id })).status).toBe(200)
+        const e1 = await api.post(`/sedra/app/admin/act-as/${g2.id}/end`, {}, H(ctx.tok_admin))
+        expect(e1.status).toBe(200)
+        expect(e1.data.grant).toMatchObject({ id: g2.id, state: "ended" })
+        const e2 = await api.post(`/sedra/app/admin/act-as/${g2.id}/end`, {}, H(ctx.tok_admin))
+        expect(e2.status).toBe(200)
+        expect(e2.data.grant.state).toBe("ended")
+        const row = (await gov.listActAsGrants({ id: g2.id }))[0]
+        expect(row).toMatchObject({ ended_by: ctx.adminId, end_reason: "ended" })
+        const ended = await category(ctx.tok_admin, ctx.a.id, { [ACT]: g2.id })
+        expect(ended.status).toBe(403)
+        expect(reason(ended)).toBe("act_as_ended")
+      })
+
+      it("owners list the sessions and are notified; managers and strangers cannot", async () => {
+        const c = getContainer()
+        const g = (await start(ctx.tok_admin, ctx.a.id, "Fix the home page banner")).data.grant
+        const list = await api.get("/sedra/app/businesses/act-shop-a/act-as-sessions?limit=10", H(ctx.tok_owner))
+        expect(list.status).toBe(200)
+        expect(list.data.sessions).toHaveLength(1)
+        expect(list.data.sessions[0]).toMatchObject({ id: g.id, admin: { id: ctx.adminId }, reason: "Fix the home page banner", state: "active", ended_at: null })
+        expect(typeof list.data.sessions[0].admin.name).toBe("string")
+        expect(list.data.sessions[0].started_at).toBeTruthy()
+        expect(list.data.sessions[0].expires_at).toBeTruthy()
+        await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))
+        expect((await api.get("/sedra/app/businesses/act-shop-a/act-as-sessions", H(ctx.tok_owner))).data.sessions[0]).toMatchObject({ state: "ended" })
+        expect((await api.get("/sedra/app/businesses/act-shop-a/act-as-sessions", H(ctx.tok_manager))).status).toBe(403)
+        expect((await api.get("/sedra/app/businesses/act-shop-a/act-as-sessions", H(ctx.tok_stranger))).status).toBe(403)
+        // Another business's owners see nothing of it.
+        expect((await api.get("/sedra/app/businesses/act-shop-b/act-as-sessions", H(ctx.tok_owner))).status).toBe(403)
+
+        // The owner was notified; the push title carries no reason.
+        const inbox = await (c.resolve(APP_ACCESS_MODULE) as any).listAppNotifications({ user_id: ctx.ownerId, type: "act_as" })
+        expect(inbox).toHaveLength(1)
+        expect(inbox[0].tenant_id).toBe(ctx.a.id)
+        expect(inbox[0].title).not.toContain("banner")
+        expect(JSON.stringify(inbox[0].data)).toContain("act_as.started")
+        // The manager is not an owner: not notified.
+        expect(await (c.resolve(APP_ACCESS_MODULE) as any).listAppNotifications({ user_id: ctx.managerId, type: "act_as" })).toHaveLength(0)
+      })
+
+      it("starting again returns the active grant", async () => {
+        const first = await start(ctx.tok_admin, ctx.a.id)
+        const again = await start(ctx.tok_admin, ctx.a.id, "A different reason")
+        expect(again.status).toBe(200)
+        expect(again.data.already).toBe(true)
+        expect(again.data.grant.id).toBe(first.data.grant.id)
+        const rows = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listActAsGrants({ user_id: ctx.adminId })
+        expect(rows).toHaveLength(1)
+        // A second administrator gets their own grant.
+        const other = await start(ctx.tok_admin2, ctx.a.id)
+        expect(other.data.grant.id).not.toBe(first.data.grant.id)
+      })
+    })
+  },
+})
