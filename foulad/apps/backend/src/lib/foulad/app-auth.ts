@@ -380,6 +380,11 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
   }
   if (existing) {
     const previousRole = existing.role
+    // Every other role change keeps one owner; an invitation must not demote the last one either.
+    if (previousRole === "owner" && inv.role !== "owner") {
+      const owners = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", role: "owner" }, { take: 2 })
+      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+    }
     await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
     // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
