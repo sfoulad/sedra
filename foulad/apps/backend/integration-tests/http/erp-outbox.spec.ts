@@ -17,6 +17,9 @@ import { reconcileBusiness, sweepMissingFacts } from "../../src/lib/foulad/erp/s
 import type { ErpOutcome, ProvisionOutcome } from "../../src/lib/foulad/erp/client"
 import erpOrderInvoiced from "../../src/subscribers/erp-order-invoiced"
 
+/** Provisioning mechanics tests: the ledger already has a reason to exist (entitlement.ts is tested on its own). */
+const ENTITLED = async () => ({ basis: "opt_in" as const, reference: "test-fixture" })
+
 jest.setTimeout(240 * 1000)
 
 /**
@@ -332,7 +335,7 @@ medusaIntegrationTestRunner({
         it("an incomplete profile is not sent: the business waits and says which fields are missing (nothing is invented)", async () => {
           await ledger(t.A.tenant.id)
           const calls: any[] = []
-          const out = await provisionPass(c(), { env: ON, config: CFG, deps: { start: startOk(calls) } })
+          const out = await provisionPass(c(), { env: ON, config: CFG, deps: { entitlement: ENTITLED, start: startOk(calls) } })
           expect(out).toMatchObject({ considered: 1, waiting_profile: 1, started: 0 })
           expect(calls).toHaveLength(0)
           const biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
@@ -352,7 +355,7 @@ medusaIntegrationTestRunner({
             { kind: "state", state: "active", error: null, status: 200 },
           ]
           const seeded: string[] = []
-          const deps = { start: startOk(calls), status: async () => steps.shift()!, site, seed: async (_c: any, tenantId: string) => { seeded.push(tenantId); return noSeed() } }
+          const deps = { entitlement: ENTITLED, start: startOk(calls), status: async () => steps.shift()!, site, seed: async (_c: any, tenantId: string) => { seeded.push(tenantId); return noSeed() } }
           let now = new Date()
           expect(await provisionPass(c(), { env: ON, config: CFG, now, deps })).toMatchObject({ started: 1 })
           expect(calls).toHaveLength(1)
@@ -380,7 +383,7 @@ medusaIntegrationTestRunner({
           await setErpProfile(t.A.tenant.id, complete)
           await ledger(t.A.tenant.id)
           const calls: any[] = []
-          const deps = { start: startOk(calls, { kind: "state", state: "registered", error: "step_failed", status: 202 }), status: async () => ({ kind: "state" as const, state: "registered" as const, error: "step_failed", status: 200 }), site, seed: noSeed }
+          const deps = { entitlement: ENTITLED, start: startOk(calls, { kind: "state", state: "registered", error: "step_failed", status: 202 }), status: async () => ({ kind: "state" as const, state: "registered" as const, error: "step_failed", status: 200 }), site, seed: noSeed }
           let now = new Date()
           let guard = 0
           while (((await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0].state !== "failed") && guard++ < 20) {
@@ -404,11 +407,11 @@ medusaIntegrationTestRunner({
           await setErpProfile(t.A.tenant.id, complete)
           await ledger(t.A.tenant.id)
           const now = new Date()
-          await provisionPass(c(), { env: ON, config: CFG, now, deps: { start: async () => ({ kind: "retryable", reason: "http_502", status: 502 }) } })
+          await provisionPass(c(), { env: ON, config: CFG, now, deps: { entitlement: ENTITLED, start: async () => ({ kind: "retryable", reason: "http_502", status: 502 }) } })
           let biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
           expect(biz).toMatchObject({ state: "requested", provision_attempts: 1, last_error_reason: "provision:http_502" })
           expect(new Date(biz.provision_next_at).getTime()).toBe(now.getTime() + PROVISION_BACKOFF_BASE_MS)
-          await provisionPass(c(), { env: ON, config: CFG, now: new Date(now.getTime() + 61_000), deps: { start: async () => ({ kind: "permanent", reason: "http_422:invalid", status: 422 }) } })
+          await provisionPass(c(), { env: ON, config: CFG, now: new Date(now.getTime() + 61_000), deps: { entitlement: ENTITLED, start: async () => ({ kind: "permanent", reason: "http_422:invalid", status: 422 }) } })
           biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
           expect(biz).toMatchObject({ state: "failed", last_error_reason: "provision:http_422:invalid" })
         })

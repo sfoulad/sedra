@@ -18,6 +18,26 @@ the business's **first financial fact** (an invoiced order, a captured payment o
 or branch address save and the background sweep never create a ledger. When the merchant saves a missing detail of a
 queued ledger, the next provisioning pass checks it at once instead of waiting for the 15-minute re-check.
 
+Entitlement on every start (sedra-erp shared-database contract, sedra-erp PR 42). Each `POST /v1/provision` carries
+`entitlement: { basis, reference }` next to the profile. Ids only: no names, amounts or customer data. `erp/entitlement.ts`
+takes the first of these that applies:
+
+| basis | when | reference |
+| --- | --- | --- |
+| `paid_plan` | the billing account is `active`, `trialing` or `past_due` on a plan with a price above zero | the billing account id |
+| `opt_in` | `settings.erp_profile.auto_provision` is true (QA opt-in included) | `settings.erp_profile.auto_provision:<tenant id>` |
+| `first_activity` | the business's first ERP outbox fact | that fact's source id (e.g. the order id) |
+
+How Core handles each case:
+- **Nothing applies:** nothing is sent. The row stays `requested`, records `last_error_reason: "entitlement_missing"` and
+  is checked again after 15 minutes (counted as `waiting_profile`).
+- **ERP answers 422 `entitlement_required`:** Core records the permanent failure `entitlement_required` and does not
+  retry.
+- **ERP answers 404 `not_provisioned`, or `not provisioned`:** Core treats either spelling as "never started".
+- **An older ERP release answers 422 `invalid` / "unknown fields":** that release does not know the field yet. Core
+  sends the same start once more without it, so Core works with ERP before and after the shared-database release. No
+  setting is needed.
+
 Real merchant activation gate: server env `SEDRA_ERP_REAL_MERCHANT_ACTIVATION` (default **off**). Until the owner approves
 the ERP architecture and this is set, no ledger of a real merchant is requested or started; test businesses and existing
 ledgers are not affected. Clients see the same states and reasons as with the emergency switch below.

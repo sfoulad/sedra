@@ -235,7 +235,10 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
     const err = typeof body.error === "string" && body.error ? "step_failed" : null
     return { kind: "state", state: body.state, error: err, status }
   }
-  if (status === 404 && body?.error === "not provisioned") return { kind: "not_started", status: 404 }
+  // "not provisioned" (provision_status) and "not_provisioned" (shared-database placement): ERP has no ledger for this business.
+  if (status === 404 && (body?.error === "not provisioned" || body?.error === "not_provisioned")) return { kind: "not_started", status: 404 }
+  // Shared-database ERP refuses a start without Core's entitlement: a contract mismatch, never retried blindly.
+  if (status === 422 && body?.error === "entitlement_required") return { kind: "permanent", reason: "entitlement_required", status }
   if (status >= 300 && body?.code === "capacity_exhausted") return { kind: "capacity", reason: "business_limit_reached", status }
   if (status >= 300 && (CAPACITY_WORDS.test(wordOf(body?.error)) || CAPACITY_WORDS.test(wordOf(body?.detail)))) return { kind: "capacity", reason: "business_limit_reached", status }
   if (status === 429) return { kind: "capacity", reason: "rate_limited", status }
@@ -246,9 +249,22 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
 
 const fromTransport = (t: Transport, classify: (s: number, b: any) => ProvisionOutcome): ProvisionOutcome => (t.kind === "response" ? classify(t.status, t.body) : t)
 
-/** Starts or continues provisioning of a business (idempotent on the ERP side). `profile` is the merchant profile snapshot. */
-export async function provisionBusiness(cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {
-  return fromTransport(await transport(cfg, "POST", PROVISION_PATH, business, Buffer.from(JSON.stringify(profile), "utf8"), opts), classifyProvision)
+/** ERP before the shared-database release validates the body strictly and refuses the `entitlement` field it does not know yet. */
+const refusesEntitlementField = (t: Transport) => t.kind === "response" && t.status === 422 && t.body?.error === "invalid" && /unknown fields/i.test(String(t.body?.detail ?? ""))
+
+/**
+ * Starts or continues provisioning of a business (idempotent on the ERP side). `profile` is the merchant profile snapshot;
+ * `entitlement` says why the ledger is created (entitlement.ts), as the shared-database ERP requires. An ERP that predates
+ * the field answers 422 "unknown fields"; the start is then sent once more without it, so Core works with both releases.
+ */
+export async function provisionBusiness(cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, opts: ErpSendOptions & { entitlement?: { basis: string; reference: string } | null } = {}): Promise<ProvisionOutcome> {
+  const { entitlement, ...send } = opts
+  const body = (p: Record<string, unknown>) => Buffer.from(JSON.stringify(p), "utf8")
+  if (entitlement) {
+    const t = await transport(cfg, "POST", PROVISION_PATH, business, body({ ...profile, entitlement }), send)
+    if (!refusesEntitlementField(t)) return fromTransport(t, classifyProvision)
+  }
+  return fromTransport(await transport(cfg, "POST", PROVISION_PATH, business, body(profile), send), classifyProvision)
 }
 
 export async function provisionStatus(cfg: ErpGatewayConfig, business: string, opts: ErpSendOptions = {}): Promise<ProvisionOutcome> {

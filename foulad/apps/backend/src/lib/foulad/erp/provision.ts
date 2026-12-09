@@ -6,6 +6,7 @@ import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type 
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness } from "./outbox"
+import { ledgerEntitlement, type ErpEntitlement } from "./entitlement"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 /**
@@ -112,7 +113,9 @@ async function startBudget(c: any, now: Date, perPass: number, lim: ReturnType<t
 }
 
 export type ProvisionDeps = {
-  start?: (cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>) => Promise<ProvisionOutcome>
+  start?: (cfg: ErpGatewayConfig, business: string, profile: Record<string, unknown>, entitlement: ErpEntitlement) => Promise<ProvisionOutcome>
+  /** Why the ledger is created (entitlement.ts); null: nothing is sent and the request waits. */
+  entitlement?: (c: any, tenant: any) => Promise<ErpEntitlement | null>
   status?: (cfg: ErpGatewayConfig, business: string) => Promise<ProvisionOutcome>
   site?: typeof siteStatus
   seed?: typeof seedMasterData
@@ -177,7 +180,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
   const gate = await erpEligible(c, biz.tenant_id, env)
   // Flag off: nothing is sent; the row waits as it is. A business with a ledger row is always eligible (outbox.ts erpEligible).
   if (!gate.ok) return "waiting_profile"
-  const start = deps.start ?? ((cf, b, p) => provisionBusiness(cf, b, p))
+  const start = deps.start ?? ((cf, b, p, e) => provisionBusiness(cf, b, p, { entitlement: e }))
   const status = deps.status ?? ((cf, b) => provisionStatus(cf, b))
   const site = deps.site ?? siteStatus
   // Emergency switch (SEDRA_DISABLE_ERP_AUTO_PROVISION): no ledger of a real merchant is STARTED at ERP (a queued request
@@ -192,6 +195,14 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     return "waiting_profile"
   }
 
+  // Lazy provisioning (shared-database ERP): a start names why the ledger exists. Without a paid plan, an opt-in or a first
+  // financial fact nothing is sent; the request waits and says why.
+  const entitlementOrWait = async (): Promise<ErpEntitlement | null> => {
+    const e = await (deps.entitlement ?? ledgerEntitlement)(c, gate.tenant)
+    if (!e) await svc(c).updateErpBusinesses({ id: biz.id, last_error_reason: "entitlement_missing", provision_next_at: new Date(now.getTime() + PROFILE_WAIT_MS) })
+    return e
+  }
+
   let outcome: ProvisionOutcome
   let started = false
   if (biz.state === "provisioning" && biz.erp_step) {
@@ -200,17 +211,21 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     if (outcome.kind === "not_started") {
       if (!built.ok) return failure(c, biz, now, "profile_incomplete", null)
       if (startsPaused) return "paused"
+      const entitlement = await entitlementOrWait()
+      if (!entitlement) return "waiting_profile"
       if (!hooks.canStart()) return "deferred"
       hooks.spendStart()
-      outcome = await start(cfg, biz.erp_business_id, built.profile)
+      outcome = await start(cfg, biz.erp_business_id, built.profile, entitlement)
       started = true
     }
   } else {
     if (!built.ok) return "waiting_profile"
     if (startsPaused) return "paused"
+    const entitlement = await entitlementOrWait()
+    if (!entitlement) return "waiting_profile"
     if (!hooks.canStart()) return "deferred"
     hooks.spendStart()
-    outcome = await start(cfg, biz.erp_business_id, built.profile)
+    outcome = await start(cfg, biz.erp_business_id, built.profile, entitlement)
     started = true
   }
   if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"))
