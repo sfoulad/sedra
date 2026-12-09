@@ -1118,7 +1118,7 @@ async function notifyCustomer(c: C, conv: any) {
     await sendEmail(c, {
       to: cu.email,
       subject: `New reply from ${bn}`,
-      text: `${bn} replied to your message "${String(conv.subject).slice(0, 80)}".\n\nRead it in your Sedra account: https://sedra.one/account/conversations/${conv.id}\n\n${bn} رد على رسالتك. اقرأ الرد في حسابك على سدرة.`,
+      text: `${bn} replied to your message "${String(conv.subject).slice(0, 80)}".\n\nRead it in your Sedra account: https://sedra.one/account/conversations/${conv.id}\n\n${bn} رد على رسالتك. اقرأ الرد في حسابك على سيدرا.`,
     })
   } catch (e: any) {
     try { c.resolve("logger")?.warn?.(`[sedra] helpdesk customer email skipped: ${e?.details?.reason ?? e?.message ?? e}`) } catch { /* no logger */ }
