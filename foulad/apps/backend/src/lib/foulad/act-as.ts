@@ -22,16 +22,13 @@ export const ACT_AS_ROLE: Role = "manager"
 export const ACT_AS_REASONS = ["act_as_invalid", "act_as_expired", "act_as_ended", "act_as_not_platform_admin"] as const
 
 /**
- * Kill switch. Act as Business is on unless `SEDRA_ACT_AS_ENABLED` is `0`, `false` or `off` (owner directive: ship
- * implemented features enabled; the switch exists for security response). While off, start, end and list answer 404
- * `not_found` and the X-Sedra-Act-As header is ignored (an acting session stops working at once). Whether production
- * should default to off is an owner decision (see the PR description); flip `ACT_AS_DEFAULT_ENABLED` to change it.
+ * Act as Business is **off unless `SEDRA_ACT_AS_ENABLED=1`** (owner decision 2026-12-09; also `true`, `on`, `yes`).
+ * Setting it to anything else, including `0`, is the emergency kill switch and takes effect on the next request.
+ * While off, start, end and list answer 404 `not_found` and the X-Sedra-Act-As header is ignored (a running session
+ * stops working at once).
  */
-export const ACT_AS_DEFAULT_ENABLED = true
 export function actAsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = String(env.SEDRA_ACT_AS_ENABLED ?? "").trim().toLowerCase()
-  if (!v) return ACT_AS_DEFAULT_ENABLED
-  return !["0", "false", "off", "no"].includes(v)
+  return ["1", "true", "on", "yes"].includes(String(env.SEDRA_ACT_AS_ENABLED ?? "").trim().toLowerCase())
 }
 const requireEnabled = () => { if (!actAsEnabled()) throw new FouladError("not_found", "Not found") }
 

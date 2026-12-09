@@ -18,6 +18,9 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("Act as Business", () => {
       const ctx: Record<string, any> = {}
+      const ENV_PREV = process.env.SEDRA_ACT_AS_ENABLED
+      beforeAll(() => { process.env.SEDRA_ACT_AS_ENABLED = "1" }) // off by default: every test below runs with it explicitly on
+      afterAll(() => { if (ENV_PREV === undefined) delete process.env.SEDRA_ACT_AS_ENABLED; else process.env.SEDRA_ACT_AS_ENABLED = ENV_PREV })
       const H = (token: string, extra: Record<string, string> = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
       const ACT = "x-sedra-act-as"
       let n = 0
@@ -129,10 +132,12 @@ medusaIntegrationTestRunner({
         // The owner of the same business can still record payments (the restriction is the administrator's).
       })
 
-      it("kill switch: with SEDRA_ACT_AS_ENABLED=0 start, end and list answer 404 and the header stops granting access", async () => {
+      it("off by default and kill switch: unset makes start, end and list answer 404 and the header stops granting access", async () => {
         const g = (await start(ctx.tok_admin, ctx.a.id)).data.grant
         const prev = process.env.SEDRA_ACT_AS_ENABLED
-        process.env.SEDRA_ACT_AS_ENABLED = "0"
+        for (const off of [undefined]) { // "0" and other values are covered in the unit spec (the start route is rate limited)
+        if (off === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+        else process.env.SEDRA_ACT_AS_ENABLED = off
         try {
           expect((await api.post("/sedra/app/admin/act-as", { tenant_id: ctx.a.id, reason: "kill switch check" }, H(ctx.tok_admin))).status).toBe(404)
           expect((await api.get("/sedra/app/admin/act-as", H(ctx.tok_admin))).status).toBe(404)
@@ -144,6 +149,7 @@ medusaIntegrationTestRunner({
         } finally {
           if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
           else process.env.SEDRA_ACT_AS_ENABLED = prev
+        }
         }
         // On again: the same grant works.
         expect((await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))).status).toBe(200)

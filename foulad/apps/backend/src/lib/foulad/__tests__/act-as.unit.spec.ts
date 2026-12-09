@@ -14,6 +14,9 @@ const grant = (o: any = {}) => ({ id: "aag_1", user_id: "u_admin", tenant_id: "t
 const reasonOf = async (p: Promise<any>) => p.then(() => null, (e) => e.details?.reason)
 
 describe("act as business", () => {
+  const ENV_PREV = process.env.SEDRA_ACT_AS_ENABLED
+  beforeAll(() => { process.env.SEDRA_ACT_AS_ENABLED = "1" }) // off by default: these tests run with it explicitly on
+  afterAll(() => { if (ENV_PREV === undefined) delete process.env.SEDRA_ACT_AS_ENABLED; else process.env.SEDRA_ACT_AS_ENABLED = ENV_PREV })
   it("states", () => {
     expect(grantState({ expires_at: future })).toBe("active")
     expect(grantState({ expires_at: new Date(Date.now() - 1) })).toBe("expired")
@@ -110,16 +113,20 @@ describe("act as business", () => {
     }
   })
 
-  it("kill switch: act-as is on by default, off with SEDRA_ACT_AS_ENABLED=0, and the header is ignored while off", async () => {
-    expect(actAsEnabled({} as any)).toBe(true)
-    expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: "1" } as any)).toBe(true)
-    for (const v of ["0", "false", "off", "no"]) expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: v } as any)).toBe(false)
+  it("off by default: only SEDRA_ACT_AS_ENABLED=1 enables; anything else is the kill switch and the header is ignored", async () => {
+    expect(actAsEnabled({} as any)).toBe(false)
+    expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: "" } as any)).toBe(false)
+    for (const v of ["1", "true", "on", "yes"]) expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: v } as any)).toBe(true)
+    for (const v of ["0", "false", "off", "no", "2", "enabled"]) expect(actAsEnabled({ SEDRA_ACT_AS_ENABLED: v } as any)).toBe(false)
     const prev = process.env.SEDRA_ACT_AS_ENABLED
-    process.env.SEDRA_ACT_AS_ENABLED = "0"
     try {
       const a = admin({ memberships: {} })
-      // Off: an act-as header is ignored (the container is never touched) and the actor comes back unchanged.
-      expect(await applyActAs({ resolve: () => { throw new Error("must not be called") } } as any, a, { "x-sedra-act-as": "aag_1" })).toBe(a)
+      for (const v of [undefined, "0"]) {
+        if (v === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
+        else process.env.SEDRA_ACT_AS_ENABLED = v
+        // Off: an act-as header is ignored (the container is never touched) and the actor comes back unchanged.
+        expect(await applyActAs({ resolve: () => { throw new Error("must not be called") } } as any, a, { "x-sedra-act-as": "aag_1" })).toBe(a)
+      }
     } finally {
       if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
       else process.env.SEDRA_ACT_AS_ENABLED = prev

@@ -98,17 +98,10 @@ the capability pipeline. The administrator's identity and the impersonation sess
   whose name or title mentions payment, refund, payout, commission, invoice, expense, bank, billing, subscription or
   VAT is neither blocked nor allow-listed with a reason.
 
-## Kill switch
+## Enabling and the kill switch
 
-`SEDRA_ACT_AS_ENABLED=0` (also `false`, `off`, `no`) turns the feature off: start, end and list answer `404 not_found`,
-and the `X-Sedra-Act-As` header is ignored, so a running session stops at once. It is on when unset. Whether
-production should default to off is an owner decision.
-
-- Owner-only actions stay refused by role (`403`), for example removing the business, billing and subscription changes.
-- Team members, invitations and permissions; AI connections, API clients and other credentials; payment gateway
-  credentials: owner actions, refused.
-- Any other business: `403`.
-- Deciding approvals: an acting administrator may propose an approval-gated action (for example publishing the
-  website) but never decide it (`403`, `reason: act_as_cannot_decide`). The business's owners and managers decide; the
-  approved action then runs as the person who approved it.
-- Test businesses for a caller who does not see test businesses.
+Act as Business is **off by default** (owner decision 2026-12-09). It is enabled only with `SEDRA_ACT_AS_ENABLED=1`
+(also `true`, `on`, `yes`) on the Core service. Any other value, including `0`, and an unset variable, is off, which is
+also the emergency kill switch and takes effect on the next request. While off, start, end and list answer
+`404 not_found`, and the `X-Sedra-Act-As` header is ignored, so a running session stops at once. Apple: treat 404 on
+`POST /sedra/app/admin/act-as` as "not available"; do not show the entry point.
