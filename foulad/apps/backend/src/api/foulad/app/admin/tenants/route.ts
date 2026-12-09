@@ -67,7 +67,7 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
       id: t.id, handle: t.handle, name: t.name, status: t.status, mode: t.mode,
       default_locale: t.default_locale, currency_code: t.default_currency_code, domains: t.domains?.hosts ?? [],
       accepting_vendors: t.mode === "marketplace" ? t.settings?.accepting_vendors !== false : null, created_at: t.created_at,
-      industry: t.industry ?? null, logo_url: logo.get(t.id) ?? null, marketplace_operator: t.mode === "marketplace", is_test_business: isTestBusiness(t),
+      industry: t.industry ?? null, logo_url: logo.get(t.id) ?? null, marketplace_operator: t.mode === "marketplace", is_test_business: isTestBusiness(t), demo_data: t.settings?.demo_data !== false,
     })),
     count,
     next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
