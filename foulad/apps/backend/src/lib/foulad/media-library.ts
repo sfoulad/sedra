@@ -65,7 +65,7 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
-async function optimise(buf: Buffer) {
+export async function optimise(buf: Buffer) {
   const sharp = loadSharp()
   let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
   let meta

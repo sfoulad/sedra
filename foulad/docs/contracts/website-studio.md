@@ -175,3 +175,22 @@ Open questions for Apple are listed in the PR description of the Core change.
 `apps/storefront/test/sedra-theme.test.mjs` (goldens EN and AR, ids and paths resolve, hidden sections, presets, contrast,
 motion, brand rule), `apps/backend/src/lib/foulad/__tests__/sedra-theme.unit.spec.ts`,
 `apps/backend/integration-tests/http/sedra-default-theme.spec.ts`. Visual evidence: `docs/evidence/sedra-theme/`.
+
+## Platform licensed media library (Beta, additive)
+
+A shared platform capability for Website Studio criterion 3. Curated, licensed images owned by the platform (table
+`foulad_platform_media`, no `tenant_id`), usable by every business.
+
+- **Read (every business, any role)**: `media.library.search` (`q`, `collection`, `limit`, `offset`) and `media.library.get`.
+  Each asset has `url`, `variants`, `srcset`, `title`, `alt`, `tags`, `collection` and a `licence` object (`id`, `url`, `author`,
+  `source_url`, `attribution_required`, `attribution_text`, `verified_at`). Use the URL or `srcset` in the website draft as for
+  any media-library image. When `attribution_required` is true the site must show `attribution_text`.
+- **Write (platform administrators only, not offered to merchants or AI connections)**: `media.library.add` (downloads an https
+  image; licence record required) and `media.library.withdraw` (stops offering an asset; sites already using it keep working
+  until the business replaces it, because stored files are never deleted).
+- **Accepted licences**: CC0-1.0, PDM-1.0, CC-BY-4.0, CC-BY-SA-4.0, SEDRA-ORIGINAL, SEDRA-COMMISSIONED. Anything else is refused
+  (`licence_not_accepted`); adding a licence is an owner decision. Attribution licences require `attribution_text`.
+- **Storage efficiency**: stored once by sha256, optimised (WebP 480/960/1600) under `media/_platform/library/`; businesses
+  reference the URL, so using an image costs them no storage and does not count against their media allowance.
+- **Apple**: no new write surface for merchants. Add a "Sedra library" source to the image picker using `media.library.search`;
+  fields are additive. There is no HTTP route yet beyond the capability pipeline; Apple should say if it wants a dedicated app route.

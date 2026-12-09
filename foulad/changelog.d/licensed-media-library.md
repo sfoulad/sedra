@@ -1,0 +1,1 @@
+Added the platform licensed media library for Website Studio: curated images with a verified licence record that every business can search and use at no storage cost (`media.library.search`, `media.library.get`); platform administrators curate it (`media.library.add`, `media.library.withdraw`).
