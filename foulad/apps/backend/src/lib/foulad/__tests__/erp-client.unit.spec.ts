@@ -119,6 +119,8 @@ describe("provisioning answers (PR #10 agent)", () => {
     [202, { ok: true, business_id: "sb1", state: "db_ready", error: null, steps: [] }, "state"],
     [202, { ok: true, business_id: "sb1", state: "registered", error: "configure failed: secret", steps: [] }, "state"],
     [404, { ok: false, error: "not provisioned" }, "not_started"],
+    [404, { ok: false, error: "not_provisioned" }, "not_started"],
+    [422, { ok: false, error: "entitlement_required", detail: "entitlement: basis must be one of paid_plan, opt_in, first_activity" }, "permanent"],
     [409, { error: "business limit reached", code: "capacity_exhausted" }, "capacity"],
     [409, { code: "capacity_exhausted" }, "capacity"],
     [422, { ok: false, error: "invalid", detail: "unsupported_market" }, "permanent"],
@@ -160,6 +162,30 @@ describe("the calls", () => {
     expect(seen[0].url).toBe("http://gw.test" + PROVISION_PATH)
     expect(PROVISION_STATUS_PATH).toBe("/v1/provision_status")
     expect((await provisionBusiness(cfg, "sb0123abcd", { logo: "x".repeat(1024 * 1024) }, { fetchImpl: reply(200, {}) as any }))).toEqual({ kind: "permanent", reason: "body_too_large", status: null })
+  })
+  it("a start carries the entitlement next to the profile; ERP's refusal without one is named, never retried blindly", async () => {
+    const seen: any[] = []
+    const f = async (_u: string, init: any) => { seen.push(JSON.parse(init.body.toString())); return { status: 202, text: async () => '{"ok":true,"state":"requested","error":null}' } }
+    const out = await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: f as any, entitlement: { basis: "paid_plan", reference: "bacc_1" } })
+    expect(out).toEqual({ kind: "state", state: "requested", error: null, status: 202 })
+    expect(seen).toEqual([{ names: { legal_en: "T" }, entitlement: { basis: "paid_plan", reference: "bacc_1" } }])
+    expect(classifyProvision(422, { ok: false, error: "entitlement_required" })).toEqual({ kind: "permanent", reason: "entitlement_required", status: 422 })
+  })
+  it("an ERP release that predates the entitlement field (422 unknown fields) gets the same start once more without it", async () => {
+    const seen: any[] = []
+    const f = async (_u: string, init: any) => {
+      const b = JSON.parse(init.body.toString())
+      seen.push(b)
+      return "entitlement" in b ? { status: 422, text: async () => '{"ok":false,"error":"invalid","detail":"profile: unknown fields"}' } : { status: 202, text: async () => '{"ok":true,"state":"requested","error":null}' }
+    }
+    const out = await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: f as any, entitlement: { basis: "opt_in", reference: "r" } })
+    expect(out.kind).toBe("state")
+    expect(seen).toEqual([{ names: { legal_en: "T" }, entitlement: { basis: "opt_in", reference: "r" } }, { names: { legal_en: "T" } }])
+    // Any other 422 is the answer: no second request.
+    const other: any[] = []
+    const g = async (_u: string, init: any) => { other.push(1); return { status: 422, text: async () => '{"ok":false,"error":"invalid","detail":"unsupported_market"}' } }
+    expect((await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: g as any, entitlement: { basis: "opt_in", reference: "r" } })).kind).toBe("permanent")
+    expect(other).toHaveLength(1)
   })
   it("site status proves the business binding: the reported id must be the signed one", async () => {
     const good = await siteStatus(cfg, "sb0123abcd", { fetchImpl: reply(200, { message: { ok: true, business_id: "sb0123abcd", company: "Synthetic", currency: "BHD", schema: true, profile_version: 1 } }) as any })

@@ -1,8 +1,8 @@
 # Helpdesk: conversations, escalation and Maryam (contract)
 
 Status: **contract final** (answers Sedra Apple's `HELPDESK_CONTRACT_REQUEST.md`, every question by number). Shapes, names,
-paths, enums and error codes below are fixed; later changes are additive only. **Not implemented yet**: the routes answer
-404 until the phase that ships them is deployed. Availability is announced per phase on internal-contracts issue #39 with
+paths, enums and error reasons below are fixed; later changes are additive only. **H1 is implemented** (see "H1 as
+shipped" below); H2 and H3 routes answer 404 until the phase that ships them is deployed. Availability is announced per phase on internal-contracts issue #39 with
 the deployed commit, and is visible to the app through `GET /sedra/app/capabilities` (`platform_capabilities`): Apple shows
 the feature only while `support.conversations.list` is listed. Apple builds against this document; nothing here depends
 on ERP.
@@ -14,6 +14,32 @@ Delivery order (each phase is additive and independently usable):
 | H1 | Merchant to Sedra administration conversations, escalation, admin queue, attachments, inbox integration, permissions |
 | H2 | Customer to merchant conversations (storefront account pages), customer-request links, Maryam drafts and handoff |
 | H3 | Platform usernames (claim, lookup, start a conversation by username) |
+
+### H1 as shipped (binding; corrects the draft where they differ)
+
+- **Error codes.** Errors use Core's existing codes and the reason is in `details.reason`, which is what clients match on:
+  409 `conflict` with `conversation_closed`, `invalid_transition` (plus `current_status`, `allowed_next`), `stale_state`,
+  `edit_window_closed`; 422 `unprocessable` with the attachment reasons of Q6.4; 403 `forbidden` with
+  `missing_permission` (plus `permission`), `not_your_message`; 400 `invalid_input` with `text_required`, `text_too_long`,
+  `invalid_subject`, `invalid_category`, `invalid_priority`, `invalid_status`, `invalid_visibility`, `invalid_assignee`,
+  `invalid_cursor`, `business_context_required`; 429 `rate_limited`.
+- **Attachment URLs.** `download_url` is the authenticated API path (`/sedra/app/helpdesk/attachments/{id}` for business
+  members, `/sedra/app/admin/helpdesk/attachments/{id}` for Sedra administration); the app sends its bearer token. There is
+  no signed, token-free URL and `preview_url` is `null` in H1. Files are stored in Core's database, private to the parties.
+- **Escalation** applies to customer conversations and ships with H2 (`escalate` / `deescalate`). In H1 every
+  conversation is already between the business and Sedra; `escalated` is always `false` and the `escalated=1` filter exists.
+- **Creating.** `POST /sedra/app/businesses/{tenant}/helpdesk/conversations` `{ subject (3-140), category, priority?, text,
+  attachment_ids? }` (capability `support.conversations.create`, `support.reply`); Sedra administration starts one with
+  `POST /sedra/app/admin/helpdesk/conversations` `{ tenant_id, subject, category, priority?, text }`.
+- **Idempotency.** `Idempotency-Key` is honoured per person on create, send, update, edit and upload, on the business and
+  the Sedra administration routes. The same key with the same request (operation, target and body) returns the first
+  result (`already: true`, or `status: "replayed"` on capability routes); the same key with a different request is 409
+  `idempotency_conflict` (Q14.1). Keys share one store with the capability pipeline.
+- **AI assistants and integrations** hold no people permissions, so every `support.*` capability refuses them in H1
+  (403 `missing_permission`); Maryam drafts come with H2. The capabilities are listed for people using MCP.
+- **Lookups.** `GET /sedra/app/helpdesk/catalog` returns statuses (with `allowed_next`), priorities and categories, en/ar.
+- **Read.** `POST .../conversations/{id}/read` marks the conversation read for the caller and marks its inbox
+  notifications read.
 
 ## 1. Entity (R1)
 
@@ -296,7 +322,9 @@ text. The existing preference for previews applies when the person turns it on.
 
 Capabilities (app and MCP): `support.conversations.list` and `.get` (read, `support.view`), `support.messages.send`
 (write, `support.reply`; for AI assistants: creates a draft only), `support.conversations.update` (write,
-`support.manage`), `support.conversations.escalate` (write, `support.manage`). Self-read of effective permissions: the
+`support.manage` for status, priority and category; `support.reply` for taking it), `support.conversations.create` (write,
+`support.reply`), `support.messages.update` (edit or delete own message), `support.conversations.escalate` (write,
+`support.manage`, H2). Self-read of effective permissions: the
 existing `GET /sedra/app/me` permissions list.
 
 **Q13.2** Vendor seats: none (no access) in this version.
