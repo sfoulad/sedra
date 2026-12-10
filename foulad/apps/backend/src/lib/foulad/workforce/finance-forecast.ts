@@ -12,7 +12,7 @@ export type ForecastInput = {
   today: string
   opening_cash: number
   receivables: { invoice: string; customer: string; due_date: string; outstanding: number }[]
-  /** Customer id or name to average days paid late, when at least two late payments exist. */
+  /** Customer NAME (the receivables rows carry the name) to average days paid late, when at least two late payments exist. The caller joins the payment-behaviour report (keyed by customer id) to names through the ageing report. */
   late_days: Record<string, number>
   instalments: { invoice: string; customer: string; due_date: string; remaining: number }[]
   payables: { invoice: string; supplier: string; due_date: string; outstanding: number }[]
@@ -34,10 +34,10 @@ export type Forecast = {
   flows: Flow[]
 }
 
-export const ASSUMPTIONS: L10n[] = [
+export const assumptionsFor = (stale: number): L10n[] => [
   { en: "Starts from the cash and bank balance in your books today.", ar: "يبدأ من رصيد النقد والبنك في دفاترك اليوم." },
   { en: "Customer invoices are collected on their due date, plus the days that customer usually pays late (only when they have paid late at least twice).", ar: "تُحصَّل فواتير العملاء في تاريخ استحقاقها، مع الأيام التي يتأخر بها العميل عادة (فقط إذا تأخر مرتين على الأقل)." },
-  { en: "Invoices already overdue by 60 days or less are collected in 14 days; older overdue invoices are not counted as collected.", ar: "الفواتير المتأخرة 60 يومًا أو أقل تُحصَّل خلال 14 يومًا؛ الأقدم لا تُحتسب محصّلة." },
+  { en: `Invoices and instalments already overdue by ${stale} days or less are collected in 14 days; older overdue amounts are not counted as collected.`, ar: `الفواتير والأقساط المتأخرة ${stale} يومًا أو أقل تُحصَّل خلال 14 يومًا؛ المبالغ الأقدم لا تُحتسب محصّلة.` },
   { en: "Instalment plans use each unpaid instalment's due date.", ar: "خطط الأقساط تستخدم تاريخ استحقاق كل قسط غير مدفوع." },
   { en: "Supplier bills are paid on their due date (overdue bills in 7 days); open purchase orders are paid on their required-by date.", ar: "تُدفع فواتير الموردين في تاريخ استحقاقها (المتأخرة خلال 7 أيام)؛ وأوامر الشراء المفتوحة في تاريخ الحاجة إليها." },
   { en: "Recurring expenses repeat at the interval they have had.", ar: "المصروفات المتكررة تتكرر بالفاصل الذي كانت عليه." },
@@ -57,13 +57,21 @@ export function buildFlows(i: ForecastInput): { flows: Flow[]; stale: number } {
     if (overdue > stale) { staleTotal += r.outstanding; continue }
     flows.push({ date: overdue > 0 ? addDays(i.today, 14) : addDays(r.due_date, late), amount: r.outstanding, kind: "receivable", ref: r.invoice })
   }
-  for (const r of i.instalments) if (r.remaining > 0) flows.push({ date: daysBetween(r.due_date, i.today) > 0 ? addDays(i.today, 14) : r.due_date, amount: r.remaining, kind: "instalment", ref: r.invoice })
+  for (const r of i.instalments) {
+    if (!(r.remaining > 0) || !r.due_date) continue
+    const overdue = daysBetween(r.due_date, i.today)
+    if (overdue > stale) { staleTotal += r.remaining; continue }
+    flows.push({ date: overdue > 0 ? addDays(i.today, 14) : r.due_date, amount: r.remaining, kind: "instalment", ref: r.invoice })
+  }
   for (const r of i.payables) if (r.outstanding > 0) flows.push({ date: daysBetween(r.due_date, i.today) > 0 ? addDays(i.today, 7) : r.due_date, amount: -r.outstanding, kind: "payable", ref: r.invoice })
   for (const r of i.purchase_orders) if (r.open_balance > 0) flows.push({ date: r.required_by < i.today ? addDays(i.today, 7) : r.required_by, amount: -r.open_balance, kind: "purchase_order", ref: r.order })
   for (const r of i.recurring) {
+    // An interval below one day (or not a number) would never advance: it is refused, not looped on.
+    const step = Math.floor(r.interval_days)
+    if (!Number.isFinite(step) || step < 1 || !(r.amount > 0) || !r.next_expected) continue
     let d = r.next_expected
-    while (d < i.today) d = addDays(d, r.interval_days)
-    for (let n = 0; n < 4 && daysBetween(i.today, d) <= 90; n++, d = addDays(d, r.interval_days)) flows.push({ date: d, amount: -r.amount, kind: "recurring", ref: r.key })
+    for (let guard = 0; d < i.today && guard < 400; guard++) d = addDays(d, step)
+    for (let n = 0; n < 200 && daysBetween(i.today, d) <= 90; n++, d = addDays(d, step)) flows.push({ date: d, amount: -r.amount, kind: "recurring", ref: r.key })
   }
   return { flows: flows.filter((f) => f.amount !== 0).sort((a, b) => a.date.localeCompare(b.date)), stale: r3(staleTotal) }
 }
@@ -84,13 +92,15 @@ function scenario(i: ForecastInput, flows: Flow[], name: Scenario["name"], shift
   return { name, horizons, lowest_cash: r3(lowest), lowest_on: lowestOn, first_negative_on: firstNeg }
 }
 
-export function forecast(i: ForecastInput): Forecast {
+/** Null when the ledger's cash today is not known: a forecast never starts from zero or from a missing number. */
+export function forecast(i: ForecastInput): Forecast | null {
+  if (typeof i.opening_cash !== "number" || !Number.isFinite(i.opening_cash)) return null
   const { flows, stale } = buildFlows(i)
   return {
     kind: "projection", as_of: i.today, actual: { opening_cash: r3(i.opening_cash) },
     scenarios: [scenario(i, flows, "expected", 0), scenario(i, flows, "delayed_30", 30)],
     excluded: { overdue_over_stale_days: stale, stale_overdue_days: i.stale_overdue_days ?? 60 },
-    assumptions: ASSUMPTIONS, flows: flows.slice(0, 200),
+    assumptions: assumptionsFor(i.stale_overdue_days ?? 60), flows: flows.slice(0, 200),
   }
 }
 export { num }
