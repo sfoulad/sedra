@@ -1,0 +1,1 @@
+Accounting: facts dated inside an already filed VAT period are held (reason `closed_period`) instead of dead-lettering at ERP, and counted as `outbox.held_closed_period` in `accounting.sync_status`. Additive, Beta.

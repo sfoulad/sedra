@@ -188,8 +188,7 @@ refuse; AI assistants only propose, a person approves). Each returns the outbox 
 Rules: codes are immutable (an existing code is a no-op in ERP); a `parent_code` and a statement's `bank_account_code` must be recorded for the
 business first (404 `parent_not_found`, `bank_account_not_found`); a statement is not re-importable with the same lines (409 `duplicate_statement`);
 a period overlapping a filed one is 409 `period_overlap`. Matching a statement line to a ledger entry stays with `finance.bank.clear`.
-After a period is closed ERP refuses postings dated inside it: such events are dead-lettered with ERP's reason and shown in accounting sync status; Core
-does not yet hold or re-date them.
+After a period is closed ERP refuses postings dated inside it: Core holds such facts instead of sending them (see the next section).
 
 ## Opening receivables and pre-books refunds (additive, Beta)
 
@@ -202,3 +201,13 @@ after the books start already arrive as unallocated deposits; ERP allocates them
 
 A refund or chargeback inside the books for an order placed before them is now sent (ERP posts it against Opening Balance Equity) instead of
 being kept as `reconciliation_required`. Rows recorded as `reconciliation_required` earlier keep that state and stay listed in bank reconciliation.
+
+## Facts dated inside a filed VAT period (additive, Beta)
+
+Once a `vat.period_closed` event is recorded for a business, any later fact whose posting date falls inside that period
+(an invoice, payment, refund, credit note, purchase or bank clearing) is no longer sent to ERP, where it would be refused.
+Core keeps it as a held row: status `skipped`, reason `closed_period`, `meta.closed_period` = `{ period_start, period_end, date }`.
+It is not a failure, is not dead-lettered and is never re-dated by Core: moving a fact into an open period or amending the
+filed return is a decision for the business's accountant. `accounting.sync_status` reports the count as
+`outbox.held_closed_period`; clients should show it next to the other reconciliation counts. Dateless events (customers,
+products, departments, bank accounts, statements, period closes) are never held. Facts that depend on a held fact wait for it.
