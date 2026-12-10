@@ -1,5 +1,6 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
+import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 
 /**
@@ -69,6 +70,8 @@ export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
   lines: AdapterLine[]
+  /** 2 to 12 instalments adding up to the invoice total (ERP payment_plan); only when the order has instalment terms. */
+  payment_plan?: PlanRow[]
 }
 /** Core's own figures for reconciliation (never sent). */
 export type InvoicedCore = { currency: string; vat_registered: boolean; item_subtotal: number; discount_total: number; item_tax_total: number; shipping_total: number; shipping_tax_total: number; total: number; expected_invoice_total: number }
@@ -170,16 +173,20 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
   const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
   const shippingTaxR = roundMoney(shippingTax, cur)
+  const date = localDate(order.created_at, opts.timeZone)
+  const expectedTotal = roundMoney(net + shippingNet + itemTax + shippingTaxR, cur)
+  const terms = termsOf(order.metadata)
   return {
     ok: true,
     event: {
       type: "order.invoiced",
       event_id: invoicedEventId(order.id),
       order_id: order.id,
-      date: localDate(order.created_at, opts.timeZone),
+      date,
       ...(order.customer_id ? { customer_id: String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
       customer_name: order.customer_id ? name.slice(0, 140) || null : "Walk-in customer",
       lines,
+      ...(terms && expectedTotal > 0 ? { payment_plan: scheduleOf(terms, date, expectedTotal, cur) } : {}),
     },
     core: {
       currency: cur,
@@ -191,7 +198,7 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
       shipping_tax_total: shippingTaxR,
       total: roundMoney(order.total ?? order.summary?.current_order_total ?? 0, cur),
       // What the ERP invoice should come to if it carries Core's net figures and Core's tax (reconciliation reference).
-      expected_invoice_total: roundMoney(net + shippingNet + itemTax + shippingTaxR, cur),
+      expected_invoice_total: expectedTotal,
     },
   }
 }
@@ -433,7 +440,7 @@ export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
 const ALLOWED: Record<ErpEventType, string[]> = {
-  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines"],
+  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "payment_plan"],
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   "order.cancelled": ["type", "event_id", "order_id", "date"],
@@ -493,8 +500,20 @@ export function erpContractViolation(ev: any): string | null {
     }
     return null
   }
+  const planViolation = (plan: unknown, invoiceDate: string) => {
+    if (plan === undefined) return null
+    if (!Array.isArray(plan) || plan.length < 2 || plan.length > 12) return "payment_plan: 2 to 12 instalments"
+    let last = invoiceDate
+    for (const [i, r] of plan.entries()) {
+      if (!r || Object.keys(r).sort().join() !== "amount,due_date") return `payment_plan[${i}]: due_date and amount`
+      if (!dateOk(r.due_date) || r.due_date < last || (i > 0 && r.due_date === last)) return `payment_plan[${i}].due_date: ascending and not before the invoice date`
+      if (!money(r.amount)) return `payment_plan[${i}].amount: invalid`
+      last = r.due_date
+    }
+    return null
+  }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true)
+    case "order.invoiced": return party() ?? skuLines(true) ?? planViolation(ev.payment_plan, ev.date)
     case "order.returned": return skuLines(false)
     case "order.cancelled": return null
     case "payment.captured":
