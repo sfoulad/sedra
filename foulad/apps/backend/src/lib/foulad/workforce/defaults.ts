@@ -79,6 +79,11 @@ export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
   { skill_key: "sales.sales_trend", classification: "safe", default: "on", reason: `Reads the sales summary; reports a sustained weekly rise or fall. ${INTERNAL}` },
   { skill_key: "sales.customer_opportunities", classification: "safe", default: "on", reason: `Reads customers and orders; finds quiet customers and products bought together; adds a task with a draft. ${INTERNAL}` },
   { skill_key: "sales.receivables_followup", classification: "safe", default: "on", reason: `Reads instalments and receivables from the accounting ledger; adds a reminder task with a draft. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.vat_return_readiness", classification: "safe", default: "on", reason: `Reads the VAT report, sync status and VAT settings; adds a filing task and prepares a period closing that only a person can approve with their own filing reference. Never files. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.supplier_bills_due", classification: "safe", default: "on", reason: `Reads the payables report; prepares a supplier payment for approval or a task. Pays nothing itself. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.payables_ageing", classification: "safe", default: "on", reason: `Reads the payables report; adds a review task. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.bank_reconciliation_gap", classification: "safe", default: "on", reason: `Reads the bank reconciliation report; adds a task and prepares a bank clearing for approval with an empty statement date. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.expense_anomalies", classification: "safe", default: "on", reason: `Reads recorded expenses; adds review tasks and prepares deleting a duplicate manual expense for approval. ${INTERNAL}` },
   { skill_key: "sales.discount_impact", classification: "safe", default: "on", reason: `Reads promotion performance and the sales summary; reports a large discount share. ${INTERNAL}` },
   { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
 ]

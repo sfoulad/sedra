@@ -1,5 +1,5 @@
-import { fact, taskAction, type Fact, type PreparedAction } from "./advice"
-import type { L10n } from "./types"
+import { adviceNotice, fact, taskAction, type Advice, type Fact, type PreparedAction } from "./advice"
+import type { Breach, L10n, Severity } from "./types"
 
 /**
  * Shared helpers for Zain (finance): the proactive financial controller. Zain owns the detailed analysis and the controls
@@ -44,3 +44,18 @@ export function approvalAction(o: { id: string; label: L10n; preview: L10n; capa
 
 /** Plain two-language "not available" fact text for a report the ledger cannot give yet. */
 export const notAvailable: L10n = { en: "Not available from your books yet", ar: "غير متاح من دفاترك بعد" }
+
+/** Advice from Zain (finance). */
+export const zadvice = (a: Omit<Advice, "specialist">): Advice => ({ ...a, specialist: "finance" })
+
+/** One finding of a Zain monitor. The subject key is prefixed `finance.` so it never collides with Khalid's or Sara's keys. */
+export function zbreach(key: string, type: string, id: string, severity: Severity, label: string, advice: Advice, extra: Record<string, unknown> = {}): Breach {
+  return { subject_key: `finance.${key}`.slice(0, 200), subject_type: type, subject_id: id.slice(0, 120), severity, data: { label, advice, ...extra } }
+}
+
+/** The usual notice: tell people when episodes open; resolving is silent. */
+export const znotice = (one: L10n, many: (n: number) => L10n, severity: Severity = "warning") =>
+  (_ctx: any, kind: "opened" | "escalated" | "resolved", eps: any[]) => (kind === "opened" ? adviceNotice({ one, many }, eps, severity) : null)
+
+/** Reads the amount of a ledger row as a number (NaN when absent). */
+export const amt = (v: unknown) => num(v)
