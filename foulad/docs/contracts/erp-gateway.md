@@ -142,3 +142,7 @@ retry model and nonce (11).
 3. Marketplace orders: are vendor allocations posted, and to which ledger (PR #10)?
 4. `psp_fee` on `payment.captured`: Core holds no provider fee; confirm it stays optional (PR #12).
 5. 401 is retried by Core; confirm a signature failure is never permanent (PR #9).
+
+### Enterprise dedicated database (additive, 2026-12-10)
+
+`settings.erp_profile.dedicated_database_ref` (set by a platform admin only) makes Core send `entitlement {basis: "enterprise", reference}` on `POST /v1/provision`; ERP then gives the business its own database even in pooled mode (sedra-erp #55). Without the reference Core never claims `enterprise`. Three synthetic test businesses (`qa-pool-a`, `qa-pool-b`, `qa-enterprise-a`) are created once by a deploy script for the production pooled-mode validation; real merchant accounting activation stays off.
