@@ -117,6 +117,7 @@ The app calls `POST /sedra/app/invoke/{capability}`; MCP and API clients use the
 | `workforce.skills.list` | viewer | yes | Skills with en/ar title, description and trigger text, a parameter schema (integer, hours, percentage, boolean, time_of_day, enum, with en/ar labels), current values, state and last run. |
 | `workforce.runs.list` | viewer | yes | Run history, newest first: trigger, `dry_run`, status, attempts, timestamps, decision, actions (with audit ids), outcome and usage. Page with `before`. |
 | `workforce.skills.configure` | manager, people only | exempt | Enables or disables a skill and sets its parameters (`if_version`). Disabling resolves the skill's open alerts. Audited, with a continuity-log row recording the values before and after. |
+| `workforce.performance.targets.set` | manager, people only | exempt | Sets or clears per-specialist targets (success_rate_min, resolution_rate_min, tasks_completed_min, ai_cost_usd_max); `workforce.performance.get` returns `targets` and `vs_target` (met, not met, or null while unknown). |
 | `workforce.skills.run` | manager, people only | exempt | `mode: dry_run \| execute`; returns the recorded run. |
 
 **Notifications.** Type `workforce`, category `workforce` ("Specialist updates" / "تحديثات المختصين"), which is
