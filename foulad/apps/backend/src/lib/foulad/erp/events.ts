@@ -426,8 +426,9 @@ export const contentHash = (event: Record<string, unknown>) => {
 /* ------------------------------------------------------------------ the contract, mirrored */
 
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -446,6 +447,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat"],
   "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
   "bank.cleared": ["type", "event_id", "date", "items"],
+  "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
+  "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
+  "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
+  "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
 }
 
 /**
@@ -463,7 +468,8 @@ export function erpContractViolation(ev: any): string | null {
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
   const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
-  if (t !== "customer.upserted" && t !== "product.upserted" && t !== "profile.updated" && !dateOk(ev.date)) return "date: ISO date expected"
+  const DATELESS = ["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"]
+  if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
   const party = () => {
     const c = ev.customer_id, w = ev.walkin_key
     if ((c === undefined || c === null) === (w === undefined || w === null)) return "customer_id/walkin_key: exactly one"
@@ -530,6 +536,33 @@ export function erpContractViolation(ev: any): string | null {
     case "bank.cleared":
       if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
       return null
+    case "department.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.parent_code !== undefined && (!CODE_RE.test(String(ev.parent_code)) || ev.parent_code === ev.code)) return "parent_code: invalid"
+      return null
+    case "bank_account.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      for (const f of ["account_name", "bank_name"]) if (typeof ev[f] !== "string" || !ev[f].trim() || ev[f].length > 140 || /[\u0000-\u001f<>]/.test(ev[f])) return `${f}: required`
+      if (ev.iban !== undefined && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$/.test(String(ev.iban))) return "iban: invalid"
+      if (ev.account_number !== undefined && !/^[A-Za-z0-9 -]{4,34}$/.test(String(ev.account_number))) return "account_number: invalid"
+      if (ev.is_default !== undefined && typeof ev.is_default !== "boolean") return "is_default: boolean"
+      return null
+    case "bank.statement_imported": {
+      if (!CODE_RE.test(String(ev.bank_account_code ?? ""))) return "bank_account_code: invalid"
+      if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 500) return "lines: 1 to 500 lines"
+      for (const [i, l] of ev.lines.entries()) {
+        const extra = Object.keys(l ?? {}).filter((k) => !["date", "description", "reference", "deposit", "withdrawal"].includes(k))
+        if (!l || extra.length || !dateOk(l.date)) return `lines[${i}]: invalid`
+        if ((l.deposit === undefined) === (l.withdrawal === undefined)) return `lines[${i}]: exactly one of deposit or withdrawal`
+        if (!money(l.deposit ?? l.withdrawal)) return `lines[${i}]: amount invalid`
+        for (const f of ["description", "reference"]) if (l[f] !== undefined && (typeof l[f] !== "string" || l[f].length > 140 || /[\u0000-\u001f]/.test(l[f]))) return `lines[${i}].${f}: invalid`
+      }
+      return null
+    }
+    case "vat.period_closed":
+      if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
+      return typeof ev.return_reference === "string" && SHORT_RE.test(ev.return_reference) ? null : "return_reference: invalid"
     case "profile.updated":
       return ev.profile && typeof ev.profile === "object" && Number.isInteger(ev.profile.version) ? null : "profile: invalid"
   }
