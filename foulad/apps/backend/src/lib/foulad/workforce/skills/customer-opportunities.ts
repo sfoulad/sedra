@@ -1,6 +1,6 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, adviceRecommendation, fact, type Advice } from "../advice"
-import { dayMs, draftOf, followupTask, monthKey, pagedOrders } from "../sales-kit"
+import { adviceNotice, adviceRecommendation, fact, type Advice, type PreparedAction } from "../advice"
+import { customerMessage, dayMs, draftOf, followupTask, monthKey, pagedOrders } from "../sales-kit"
 import { fill } from "../text"
 import type { Breach } from "../types"
 
@@ -26,12 +26,17 @@ export default defineSkill({
     inactive_days: { type: "integer", min: 14, max: 365, default: 60, label: { en: "Quiet for (days)", ar: "منقطع منذ (أيام)" }, help: { en: "A customer with repeat orders and no activity for this long is flagged.", ar: "يُنبَّه إلى عميل لديه طلبات متكررة وبلا نشاط منذ هذه المدة." } },
     min_orders: { type: "integer", min: 2, max: 20, default: 2, label: { en: "Orders to count as a good customer", ar: "طلبات لاعتباره عميلًا جيدًا" }, help: { en: "Customers with at least this many orders.", ar: "العملاء الذين لديهم هذا العدد من الطلبات على الأقل." } },
   },
-  capabilities: ["customers.search", "orders.list", "memory.assignments.save", "memory.recommendations.propose"],
+  capabilities: ["customers.search", "orders.list", "finance.erp_report", "memory.assignments.save", "memory.recommendations.propose"],
   events: [],
   schedule: { every_minutes: 1440 },
   notify: "managers_and_owners",
   async evaluate(ctx) {
     const breaches: Breach[] = []
+    // A year of orders: the last one of a quiet customer carries the message, the last 90 days drive the product suggestions.
+    const yearOrders = await pagedOrders(ctx, { since: new Date(ctx.now.getTime() - 365 * dayMs).toISOString() }, { pages: 5 })
+    const recent = ctx.now.getTime() - 90 * dayMs
+    const orders = yearOrders.filter((o) => new Date(o.created_at).getTime() >= recent)
+    const nameOf = (i: any): string => String(i.title ?? "")
     const c: any = await ctx.tryCall("customers.search", { limit: 100 })
     let quiet = 0
     if (c.ok) {
@@ -41,21 +46,47 @@ export default defineSkill({
       quiet = list.length
       if (list.length) {
         const spent = (x: any) => Number((x.total_spent ?? [])[0]?.amount ?? 0)
-        const top = list.sort((a, b) => spent(b) - spent(a)).slice(0, 5)
+        // Authoritative gross profit per customer, where the books have it; otherwise rank by what they spent (commerce).
+        const cp: any = await ctx.tryCall("finance.erp_report", { report: "customer_profitability", period: "this_year" })
+        const profit = new Map<string, number>()
+        if (cp.ok && cp.data?.available === true) for (const r of cp.data?.data?.rows ?? []) if (r.customer_id) profit.set(String(r.customer_id), Number(r.gross_profit))
+        const key = (x: any) => (profit.has(String(x.id)) ? profit.get(String(x.id)) as number : -Infinity)
+        const ranked = profit.size ? list.sort((a, b) => key(b) - key(a) || spent(b) - spent(a)) : list.sort((a, b) => spent(b) - spent(a))
+        const top = ranked.slice(0, 5)
+        const topProfit = top.filter((x) => profit.has(String(x.id))).reduce((a, x) => a + (profit.get(String(x.id)) as number), 0)
+        // The most valuable quiet customer who has an order to attach the message to: products they have not bought, from what
+        // others bought with theirs, then the shop's best sellers.
+        const winBack: PreparedAction[] = []
+        const bought = (cid: string) => new Set<string>(yearOrders.filter((o) => String(o.customer_id) === cid).flatMap((o) => (o.items ?? []).map(nameOf).filter(Boolean)))
+        const counts = new Map<string, number>()
+        for (const o of orders) if (o.status !== "canceled") for (const t of new Set<string>((o.items ?? []).map(nameOf).filter(Boolean))) counts.set(t, (counts.get(t) ?? 0) + 1)
+        for (const x of top) {
+          const last = yearOrders.find((o) => String(o.customer_id) === String(x.id) && o.status !== "canceled")
+          if (!last) continue
+          const own = bought(String(x.id))
+          const together = new Map<string, number>()
+          for (const o of orders) { const t = (o.items ?? []).map(nameOf); if (t.some((n: string) => own.has(n))) for (const n of t) if (n && !own.has(n)) together.set(n, (together.get(n) ?? 0) + 1) }
+          const pick = (m: Map<string, number>) => [...m.entries()].filter(([n]) => !own.has(n)).sort((a, b) => b[1] - a[1]).map(([n]) => n)
+          const suggest = [...new Set([...pick(together), ...pick(counts)])].slice(0, 3)
+          const list = suggest.join(", ")
+          winBack.push(customerMessage({ id: "win_back_message", label: { en: "Prepare a follow-up message with suggestions", ar: "جهّز رسالة متابعة مع اقتراحات" }, order_id: String(last.id), subject: `We would love to see you again`, category: "other", draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: suggest.length ? { en: `: ${list}`, ar: `: ${list}` } : "" }), target: { screen: "customers.detail", id: String(x.id) } }))
+          break
+        }
         const advice: Advice = {
           what: fill({ en: "{n} good customers have not been active for over {d} days.", ar: "{n} من العملاء الجيدين بلا نشاط منذ أكثر من {d} يومًا." }, { n: list.length, d: ctx.params.inactive_days }),
           why: { en: "Bringing back an existing customer costs far less than finding a new one.", ar: "استعادة عميل حالي أقل كلفة بكثير من إيجاد عميل جديد." },
           recommend: { en: "Send a short personal message to the top few, offering help or something new.", ar: "أرسل رسالة شخصية قصيرة لأهمهم، تعرض المساعدة أو جديدًا." },
           specialist: "sales", action: { en: "Open customers.", ar: "افتح العملاء." }, target: { screen: "customers.list" },
-          supporting: [fact("Quiet customers", "عملاء منقطعون", list.length, "commerce_estimate"), fact("Quiet for", "منقطعون منذ", `${ctx.params.inactive_days}+ days`)],
-          prepared: [followupTask({ id: "win_back_customers", now: ctx.now, label: { en: "A task to win back these customers, with a draft", ar: "مهمة لاستعادة هؤلاء العملاء مع مسودة" }, title: "Win back quiet customers", detail: `Customers with ${ctx.params.min_orders}+ orders and no activity for ${ctx.params.inactive_days}+ days: ${top.map((x) => x.id).join(", ")}. Contact the top few personally.`, draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: "" }), priority: "normal", dueInDays: 3, target: { screen: "customers.list" } })],
+          supporting: [fact("Quiet customers", "عملاء منقطعون", list.length, "commerce_estimate"), fact("Quiet for", "منقطعون منذ", `${ctx.params.inactive_days}+ days`), ...(profit.size ? [fact("Gross profit from the top ones, this year", "إجمالي الربح من أبرزهم هذه السنة", topProfit.toFixed(3), "accounting")] : [])],
+          prepared: [
+            ...winBack,
+            followupTask({ id: "win_back_customers", now: ctx.now, label: { en: "Add a task to contact the others", ar: "أضف مهمة للتواصل مع الباقين" }, title: "Win back quiet customers", detail: `Customers with ${ctx.params.min_orders}+ orders and no activity for ${ctx.params.inactive_days}+ days${profit.size ? ", most profitable first (from your books)" : ""}: ${top.map((x) => x.id).join(", ")}. Contact the top few personally.`, draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: "" }), priority: "normal", dueInDays: 3, target: { screen: "customers.list" } }),
+          ].slice(0, 2),
         }
         breaches.push({ subject_key: `win_back:${monthKey(ctx.now)}`, subject_type: "business", subject_id: ctx.tenantId, severity: "info", data: { label: "Quiet customers", advice, kind: "win_back" } })
       }
     }
-    const orders = await pagedOrders(ctx, { since: new Date(ctx.now.getTime() - 90 * dayMs).toISOString() }, { pages: 3 })
     const pairs = new Map<string, { a: string; b: string; n: number }>()
-    const nameOf = (i: any): string => String(i.title ?? "")
     for (const o of orders) {
       if (o.status === "canceled") continue
       const t: string[] = [...new Set<string>((o.items ?? []).map(nameOf).filter(Boolean))].sort().slice(0, 8)

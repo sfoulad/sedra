@@ -25,20 +25,57 @@ const iso = (d: any) => (d ? new Date(d).toISOString() : null)
 
 export type ActionState = "prepared" | "executing" | "awaiting_approval" | "executed" | "failed" | "declined" | "expired"
 
+/**
+ * Text a person may rewrite before running a prepared action (a customer reminder, a follow-up, a task's wording). Declared per
+ * capability here, in code, so a stored action can never be edited into something else: only these top-level string fields of the
+ * stored input, within these lengths. Nothing else in the input (order, amounts, prices, ids) can be changed by an edit.
+ */
+export const EDITABLE_FIELDS: Record<string, Record<string, { max: number; min: number; label: { en: string; ar: string } }>> = {
+  "support.conversations.create": {
+    subject: { min: 3, max: 140, label: { en: "Subject", ar: "الموضوع" } },
+    text: { min: 1, max: 4000, label: { en: "Message", ar: "الرسالة" } },
+  },
+  "memory.assignments.save": {
+    title: { min: 1, max: 160, label: { en: "Title", ar: "العنوان" } },
+    detail: { min: 0, max: 1500, label: { en: "Details", ar: "التفاصيل" } },
+  },
+}
+/** The editable fields of one stored action: allowed for its capability and present as text in its input. */
+export function editableOf(capability: string, input: any) {
+  const allowed = EDITABLE_FIELDS[capability] ?? {}
+  return Object.entries(allowed).filter(([f]) => typeof input?.[f] === "string").map(([field, d]) => ({ field, label: d.label, min: d.min, max: d.max }))
+}
+/** Applies a person's edits to the stored input; anything outside the declared fields or lengths is refused, never trimmed silently. */
+export function applyEdits(capability: string, input: Record<string, any>, edits: Record<string, unknown> | undefined) {
+  if (!edits || !Object.keys(edits).length) return input
+  const allowed = EDITABLE_FIELDS[capability] ?? {}
+  const merged = { ...input }
+  for (const [field, value] of Object.entries(edits)) {
+    const d = allowed[field]
+    if (!d || typeof input[field] !== "string") throw new FouladError("invalid_input", `The field "${field}" cannot be edited on this action`, { reason: "edit_not_allowed", field })
+    if (typeof value !== "string") throw new FouladError("invalid_input", `The field "${field}" must be text`, { reason: "edit_invalid", field })
+    const t = value.trim()
+    if (t.length < d.min) throw new FouladError("invalid_input", `The field "${field}" is too short`, { reason: "edit_too_short", field, min: d.min })
+    if (t.length > d.max) throw new FouladError("invalid_input", `The field "${field}" is too long`, { reason: "edit_too_long", field, max: d.max })
+    merged[field] = t
+  }
+  return merged
+}
+
 /** The shape the apps read (in the notification and from workforce.actions.get). */
 export function actionView(r: any) {
   return {
     id: r.id, kind: r.kind, state: r.status as ActionState, label: r.label, preview: r.preview, capability: r.capability,
     requires_approval: !!r.requires_approval, expires_at: iso(r.expires_at), executed_at: iso(r.executed_at), executed_by: r.executed_by ?? null,
     approval_id: r.approval_id ?? null, result: r.result ?? null, error_reason: r.error_reason ?? null, closed_reason: r.closed_reason ?? null, attempts: r.attempts ?? 0,
-    episode_id: r.episode_id ?? null,
+    episode_id: r.episode_id ?? null, editable: editableOf(r.capability, r.input),
   }
 }
 
 /** The compact form embedded in a notification: the app refreshes the rest with workforce.actions.get. */
 const inPayload = (r: any, p: any) => ({
   id: r.id, kind: r.kind, state: r.status, label: p.label, preview: p.preview, capability: p.capability, input: p.input,
-  requires_approval: !!p.requires_approval, expires_at: iso(r.expires_at), ...(p.target ? { target: p.target } : {}),
+  requires_approval: !!p.requires_approval, expires_at: iso(r.expires_at), editable: editableOf(p.capability, p.input), ...(p.target ? { target: p.target } : {}),
 })
 
 /**
@@ -122,7 +159,7 @@ export async function closeForEpisodes(c: any, tenantId: string, episodeIds: str
  * device, a second tap or a retry after a lost response either gets the original outcome (already executed or waiting for
  * approval) or a clear conflict (in progress, expired, declined). A failure leaves the action retryable until it expires.
  */
-export async function executeAction(c: any, actor: { type: string; id: string }, tenantId: string, id: string, invoke: (req: any) => Promise<any>, now = new Date()) {
+export async function executeAction(c: any, actor: { type: string; id: string }, tenantId: string, id: string, invoke: (req: any) => Promise<any>, now = new Date(), edits?: Record<string, unknown>) {
   if (actor.type !== "user") throw new FouladError("forbidden", "Prepared actions are run by a person", { reason: "human_only" })
   const s = svc(c)
   const [first] = await reconcile(c, tenantId, [id], now)
@@ -133,6 +170,8 @@ export async function executeAction(c: any, actor: { type: string; id: string },
   if (first.status === "declined") throw new FouladError("conflict", "The approval for this action was declined", { reason: "action_declined", action: actionView(first) })
   if (first.status === "expired") throw new FouladError("conflict", "This action has expired and is no longer offered", { reason: "action_expired", closed_reason: first.closed_reason ?? "expired", action: actionView(first) })
 
+  // Edits are checked before the claim, so a refused edit never uses up an attempt.
+  const edited = applyEdits(first.capability, first.input ?? {}, edits)
   const claim = await pg(c).raw(
     `update foulad_workforce_action set status = 'executing', claimed_at = now(), attempts = attempts + 1, error_reason = null, updated_at = now()
       where id = ? and tenant_id = ? and deleted_at is null and expires_at > now()
@@ -147,6 +186,8 @@ export async function executeAction(c: any, actor: { type: string; id: string },
     throw new FouladError("conflict", "This action is already being run", { reason: "action_in_progress", action: actionView(now2 ?? first) })
   }
 
+  // The person's wording is kept on the record, so a retry or another device shows what was actually sent.
+  if (edits && Object.keys(edits).length) { await s.updateWorkforceActions({ id: row.id, input: edited }); row.input = edited }
   let res: any
   try {
     res = await invoke({ capability: row.capability, tenant: tenantId, input: row.input, idempotency_key: `wfa:${row.id}:${row.attempts}`, reason: String((row.label as any)?.en ?? row.kind).slice(0, 200) })

@@ -63,6 +63,21 @@ export function followupTask(o: { id: string; now: Date; label: L10n; title: str
   return p
 }
 
+/**
+ * A prepared customer message through the business's own helpdesk (support.conversations.create, kind customer_business, about one
+ * of the customer's orders). Nothing is sent until the merchant opens the preview, optionally rewrites the text (the action lists
+ * subject and text as editable) and runs it themselves as themselves; Sara never writes to a customer on her own. Both languages
+ * are in the text so the merchant keeps the one the customer reads. Without an order to attach it to, callers fall back to followupTask.
+ */
+export function customerMessage(o: { id: string; label: L10n; order_id: string; subject: string; category?: string; draft: L10n; target?: { screen: string; id?: string } }): PreparedAction {
+  const text = `${o.draft.en}\n\n${o.draft.ar}`.slice(0, 4000)
+  return {
+    id: o.id, label: o.label, capability: "support.conversations.create", requires_approval: false, target: o.target,
+    preview: { en: `Starts a conversation with the customer about this order, with this message (you can edit it first): "${o.draft.en.slice(0, 300)}"`, ar: `تبدأ محادثة مع العميل حول هذا الطلب بهذه الرسالة (يمكنك تعديلها أولًا): "${o.draft.ar.slice(0, 300)}"` },
+    input: { kind: "customer_business", order_id: o.order_id, subject: o.subject.slice(0, 140), category: o.category ?? "other", text },
+  }
+}
+
 export const specialistName = (k: string) => SPECIALIST_DEFAULTS.find((d) => d.key === k)?.role.en ?? k
 export { fact }
 export type { Advice, PreparedAction }

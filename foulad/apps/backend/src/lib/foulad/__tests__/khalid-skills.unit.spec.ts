@@ -39,8 +39,8 @@ describe("Khalid: registration, least privilege and catalogue coverage", () => {
       for (const c of s.capabilities) expect(c === "memory.recommendations.propose" ? (SAFE_INTERNAL_WRITES as readonly string[]).includes(c) : true).toBe(true)
       expect(specialistActor("ten_1", s).platformAdmin).toBe(false)
     }
-    expect(listSkills().filter((s) => s.specialist === "manager")).toHaveLength(11)
-    expect(listSkills()).toHaveLength(29)
+    expect(listSkills().filter((s) => s.specialist === "manager")).toHaveLength(12)
+    expect(listSkills()).toHaveLength(30)
   })
 
   it("covers eleven of the twelve original catalogue skills; the twelfth (weekly or monthly review) is the existing review job", () => {

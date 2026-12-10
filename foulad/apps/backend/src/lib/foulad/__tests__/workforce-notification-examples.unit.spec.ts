@@ -22,8 +22,8 @@ function fake(key: string, answers: Record<string, any>, o: { container?: any } 
   const ctx: any = {
     now, tenant, tenantId: "ten_example", params: resolveParams(skill, {}), container: o.container, run: { id: "run_example", dry_run: false },
     openedAt: async () => new Map(),
-    call: async (cap: string) => answers[cap],
-    tryCall: async (cap: string) => ({ ok: true, data: answers[cap] }),
+    call: async (cap: string, i: any) => (typeof answers[cap] === "function" ? answers[cap](i) : answers[cap]),
+    tryCall: async (cap: string, i: any) => ({ ok: true, data: typeof answers[cap] === "function" ? answers[cap](i) : answers[cap] }),
     notify: async () => 1,
     ai: async (_o: any, fb: any) => ({ text: fb, ai: false }),
   }
@@ -125,6 +125,21 @@ describe("workforce notification examples and navigation vocabulary", () => {
         "finance.installments.outstanding": { instalments: [{ invoice: "SINV-0031", due_date: "2026-12-11", remaining: "25.000" }] },
         "finance.erp_report": { available: false },
       }, "instalment_due:SINV-0031:2026-12-11"),
+      await example("sales.receivables_followup", {
+        "finance.installments.outstanding": { instalments: [] },
+        "finance.erp_report": (i: any) => (i.report === "receivables_ageing"
+          ? { available: true, currency: "BHD", data: { customers: [{ customer: "Customer cus_example_1", customer_id: "cus_example_1", not_due: "0.000", d1_30: "0.000", d31_60: "0.000", d61_90: "420.000", d90_plus: "180.000", total: "600.000", documents: 3, oldest_due_date: "2026-08-21", ledger_balance: "600.000", unapplied_credit: "0.000" }], totals: {} } }
+          : { available: true, currency: "BHD", data: { customers: [{ customer: "Customer cus_example_1", customer_id: "cus_example_1", payments: 4, paid: "900.000", avg_days_to_pay: 41, late_payments: 3, late_amount: "700.000", avg_days_late: 12, overdue_invoices: 3, overdue_outstanding: "600.000" }] } }),
+      }, "credit_exposure:cus_example_1"),
+      await example("manager.ledger_financial_insights", {
+        "finance.erp_report": (i: any) => ({ available: true, currency: "BHD", data: ({
+          profit_and_loss: { total_income: "1200.000", total_expenses: "1500.000", net_profit: "-300.000" },
+          cash_flow: { opening_cash: "900.000", net_change: "-300.000", closing_cash: "600.000" },
+          commitments: { payables_outstanding: "800.000", open_purchase_orders_total: "400.000", total_commitments: "1200.000" },
+          receivables_ageing: { totals: { not_due: "100.000", d1_30: "0.000", d31_60: "0.000", d61_90: "300.000", d90_plus: "200.000", total: "600.000" } },
+          budget_vs_actual: { rows: [{ budget: "Marketing", cost_center: "Marketing", account: "Marketing Expenses", budget_annual: "2000.000", actual: "1900.000", remaining: "100.000", used_percent: 95 }] },
+        } as any)[i.report] }),
+      }, "ledger:commitments_exceed_cash:2026-12"),
     ]
   }
 
@@ -144,7 +159,7 @@ describe("workforce notification examples and navigation vocabulary", () => {
     walk(dir)
     used.delete("")
     for (const s of used) expect(Object.keys(TARGET_SCREENS)).toContain(s)
-    expect(listSkills().length).toBe(29)
+    expect(listSkills().length).toBe(30)
   })
 
   it("examples carry complete bilingual text, array-shaped prepared actions with server ids and states", async () => {
