@@ -2,6 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { FouladError } from "./errors"
 import { rateLimit } from "./rate-limit"
+import { SPECIALIST_DEFAULTS } from "./specialist-identity"
 
 /**
  * Platform usernames (Helpdesk H3, docs/contracts/helpdesk.md section 9): one per person, exact lookup only,
@@ -17,8 +18,12 @@ const ARABIC = /^[\u0621-\u064A\u0660-\u0669\u06F0-\u06F9\u066E\u06A9\u06CC0-9_.
 const ARABIC_LETTER = /[؀-ۿ]/
 const LATIN_LETTER = /[a-z]/
 
-const RESERVED = ["sedra", "admin", "administrator", "support", "help", "official", "staff", "maryam", "system", "root", "moderator",
-  "سيدرا", "مسؤول", "ادمن", "دعم", "مساعدة", "رسمي", "موظف", "مريم", "نظام"]
+const RESERVED = [
+  "sedra", "admin", "administrator", "support", "help", "official", "staff", "system", "root", "moderator",
+  "سيدرا", "مسؤول", "ادمن", "دعم", "مساعدة", "رسمي", "موظف", "نظام",
+  // Specialist role keys and default names (English and Arabic) come from the identity table, never from literals.
+  ...SPECIALIST_DEFAULTS.flatMap((d) => [d.key, d.default_name.en, d.default_name.ar]),
+]
 
 export type UsernameReason = "invalid" | "reserved" | "taken" | "too_soon"
 
