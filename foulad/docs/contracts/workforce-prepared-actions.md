@@ -9,7 +9,7 @@ Sources of truth: `lib/foulad/workforce/actions.ts` (lifecycle), `workforce/targ
 Every workforce notification has `data.type = "workforce"`, `data.specialist` (role key), `data.skill_key` (for example `manager.team_watch`), `data.route`, `data.deep_link`.
 
 - New intelligence notices (all Khalid monitors and insights) also carry `data.advice[]`. Legacy notices (approvals watch, daily briefing, large order review and the earlier wave) do not. The app opens the rich detail only when `advice` or `prepared_actions` is present; otherwise it shows the existing notice.
-- `advice[]` items: `what`, `why`, `recommend`, `action` (all `{en, ar}`, always both languages), `specialist`, optional `target`, optional `prepared[]` (array of objects, never ids), optional `supporting[]`.
+- `advice[]` items: `what`, `why`, `recommend`, `action` (all `{en, ar}`, always both languages), `specialist`, optional `target`, optional `prepared[]` (array of objects, never ids), optional `supporting[]` (facts `{label, value}` in both languages, with an optional `source`: `"accounting"` for ledger figures or `"commerce_estimate"` for figures computed from orders; absent for plain facts).
 - `prepared_actions[]` is the flat list of the same objects, each with `advice_index` = position in `advice[]`.
 - A prepared action: `{ id, kind, state, label, preview, capability, input, requires_approval, expires_at, target? }`. `id` is a server record id (`wfact_...`). Text is rendered by Core; money is a decimal string; the app renders, never composes.
 - `state` in the payload is the state when the notification was sent. Read the current state with `workforce.actions.get` when the detail opens.
@@ -80,6 +80,15 @@ Executed, awaiting and declined actions keep their state. Unrun actions of a res
 | business.verification | Business, Verification | none |
 | campaigns.list | Commerce Calendar | campaign id (optional) |
 | payments.settings | Payment Methods | none |
+| orders.detail | Orders, order detail (fallback: Orders list) | order id |
+| bookings.detail | Bookings, booking detail (fallback: booking calendar) | booking id |
+| customers.list | Customers list | none |
+| customers.detail | Customers, customer detail (fallback: Customers list) | customer id |
+| quotations.detail | Finance, Quotations, quotation detail (ledger only) | quotation id |
+| finance.invoices | Finance, Invoices | none |
+| marketplace.vendor_orders | Marketplace, Vendor orders | vendor id (optional) |
+| products.list | Catalog, Products | none |
+| promotions.list | Promotions | none |
 | workforce.performance | Team and Access, AI Team, Performance | specialist key (optional) |
 | assignments.detail | The specialist's Activity, task highlighted | task id |
 | objectives.detail | AI Team, Performance | objective id (informational) |
@@ -125,6 +134,7 @@ Each skill below is registered in `lib/foulad/workforce` and listed by `workforc
 | manager.continuity_watch | every 360 min | subscription.get, business.verification.status | follow-up task (no) | subscription, business.verification |
 | manager.policy_guard | every 30 min, foulad.approval.created | memory.policies.check | none (supporting facts only) | approvals.detail |
 | manager.strategic_insights | daily at time_of_day, first days of month | reports.sales_summary | follow-up task per insight (no) | reports.sales, campaigns.list |
+| sales.* (14 skills) | see `workforce-sales-intelligence.md` for triggers, subjects, prepared actions and targets per skill | orders, bookings, customers, finance quotations and receivables, reports | tasks with drafts (no); orders.delivery.mark_delivered, orders.customer_requests.decide, orders.ready, customers.notes.update run as the person | orders.detail, bookings.detail, customers.*, quotations.detail, finance.invoices, marketplace.vendor_orders, products.list, promotions.list |
 | manager.approvals_watch, daily_briefing, large_order_review | legacy notices (no `advice`) | see living-workforce-engine.md | none | existing notice |
 | sales.preparation_watch, inventory.stock_watch, marketing.product_content_check, finance.unpaid_followup | legacy notices | see living-workforce-engine.md | task only | existing notice |
 

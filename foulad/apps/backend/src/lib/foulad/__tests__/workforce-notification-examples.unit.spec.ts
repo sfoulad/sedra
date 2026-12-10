@@ -14,13 +14,13 @@ import { TARGET_SCREENS, isKnownTarget } from "../workforce/targets"
  */
 const FIXTURE = path.resolve(__dirname, "../../../../../../docs/contracts/workforce-notification-examples.json")
 const now = new Date("2026-12-10T10:00:00Z")
-const tenant = { id: "ten_example", currency: "bhd", timezone: "Asia/Bahrain", default_locale: "en", is_test: false, created_at: "2026-10-01T00:00:00Z", status: "active" }
+const tenant = { id: "ten_example", name: "Example Shop", currency: "bhd", timezone: "Asia/Bahrain", default_locale: "en", is_test: false, created_at: "2026-10-01T00:00:00Z", status: "active" }
 const AR = /[؀-ۿ]/
 
 function fake(key: string, answers: Record<string, any>, o: { container?: any } = {}) {
   const skill = getSkill(key)!
   const ctx: any = {
-    now, tenant, params: resolveParams(skill, {}), container: o.container, run: { id: "run_example", dry_run: false },
+    now, tenant, tenantId: "ten_example", params: resolveParams(skill, {}), container: o.container, run: { id: "run_example", dry_run: false },
     openedAt: async () => new Map(),
     call: async (cap: string) => answers[cap],
     tryCall: async (cap: string) => ({ ok: true, data: answers[cap] }),
@@ -44,6 +44,21 @@ async function example(key: string, answers: Record<string, any>, pick: string, 
     skill_key: key, subject: pick, severity: n.severity, title: n.title, body: n.body,
     data: { type: "workforce", specialist: skill.specialist, skill_key: key, route: "business.workforce.specialist", ...bound },
   }
+}
+
+async function runExample(key: string, answers: Record<string, any>, container: any, at: Date) {
+  const skill = getSkill(key)!
+  const sent: any[] = []
+  const ctx: any = {
+    now: at, tenant, tenantId: "ten_example", params: resolveParams(skill, {}), container, run: { id: "run_example", dry_run: false },
+    openedAt: async () => new Map(), call: async (cap: string, i: any) => (typeof answers[cap] === "function" ? answers[cap](i) : answers[cap]), tryCall: async (cap: string, i: any) => ({ ok: true, data: typeof answers[cap] === "function" ? answers[cap](i) : answers[cap] }),
+    notify: async (n: any) => { sent.push(n); return 1 }, ai: async (_o: any, fb: any) => ({ text: fb, ai: false }),
+  }
+  await skill.run!(ctx)
+  const n = sent[0]
+  let seq = 0
+  const bound = await rebuildPrepared(n.data ?? {}, (_i: number, p: any) => ({ id: `wfact_example_${++seq}`, kind: String(p.id), status: "prepared", expires_at: new Date(at.getTime() + 7 * 864e5) }))
+  return { skill_key: key, subject: "scheduled", severity: n.severity, title: n.title, body: n.body, data: { type: "workforce", specialist: skill.specialist, skill_key: key, route: "business.workforce.specialist", ...bound } }
 }
 
 describe("workforce notification examples and navigation vocabulary", () => {
@@ -77,6 +92,39 @@ describe("workforce notification examples and navigation vocabulary", () => {
       await example("manager.continuity_watch", {
         "subscription.get": sub({ status: "past_due", grace_ends_at: "2026-12-14T00:00:00Z" }), "business.verification.status": ver(),
       }, "continuity:past_due"),
+      await example("manager.setup_readiness", {
+        "business.setup.status": { items: [{ key: "payment_methods", state: "todo", required: true, title: { en: "Choose how customers pay", ar: "اختر طرق الدفع" }, target: { screen: "payments.settings" } }] },
+        "accounting.setup_status": { eligible: false, state: "not_eligible" },
+      }, "setup:payment_methods"),
+      await example("manager.objective_pace_watch", {
+        "memory.objectives.list": { count: 1, objectives: [{ id: "obj_1", title: "December sales", kpi: "net_sales", target_value: 1000, period_start: "2026-12-01T00:00:00Z", period_end: "2026-12-31T00:00:00Z" }] },
+        "memory.objectives.progress": { progress: { current: 100, target: 1000, status: "behind", period_elapsed_percent: 30 } },
+      }, "objective_behind:obj_1"),
+      await example("manager.policy_guard", {
+        "memory.policies.check": { checked: true, violations: [{ policy_id: "pol_1", title: "Max discount 20%", enforcement: "block", message: "Discount 40% is above the limit of 20%" }] },
+      }, "policy:ap_1", { resolve: () => ({ listApprovalRequests: async () => [{ id: "ap_1", capability: "promotions.create", input: { n: 1 }, expires_at: "2026-12-11T00:00:00Z" }] }) }),
+      await runExample("manager.strategic_insights", {
+        "reports.sales_summary": (i: any) => { const m = (o: any) => ({ currency_code: "BHD", orders: 30, revenue: 1000, refunded: 0, net_revenue: 1000, top_products: [{ title: "Oud", revenue: 300 }], ...o }); return i.from.startsWith("2026-11") ? m({ net_revenue: 700, revenue: 900, refunded: 200, top_products: [{ title: "Oud", revenue: 600 }] }) : m({}) }, "memory.recommendations.propose": {},
+      }, { resolve: () => ({ raw: async () => ({ rows: [] }) }) }, new Date("2026-12-02T06:00:00Z")),
+      await example("sales.new_order_check", {
+        "orders.list": { orders: [{ id: "ord_1", display_id: 1042, status: "pending", items: [] }], count: 1 },
+        "orders.get": { shipping_methods: [{ name: "Delivery" }], ship_to: { city: null, has_phone: false } }, "inventory.levels.list": [],
+      }, "order_check:ord_1"),
+      await example("sales.delivery_confirmation", {
+        "orders.list": { orders: [{ id: "ord_2", display_id: 1038, status: "pending", fulfillment_status: "shipped" }], count: 1 },
+        "orders.get": { id: "ord_2", fulfillments: [{ id: "ful_1", shipped_at: "2026-12-01T10:00:00Z", delivered_at: null }] },
+      }, "delivery_unconfirmed:ful_1"),
+      await example("sales.cancellation_request", {
+        "orders.customer_requests.list": { requests: [{ id: "req_1", order_id: "ord_3", order_display_id: 1040, kind: "cancel", status: "open", requested_at: "2026-12-09T08:00:00Z" }], count: 1, open_count: 1 },
+        "orders.list": { orders: [{ id: "ord_3", display_id: 1040, payment_summary: { paid: 25, refunded: 0, outstanding: 0, payment_state: "paid" }, preparation_status: "new" }] },
+      }, "cancel_request:req_1"),
+      await example("sales.quotation_followup", {
+        "finance.quotations.list": { available: true, items: [{ id: "quo_1", document: "SQTN-0007", status: "sent", valid_until: "2026-12-12", date: "2026-12-08", grand_total: "120.000", currency: "BHD" }] },
+      }, "quotation:quo_1"),
+      await example("sales.receivables_followup", {
+        "finance.installments.outstanding": { instalments: [{ invoice: "SINV-0031", due_date: "2026-12-11", remaining: "25.000" }] },
+        "finance.erp_report": { available: false },
+      }, "instalment_due:SINV-0031:2026-12-11"),
     ]
   }
 
@@ -96,7 +144,7 @@ describe("workforce notification examples and navigation vocabulary", () => {
     walk(dir)
     used.delete("")
     for (const s of used) expect(Object.keys(TARGET_SCREENS)).toContain(s)
-    expect(listSkills().length).toBe(15)
+    expect(listSkills().length).toBe(29)
   })
 
   it("examples carry complete bilingual text, array-shaped prepared actions with server ids and states", async () => {

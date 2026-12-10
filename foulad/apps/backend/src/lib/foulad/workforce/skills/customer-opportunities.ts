@@ -1,0 +1,83 @@
+import { defineSkill } from "../engine"
+import { adviceNotice, adviceRecommendation, fact, type Advice } from "../advice"
+import { dayMs, draftOf, followupTask, monthKey, pagedOrders } from "../sales-kit"
+import { fill } from "../text"
+import type { Breach } from "../types"
+
+/**
+ * Sara (sales): customer retention and basket ideas from the business's own orders. Two deterministic findings:
+ * (1) good customers (several orders) who have been inactive longer than the window, a win-back task with a draft;
+ * (2) the product pair most often bought together in the last 90 days, a cross-sell / repeat-purchase suggestion.
+ * Never contacts customers; the draft is for the merchant. Customer details are not read: ids only.
+ */
+export default defineSkill({
+  key: "sales.customer_opportunities",
+  version: "1.0.0",
+  specialist: "sales",
+  kind: "monitor",
+  title: { en: "Customer opportunities", ar: "فرص العملاء" },
+  description: {
+    en: "Finds good customers who have gone quiet and the products customers most often buy together, and prepares a follow-up task with a message draft. It never contacts anyone.",
+    ar: "يجد العملاء الجيدين الذين انقطعوا والمنتجات التي يشتريها العملاء معًا غالبًا، ويجهّز مهمة متابعة مع مسودة رسالة. لا يتواصل مع أحد.",
+  },
+  triggers_text: { en: "Once a day.", ar: "مرة في اليوم." },
+  covers: ["sales.customer_opportunities@1"],
+  params: {
+    inactive_days: { type: "integer", min: 14, max: 365, default: 60, label: { en: "Quiet for (days)", ar: "منقطع منذ (أيام)" }, help: { en: "A customer with repeat orders and no activity for this long is flagged.", ar: "يُنبَّه إلى عميل لديه طلبات متكررة وبلا نشاط منذ هذه المدة." } },
+    min_orders: { type: "integer", min: 2, max: 20, default: 2, label: { en: "Orders to count as a good customer", ar: "طلبات لاعتباره عميلًا جيدًا" }, help: { en: "Customers with at least this many orders.", ar: "العملاء الذين لديهم هذا العدد من الطلبات على الأقل." } },
+  },
+  capabilities: ["customers.search", "orders.list", "memory.assignments.save", "memory.recommendations.propose"],
+  events: [],
+  schedule: { every_minutes: 1440 },
+  notify: "managers_and_owners",
+  async evaluate(ctx) {
+    const breaches: Breach[] = []
+    const c: any = await ctx.tryCall("customers.search", { limit: 100 })
+    let quiet = 0
+    if (c.ok) {
+      const rows = (c.data?.customers ?? c.data ?? []) as any[]
+      const cutoff = ctx.now.getTime() - Number(ctx.params.inactive_days) * dayMs
+      const list = rows.filter((x) => Number(x.orders_count) >= Number(ctx.params.min_orders) && x.last_activity_at && new Date(x.last_activity_at).getTime() < cutoff)
+      quiet = list.length
+      if (list.length) {
+        const spent = (x: any) => Number((x.total_spent ?? [])[0]?.amount ?? 0)
+        const top = list.sort((a, b) => spent(b) - spent(a)).slice(0, 5)
+        const advice: Advice = {
+          what: fill({ en: "{n} good customers have not been active for over {d} days.", ar: "{n} من العملاء الجيدين بلا نشاط منذ أكثر من {d} يومًا." }, { n: list.length, d: ctx.params.inactive_days }),
+          why: { en: "Bringing back an existing customer costs far less than finding a new one.", ar: "استعادة عميل حالي أقل كلفة بكثير من إيجاد عميل جديد." },
+          recommend: { en: "Send a short personal message to the top few, offering help or something new.", ar: "أرسل رسالة شخصية قصيرة لأهمهم، تعرض المساعدة أو جديدًا." },
+          specialist: "sales", action: { en: "Open customers.", ar: "افتح العملاء." }, target: { screen: "customers.list" },
+          supporting: [fact("Quiet customers", "عملاء منقطعون", list.length, "commerce_estimate"), fact("Quiet for", "منقطعون منذ", `${ctx.params.inactive_days}+ days`)],
+          prepared: [followupTask({ id: "win_back_customers", now: ctx.now, label: { en: "A task to win back these customers, with a draft", ar: "مهمة لاستعادة هؤلاء العملاء مع مسودة" }, title: "Win back quiet customers", detail: `Customers with ${ctx.params.min_orders}+ orders and no activity for ${ctx.params.inactive_days}+ days: ${top.map((x) => x.id).join(", ")}. Contact the top few personally.`, draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: "" }), priority: "normal", dueInDays: 3, target: { screen: "customers.list" } })],
+        }
+        breaches.push({ subject_key: `win_back:${monthKey(ctx.now)}`, subject_type: "business", subject_id: ctx.tenantId, severity: "info", data: { label: "Quiet customers", advice, kind: "win_back" } })
+      }
+    }
+    const orders = await pagedOrders(ctx, { since: new Date(ctx.now.getTime() - 90 * dayMs).toISOString() }, { pages: 3 })
+    const pairs = new Map<string, { a: string; b: string; n: number }>()
+    const nameOf = (i: any): string => String(i.title ?? "")
+    for (const o of orders) {
+      if (o.status === "canceled") continue
+      const t: string[] = [...new Set<string>((o.items ?? []).map(nameOf).filter(Boolean))].sort().slice(0, 8)
+      for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) { const k = `${t[i]}|${t[j]}`; const p = pairs.get(k) ?? { a: t[i], b: t[j], n: 0 }; p.n++; pairs.set(k, p) }
+    }
+    const best = [...pairs.values()].sort((x, y) => y.n - x.n)[0]
+    if (best && best.n >= 3) {
+      const advice: Advice = {
+        what: fill({ en: "{a} and {b} were bought together {n} times in the last 90 days.", ar: "{a} و{b} اشتُريا معًا {n} مرات خلال آخر 90 يومًا." }, { a: best.a, b: best.b, n: best.n }),
+        why: { en: "Customers who buy one often welcome the other.", ar: "العملاء الذين يشترون أحدهما يرحبون غالبًا بالآخر." },
+        recommend: { en: "Suggest the second product to customers who bought the first, or offer them as a bundle.", ar: "اقترح المنتج الثاني على من اشترى الأول، أو اعرضهما كحزمة." },
+        specialist: "sales", action: { en: "Open products.", ar: "افتح المنتجات." }, target: { screen: "products.list" },
+        supporting: [fact("Bought together", "اشتُريا معًا", best.n, "commerce_estimate"), fact("Window", "الفترة", "90 days")],
+        prepared: [followupTask({ id: "cross_sell", now: ctx.now, label: { en: "A task to suggest this pairing, with a draft", ar: "مهمة لاقتراح هذا الثنائي مع مسودة" }, title: `Suggest ${best.b} to buyers of ${best.a}`, detail: `${best.a} and ${best.b} were bought together ${best.n} times in 90 days.`, draft: draftOf("repeat_purchase", { biz: ctx.tenant.name ?? "us", a: best.a, b: best.b }), priority: "low", dueInDays: 7, target: { screen: "products.list" } })],
+      }
+      breaches.push({ subject_key: `cross_sell:${monthKey(ctx.now)}`, subject_type: "business", subject_id: ctx.tenantId, severity: "info", data: { label: "Products bought together", advice, kind: "cross_sell" } })
+    }
+    return { breaches, decision: { quiet_customers: quiet, orders_scanned: orders.length, best_pair: best ? best.n : 0 } }
+  },
+  notice(_ctx, kind, eps) {
+    if (kind !== "opened") return null
+    return adviceNotice({ one: { en: "A customer opportunity", ar: "فرصة مع العملاء" }, many: (n) => ({ en: `${n} customer opportunities`, ar: `${n} فرص مع العملاء` }) }, eps)
+  },
+  recommend: (_ctx, e) => (e.data?.kind === "cross_sell" && e.data?.advice ? adviceRecommendation("marketing", e.data.advice, [{ source: "orders.list", summary: "Most frequent product pair in the last 90 days" }]) : null),
+})

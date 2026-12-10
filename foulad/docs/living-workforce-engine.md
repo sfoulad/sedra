@@ -94,6 +94,20 @@ check before every apply fail otherwise).
 | --- | --- | --- | --- |
 | `inventory.stock_watch` | safe | on | Reads stock; restock task for the team. |
 | `sales.preparation_watch` | safe | on | Reads orders; late-preparation alert and task. |
+| `sales.new_order_check` | safe | on | Reads orders and stock; flags a missing delivery address or phone and oversold items; task with a draft. See contracts/workforce-sales-intelligence.md. |
+| `sales.delivery_confirmation` | safe | on | Reads shipped orders; asks the merchant to confirm delivery, never infers it. See contracts/workforce-sales-intelligence.md. |
+| `sales.order_exception_watch` | safe | on | Orders needing action and open return requests; resolution task. See contracts/workforce-sales-intelligence.md. |
+| `sales.cancellation_request` | safe | on | Open cancellation requests; prepares accept or decline for the manager. See contracts/workforce-sales-intelligence.md. |
+| `sales.pickup_ready` | safe | on | Preparing too long (mark ready) and ready but uncollected (task). See contracts/workforce-sales-intelligence.md. |
+| `sales.booking_no_show` | safe | on | Repeat no-shows; prepares a customer note. See contracts/workforce-sales-intelligence.md. |
+| `sales.booking_reminders` | safe | on | Appointments with no staff or unconfirmed. See contracts/workforce-sales-intelligence.md. |
+| `sales.vendor_fulfilment_sla` | safe | on | Marketplace vendor orders late. See contracts/workforce-sales-intelligence.md. |
+| `sales.daily_demand_outlook` | safe | on | Tomorrow's expected demand. See contracts/workforce-sales-intelligence.md. |
+| `sales.quotation_followup` | safe | on | Sent quotations expiring or unanswered (ledger). See contracts/workforce-sales-intelligence.md. |
+| `sales.sales_trend` | safe | on | Weekly growth or decline. See contracts/workforce-sales-intelligence.md. |
+| `sales.customer_opportunities` | safe | on | Quiet good customers and products bought together. See contracts/workforce-sales-intelligence.md. |
+| `sales.receivables_followup` | safe | on | Instalments due and customer credit exposure (ledger). See contracts/workforce-sales-intelligence.md. |
+| `sales.discount_impact` | safe | on | Discount share of sales. See contracts/workforce-sales-intelligence.md. |
 | `finance.unpaid_followup` | safe | on | Reads transactions; tells the team and adds a task. Never records money; no customer reminder. |
 | `manager.approvals_watch` | safe | on | Reads pending approvals; reminds owners; never decides one. |
 | `manager.daily_briefing` | safe | on | Reads the briefing report; sends it to managers and owners; AI step off. |
