@@ -154,6 +154,11 @@ export const APPROVAL_ONLY_NOTE = "Recording, confirming, refunding and reversin
 export const HUMAN_ONLY_ONBOARDING: Record<string, string> = {
   "POST /sedra/app/auth/phone": "Phone verification is completed by the person (SMS code) in the Sedra app.",
   "POST /sedra/app/me/phone": "Phone verification is completed by the person (SMS code) in the Sedra app.",
+  "GET /sedra/app/me/username": "A person's own platform username is managed by that person in the Sedra app; assistants have no personal identity.",
+  "POST /sedra/app/me/username": "Claiming a username is a personal identity action done by the person in the Sedra app.",
+  "PATCH /sedra/app/me/username": "Choosing whether to be found by username is a personal setting changed by the person in the Sedra app.",
+  "GET /sedra/app/me/username/check": "Username availability is a personal identity check done by the person in the Sedra app.",
+  "GET /sedra/app/helpdesk/people/{username}": "Exact username lookup reveals a person's display name only to signed-in support staff; assistants cannot look people up.",
   "POST /sedra/app/me/customer-account": "Linking identities needs proof from the person in both accounts.",
   "POST /sedra/app/onboarding/provision": "Creating a business includes accepting the merchant terms (legal declaration); done by the person.",
   "POST /sedra/app/onboarding/invitation": "Registration invitations are redeemed by the invited person.",
