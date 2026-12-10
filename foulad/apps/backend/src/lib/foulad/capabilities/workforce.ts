@@ -10,6 +10,7 @@ import { specialistForCapability } from "../office"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { assertLeastPrivilege, dbNow, getSkill, listSkills, nextSlot, runNow, settingOf, tenantInfo } from "../workforce"
 import { paramsSchema, resolveParams } from "../workforce/params"
+import { emptyPerf, performanceBetween, trendOf } from "../workforce/performance"
 
 /**
  * Living Workforce (lib/foulad/workforce): one set of capabilities for the Sedra app and MCP. Each specialist (role
@@ -233,6 +234,47 @@ defineCapability({
             ai: { runs: rr?.ai_runs ?? 0, input_tokens: rr?.input_tokens ?? 0, output_tokens: rr?.output_tokens ?? 0, cost_usd: ((rr?.cost_usd_e4 ?? 0) / 10000).toFixed(4) },
           },
         }
+      }),
+    }
+  },
+})
+
+defineCapability({
+  name: "workforce.performance.get",
+  title: "How each specialist performed",
+  description: "Per specialist (role key, with the merchant's name for it): measures over the last period_days (1 to 365, default 30) and for the period before it of the same length, with the change between them. Runs (total, succeeded, failed, success rate, average duration), alerts (raised, resolved, resolution rate, escalated, median minutes to resolve), tasks (created, completed) and AI runs with cost. Real runs only (dry runs are excluded); a rate is null when there is nothing to divide by. Read-only, from the engine's own records.",
+  ...READ,
+  input: z.object({ specialist: Specialist.optional(), period_days: z.number().int().min(1).max(365).default(30) }).strict(),
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    const t = ctx.tenantId!
+    const keys = i.specialist ? [i.specialist] : (SPECIALIST_KEYS as string[])
+    const now = new Date()
+    const curFrom = new Date(now.getTime() - i.period_days * 864e5)
+    const prevFrom = new Date(curFrom.getTime() - i.period_days * 864e5)
+    const tasks = await c.resolve(BUSINESS_MEMORY_MODULE).listBusinessAssignments({ tenant_id: t, source_actor_id: keys.map((k) => `sedra_workforce:${t}:${k}`) }, { take: 5000, select: ["id", "source_actor_id", "completed_at", "created_at", "status"] }).catch(() => [])
+    const stats = (from: Date, to: Date) => {
+      const m = new Map<string, { created: number; completed: number }>()
+      for (const x of tasks as any[]) {
+        const k = String(x.source_actor_id).split(":").pop() as string
+        const e = m.get(k) ?? { created: 0, completed: 0 }
+        if (+new Date(x.created_at) >= +from && +new Date(x.created_at) < +to) e.created++
+        if (x.status === "done" && x.completed_at && +new Date(x.completed_at) >= +from && +new Date(x.completed_at) < +to) e.completed++
+        m.set(k, e)
+      }
+      return m
+    }
+    const [cur, prev, office] = await Promise.all([
+      performanceBetween(c, t, curFrom, now, stats(curFrom, now)),
+      performanceBetween(c, t, prevFrom, curFrom, stats(prevFrom, curFrom)),
+      officeSettingsOf(c, t).then((r) => r.office, () => null),
+    ])
+    return {
+      period_days: i.period_days, from: curFrom.toISOString(), to: now.toISOString(), previous_from: prevFrom.toISOString(),
+      specialists: SPECIALIST_DEFAULTS.filter((d) => keys.includes(d.key)).map((d) => {
+        const id = identityOf(t, d, office)
+        const a = cur.get(d.key) ?? emptyPerf(), b = prev.get(d.key) ?? emptyPerf()
+        return { key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, current: a, previous: b, change: trendOf(a, b) }
       }),
     }
   },
