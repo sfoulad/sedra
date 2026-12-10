@@ -62,7 +62,7 @@ describe("finance.vat_return_readiness", () => {
     const { ctx, skill, calls } = fake("finance.vat_return_readiness", base)
     const ev = await skill.evaluate!(ctx)
     expect(ev.breaches).toHaveLength(1)
-    const b = ev.breaches[0]
+    const b: any = ev.breaches[0]
     expect(b.subject_key).toBe("finance.vat_return:2026-07-01:2026-09-30")
     expect(b.data.vat_return_preview.not_a_filing).toBe(true)
     expect(b.data.vat_return_preview.steps.map((s: any) => s.key)).toEqual(["prepare", "file", "close_period"])
@@ -75,7 +75,7 @@ describe("finance.vat_return_readiness", () => {
   })
   it("flags what is missing or unsynced instead of calling the return ready", async () => {
     const { ctx, skill } = fake("finance.vat_return_readiness", { ...base, caps: { ...base.caps, "accounting.sync_status": { outbox: { pending: 3 } } } })
-    const b = (await skill.evaluate!(ctx)).breaches[0]
+    const b: any = (await skill.evaluate!(ctx)).breaches[0]
     expect(b.severity).toBe("warning")
     expect(b.data.vat_return_preview.status).toBe("needs_attention")
     expect(b.data.vat_return_preview.discrepancies.map((d: any) => d.code)).toContain("unsynced_pending")
@@ -202,7 +202,7 @@ describe("finance.month_end_close", () => {
   it("builds a checklist for last month, separates closing from filing, and prepares no ledger change", async () => {
     const f = fake("finance.month_end_close", { reports, caps: { "accounting.sync_status": { outbox: { pending: 0, dead_letter: 0, reconciliation_required: 0, held_closed_period: 0 } } } })
     ;(f.ctx as any).now = new Date("2026-12-03T10:00:00Z")
-    const b = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    const b: any = (await f.skill.evaluate!(f.ctx)).breaches[0]
     expect(b.subject_key).toBe("finance.month_end:2026-11")
     expect(b.data.checklist.map((i: any) => i.state)).toEqual(["ok", "ok", "ok", "attention"])
     expect(adviceOf(b).recommend.en).toMatch(/separate step after you have filed/i)
@@ -211,7 +211,7 @@ describe("finance.month_end_close", () => {
   it("marks what it cannot see as not available and stays quiet outside the first days of the month", async () => {
     const f = fake("finance.month_end_close", { reports: { balance_sheet: {} } })
     ;(f.ctx as any).now = new Date("2026-12-03T10:00:00Z")
-    expect((await f.skill.evaluate!(f.ctx)).breaches[0].data.checklist.map((i: any) => i.state)).toEqual(["unknown", "unknown", "unknown", "unknown"])
+    expect(((await f.skill.evaluate!(f.ctx)).breaches[0] as any).data.checklist.map((i: any) => i.state)).toEqual(["unknown", "unknown", "unknown", "unknown"])
     const g = fake("finance.month_end_close", { reports })
     ;(g.ctx as any).now = new Date("2026-12-15T10:00:00Z")
     expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
