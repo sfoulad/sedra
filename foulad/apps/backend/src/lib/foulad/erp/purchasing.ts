@@ -17,7 +17,7 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
@@ -28,6 +28,9 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
   "bank.statement_imported": { prefix: "stmt", suffix: "imported" },
   "vat.period_closed": { prefix: "vatc", suffix: "closed" },
+  "cost_center.upserted": { prefix: "cc", suffix: "upserted" },
+  "asset.acquired": { prefix: "asset", suffix: "acquired" },
+  "budget.set": { prefix: "bud", suffix: "set" },
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
@@ -52,6 +55,12 @@ export function decimalOf(v: unknown, field: string): number {
   const s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : typeof v === "string" ? v.trim() : ""
   if (!/^\d{1,10}(\.\d{1,3})?$/.test(s)) throw unprocessable(`${field}: a positive decimal with at most 3 decimal places`)
   return Number(s)
+}
+
+/** Like decimalOf, but zero is allowed (a salvage value). */
+export function decimalOfOrZero(v: unknown, field: string): number {
+  if (Number(v) === 0 && /^0(\.0{1,3})?$/.test(String(v).trim())) return 0
+  return decimalOf(v, field)
 }
 
 const realDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
@@ -91,6 +100,10 @@ export type StatementLineInput = { date: string; description?: string; reference
 export type StatementInput = { bank_account_code: string; lines: StatementLineInput[] }
 export type VatCloseInput = { period_start: string; period_end: string; return_reference: string }
 
+export type CostCenterInput = { code: string; name_en: string; parent_code?: string }
+export type AssetInput = { date: string; name: string; category: string; cost: string | number; salvage_value?: string | number; useful_life_months: number; paid_from?: "bank" | "cash"; cost_center?: string }
+export type BudgetInput = { category: string; year: number; amount: string | number; cost_center?: string }
+
 const optional = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "")) as Partial<T>
 
 export function buildDepartmentEvent(eventId: string, i: DepartmentInput) {
@@ -98,6 +111,19 @@ export function buildDepartmentEvent(eventId: string, i: DepartmentInput) {
 }
 export function buildBankAccountEvent(eventId: string, i: BankAccountInput) {
   return check({ type: "bank_account.upserted", event_id: eventId, code: i.code, account_name: i.account_name, bank_name: i.bank_name, ...optional({ iban: i.iban?.replace(/\s+/g, "").toUpperCase(), account_number: i.account_number, is_default: i.is_default }) }, false)
+}
+export function buildCostCenterEvent(eventId: string, i: CostCenterInput) {
+  return check({ type: "cost_center.upserted", event_id: eventId, code: i.code, name_en: i.name_en, ...optional({ parent_code: i.parent_code }) }, false)
+}
+export function buildAssetEvent(eventId: string, i: AssetInput) {
+  return check({
+    type: "asset.acquired", event_id: eventId, date: i.date, name: i.name, category: i.category, cost: decimalOf(i.cost, "cost"),
+    ...(i.salvage_value !== undefined && i.salvage_value !== null && i.salvage_value !== "" ? { salvage_value: decimalOfOrZero(i.salvage_value, "salvage_value") } : {}),
+    useful_life_months: i.useful_life_months, ...optional({ paid_from: i.paid_from, cost_center: i.cost_center }),
+  })
+}
+export function buildBudgetEvent(eventId: string, i: BudgetInput) {
+  return check({ type: "budget.set", event_id: eventId, category: i.category, year: i.year, amount: decimalOf(i.amount, "amount"), ...optional({ cost_center: i.cost_center }) }, false)
 }
 export function buildStatementEvent(eventId: string, i: StatementInput) {
   const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({
@@ -209,6 +235,17 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
     }
     return { type: kind, event: ev, dependsOn: dep }
   }
+  if (kind === "cost_center.upserted" || kind === "asset.acquired" || kind === "budget.set") {
+    const ev: any = kind === "cost_center.upserted" ? buildCostCenterEvent(eventId, input) : kind === "asset.acquired" ? buildAssetEvent(eventId, input) : buildBudgetEvent(eventId, input)
+    const ref = kind === "cost_center.upserted" ? ev.parent_code : ev.cost_center
+    const dep: string[] = []
+    if (ref) {
+      const found = await liveEvent(ctx.container, ctx.tenantId!, "cost_center.upserted", "code", String(ref), eventId)
+      if (!found) throw new FouladError("not_found", "No cost center with this code is recorded for this business", { reason: "cost_center_not_found" })
+      dep.push(found)
+    }
+    return { type: kind, event: ev, dependsOn: dep }
+  }
   if (kind === "bank_account.upserted") return { type: kind, event: buildBankAccountEvent(eventId, input), dependsOn: [] }
   if (kind === "bank.statement_imported") {
     const ev = buildStatementEvent(eventId, input)
@@ -292,6 +329,9 @@ function summaryOf(row: any) {
   if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
   if (row.type === "department.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
+  if (row.type === "cost_center.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
+  if (row.type === "asset.acquired") return { date: p.date ?? null, name: p.name ?? null, category: p.category ?? null, cost: moneyStr(p.cost), useful_life_months: p.useful_life_months ?? null, cost_center: p.cost_center ?? null }
+  if (row.type === "budget.set") return { category: p.category ?? null, year: p.year ?? null, amount: moneyStr(p.amount), cost_center: p.cost_center ?? null }
   if (row.type === "bank_account.upserted") return { code: p.code ?? null, account_name: p.account_name ?? null, bank_name: p.bank_name ?? null, is_default: p.is_default ?? null }
   if (row.type === "bank.statement_imported") return { bank_account_code: p.bank_account_code ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
   if (row.type === "vat.period_closed") return { period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null }
