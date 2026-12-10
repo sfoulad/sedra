@@ -315,6 +315,15 @@ medusaIntegrationTestRunner({
         expect((await execute("manager.approvals_watch")).data.run.outcome).toMatchObject({ resolved: 1 })
       })
 
+      it("Khalid reads of manager-level accounting data are allowed for the specialist and reported as not active, not as refused", async () => {
+        await configure("manager.financial_health_watch")
+        const run = (await execute("manager.financial_health_watch")).data.run
+        expect(run.status).toBe("succeeded")
+        const d = run.decision ?? run.outcome?.decision ?? {}
+        expect(JSON.stringify(d)).not.toContain("unavailable")
+        expect(d.books).toMatchObject({ available: false, state: "none" })
+      })
+
       it("Khalid round 1: a behind objective and a blocked task open once with advice metadata, a recommendation and an audit trail; tenant isolated", async () => {
         const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
         const src = { source_type: "person", source_actor_id: ctx.ownerId, source_channel: "app" } as any

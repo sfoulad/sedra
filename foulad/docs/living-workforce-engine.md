@@ -166,6 +166,8 @@ additive in the profile's notification categories.
 4. Merchants switch skills on or off in the app. Tasks need the Business Workspace; while its kill switch `SEDRA_DISABLE_BUSINESS_WORKSPACE` is set, the task step
    is recorded as refused (`feature_disabled`) and the notification is still sent.
 
+Specialist role: a skill's system actor holds the operator role, raised to the highest role required by the READ capabilities the skill declares (for example manager for `finance.installments.outstanding`, `accounting.sync_status`, `finance.erp_report`). Sensitive and human-only capabilities are never callable by a skill.
+
 ### Prepared actions (actionable intelligence standard)
 
 A piece of advice may carry up to two prepared actions (`advice.prepared`, also sent as `prepared_actions` in the notification data, each with `advice_index`): `{id, label, preview, capability, input, requires_approval, target}`. Khalid never runs them. The merchant runs the exact capability and input as themselves through the normal pipeline, so permissions, approvals, Face ID and financial controls apply unchanged; `requires_approval: true` tells the app the capability goes through an approval. The first prepared action is also recorded on the recommendation as `proposed_action` (policy-checked by `memory.recommendations.propose`).
