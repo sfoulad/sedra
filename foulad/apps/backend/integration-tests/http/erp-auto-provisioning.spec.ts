@@ -352,7 +352,7 @@ medusaIntegrationTestRunner({
         expect(((await emitOrderInvoiced(c(), later.id, null, ON)) as any).row.status).toBe("pending")
       })
 
-      it("money moved after the books started on an earlier order is posted or kept for reconciliation, never lost", async () => {
+      it("money moved after the books started on an earlier order is is sent to the books, never lost", async () => {
         const old = await orderOf(t.A)
         await requestAutoProvisioning(c(), ON)
         await new Promise((r) => setTimeout(r, 20))
@@ -362,27 +362,19 @@ medusaIntegrationTestRunner({
         expect(adv.row).toMatchObject({ type: "deposit.received", status: "pending", event_id: "pay_pay_late:advance:capt_pay_late", depends_on: [] })
         expect(adv.row.payload).toMatchObject({ amount: 5, walkin_key: "walkin" })
         expect(adv.row.payload.order_id).toBeUndefined()
-        // A refund after the books started: no document to post it against yet; kept with its figures, flagged.
+        // A refund after the books started on an order placed before them is sent (it posts against Opening Balance Equity),
+        // no longer parked for reconciliation. The invoice of the earlier order stays out of the books (pre_ledger).
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refund_late', 2, '{"value":"2","precision":20}'::jsonb, 'pay_late', 'user_x', 'succeeded', now(), now())`)
         const [ref] = (await emitPaymentRefunded(c(), "pay_late", null, ON)) as any
-        expect(ref.row).toMatchObject({ status: "skipped", last_error_reason: "reconciliation_required" })
-        expect(ref.row.meta).toMatchObject({ reconciliation_required: true, movement: { amount: "2", currency: "bhd", direction: "out" } })
-        // The invoice of the earlier order stays out of the books (pre_ledger).
+        expect(ref.row).toMatchObject({ type: "payment.refunded", status: "pending" })
         expect(((await emitOrderInvoiced(c(), old.id, null, ON)) as any).row).toMatchObject({ status: "skipped", last_error_reason: "pre_ledger" })
-        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 1, dead_letter: 0 })
-        expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(1)
-        // R1: bank reconciliation lists it as an unposted reconciling item, with exact decimal totals and a date cut-off.
-        await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refund_late2', 0.1, '{"value":"0.1","precision":20}'::jsonb, 'pay_late', 'user_x', 'succeeded', now(), now())`)
-        await emitPaymentRefunded(c(), "pay_late", null, ON)
-        const rec = await reconcilingItems(c(), t.A.tenant.id)
-        expect(rec).toMatchObject({ count: 2, has_more: false, totals: [{ currency: "bhd", count: 2, in: "0", out: "2.1" }] })
-        expect(rec.items[0]).toMatchObject({ type: "payment.refunded", source_id: "refund_late", amount: "2", currency: "bhd", direction: "out" })
-        expect(rec.items[0].date).toEqual(expect.any(String))
-        expect((await reconcilingItems(c(), t.A.tenant.id, "2000-01-01")).count).toBe(0)
+        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 0, dead_letter: 0 })
+        expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(0)
+        expect((await reconcilingItems(c(), t.A.tenant.id)).count).toBe(0)
         expect((await reconcilingItems(c(), t.B.tenant.id)).count).toBe(0)
         // The sweep adds nothing more (the advance counts as the capture's fact).
         await sweepMissingFacts(c(), { env: ON, skipMaster: true })
-        expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(4)
+        expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(3)
       })
 
       it("the emergency switch pauses every new start but never the ledgers that run", async () => {

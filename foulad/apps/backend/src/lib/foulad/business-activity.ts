@@ -65,6 +65,7 @@ export const ACTIVITY_KINDS: Record<string, Kind> = {
   "finance.bank_accounts.upsert": k("bank_account.added", "payment", "Bank account added", "تمت إضافة حساب بنكي"),
   "finance.bank_statements.import": k("bank.statement_imported", "payment", "Bank statement imported", "تم استيراد كشف حساب بنكي"),
   "finance.vat.close_period": k("vat.period_closed", "report", "VAT period closed", "تم إغلاق فترة ضريبة القيمة المضافة"),
+  "finance.opening_receivables.import": k("opening_receivables.imported", "report", "Opening receivables imported", "تم استيراد الأرصدة الافتتاحية للذمم المدينة"),
   "finance.bank.clear": k("bank.cleared", "payment", "Bank items reconciled", "تمت مطابقة بنود البنك"),
   "finance.quotations.send": k("quotation.sent", "quotation", "Quotation sent", "تم إرسال عرض سعر"),
   "finance.quotations.convert": k("quotation.converted", "quotation", "Quotation turned into an order", "تم تحويل عرض السعر إلى طلب"),
