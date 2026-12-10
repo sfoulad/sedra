@@ -10,6 +10,7 @@ const now = new Date("2026-12-10T10:00:00Z")
 const tenant = { id: "ten_1", name: "Shop", currency: "bhd", timezone: "Asia/Bahrain", default_locale: "en", is_test: false, created_at: "2026-10-01T00:00:00Z", status: "active" }
 /** Capabilities a skill must never list: they exist only as prepared actions a person approves. */
 const NEVER_DECLARED = ["finance.vat.close_period", "finance.purchases.pay", "finance.bank.clear", "accounting.retry_failed", "finance.expenses.delete", "finance.budgets.set", "finance.assets.acquire"]
+export const ZAIN_BATCH3 = ["finance.customer_credit_risk", "finance.cash_forecast", "finance.financial_ratios", "finance.recurring_expenses", "finance.data_integrity", "finance.monthly_briefing"]
 export const ZAIN_BATCH2 = ["finance.cash_runway", "finance.cost_centre_pl", "finance.fixed_assets_watch", "finance.quotation_to_invoice", "finance.month_end_close"]
 export const ZAIN_BATCH1 = ["finance.vat_return_readiness", "finance.supplier_bills_due", "finance.payables_ageing", "finance.bank_reconciliation_gap", "finance.expense_anomalies"]
 
@@ -37,7 +38,7 @@ const caps = (b: any) => adviceOf(b).prepared.map((p: any) => p.capability)
 
 describe("Zain: registration and least privilege", () => {
   it("every registered Zain skill is safe, default-on, bilingual, finance, with known targets and no sensitive capability declared", () => {
-    for (const k of [...ZAIN_BATCH1, ...ZAIN_BATCH2]) {
+    for (const k of [...ZAIN_BATCH1, ...ZAIN_BATCH2, ...ZAIN_BATCH3]) {
       const s = getSkill(k)!
       expect(s).toBeDefined()
       expect(s.specialist).toBe("finance")
@@ -215,5 +216,128 @@ describe("finance.month_end_close", () => {
     const g = fake("finance.month_end_close", { reports })
     ;(g.ctx as any).now = new Date("2026-12-15T10:00:00Z")
     expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.customer_credit_risk", () => {
+  const ageing = { customers: [
+    { customer: "Acme Trading", customer_id: "cus_a", total: "800", not_due: "100", d90_plus: "300", ledger_balance: "800" },
+    { customer: "Small Co", customer_id: "cus_b", total: "300", not_due: "300", d90_plus: "0" },
+  ] }
+  const behaviour = { customers: [{ customer_id: "cus_a", late_payments: 4, avg_days_late: 40 }] }
+  it("rates a high-risk customer with stated reasons, prepares only a task, and reads the Business classification", async () => {
+    const f = fake("finance.customer_credit_risk", { reports: { receivables_ageing: ageing, customer_payment_behaviour: behaviour }, caps: { "customers.search": { customers: [{ id: "cus_a", kind: "business", business: { payment_terms_days: 30 } }] } } })
+    const ev = await f.skill.evaluate!(f.ctx)
+    const b: any = ev.breaches.find((x: any) => x.subject_key === "finance.credit_risk:cus_a")
+    expect(b.data.risk_tier).toBe("high")
+    expect(b.data.customer_kind).toBe("business")
+    expect(adviceOf(b).supporting.some((x: any) => x.label.en === "Agreed terms (days)" && x.value === "30")).toBe(true)
+    expect(caps(b)).toEqual(["memory.assignments.save"])
+    expect(ev.breaches.some((x: any) => x.subject_key.startsWith("finance.credit_concentration"))).toBe(true)
+  })
+  it("never invents a classification when it cannot be read, and uses keys that cannot collide with Sara", async () => {
+    const f = fake("finance.customer_credit_risk", { reports: { receivables_ageing: ageing, customer_payment_behaviour: behaviour } })
+    const ev = await f.skill.evaluate!(f.ctx)
+    const b: any = ev.breaches[0]
+    expect(b.data.customer_kind).toBeNull()
+    expect(ev.breaches.every((x: any) => !x.subject_key.startsWith("credit_exposure") && x.subject_key.startsWith("finance."))).toBe(true)
+  })
+  it("is silent without a ledger", async () => {
+    const f = fake("finance.customer_credit_risk", {})
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.cash_forecast", () => {
+  const reports = {
+    cash_flow: { closing_cash: "100.000", net_change: "0" },
+    receivables: { rows: [{ invoice: "S1", customer: "Acme", due_date: "2027-02-15", total: "500", outstanding: "500" }] },
+    payables: { invoices: [{ invoice: "P1", supplier: "Gulf Paper", due_date: "2026-12-20", outstanding: "400" }] },
+    payment_plans: { plans: [] }, commitments: { open_purchase_orders: [] }, receivables_ageing: { customers: [] }, customer_payment_behaviour: { customers: [] },
+  }
+  it("says projected figures are projections, keeps the actual balance apart, ships assumptions, and warns on the first negative date", async () => {
+    const f = fake("finance.cash_forecast", { reports })
+    const b: any = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    expect(b.data.forecast.kind).toBe("projection")
+    expect(b.data.forecast.assumptions.length).toBeGreaterThan(3)
+    const sup = adviceOf(b).supporting
+    expect(sup.find((x: any) => x.label.en === "Cash and bank today").source).toBe("accounting")
+    expect(sup.filter((x: any) => x.label.en.startsWith("Cash in")).every((x: any) => x.source === "projection")).toBe(true)
+    expect(adviceOf(b).what.en).toMatch(/^Projected: your cash goes below zero on 2026-12-20/)
+    expect(b.data.missing).toContain("expenses")
+  })
+  it("is silent when cash stays positive, and when the cash balance cannot be read", async () => {
+    const f = fake("finance.cash_forecast", { reports: { ...reports, payables: { invoices: [] } } })
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+    const g = fake("finance.cash_forecast", { reports: { payables: reports.payables } })
+    expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.financial_ratios", () => {
+  it("flags a risk with its figures as accounting, and reports unavailable components as such", async () => {
+    const f = fake("finance.financial_ratios", { reports: { profit_and_loss: { total_income: "1000", total_expenses: "1200", net_profit: "-200", expenses: [{ account: "Rent", amount: "1200" }] } } })
+    const b: any = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    expect(b.subject_key).toBe("finance.ratios:2026-12")
+    const gm = b.data.ratios.find((r: any) => r.key === "gross_margin")
+    expect(gm.value).toBeNull()
+    expect(adviceOf(b).supporting.every((x: any) => x.source === "accounting")).toBe(true)
+  })
+  it("is silent when nothing is at risk", async () => {
+    const f = fake("finance.financial_ratios", { reports: { profit_and_loss: { total_income: "1000", total_expenses: "500", net_profit: "500", expenses: [] } } })
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.recurring_expenses", () => {
+  const rent = (d: string, a = "500") => ({ id: `r${d}`, date: d, amount: a, category: "rent", category_label: "Rent", supplier: "Landlord" })
+  it("flags a regular monthly expense that is missing", async () => {
+    const f = fake("finance.recurring_expenses", { caps: { "finance.expenses.list": { expenses: [rent("2026-08-01"), rent("2026-09-01"), rent("2026-10-01")], next_cursor: null } } })
+    const ev = await f.skill.evaluate!(f.ctx)
+    expect(ev.breaches).toHaveLength(1)
+    expect(adviceOf(ev.breaches[0]).what.en).toMatch(/was expected on .* and has not been recorded/)
+  })
+  it("is quiet when the expense arrived", async () => {
+    const f = fake("finance.recurring_expenses", { caps: { "finance.expenses.list": { expenses: [rent("2026-09-01"), rent("2026-10-01"), rent("2026-11-01"), rent("2026-12-01")], next_cursor: null } } })
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.data_integrity", () => {
+  it("reports an unbalanced book and held entries, repeats nothing Khalid owns, and changes nothing", async () => {
+    const f = fake("finance.data_integrity", { reports: { balance_sheet: { balanced: false, total_assets: "10", total_liabilities: "4", total_equity: "5" }, trial_balance: { total_debit: "10", total_credit: "10" } }, caps: { "accounting.sync_status": { outbox: { dead_letter: 4, held_closed_period: 2 }, reconcile: {} } } })
+    const ev = await f.skill.evaluate!(f.ctx)
+    expect(ev.breaches.map((b: any) => b.subject_key)).toEqual(["finance.integrity:balance_sheet", "finance.integrity:held_closed_period"])
+    expect(ev.breaches.every((b: any) => caps(b).join() === "memory.assignments.save")).toBe(true)
+  })
+  it("is silent when everything balances", async () => {
+    const f = fake("finance.data_integrity", { reports: { balance_sheet: { balanced: true }, trial_balance: { total_debit: "10", total_credit: "10" } }, caps: { "accounting.sync_status": { outbox: {}, reconcile: {} } } })
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.monthly_briefing", () => {
+  const reports = { profit_and_loss: { total_income: "5000", total_expenses: "3000", net_profit: "2000" }, cash_flow: { closing_cash: "1500" }, receivables_ageing: { customers: [{ total: "400", not_due: "100" }] }, payables: { invoices: [{ outstanding: "250", due_date: "2026-12-01" }] } }
+  const withDb = (f: any, day: string) => {
+    f.ctx.now = new Date(`${day}T10:00:00Z`)
+    f.ctx.container = { resolve: () => ({ raw: async () => ({ rows: [{ n: 3 }] }) }) }
+    f.ctx.tenant = { ...tenant }
+    return f
+  }
+  it("delivers once on the chosen day with accounting figures only, and is skipped on other days", async () => {
+    const f = withDb(fake("finance.monthly_briefing", { reports }), "2026-12-03")
+    const out: any = await f.skill.run!(f.ctx)
+    expect(out.decision.month).toBe("2026-11")
+    expect(f.notified).toHaveLength(1)
+    expect(f.notified[0].n.body.en).toMatch(/profit 2000\.000 BHD/)
+    expect(f.notified[0].to).toBe("managers_and_owners")
+    const g = withDb(fake("finance.monthly_briefing", { reports }), "2026-12-04")
+    expect((await g.skill.run!(g.ctx) as any).decision.skipped).toBe("not_the_day")
+    expect(g.notified).toHaveLength(0)
+  })
+  it("sends nothing without a ledger", async () => {
+    const f = withDb(fake("finance.monthly_briefing", {}), "2026-12-03")
+    expect((await f.skill.run!(f.ctx) as any).decision.skipped).toBe("ledger_unavailable")
+    expect(f.notified).toHaveLength(0)
   })
 })

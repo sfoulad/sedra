@@ -89,6 +89,12 @@ export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
   { skill_key: "finance.fixed_assets_watch", classification: "safe", default: "on", reason: `Reads the fixed assets report; adds a task only. Posts nothing. ${INTERNAL}` },
   { skill_key: "finance.quotation_to_invoice", classification: "safe", default: "on", reason: `Reads converted quotations; adds an invoicing task. Silent without a ledger. ${INTERNAL}` },
   { skill_key: "finance.month_end_close", classification: "safe", default: "on", reason: `Reads balance sheet, trial balance, bank reconciliation and sync status; adds a review task. Closes and files nothing. ${INTERNAL}` },
+  { skill_key: "finance.customer_credit_risk", classification: "safe", default: "on", reason: `Reads receivables ageing, payment behaviour and customer classification; adds a review task. Sends no message to any customer. ${INTERNAL}` },
+  { skill_key: "finance.cash_forecast", classification: "safe", default: "on", reason: `Reads ledger reports and recorded expenses; adds a planning task. Projections are labelled as such. ${INTERNAL}` },
+  { skill_key: "finance.financial_ratios", classification: "safe", default: "on", reason: `Reads ledger reports; adds a review task. Computes ratios with disclosed formulas. ${INTERNAL}` },
+  { skill_key: "finance.recurring_expenses", classification: "safe", default: "on", reason: `Reads recorded expenses; adds a check task. ${INTERNAL}` },
+  { skill_key: "finance.data_integrity", classification: "safe", default: "on", reason: `Reads balance sheet, trial balance and sync status; adds review tasks. Changes nothing in the books. ${INTERNAL}` },
+  { skill_key: "finance.monthly_briefing", classification: "safe", default: "on", reason: `Reads ledger reports and sends one briefing a month to owners and managers. No AI, no writes. ${INTERNAL}` },
   { skill_key: "sales.discount_impact", classification: "safe", default: "on", reason: `Reads promotion performance and the sales summary; reports a large discount share. ${INTERNAL}` },
   { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
 ]
