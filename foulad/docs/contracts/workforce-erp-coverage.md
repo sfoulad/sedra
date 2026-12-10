@@ -32,3 +32,7 @@ Khalid's financial health watch uses overdue instalments, ledger sync and refund
 1. Defect, fixed in PR 303: the watch could not read those accounting capabilities at all (the specialist was an operator and they need manager), so it silently reported them unavailable.
 2. Remaining gap, proposed as Round 1b: add authoritative profit_and_loss (this month vs last month), cash_flow (closing cash and net change), receivables (total outstanding and overdue share), budget_vs_actual (budgets above a used percentage) to financial health and to the monthly strategic insights, each labelled `accounting`. Without a ledger, keep the existing commerce-based checks labelled `commerce_estimate`.
 3. Aging buckets and payables need ERP contracts (above).
+
+## Sara Round 2 result
+
+Implemented against existing contracts: `finance.quotations.list` (quotation follow-up, authoritative), `finance.installments.outstanding` and `finance.erp_report` receivables (instalment reminders and customer credit exposure, labelled `accounting`). Receivables field names (`customer`, `outstanding`, `due_date`) come from ERP's report code and await confirmation from the ERP agent; a missing field produces no finding. Blocked on missing ERP contracts (already requested on issue 39): receivables aging buckets, customer payment behaviour, product profitability per SKU (discount margin impact). Businesses without a ledger keep the commerce skills; ledger skills stay silent.

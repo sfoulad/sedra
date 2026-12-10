@@ -26,7 +26,8 @@ export type PreparedAction = {
   target?: AdviceTarget
 }
 /** A supporting fact shown with advice (real figures only): a plain label and a value already formatted for the merchant. */
-export type Fact = { label: L10n; value: string }
+/** `source` tells the app where a figure comes from: the accounting ledger (authoritative) or an estimate from commerce data (orders). */
+export type Fact = { label: L10n; value: string; source?: "accounting" | "commerce_estimate" }
 export type Advice = {
   what: L10n
   why: L10n
@@ -48,7 +49,7 @@ export function taskAction(o: { id: string; label: L10n; preview: L10n; title: s
     input: { title: o.title.slice(0, 160), detail: o.detail.slice(0, 1500), executor: "person", priority: o.priority ?? "normal", ...(o.dueInDays ? { due_at: new Date(o.now.getTime() + o.dueInDays * 864e5).toISOString() } : {}), ...(o.objective_id ? { objective_id: o.objective_id } : {}) },
   }
 }
-export const fact = (en: string, ar: string, value: string | number): Fact => ({ label: { en, ar }, value: String(value) })
+export const fact = (en: string, ar: string, value: string | number, source?: Fact["source"]): Fact => ({ label: { en, ar }, value: String(value), ...(source ? { source } : {}) })
 
 export const roleOf = (k: SpecialistKey | null): L10n | null => (k ? SPECIALIST_DEFAULTS.find((d) => d.key === k)?.role ?? null : null)
 
