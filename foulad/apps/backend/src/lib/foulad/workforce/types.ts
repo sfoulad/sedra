@@ -39,7 +39,7 @@ export type Notice = {
   data?: Record<string, unknown>
 }
 /** A recommendation the specialist records for the business (memory.recommendations.propose); people accept or decline it. */
-export type RecSpec = { category: "pricing" | "merchandising" | "marketing" | "website" | "operations" | "customers" | "other"; title: L10n; body: L10n; evidence: { source: string; summary: string }[] }
+export type RecSpec = { category: "pricing" | "merchandising" | "marketing" | "website" | "operations" | "customers" | "other"; title: L10n; body: L10n; proposed_action?: { capability: string; input: Record<string, unknown>; note?: string }; evidence: { source: string; summary: string }[] }
 export type TaskSpec = { title: L10n; detail: L10n; priority: "low" | "normal" | "high" | "urgent"; due_at?: Date | null }
 
 /** What a monitor skill reports after one evaluation. */

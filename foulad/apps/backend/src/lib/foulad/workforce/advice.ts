@@ -9,6 +9,22 @@ import type { L10n, Notice, RecSpec, Severity } from "./types"
  * the recommendation all say the same thing, and sent as structured metadata so the apps can present and link it.
  */
 export type AdviceTarget = { screen: string; capability?: string; id?: string }
+/**
+ * An action Khalid has prepared for the merchant: the exact capability and input, a plain-language preview, and whether
+ * it needs an approval. Khalid never runs it: the merchant runs it as themselves through the normal capability path, so
+ * permissions, approvals, Face ID and financial controls apply unchanged. Only real, existing capabilities are prepared.
+ */
+export type PreparedAction = {
+  id: string
+  label: L10n
+  /** What will happen, in business language (no formulas). */
+  preview: L10n
+  capability: string
+  input: Record<string, unknown>
+  /** True when the capability needs a person's approval (sensitive or human-approval): the app shows the approval flow. */
+  requires_approval: boolean
+  target?: AdviceTarget
+}
 export type Advice = {
   what: L10n
   why: L10n
@@ -17,6 +33,8 @@ export type Advice = {
   specialist: SpecialistKey | null
   action: L10n
   target?: AdviceTarget
+  /** Actions prepared for the merchant (at most 2); see PreparedAction. */
+  prepared?: PreparedAction[]
 }
 
 export const roleOf = (k: SpecialistKey | null): L10n | null => (k ? SPECIALIST_DEFAULTS.find((d) => d.key === k)?.role ?? null : null)
@@ -31,6 +49,7 @@ export function adviceBody(a: Advice): L10n {
   ]
   if (role) parts.push(fill({ en: "Your {role} can help.", ar: "يمكن لـ{role} المساعدة." }, { role }))
   parts.push(fill({ en: "You can: {a}", ar: "يمكنك: {a}" }, { a: a.action }))
+  if (a.prepared?.length) parts.push(fill({ en: "Prepared for you: {p}", ar: "جهّزنا لك: {p}" }, { p: { en: a.prepared.map((x) => x.label.en).join("; "), ar: a.prepared.map((x) => x.label.ar).join("؛ ") } }))
   return join(parts)
 }
 
@@ -40,7 +59,8 @@ export const adviceOf = (e: any): Advice | null => (e?.data?.advice && e.data.ad
 export function adviceNotice(title: { one: L10n; many: (n: number) => L10n }, eps: any[], severity: Severity = "warning"): Notice | null {
   const adv = eps.map(adviceOf).filter(Boolean) as Advice[]
   if (!adv.length) return null
-  const meta = { advice: adv.slice(0, 5), related_specialist: adv[0].specialist, target: adv[0].target ?? null, ...(adv.length > 1 ? { more: adv.length - 5 > 0 ? adv.length - 5 : 0 } : {}) }
+  const prepared = adv.slice(0, 5).flatMap((a, i) => (a.prepared ?? []).map((p) => ({ ...p, advice_index: i })))
+  const meta = { advice: adv.slice(0, 5), ...(prepared.length ? { prepared_actions: prepared } : {}), related_specialist: adv[0].specialist, target: adv[0].target ?? null, ...(adv.length > 1 ? { more: adv.length - 5 > 0 ? adv.length - 5 : 0 } : {}) }
   if (adv.length === 1) return { title: title.one, body: adviceBody(adv[0]), severity, requires_action: severity !== "info", data: meta }
   const list = listOf(adv.map((a) => a.what.en), 3)
   const listAr = listOf(adv.map((a) => a.what.ar), 3)
@@ -52,7 +72,8 @@ export function adviceNotice(title: { one: L10n; many: (n: number) => L10n }, ep
 
 /** The same advice as a recommendation people can accept or decline. */
 export function adviceRecommendation(category: RecSpec["category"], a: Advice, evidence: { source: string; summary: string }[]): RecSpec {
-  return { category, title: a.what, body: adviceBody(a), evidence }
+  const p = a.prepared?.[0]
+  return { category, title: a.what, body: adviceBody(a), evidence, ...(p ? { proposed_action: { capability: p.capability, input: p.input, note: p.preview.en.slice(0, 300) } } : {}) }
 }
 
 /** Two decimals for a percentage change, never a fabricated figure: null stays null. */

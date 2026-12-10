@@ -52,6 +52,11 @@ export default defineSkill({
         why: { en: "The longer it stays behind, the harder it is to recover before the period ends.", ar: "كلما طال التأخر صعب التعويض قبل نهاية المدة." },
         recommend: { en: "Decide whether to push this week (promotions, follow-ups) or move the target.", ar: "قرّر هل تدفع هذا الأسبوع (عروض ومتابعات) أم تعدّل الهدف." },
         specialist: helper, action: { en: "Open the objective and review its plan.", ar: "افتح الهدف وراجع خطته." }, target: { screen: "objectives.detail", id: o.id },
+        prepared: [{
+          id: "recovery_task", label: { en: "Create a recovery task for this objective", ar: "إنشاء مهمة تعافٍ لهذا الهدف" },
+          preview: fill({ en: "A task \"Recover: {t}\" will be added to your team's work for you to plan this week's push.", ar: "ستُضاف مهمة \"تعافٍ: {t}\" إلى عمل فريقك لتخطيط دفعة هذا الأسبوع." }, { t: String(o.title).slice(0, 60) }),
+          capability: "memory.assignments.save", input: { title: `Recover: ${String(o.title).slice(0, 60)}`, detail: "Plan this week's push to get back on pace.", objective_id: o.id, executor: "person", priority: "high", due_at: new Date(ctx.now.getTime() + 3 * 864e5).toISOString() }, requires_approval: false, target: { screen: "objectives.detail", id: o.id },
+        }],
       }
       breaches.push({
         subject_key: `objective_behind:${o.id}`, subject_type: "objective", subject_id: o.id, severity: "warning",

@@ -58,6 +58,11 @@ export default defineSkill({
           why: { en: "Your reports and VAT figures will be wrong until they are recorded.", ar: "ستكون تقاريرك وأرقام الضريبة غير صحيحة إلى أن تُسجَّل." },
           recommend: { en: "Ask for the failed records to be sent again; a manager approves it.", ar: "اطلب إعادة إرسال السجلات الفاشلة؛ يوافق عليها مدير." },
           specialist: "finance", action: { en: "Open accounting status and retry the failed records.", ar: "افتح حالة المحاسبة وأعد إرسال السجلات الفاشلة." }, target: { screen: "accounting.status", capability: "accounting.retry_failed" },
+          prepared: [{
+            id: "retry_failed", label: { en: "Send the failed records again", ar: "إعادة إرسال السجلات الفاشلة" },
+            preview: fill({ en: "{n} failed records will be put back in line for delivery to your books. A manager approves first.", ar: "سيُعاد {n} من السجلات الفاشلة إلى قائمة الإرسال إلى دفاترك بعد موافقة مدير." }, { n: dead + mismatch }),
+            capability: "accounting.retry_failed", input: {}, requires_approval: true, target: { screen: "accounting.status" },
+          }],
         }
         breaches.push({ subject_key: "fin:books_out_of_sync", subject_type: "accounting", subject_id: "sync", severity: "warning", data: { label: "Books out of sync", advice, dead_letter: dead, mismatch } })
       }

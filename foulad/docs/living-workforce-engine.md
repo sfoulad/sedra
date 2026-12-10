@@ -165,3 +165,18 @@ additive in the profile's notification categories.
    (run ids, episode ids and audit ids) to a JSON report.
 4. Merchants switch skills on or off in the app. Tasks need the Business Workspace; while its kill switch `SEDRA_DISABLE_BUSINESS_WORKSPACE` is set, the task step
    is recorded as refused (`feature_disabled`) and the notification is still sent.
+
+### Prepared actions (actionable intelligence standard)
+
+A piece of advice may carry up to two prepared actions (`advice.prepared`, also sent as `prepared_actions` in the notification data, each with `advice_index`): `{id, label, preview, capability, input, requires_approval, target}`. Khalid never runs them. The merchant runs the exact capability and input as themselves through the normal pipeline, so permissions, approvals, Face ID and financial controls apply unchanged; `requires_approval: true` tells the app the capability goes through an approval. The first prepared action is also recorded on the recommendation as `proposed_action` (policy-checked by `memory.recommendations.propose`).
+
+Prepared today (only real capabilities, only from verified data):
+
+| Advice | Prepared action | Approval |
+|---|---|---|
+| Overdue task (team watch) | `memory.assignments.save` moves the due date three days out | no |
+| Objective behind pace | `memory.assignments.save` creates a recovery task linked to the objective | no |
+| Sales drop | `promotions.create` draft 10 percent code, inactive until the merchant turns it on | no |
+| Books out of sync | `accounting.retry_failed` for the failed records | yes (manager approval) |
+
+Everything else (blocked task, subscription, setup, licence, policy findings, refund share) carries a navigation `target` only: no action is invented where no capability fits.

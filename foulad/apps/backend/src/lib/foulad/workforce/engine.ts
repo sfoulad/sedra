@@ -378,6 +378,7 @@ async function runMonitor(ctx: RunCtx) {
       const lang = t.default_locale, other = lang === "en" ? "ar" : "en"
       const r: any = await ctx.tryCall("memory.recommendations.propose", {
         category: spec.category, title: spec.title[lang].slice(0, 160), body: `${spec.body[lang]}\n\n${spec.body[other]}`.slice(0, 3900),
+        ...(spec.proposed_action ? { proposed_action: spec.proposed_action } : {}),
         evidence: spec.evidence.slice(0, 10).map((x) => ({ source: x.source.slice(0, 80), summary: x.summary.slice(0, 500), as_of: ctx.now.toISOString() })),
         expires_at: new Date(ctx.now.getTime() + 14 * 864e5).toISOString(),
       }, { idempotencyKey: `wf:${e.id}:rec` })

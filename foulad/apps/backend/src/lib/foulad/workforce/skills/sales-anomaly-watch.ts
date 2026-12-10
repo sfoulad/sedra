@@ -56,6 +56,11 @@ export default defineSkill({
         why: { en: "A sudden drop can mean a problem customers hit (checkout, payment, stock or the website), and every day it continues costs sales.", ar: "قد يعني الانخفاض المفاجئ مشكلة تواجه العملاء (الدفع أو المخزون أو الموقع) وكل يوم يستمر فيه يكلّفك مبيعات." },
         recommend: { en: "Place a test order, check that products are in stock and that the website is published, then look at what changed.", ar: "جرّب طلبًا تجريبيًا وتأكد من توفر المنتجات ونشر الموقع ثم راجع ما الذي تغيّر." },
         specialist: "sales", action: { en: "Open your orders and your website status.", ar: "افتح طلباتك وحالة موقعك." }, target: { screen: "orders.list" },
+        prepared: [{
+          id: "comeback_draft", label: { en: "A draft 10% comeback code to review", ar: "رمز عودة بخصم 10% كمسودة للمراجعة" },
+          preview: { en: "A draft discount code of 10% will be created. It stays off until you turn it on.", ar: "سيُنشأ رمز خصم بنسبة 10% كمسودة ويبقى متوقفًا حتى تفعّله." },
+          capability: "promotions.create", input: { code: `BACK10-${y.slice(5, 7)}${y.slice(8, 10)}`, type: "percentage", value: 10, activate: false }, requires_approval: false, target: { screen: "campaigns.list" },
+        }],
       }
       breaches.push({ subject_key: "sales_anomaly:drop", subject_type: "sales_day", subject_id: y, severity: "warning", data: { label: `Sales drop ${y}`, advice, kind: "drop", ...base } })
     } else if (yv.revenue > mean + k * sd && yv.revenue > mean * 1.5 && yv.orders >= 3) {

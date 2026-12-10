@@ -95,6 +95,11 @@ export default defineSkill({
           why: { en: "Late tasks pile up and the original reason for them may no longer be handled.", ar: "المهام المتأخرة تتراكم وقد يبقى سببها دون معالجة." },
           recommend: { en: "Finish it, move its due date, or cancel it if it is no longer needed.", ar: "أنجزها أو أجّل موعدها أو ألغها إن لم تعد مطلوبة." },
           specialist: spec, action: { en: "Open the task and update it.", ar: "افتح المهمة وحدّثها." }, target: { screen: "assignments.detail", id: a.id },
+          prepared: a.version ? [{
+            id: "extend_due", label: { en: "Move the due date three days from now", ar: "تأجيل الموعد ثلاثة أيام من الآن" },
+            preview: fill({ en: "The task \"{t}\" will be due on {d}.", ar: "ستصبح المهمة \"{t}\" مستحقة في {d}." }, { t: String(a.title).slice(0, 80), d: new Date(ctx.now.getTime() + 3 * 864e5).toISOString().slice(0, 10) }),
+            capability: "memory.assignments.save", input: { id: a.id, if_version: a.version, due_at: new Date(ctx.now.getTime() + 3 * 864e5).toISOString() }, requires_approval: false, target: { screen: "assignments.detail", id: a.id },
+          }] : undefined,
         }
         breaches.push({ subject_key: `team_overdue:${a.id}`, subject_type: "assignment", subject_id: a.id, severity: "info", data: { label: String(a.title).slice(0, 80), advice, specialist: spec } })
       }

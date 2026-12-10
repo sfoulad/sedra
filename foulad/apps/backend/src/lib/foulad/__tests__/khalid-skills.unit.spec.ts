@@ -83,7 +83,7 @@ describe("manager.team_watch", () => {
       "workforce.performance.get": { specialists: [spec({ key: "inventory", current: { runs: { total: 8, failed: 5, success_rate: 0.375 }, alerts: { raised: 0, resolution_rate: null } } })] },
       "memory.assignments.list": { count: 3, assignments: [
         { id: "as_1", title: "Restock oud", status: "blocked", blocker: "Supplier closed", specialist: "inventory" },
-        { id: "as_2", title: "Call customer", status: "todo", due_at: "2026-12-05T00:00:00Z", specialist: null },
+        { id: "as_2", version: 3, title: "Call customer", status: "todo", due_at: "2026-12-05T00:00:00Z", specialist: null },
         { id: "as_3", title: "Fresh", status: "todo", due_at: "2026-12-10T09:00:00Z" },
       ] },
     })
@@ -92,6 +92,10 @@ describe("manager.team_watch", () => {
     expect(ev.decision).toMatchObject({ blocked: 1, overdue: 1, open_tasks: 3 })
     expect((ev.breaches[1].data as any).advice.specialist).toBe("inventory")
     expect((ev.breaches[2].data as any).advice.specialist).toBe("manager")
+    // Prepared action: only for a task with a known version, run by the merchant as themselves, no approval needed.
+    const p = (ev.breaches[2].data as any).advice.prepared[0]
+    expect(p).toMatchObject({ capability: "memory.assignments.save", requires_approval: false, input: { id: "as_2", if_version: 3 } })
+    expect((ev.breaches[1].data as any).advice.prepared).toBeUndefined()
   })
 })
 
@@ -157,6 +161,9 @@ describe("manager.financial_health_watch", () => {
     const ev = await skill.evaluate!(ctx)
     expect(keys(ev)).toEqual(["fin:overdue_instalments", "fin:books_out_of_sync", "fin:reconciliation_required", "fin:refund_share"])
     expect(ev.breaches[0].escalations![0].at.getTime()).toBe(now.getTime() + 7 * 864e5)
+    const retry = (ev.breaches[1].data as any).advice.prepared[0]
+    expect(retry).toMatchObject({ capability: "accounting.retry_failed", requires_approval: true })
+    expect(skill.recommend!(ctx, { subject_key: "fin:books_out_of_sync", data: ev.breaches[1].data })!.proposed_action).toMatchObject({ capability: "accounting.retry_failed" })
     expect(skill.recommend!(ctx, { subject_key: "fin:reconciliation_required", data: ev.breaches[2].data })).toBeNull()
     expect(skill.recommend!(ctx, { subject_key: "fin:refund_share", data: ev.breaches[3].data })!.evidence[0].source).toBe("reports.sales_summary")
   })
