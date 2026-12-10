@@ -5,7 +5,7 @@ Authoritative contract for the fourteen skills of the sales specialist (Sara). R
 ## Principles
 
 - Sara never contacts a customer. A "message draft" is text inside a task the merchant adds to their own list (`memory.assignments.save`); the merchant edits and sends it. No customer channel is used and none is approved yet.
-- Sara decides nothing. Marking delivered, accepting or declining a cancellation, marking an order ready and noting a customer are prepared actions the authorised person runs from the app. Approval and role rules are those of the underlying capability, enforced when the person runs it.
+- Sara decides nothing. Customer messages are prepared as editable helpdesk conversations, never sent on their own (see `workforce-finance-intelligence.md`, Prepared actions by recommendation). Marking delivered, accepting or declining a cancellation, marking an order ready and noting a customer are prepared actions the authorised person runs from the app. Approval and role rules are those of the underlying capability, enforced when the person runs it.
 - Deterministic. No skill calls a model; `ai_assist` does not exist for Sara skills. No AI credit is spent.
 - A delivery delay alone is never delivery. Delivery is marked only by a merchant's explicit action.
 - Authoritative figures come from the business's accounting ledger and are labelled `source: "accounting"`; figures computed from orders are `source: "commerce_estimate"`. A business without an active ledger gets the commerce checks only; ledger skills stay silent. Unavailable data is never shown as zero.

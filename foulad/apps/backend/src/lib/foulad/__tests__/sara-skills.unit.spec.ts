@@ -1,4 +1,5 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+import { applyEdits, editableOf } from "../workforce/actions"
 import "../capabilities"
 import { assertLeastPrivilege, getSkill, specialistActor } from "../workforce"
 import { resolveParams } from "../workforce/params"
@@ -184,7 +185,7 @@ describe("manager.ledger_financial_insights", () => {
       const a = adviceOf(b)
       expect(a.supporting.length).toBeGreaterThan(0)
       expect(a.supporting.every((f: any) => f.source === "accounting")).toBe(true)
-      expect(a.prepared[0].capability).toBe("memory.assignments.save")
+      expect(a.prepared.some((p: any) => p.capability === "memory.assignments.save")).toBe(true)
       expect(a.what.ar).toMatch(AR)
     }
   })
@@ -212,5 +213,118 @@ describe("sales.discount_impact (accounting view)", () => {
     expect(keys(ev).sort()).toEqual(["discount_impact:2026-12", "low_margin:2026-12"])
     const d = adviceOf(ev.breaches.find((b: any) => b.subject_key === "discount_impact:2026-12"))
     expect(d.supporting.find((f: any) => f.source === "accounting").value).toBe("Not recorded")
+  })
+})
+
+describe("richer prepared actions (financial intelligence)", () => {
+  const erp = (rep: Record<string, any>) => (i: any) => (rep[i.report] ? { available: true, currency: "BHD", data: rep[i.report] } : { available: false, reason: "erp_not_active" })
+
+  it("overdue receivables: an editable payment reminder through the helpdesk, attached to the oldest overdue invoice, plus a task", async () => {
+    const { ctx, skill } = fake("sales.receivables_followup", {
+      "finance.installments.outstanding": { instalments: [] },
+      "finance.erp_report": erp({
+        receivables_ageing: { customers: [{ customer: "Acme", customer_id: "cus_1", not_due: "0.000", total: "900.000", ledger_balance: "900.000", oldest_due_date: "2026-08-01" }] },
+        receivables: { rows: [{ invoice: "SINV-9", customer: "Acme", due_date: "2026-09-01", outstanding: "300.000", order_id: "order_new" }, { invoice: "SINV-2", customer: "Acme", due_date: "2026-08-01", outstanding: "600.000", order_id: "order_old" }] },
+      }),
+    })
+    const ev = await skill.evaluate!(ctx)
+    const [msg, task] = adviceOf(ev.breaches[0]).prepared
+    expect(msg).toMatchObject({ capability: "support.conversations.create", requires_approval: false })
+    expect(msg.input).toMatchObject({ kind: "customer_business", order_id: "order_old", category: "payment" })
+    expect(msg.input.text).toMatch(/SINV-2/)
+    expect(msg.input.text).toMatch(AR)
+    expect(msg.preview.en).toMatch(/edit/)
+    expect(task.capability).toBe("memory.assignments.save")
+    expect(editableOf(msg.capability, msg.input).map((e: any) => e.field)).toEqual(["subject", "text"])
+  })
+  it("overdue receivables: without an order to attach to, only the task is prepared", async () => {
+    const { ctx, skill } = fake("sales.receivables_followup", {
+      "finance.installments.outstanding": { instalments: [] },
+      "finance.erp_report": erp({ receivables_ageing: { customers: [{ customer: "Acme", customer_id: "cus_1", not_due: "0.000", total: "900.000", ledger_balance: "900.000" }] }, receivables: { rows: [{ invoice: "SINV-2", customer: "Acme", due_date: "2026-08-01", outstanding: "600.000" }] } }),
+    })
+    const ev = await skill.evaluate!(ctx)
+    expect(adviceOf(ev.breaches[0]).prepared.map((p: any) => p.capability)).toEqual(["memory.assignments.save"])
+  })
+  it("inactive profitable customer: a follow-up message on their last order with products they have not bought", async () => {
+    const mk = (id: string, cust: string, days: number, titles: string[]) => ({ id, customer_id: cust, status: "completed", created_at: new Date(now.getTime() - days * 864e5).toISOString(), items: titles.map((title) => ({ title })) })
+    const orders = [mk("order_a", "cus_1", 120, ["Oud"]), mk("order_b", "cus_2", 10, ["Oud", "Musk"]), mk("order_c", "cus_3", 5, ["Oud", "Musk"]), mk("order_d", "cus_4", 3, ["Oud", "Amber"])]
+    const { ctx, skill } = fake("sales.customer_opportunities", {
+      "customers.search": { customers: [{ id: "cus_1", orders_count: 3, last_activity_at: "2026-08-01T00:00:00Z", total_spent: [{ amount: 90 }] }] },
+      "orders.list": (i: any) => (i.offset ? { orders: [] } : { orders }),
+      "finance.erp_report": erp({ customer_profitability: { rows: [{ customer: "Ali", customer_id: "cus_1", gross_profit: "55.000" }] } }),
+    })
+    const ev = await skill.evaluate!(ctx)
+    const a = adviceOf(ev.breaches.find((b: any) => b.subject_key.startsWith("win_back")))
+    const msg = a.prepared[0]
+    expect(msg).toMatchObject({ capability: "support.conversations.create" })
+    expect(msg.input).toMatchObject({ kind: "customer_business", order_id: "order_a" })
+    expect(msg.input.text).toMatch(/Musk/)
+    expect(msg.input.text).not.toMatch(/: Oud/)
+    expect(a.supporting.some((f: any) => f.source === "accounting")).toBe(true)
+  })
+  it("low-margin product: a pricing correction for approval, from real unit cost and the catalog price", async () => {
+    const { ctx, skill } = fake("sales.discount_impact", {
+      "promotions.performance": { promotions: [] },
+      "reports.sales_summary": { revenue: 1000, currency_code: "bhd" },
+      "finance.erp_report": { available: true, data: { rows: [{ sku: "OUD-1", qty: "10", revenue: "100.000", cogs: "92.000", margin_percent: 8, discount_given: "0.000" }], total_discount_given: "0.000", total_gross_profit: "8.000" } },
+      "catalog.products.search": { products: [{ variants: [{ id: "variant_1", sku: "OUD-1", prices: [{ amount: 10, currency_code: "bhd" }] }] }] },
+    })
+    const ev = await skill.evaluate!(ctx)
+    const a = adviceOf(ev.breaches.find((b: any) => b.subject_key.startsWith("low_margin")))
+    const fix = a.prepared[0]
+    expect(fix).toMatchObject({ capability: "catalog.prices.bulk_update", requires_approval: true })
+    expect(fix.input.changes).toEqual([{ variant_id: "variant_1", amount: "11.50" }])
+    expect(fix.preview.en).toMatch(/approve/)
+    expect(fix.preview.en).toMatch(/OUD-1/)
+    expect(a.prepared[1].capability).toBe("memory.assignments.save")
+  })
+  it("low-margin product: no catalog match means a task only, never a guessed price", async () => {
+    const { ctx, skill } = fake("sales.discount_impact", {
+      "promotions.performance": { promotions: [] }, "reports.sales_summary": { revenue: 1000, currency_code: "bhd" },
+      "finance.erp_report": { available: true, data: { rows: [{ sku: "OUD-1", qty: "10", revenue: "100.000", cogs: "92.000", margin_percent: 8 }], total_discount_given: "0.000" } },
+    })
+    const ev = await skill.evaluate!(ctx)
+    expect(adviceOf(ev.breaches[0]).prepared.map((p: any) => p.capability)).toEqual(["memory.assignments.save"])
+  })
+  it("budget nearly used: the variance, the pace and a higher budget for approval", async () => {
+    const { ctx, skill } = fake("manager.ledger_financial_insights", {
+      "finance.erp_report": erp({ budget_vs_actual: { rows: [{ budget: "Marketing", budget_annual: "2000.000", actual: "1900.000", remaining: "100.000", used_percent: 95 }] } }),
+    })
+    const ev = await skill.evaluate!(ctx)
+    const a = adviceOf(ev.breaches[0])
+    const labels = a.supporting.map((f: any) => f.label.en)
+    expect(labels).toEqual(expect.arrayContaining(["Yearly budget", "Spent so far", "Remaining", "Expected by year end at this pace", "Expected overspend"]))
+    expect(a.recommend.en).toMatch(/a month/)
+    expect(a.prepared[0]).toMatchObject({ capability: "finance.budgets.set", requires_approval: true })
+    expect(a.prepared[0].input).toMatchObject({ category: "marketing", year: 2026 })
+    expect(a.prepared[0].input.amount).toBeGreaterThan(2000)
+    expect(a.prepared[1].capability).toBe("memory.assignments.save")
+  })
+  it("budget nearly used: a name that is no known expense category gets no budget change", async () => {
+    const { ctx, skill } = fake("manager.ledger_financial_insights", {
+      "finance.erp_report": erp({ budget_vs_actual: { rows: [{ budget: "Project Falcon", budget_annual: "2000.000", actual: "1900.000", remaining: "100.000", used_percent: 95 }] } }),
+    })
+    const ev = await skill.evaluate!(ctx)
+    expect(adviceOf(ev.breaches[0]).prepared.map((p: any) => p.capability)).toEqual(["memory.assignments.save"])
+  })
+})
+
+describe("prepared action edits", () => {
+  const input = { kind: "customer_business", order_id: "order_1", subject: "Payment reminder", category: "payment", text: "Hello" }
+  it("applies edits to declared text fields only and keeps everything else", () => {
+    const out = applyEdits("support.conversations.create", input, { text: "  Hello Ali  " })
+    expect(out).toEqual({ ...input, text: "Hello Ali" })
+  })
+  it("refuses fields that are not editable, wrong types, empty and too long text", () => {
+    const reason = (e: any) => { try { applyEdits("support.conversations.create", input, e); return null } catch (x: any) { return x.details?.reason } }
+    expect(reason({ order_id: "order_2" })).toBe("edit_not_allowed")
+    expect(reason({ category: "other" })).toBe("edit_not_allowed")
+    expect(reason({ text: 5 })).toBe("edit_invalid")
+    expect(reason({ text: "   " })).toBe("edit_too_short")
+    expect(reason({ text: "x".repeat(4001) })).toBe("edit_too_long")
+  })
+  it("never lets a price or budget action be edited", () => {
+    expect(() => applyEdits("catalog.prices.bulk_update", { changes: [] }, { changes: "x" })).toThrow()
+    expect(editableOf("finance.budgets.set", { amount: 5 })).toEqual([])
   })
 })

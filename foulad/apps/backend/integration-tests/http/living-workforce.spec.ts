@@ -415,6 +415,33 @@ medusaIntegrationTestRunner({
         expect(await q(`select count(*)::int as n from foulad_workforce_action where tenant_id = ? and id = ?`, [ctx.other.id, pa.id])).toEqual([{ n: 0 }])
       })
 
+      it("prepared actions: a person's edits reach only declared text fields and run once", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const owner = person(ctx.ownerId, "owner")
+        const row = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.team_watch", specialist: "manager", kind: "edit_k", dedupe_key: `it-edit:${Date.now()}`, capability: "memory.assignments.save", input: { title: "Original title", detail: "Original detail", executor: "person", priority: "normal" }, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const view = (await call(owner, "workforce.actions.get", { ids: [row.id] })).data.actions[0]
+        expect(view.editable.map((e: any) => e.field)).toEqual(["title", "detail"])
+        // Refused edits never use up an attempt or run anything.
+        for (const [edits, reason] of [[{ priority: "urgent" }, "edit_not_allowed"], [{ title: "   " }, "edit_too_short"], [{ title: "x".repeat(161) }, "edit_too_long"]] as const) {
+          const r = await call(owner, "workforce.actions.run", { action_id: row.id, edits })
+          expect(r.ok).toBe(false)
+          expect(r.error.details.reason).toBe(reason)
+        }
+        expect((await call(owner, "workforce.actions.run", { action_id: row.id, edits: { executor: "x" } })).ok).toBe(false)
+        expect((await call(owner, "workforce.actions.get", { ids: [row.id] })).data.actions[0]).toMatchObject({ state: "prepared", attempts: 0 })
+        const ok = await call(owner, "workforce.actions.run", { action_id: row.id, edits: { title: "My own wording" } })
+        expect(ok.data.action).toMatchObject({ state: "executed" })
+        const saved = (await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "My own wording" }, { take: 5 }))
+        expect(saved).toHaveLength(1)
+        expect(saved[0].detail).toBe("Original detail")
+        expect((await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "Original title" }, { take: 5 }))).toHaveLength(0)
+        // A repeat (even with other edits) returns the original outcome and does not run again.
+        const again = await call(owner, "workforce.actions.run", { action_id: row.id, edits: { title: "Another" } })
+        expect(again.data.already_executed).toBe(true)
+        expect(await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "Another" }, { take: 5 })).toHaveLength(0)
+      })
+
       it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
         // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
         const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)

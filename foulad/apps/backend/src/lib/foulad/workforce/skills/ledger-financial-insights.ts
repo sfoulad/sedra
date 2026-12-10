@@ -15,6 +15,18 @@ type R = { ok: boolean; data?: any }
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? NaN : Number(v))
 const fmt = (v: unknown, cur: string) => (Number.isFinite(num(v)) ? `${num(v).toFixed(3)} ${cur}`.trim() : "-")
 
+/** The expense category a budget belongs to, only when its name says so plainly; otherwise no budget change is proposed. */
+function budgetCategory(name: string): "rent" | "utilities" | "salaries" | "marketing" | "supplies" | "bank_fees" | "other" | null {
+  const n = name.toLowerCase()
+  if (/\brent\b|\blease\b/.test(n)) return "rent"
+  if (/utilit|electric|water\b/.test(n)) return "utilities"
+  if (/salar|payroll|wages/.test(n)) return "salaries"
+  if (/market|advert/.test(n)) return "marketing"
+  if (/suppl/.test(n)) return "supplies"
+  if (/bank/.test(n)) return "bank_fees"
+  return null
+}
+
 export default defineSkill({
   key: "manager.ledger_financial_insights",
   version: "1.0.0",
@@ -100,13 +112,36 @@ export default defineSkill({
       const used = num(b.used_percent)
       if (!Number.isFinite(used) || used < Number(ctx.params.budget_used)) continue
       const name = String(b.budget ?? b.cost_center ?? b.account ?? "Budget")
+      // The real variance and where the year is heading: spending so far against the year elapsed, then what to do about it.
+      const yearStart = Date.UTC(ctx.now.getUTCFullYear(), 0, 1), elapsed = Math.max(1, (ctx.now.getTime() - yearStart) / 864e5)
+      const yearDays = ((Date.UTC(ctx.now.getUTCFullYear() + 1, 0, 1) - yearStart) / 864e5)
+      const annual = num(b.budget_annual), spent = num(b.actual), remaining = num(b.remaining)
+      const projected = Number.isFinite(spent) ? (spent / elapsed) * yearDays : NaN
+      const over = Number.isFinite(projected) && Number.isFinite(annual) ? projected - annual : NaN
+      const monthsLeft = Math.max(0.5, (yearDays - elapsed) / (yearDays / 12))
+      const monthly = Number.isFinite(remaining) && remaining > 0 ? remaining / monthsLeft : 0
+      const currentMonthly = Number.isFinite(spent) ? spent / Math.max(1, elapsed / (yearDays / 12)) : NaN
+      const category = budgetCategory(name)
+      const raiseTo = Number.isFinite(projected) ? Math.ceil(projected / 10) * 10 : NaN
       const advice: Advice = {
         what: fill({ en: "{n} has used {u}% of its yearly budget.", ar: "استخدمت {n} {u}% من ميزانيتها السنوية." }, { n: name, u: Math.round(used) }),
-        why: { en: used >= 100 ? "The budget is already exceeded." : "At this pace it will be used up before the year ends.", ar: used >= 100 ? "تم تجاوز الميزانية." : "بهذا المعدل ستنفد قبل نهاية السنة." },
-        recommend: { en: "Pause non-essential spending here or raise the budget on purpose.", ar: "أوقف الإنفاق غير الضروري هنا أو ارفع الميزانية عن قصد." },
+        why: used >= 100
+          ? { en: `The budget is already exceeded${Number.isFinite(over) && over > 0 ? `; at this pace the year ends about ${show(over)} over` : ""}.`, ar: `تم تجاوز الميزانية${Number.isFinite(over) && over > 0 ? `؛ وبهذا المعدل تنتهي السنة بتجاوز نحو ${show(over)}` : ""}.` }
+          : { en: `At this pace it will be used up before the year ends${Number.isFinite(over) && over > 0 ? ` (about ${show(over)} over)` : ""}.`, ar: `بهذا المعدل ستنفد قبل نهاية السنة${Number.isFinite(over) && over > 0 ? ` (تجاوز نحو ${show(over)})` : ""}.` },
+        recommend: monthly > 0 && Number.isFinite(currentMonthly)
+          ? { en: `Hold spending here to about ${show(monthly)} a month for the rest of the year (now ${show(currentMonthly)} a month), or raise the budget on purpose.`, ar: `اجعل الإنفاق هنا نحو ${show(monthly)} شهريًا لبقية السنة (الآن ${show(currentMonthly)} شهريًا)، أو ارفع الميزانية عن قصد.` }
+          : { en: "Stop non-essential spending here until the budget is reviewed, or raise it on purpose.", ar: "أوقف الإنفاق غير الضروري هنا إلى أن تُراجع الميزانية، أو ارفعها عن قصد." },
         specialist: "finance", action: { en: "Open the budget report.", ar: "افتح تقرير الميزانية." }, target: { screen: "finance.reports", id: "budget_vs_actual" },
-        supporting: [fact("Yearly budget", "الميزانية السنوية", show(b.budget_annual), "accounting"), fact("Spent", "المصروف", show(b.actual), "accounting"), fact("Remaining", "المتبقي", show(b.remaining), "accounting")],
-        prepared: [tdy("review_budget", { en: "A task to review this budget", ar: "مهمة لمراجعة هذه الميزانية" }, `${name}: ${Math.round(used)}% of the yearly budget (${show(b.actual)} of ${show(b.budget_annual)}) is spent.`)],
+        supporting: [fact("Yearly budget", "الميزانية السنوية", show(b.budget_annual), "accounting"), fact("Spent so far", "المصروف حتى الآن", show(b.actual), "accounting"), fact("Remaining", "المتبقي", show(b.remaining), "accounting"), ...(Number.isFinite(projected) ? [fact("Expected by year end at this pace", "المتوقع بنهاية السنة بهذا المعدل", show(projected), "accounting")] : []), ...(Number.isFinite(over) && over > 0 ? [fact("Expected overspend", "التجاوز المتوقع", show(over), "accounting")] : []), ...(monthly > 0 ? [fact("Monthly allowance left", "المسموح شهريًا المتبقي", show(monthly), "accounting")] : [])],
+        prepared: [
+          ...(category && Number.isFinite(raiseTo) && Number.isFinite(annual) && raiseTo > annual ? [{
+            id: "raise_budget", capability: "finance.budgets.set", requires_approval: true, target: { screen: "finance.reports", id: "budget_vs_actual" },
+            label: { en: "Propose a higher budget for approval", ar: "اقترح ميزانية أعلى للموافقة" },
+            preview: { en: `Proposes raising the ${ctx.now.getUTCFullYear()} ${category.replace("_", " ")} budget from ${show(annual)} to ${show(raiseTo)}, which covers the spending expected by year end. Nothing changes until you approve.`, ar: `يقترح رفع ميزانية ${category.replace("_", " ")} لسنة ${ctx.now.getUTCFullYear()} من ${show(annual)} إلى ${show(raiseTo)} وهو ما يغطي الإنفاق المتوقع بنهاية السنة. لا يتغير شيء قبل موافقتك.` },
+            input: { category, year: ctx.now.getUTCFullYear(), amount: raiseTo },
+          }] : []),
+          tdy("review_budget", { en: "Add a task to review this budget", ar: "أضف مهمة لمراجعة هذه الميزانية" }, `${name}: ${Math.round(used)}% of the yearly budget (${show(b.actual)} of ${show(b.budget_annual)}) is spent${monthly > 0 ? `; hold to about ${show(monthly)} a month` : ""}.`),
+        ].slice(0, 2),
       }
       breaches.push({ subject_key: `ledger:budget:${name}:${ctx.now.getUTCFullYear()}`, subject_type: "budget", subject_id: name, severity: used >= 100 ? "warning" : "info", data: { label: name, advice } })
     }

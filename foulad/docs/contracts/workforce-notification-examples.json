@@ -63,6 +63,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "assignments.detail",
                   "id": "as_overdue"
@@ -92,6 +93,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "assignments.detail",
               "id": "as_overdue"
@@ -167,6 +169,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "assignments.detail",
                   "id": "as_blocked"
@@ -205,6 +208,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "assignments.detail",
               "id": "as_blocked"
@@ -290,6 +294,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "campaigns.list"
                 }
@@ -342,6 +347,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "campaigns.list"
             },
@@ -437,6 +443,7 @@
                 "input": {},
                 "requires_approval": true,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "accounting.status"
                 }
@@ -461,6 +468,7 @@
             "input": {},
             "requires_approval": true,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "accounting.status"
             },
@@ -552,6 +560,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "subscription"
                 }
@@ -582,6 +610,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "subscription"
             },
@@ -674,6 +722,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "payments.settings"
                 }
@@ -704,6 +772,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "payments.settings"
             },
@@ -780,6 +868,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "objectives.detail",
                   "id": "obj_1"
@@ -835,6 +943,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "objectives.detail",
               "id": "obj_1"
@@ -1028,6 +1156,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "campaigns.list"
                 }
@@ -1101,6 +1249,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "reports.sales"
                 }
@@ -1174,6 +1342,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "catalog.products"
                 }
@@ -1204,6 +1392,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "campaigns.list"
             },
@@ -1231,6 +1439,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "reports.sales"
             },
@@ -1258,6 +1486,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "catalog.products"
             },
@@ -1422,6 +1670,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_1"
@@ -1453,6 +1721,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "orders.detail",
               "id": "ord_1"
@@ -1571,6 +1859,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_2"
@@ -1595,6 +1903,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_2"
@@ -1626,6 +1935,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "orders.detail",
               "id": "ord_2"
@@ -1651,6 +1980,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "orders.detail",
               "id": "ord_2"
@@ -1783,6 +2113,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_3"
@@ -1809,6 +2140,7 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_3"
@@ -1839,6 +2171,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "orders.detail",
               "id": "ord_3"
@@ -1866,6 +2199,7 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
             "target": {
               "screen": "orders.detail",
               "id": "ord_3"
@@ -2003,6 +2337,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "quotations.detail",
                   "id": "quo_1"
@@ -2034,6 +2388,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "quotations.detail",
               "id": "quo_1"
@@ -2165,6 +2539,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "finance.invoices"
                 }
@@ -2195,6 +2589,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "finance.invoices"
             },
@@ -2245,8 +2659,8 @@
         "ar": "دفعة من عميل تحتاج انتباهًا"
       },
       "body": {
-        "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21). Why it matters: This customer usually pays about 12 days late, so a firm reminder now is likely needed. Recommended: Call the customer, agree a payment date and hold new credit until then. Your Sales can help. You can: Open the invoices. Prepared for you: A collection task with a message draft",
-        "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21). لماذا يهم: يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن. التوصية: اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين. يمكن لـالمبيعات المساعدة. يمكنك: افتح الفواتير. جهّزنا لك: مهمة تحصيل مع مسودة رسالة"
+        "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21). Why it matters: This customer usually pays about 12 days late, so a firm reminder now is likely needed. Recommended: Call the customer, agree a payment date and hold new credit until then. Your Sales can help. You can: Open the invoices. Prepared for you: Add a collection task for the call",
+        "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21). لماذا يهم: يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن. التوصية: اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين. يمكن لـالمبيعات المساعدة. يمكنك: افتح الفواتير. جهّزنا لك: أضف مهمة تحصيل للاتصال"
       },
       "data": {
         "type": "workforce",
@@ -2331,8 +2745,8 @@
                 "kind": "collect_balance",
                 "state": "prepared",
                 "label": {
-                  "en": "A collection task with a message draft",
-                  "ar": "مهمة تحصيل مع مسودة رسالة"
+                  "en": "Add a collection task for the call",
+                  "ar": "أضف مهمة تحصيل للاتصال"
                 },
                 "preview": {
                   "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
@@ -2348,6 +2762,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "finance.invoices"
                 }
@@ -2361,8 +2795,8 @@
             "kind": "collect_balance",
             "state": "prepared",
             "label": {
-              "en": "A collection task with a message draft",
-              "ar": "مهمة تحصيل مع مسودة رسالة"
+              "en": "Add a collection task for the call",
+              "ar": "أضف مهمة تحصيل للاتصال"
             },
             "preview": {
               "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
@@ -2378,6 +2812,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "finance.invoices"
             },
@@ -2543,6 +2997,26 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
                 "target": {
                   "screen": "finance.reports"
                 }
@@ -2573,6 +3047,26 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
             "target": {
               "screen": "finance.reports"
             },

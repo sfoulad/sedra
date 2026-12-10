@@ -342,10 +342,10 @@ defineCapability({
 defineCapability({
   name: "workforce.actions.run",
   title: "Run a prepared action",
-  description: "A person runs an action a specialist prepared, with one confirmation. Core runs the stored capability and input exactly as prepared, as that person, through the normal path: their role and scopes apply, and an action that needs approval becomes the usual approval request (status awaiting_approval with approval_id) decided in Approvals. Safe to repeat from any device: an action that already ran returns its original outcome (already_executed true) and one that is waiting returns its approval; a second run at the same moment answers 409 action_in_progress, an expired one 409 action_expired, a declined one 409 action_declined. A failure leaves it retryable until it expires.",
+  description: "A person runs an action a specialist prepared, with one confirmation. Core runs the stored capability and input exactly as prepared, as that person, through the normal path: their role and scopes apply, and an action that needs approval becomes the usual approval request (status awaiting_approval with approval_id) decided in Approvals. Safe to repeat from any device: an action that already ran returns its original outcome (already_executed true) and one that is waiting returns its approval; a second run at the same moment answers 409 action_in_progress, an expired one 409 action_expired, a declined one 409 action_declined. A failure leaves it retryable until it expires. Actions that carry text for a customer or a task list that text as editable; pass edits {field: text} to send the person's own wording (only those fields, within their lengths: 400 invalid_input with reason edit_not_allowed, edit_too_long, edit_too_short or edit_invalid otherwise).",
   ...R, action: "write", scope: "memory:write", minRole: "manager", humanOnly: true,
   mcpExempt: "Running a prepared action is a person's decision in the Sedra app; assistants read the state with workforce.actions.get and can only propose the same capability themselves.",
-  input: z.object({ action_id: ActionId }).strict(),
+  input: z.object({ action_id: ActionId, edits: z.record(z.string().min(1).max(40), z.string().max(4000)).optional().describe("Optional rewritten text for the fields the action lists as editable (for example the message of a customer reminder). Other fields cannot be changed.") }).strict(),
   preview: async (ctx, i) => {
     const { reconcile, actionView } = require("../workforce/actions")
     const [r] = await reconcile(ctx.container, ctx.tenantId!, [i.action_id])
@@ -354,6 +354,6 @@ defineCapability({
   handler: async (ctx, i) => {
     const { executeAction } = require("../workforce/actions")
     const { invoke } = require("../pipeline")
-    return executeAction(ctx.container, ctx.actor, ctx.tenantId!, i.action_id, (req: any) => invoke(ctx.container, ctx.actor, req, { channel: ctx.channel }))
+    return executeAction(ctx.container, ctx.actor, ctx.tenantId!, i.action_id, (req: any) => invoke(ctx.container, ctx.actor, req, { channel: ctx.channel }), new Date(), i.edits)
   },
 })

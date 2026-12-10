@@ -1,5 +1,5 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, adviceRecommendation, fact, type Advice } from "../advice"
+import { adviceNotice, adviceRecommendation, fact, type Advice, type PreparedAction } from "../advice"
 import { dayMs, followupTask, monthKey } from "../sales-kit"
 import { fill } from "../text"
 
@@ -20,7 +20,7 @@ export default defineSkill({
   triggers_text: { en: "Every 24 hours.", ar: "كل 24 ساعة." },
   covers: ["sales.discount_impact@1"],
   params: { low_margin_pct: { type: "percentage", min: 1, max: 90, default: 20, label: { en: "Low margin below", ar: "هامش منخفض دون" }, help: { en: "Products sold with a gross margin below this, in your books.", ar: "منتجات بيعت بهامش ربح إجمالي دونه في دفاترك." } }, discount_share_pct: { type: "percentage", min: 1, max: 80, default: 15, label: { en: "Discount share worth a look", ar: "حصة الخصم التي تستحق النظر" }, help: { en: "Discounts as a share of sales before discount.", ar: "الخصومات كنسبة من المبيعات قبل الخصم." } } },
-  capabilities: ["promotions.performance", "reports.sales_summary", "finance.erp_report", "memory.recommendations.propose"],
+  capabilities: ["promotions.performance", "reports.sales_summary", "finance.erp_report", "catalog.products.search", "memory.assignments.save", "memory.recommendations.propose"],
   events: [],
   schedule: { every_minutes: 1440 },
   notify: "managers_and_owners",
@@ -41,6 +41,32 @@ export default defineSkill({
     if (acct) {
       const low = (acct.rows ?? []).filter((r: any) => r.margin_percent !== null && r.margin_percent !== undefined && Number(r.margin_percent) < Number(ctx.params.low_margin_pct) && Number(r.revenue) > 0).sort((a: any, b: any) => Number(a.margin_percent) - Number(b.margin_percent)).slice(0, 3)
       if (low.length) {
+        // A proposed correction: the catalog price that would bring each product to the target margin, from its real unit cost and
+        // what it actually nets per unit in the books. A rise is capped at 40% per review. Prices change only if the merchant approves.
+        const cur0 = String(ctx.tenant.currency ?? "").toLowerCase()
+        const changes: { variant_id: string; amount: string }[] = []
+        const lines: string[] = []
+        for (const r of low) {
+          const qty = Number(r.qty), rev = Number(r.revenue), cogs = Number(r.cogs)
+          if (!(qty > 0) || !(rev > 0) || !(cogs >= 0)) continue
+          const found: any = await ctx.tryCall("catalog.products.search", { q: String(r.sku), limit: 5 })
+          const variant = found.ok ? (found.data?.products ?? []).flatMap((pr: any) => pr.variants ?? []).find((v: any) => String(v.sku) === String(r.sku)) : null
+          const price = variant?.prices?.find((x: any) => String(x.currency_code).toLowerCase() === cur0)
+          if (!variant || !price || !(Number(price.amount) > 0)) continue
+          const net = rev / qty, unit = cogs / qty, target = Number(ctx.params.low_margin_pct) / 100
+          const ratio = Math.min(1.4, Math.max(1, unit / (1 - target) / net))
+          if (ratio <= 1.0005) continue
+          const proposed = Math.ceil(Number(price.amount) * ratio * 100) / 100
+          const after = ((net * (proposed / Number(price.amount)) - unit) / (net * (proposed / Number(price.amount)))) * 100
+          changes.push({ variant_id: String(variant.id), amount: proposed.toFixed(2) })
+          lines.push(`${r.sku}: ${Number(price.amount).toFixed(3)} to ${proposed.toFixed(2)} (margin ${Number(r.margin_percent).toFixed(1)}% to about ${after.toFixed(1)}%)`)
+        }
+        const priceFix: PreparedAction[] = changes.length ? [{
+          id: "propose_price_correction", capability: "catalog.prices.bulk_update", requires_approval: true, target: { screen: "products.list" },
+          label: { en: "Propose a pricing correction for review", ar: "اقترح تصحيح تسعير للمراجعة" },
+          preview: { en: `Proposes these price changes for your approval (nothing changes until you approve): ${lines.join("; ")}.`, ar: `يقترح تغييرات الأسعار هذه لموافقتك (لا يتغير شيء قبل موافقتك): ${lines.join("؛ ")}.` },
+          input: { changes },
+        }] : []
         const names = low.map((r: any) => `${r.sku} (${Number(r.margin_percent).toFixed(1)}%)`).join(", ")
         const advice: Advice = {
           what: fill({ en: "Low margin in your books over the last 30 days: {n}.", ar: "هامش منخفض في دفاترك خلال آخر 30 يومًا: {n}." }, { n: names }),
@@ -48,7 +74,7 @@ export default defineSkill({
           recommend: { en: "Review their prices and keep discounts off them until the margin is healthy.", ar: "راجع أسعارها وأبعد الخصومات عنها إلى أن يصبح الهامش جيدًا." },
           specialist: "sales", action: { en: "Open the product report.", ar: "افتح تقرير المنتجات." }, target: { screen: "finance.reports", id: "product_profitability" },
           supporting: low.flatMap((r: any) => [fact(`${r.sku} margin`, `هامش ${r.sku}`, `${Number(r.margin_percent).toFixed(1)}%`, "accounting")]).concat([fact("Gross profit, all products", "إجمالي الربح، كل المنتجات", String(acct.total_gross_profit), "accounting")]),
-          prepared: [followupTask({ id: "review_low_margin", now: ctx.now, label: { en: "A task to review prices of low-margin products", ar: "مهمة لمراجعة أسعار المنتجات منخفضة الهامش" }, title: "Review low-margin product prices", detail: `Low margin over the last 30 days (accounting): ${names}. Review prices and avoid discounts on them.`, priority: "normal", dueInDays: 5, target: { screen: "finance.reports", id: "product_profitability" } })],
+          prepared: [...priceFix, followupTask({ id: "review_low_margin", now: ctx.now, label: { en: priceFix.length ? "Add a task to review the rest" : "A task to review prices of low-margin products", ar: priceFix.length ? "أضف مهمة لمراجعة الباقي" : "مهمة لمراجعة أسعار المنتجات منخفضة الهامش" }, title: "Review low-margin product prices", detail: `Low margin over the last 30 days (accounting): ${names}. Review prices and avoid discounts on them.`, priority: "normal", dueInDays: 5, target: { screen: "finance.reports", id: "product_profitability" } })].slice(0, 2),
         }
         breaches.push({ subject_key: `low_margin:${monthKey(ctx.now)}`, subject_type: "business", subject_id: ctx.tenantId, severity: "info", data: { label: "Low margin products", advice, kind: "low_margin" } })
       }
