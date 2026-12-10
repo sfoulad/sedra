@@ -154,6 +154,10 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
+  // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
+  // re-dated by Core) so a person decides, and counted in accounting.sync_status.
+  const late = input.event ? await filedPeriodOf(c, input.tenantId, input.type, input.event) : null
+  if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? erpContractViolation(input.event) : null
   const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.failure ?? "unbuildable"
@@ -201,6 +205,46 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
   }
   await auditSkipped(c, row)
   return { status: "created", row }
+}
+
+/** Event types that carry a posting date and so can fall inside a filed period (the dateless master and period events cannot). */
+const NEVER_LATE = new Set(["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"])
+
+/** The live `vat.period_closed` period that contains the event's posting date, or null. Tenant-scoped. */
+export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>) {
+  const date = typeof event.date === "string" ? event.date.slice(0, 10) : ""
+  if (NEVER_LATE.has(type) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const { rows } = await pg(c).raw(
+    `select payload->>'period_start' as period_start, payload->>'period_end' as period_end from foulad_erp_outbox
+      where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'period_start' <= ? and payload->>'period_end' >= ? limit 1`, [tenantId, date, date])
+  return rows[0] ? { period_start: String(rows[0].period_start), period_end: String(rows[0].period_end), date } : null
+}
+
+/** Held, not failed: status `skipped`, reason `closed_period`. The payload keeps only ids; the source fact is untouched. */
+async function skipClosedPeriod(c: any, input: EnqueueInput, biz: any, late: { period_start: string; period_end: string; date: string }): Promise<EnqueueResult> {
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: "closed_period" },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: "closed_period", depends_on: [],
+      meta: { closed_period: late },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** Facts held because they are dated inside a filed VAT period. Tenant-scoped. */
+export async function closedPeriodHeldCount(c: any, tenantId: string): Promise<number> {
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'closed_period'`, [tenantId])
+  return rows[0]?.n ?? 0
 }
 
 /** Skipped rows that are money movements inside the books period (reason reconciliation_required). Tenant-scoped. */
@@ -444,7 +488,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
     reconcile,
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
