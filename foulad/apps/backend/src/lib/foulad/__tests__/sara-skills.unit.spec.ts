@@ -8,6 +8,7 @@ import { isKnownTarget } from "../workforce/targets"
 const AR = /[؀-ۿ]/
 const now = new Date("2026-12-10T10:00:00Z")
 const tenant = { id: "ten_1", name: "Shop", currency: "bhd", timezone: "Asia/Bahrain", default_locale: "en", is_test: false, created_at: "2026-10-01T00:00:00Z", status: "active" }
+const SARA_KEYS_UNUSED = 0
 const SARA = ["sales.new_order_check", "sales.delivery_confirmation", "sales.order_exception_watch", "sales.cancellation_request", "sales.pickup_ready", "sales.booking_no_show", "sales.booking_reminders", "sales.vendor_fulfilment_sla", "sales.daily_demand_outlook", "sales.quotation_followup", "sales.sales_trend", "sales.customer_opportunities", "sales.receivables_followup", "sales.discount_impact"]
 
 function fake(key: string, answers: Record<string, any>, params: Record<string, any> = {}) {
@@ -118,10 +119,13 @@ describe("ERP-backed skills stay silent without a ledger and never invent figure
   it("receivables follow-up: an instalment due soon and a large overdue balance are flagged from ERP rows", async () => {
     const { ctx, skill } = fake("sales.receivables_followup", {
       "finance.installments.outstanding": { instalments: [{ invoice: "SINV-1", due_date: "2026-12-11", remaining: "25.000" }] },
-      "finance.erp_report": { available: true, rows: [{ customer: "Acme", outstanding: "900.000", due_date: "2026-11-01" }] },
+      "finance.erp_report": (i: any) => (i.report === "receivables_ageing" ? { available: true, data: { customers: [{ customer: "Acme", customer_id: "cus_1", not_due: "0.000", d90_plus: "900.000", total: "900.000", ledger_balance: "900.000", oldest_due_date: "2026-08-01" }] } } : { available: true, data: { customers: [{ customer_id: "cus_1", avg_days_to_pay: 40, late_payments: 2, avg_days_late: 15 }] } }),
     })
     const ev = await skill.evaluate!(ctx)
-    expect(keys(ev).sort()).toEqual(["credit_exposure:Acme", "instalment_due:SINV-1:2026-12-11"])
+    expect(keys(ev).sort()).toEqual(["credit_exposure:cus_1", "instalment_due:SINV-1:2026-12-11"])
+    const a = adviceOf(ev.breaches.find((b: any) => b.subject_key === "credit_exposure:cus_1"))
+    expect(a.why.en).toMatch(/15 days late/)
+    expect(a.supporting.every((f: any) => f.source === "accounting")).toBe(true)
   })
 })
 
@@ -158,5 +162,55 @@ describe("sales.sales_trend", () => {
 describe("Sara navigation targets", () => {
   it("every target a Sara skill uses is in the vocabulary", () => {
     for (const s of ["orders.detail", "bookings.detail", "customers.list", "customers.detail", "quotations.detail", "finance.invoices", "marketplace.vendor_orders", "products.list", "promotions.list"]) expect(isKnownTarget(s)).toBe(true)
+  })
+})
+
+describe("manager.ledger_financial_insights", () => {
+  const answers = (over: Record<string, any> = {}) => ({
+    "finance.erp_report": (i: any) => { const d = ({
+      profit_and_loss: { total_income: "1200.000", total_expenses: "1500.000", net_profit: "-300.000" },
+      cash_flow: { closing_cash: "600.000" },
+      commitments: { total_commitments: "1200.000", payables_outstanding: "800.000", open_purchase_orders_total: "400.000" },
+      receivables_ageing: { totals: { d61_90: "300.000", d90_plus: "200.000", total: "600.000" } },
+      budget_vs_actual: { rows: [{ budget: "Marketing", budget_annual: "2000.000", actual: "1900.000", remaining: "100.000", used_percent: 95 }] },
+      ...over,
+    } as any)[i.report]; return d === null ? { available: false, reason: "erp_not_active" } : { available: true, currency: "BHD", data: d } },
+  })
+  it("reports a loss, commitments above cash, old balances and a nearly used budget, each labelled accounting with a task", async () => {
+    const { ctx, skill } = fake("manager.ledger_financial_insights", answers())
+    const ev = await skill.evaluate!(ctx)
+    expect(keys(ev).sort()).toEqual(["ledger:budget:Marketing:2026", "ledger:commitments_exceed_cash:2026-12", "ledger:loss:2026-12", "ledger:overdue_receivables:2026-12"])
+    for (const b of ev.breaches) {
+      const a = adviceOf(b)
+      expect(a.supporting.length).toBeGreaterThan(0)
+      expect(a.supporting.every((f: any) => f.source === "accounting")).toBe(true)
+      expect(a.prepared[0].capability).toBe("memory.assignments.save")
+      expect(a.what.ar).toMatch(AR)
+    }
+  })
+  it("is silent without a ledger, never reading unavailable as zero", async () => {
+    const none = { profit_and_loss: null, cash_flow: null, commitments: null, receivables_ageing: null, budget_vs_actual: null }
+    const { ctx, skill } = fake("manager.ledger_financial_insights", answers(none))
+    const ev = await skill.evaluate!(ctx)
+    expect(ev.breaches).toEqual([])
+    expect((ev.decision as any).available).toEqual({ profit_and_loss: false, cash_flow: false, commitments: false, receivables_ageing: false, budget_vs_actual: false })
+  })
+  it("does not judge a loss early in the month or on little income", async () => {
+    const { ctx, skill } = fake("manager.ledger_financial_insights", answers({ profit_and_loss: { total_income: "20.000", total_expenses: "90.000", net_profit: "-70.000" }, commitments: null, receivables_ageing: null, budget_vs_actual: null }))
+    expect((await skill.evaluate!(ctx)).breaches).toEqual([])
+  })
+})
+
+describe("sales.discount_impact (accounting view)", () => {
+  it("flags low-margin products from the books and shows an unrecorded discount as not recorded, never zero", async () => {
+    const { ctx, skill } = fake("sales.discount_impact", {
+      "promotions.performance": { promotions: [{ code: "SAVE20", discount_total: "300" }] },
+      "reports.sales_summary": { revenue: 1000, currency_code: "bhd" },
+      "finance.erp_report": { available: true, data: { rows: [{ sku: "OUD-1", revenue: "200.000", margin_percent: 8, discount_given: "0.000" }], total_discount_given: "0.000", total_gross_profit: "90.000" } },
+    })
+    const ev = await skill.evaluate!(ctx)
+    expect(keys(ev).sort()).toEqual(["discount_impact:2026-12", "low_margin:2026-12"])
+    const d = adviceOf(ev.breaches.find((b: any) => b.subject_key === "discount_impact:2026-12"))
+    expect(d.supporting.find((f: any) => f.source === "accounting").value).toBe("Not recorded")
   })
 })

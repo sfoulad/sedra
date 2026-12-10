@@ -36,3 +36,7 @@ Khalid's financial health watch uses overdue instalments, ledger sync and refund
 ## Sara Round 2 result
 
 Implemented against existing contracts: `finance.quotations.list` (quotation follow-up, authoritative), `finance.installments.outstanding` and `finance.erp_report` receivables (instalment reminders and customer credit exposure, labelled `accounting`). Receivables field names (`customer`, `outstanding`, `due_date`) come from ERP's report code and await confirmation from the ERP agent; a missing field produces no finding. Blocked on missing ERP contracts (already requested on issue 39): receivables aging buckets, customer payment behaviour, product profitability per SKU (discount margin impact). Businesses without a ledger keep the commerce skills; ledger skills stay silent.
+
+## Finance intelligence reports integrated
+
+sedra-erp#58 reports are integrated in Core (`finance.erp_report`) and used by Khalid (`manager.ledger_financial_insights`: profit and loss, cash flow, commitments, receivables ageing, budget versus actual) and Sara (receivables ageing, payment behaviour, product and customer profitability). Previously missing contracts (aging buckets, payables, payment behaviour, product profitability, commitments) are now available. Still without a Core consumer: `payables` (Zain, Ali), `customer_profitability` beyond ranking, financial close checklist, dispute and refund status per invoice, purchase order contract. Contract: `workforce-finance-intelligence.md`.

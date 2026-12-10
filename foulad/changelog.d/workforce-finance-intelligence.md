@@ -1,0 +1,3 @@
+# Workforce: accounting figures in Khalid's and Sara's recommendations
+
+New `manager.ledger_financial_insights` tells the owners about a loss this month, commitments above cash, old customer balances and budgets nearly used, from the accounting reports, with figures labelled `accounting` and a task each. Sara's receivables follow-up now uses receivables ageing and payment behaviour (credit exposure, usual lateness), her discount impact adds product margins and the discount recorded in the books ("Not recorded" when no list price was sent), and her customer opportunities rank quiet customers by gross profit. Silent without a ledger. Additive: navigation target `finance.reports`. Contract: `docs/contracts/workforce-finance-intelligence.md`.

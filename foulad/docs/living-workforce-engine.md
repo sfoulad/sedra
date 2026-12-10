@@ -120,6 +120,7 @@ check before every apply fail otherwise).
 | `manager.setup_readiness` | safe | on | Reads the setup checklist and accounting setup status. |
 | `manager.continuity_watch` | safe | on | Reads subscription and verification state; changes and charges nothing. |
 | `manager.policy_guard` | safe | on | Checks pending approvals against policies; advisory. |
+| `manager.ledger_financial_insights` | safe | on | Authoritative accounting reports: loss, commitments above cash, old customer balances, budgets. See contracts/workforce-finance-intelligence.md. |
 | `manager.strategic_insights` | safe | on | Monthly summary; AI sentence off by default. |
 
 Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks and `memory.recommendations.propose` recommendations), notifies only the

@@ -2235,6 +2235,394 @@
           "screen": "finance.invoices"
         }
       }
+    },
+    {
+      "skill_key": "sales.receivables_followup",
+      "subject": "credit_exposure:cus_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "A customer payment needs attention",
+        "ar": "دفعة من عميل تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21). Why it matters: This customer usually pays about 12 days late, so a firm reminder now is likely needed. Recommended: Call the customer, agree a payment date and hold new credit until then. Your Sales can help. You can: Open the invoices. Prepared for you: A collection task with a message draft",
+        "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21). لماذا يهم: يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن. التوصية: اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين. يمكن لـالمبيعات المساعدة. يمكنك: افتح الفواتير. جهّزنا لك: مهمة تحصيل مع مسودة رسالة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.receivables_followup",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21).",
+              "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21)."
+            },
+            "why": {
+              "en": "This customer usually pays about 12 days late, so a firm reminder now is likely needed.",
+              "ar": "يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن."
+            },
+            "recommend": {
+              "en": "Call the customer, agree a payment date and hold new credit until then.",
+              "ar": "اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the invoices.",
+              "ar": "افتح الفواتير."
+            },
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Customer",
+                  "ar": "العميل"
+                },
+                "value": "Customer cus_example_1",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Open invoices",
+                  "ar": "الفواتير المفتوحة"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Overdue",
+                  "ar": "المتأخر"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Owed after payments and credit",
+                  "ar": "المستحق بعد الدفعات والرصيد"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Over 90 days",
+                  "ar": "أكثر من 90 يومًا"
+                },
+                "value": "180.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Average days to pay",
+                  "ar": "متوسط أيام الدفع"
+                },
+                "value": "41",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "collect_balance",
+                "state": "prepared",
+                "label": {
+                  "en": "A collection task with a message draft",
+                  "ar": "مهمة تحصيل مع مسودة رسالة"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Follow up the balance of Customer cus_example_1",
+                  "detail": "Customer cus_example_1 owes 600.000 (600.000 overdue); usually pays about 12 days late. Agree a payment date.\n\nDraft message (English):\nHello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+                  "executor": "person",
+                  "priority": "urgent",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "finance.invoices"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "collect_balance",
+            "state": "prepared",
+            "label": {
+              "en": "A collection task with a message draft",
+              "ar": "مهمة تحصيل مع مسودة رسالة"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Follow up the balance of Customer cus_example_1",
+              "detail": "Customer cus_example_1 owes 600.000 (600.000 overdue); usually pays about 12 days late. Agree a payment date.\n\nDraft message (English):\nHello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+              "executor": "person",
+              "priority": "urgent",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Customer",
+              "ar": "العميل"
+            },
+            "value": "Customer cus_example_1",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open invoices",
+              "ar": "الفواتير المفتوحة"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Overdue",
+              "ar": "المتأخر"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Owed after payments and credit",
+              "ar": "المستحق بعد الدفعات والرصيد"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Over 90 days",
+              "ar": "أكثر من 90 يومًا"
+            },
+            "value": "180.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Average days to pay",
+              "ar": "متوسط أيام الدفع"
+            },
+            "value": "41",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "finance.invoices"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.ledger_financial_insights",
+      "subject": "ledger:commitments_exceed_cash:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Your books need attention",
+        "ar": "دفاترك تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Money you owe and have ordered (1200.000 BHD) is more than the cash in your books (600.000 BHD). Why it matters: You may not be able to pay suppliers on time unless customers pay first. Recommended: Collect overdue customer balances first and agree payment dates with suppliers. Your Finance can help. You can: Open the cash flow report. Prepared for you: A task to plan payments against cash",
+        "ar": "المبالغ المستحقة عليك والمطلوبة (1200.000 BHD) تفوق النقد في دفاترك (600.000 BHD). لماذا يهم: قد لا تتمكن من الدفع للموردين في موعده ما لم يدفع العملاء أولًا. التوصية: حصّل أرصدة العملاء المتأخرة أولًا واتفق على مواعيد الدفع مع الموردين. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير التدفق النقدي. جهّزنا لك: مهمة لتخطيط الدفعات مقابل النقد"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.ledger_financial_insights",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Money you owe and have ordered (1200.000 BHD) is more than the cash in your books (600.000 BHD).",
+              "ar": "المبالغ المستحقة عليك والمطلوبة (1200.000 BHD) تفوق النقد في دفاترك (600.000 BHD)."
+            },
+            "why": {
+              "en": "You may not be able to pay suppliers on time unless customers pay first.",
+              "ar": "قد لا تتمكن من الدفع للموردين في موعده ما لم يدفع العملاء أولًا."
+            },
+            "recommend": {
+              "en": "Collect overdue customer balances first and agree payment dates with suppliers.",
+              "ar": "حصّل أرصدة العملاء المتأخرة أولًا واتفق على مواعيد الدفع مع الموردين."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open the cash flow report.",
+              "ar": "افتح تقرير التدفق النقدي."
+            },
+            "target": {
+              "screen": "finance.reports",
+              "id": "cash_flow"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Unpaid bills",
+                  "ar": "فواتير غير مدفوعة"
+                },
+                "value": "800.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Open purchase orders",
+                  "ar": "أوامر شراء مفتوحة"
+                },
+                "value": "400.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Total commitments",
+                  "ar": "إجمالي الالتزامات"
+                },
+                "value": "1200.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Cash and bank",
+                  "ar": "النقد والبنك"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "plan_cash",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to plan payments against cash",
+                  "ar": "مهمة لتخطيط الدفعات مقابل النقد"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in three days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "A task to plan payments against cash",
+                  "detail": "Commitments 1200.000 BHD exceed cash 600.000 BHD. Collect overdue customer balances and agree supplier payment dates.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "plan_cash",
+            "state": "prepared",
+            "label": {
+              "en": "A task to plan payments against cash",
+              "ar": "مهمة لتخطيط الدفعات مقابل النقد"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in three days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "A task to plan payments against cash",
+              "detail": "Commitments 1200.000 BHD exceed cash 600.000 BHD. Collect overdue customer balances and agree supplier payment dates.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Unpaid bills",
+              "ar": "فواتير غير مدفوعة"
+            },
+            "value": "800.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open purchase orders",
+              "ar": "أوامر شراء مفتوحة"
+            },
+            "value": "400.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Total commitments",
+              "ar": "إجمالي الالتزامات"
+            },
+            "value": "1200.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Cash and bank",
+              "ar": "النقد والبنك"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports",
+          "id": "cash_flow"
+        }
+      }
     }
   ]
 }

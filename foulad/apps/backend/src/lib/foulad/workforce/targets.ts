@@ -34,6 +34,7 @@ export const TARGET_SCREENS: Record<string, TargetEntry> = {
   "customers.list": { destination: "Customers list", id: null },
   "customers.detail": { destination: "Customers > customer detail", id: "customer id", note: "If the app has no direct link, open the Customers list." },
   "quotations.detail": { destination: "Finance > Quotations > quotation detail", id: "quotation id", note: "Only with an active accounting ledger." },
+  "finance.reports": { destination: "Finance > Reports", id: "report name (optional)", note: "If the app has no direct link to one report, open Finance > Reports." },
   "finance.invoices": { destination: "Finance > Invoices", id: null },
   "marketplace.vendor_orders": { destination: "Marketplace > Vendor orders", id: "vendor id (optional)" },
   "products.list": { destination: "Catalog > Products", id: null },

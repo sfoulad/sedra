@@ -26,7 +26,7 @@ export default defineSkill({
     inactive_days: { type: "integer", min: 14, max: 365, default: 60, label: { en: "Quiet for (days)", ar: "منقطع منذ (أيام)" }, help: { en: "A customer with repeat orders and no activity for this long is flagged.", ar: "يُنبَّه إلى عميل لديه طلبات متكررة وبلا نشاط منذ هذه المدة." } },
     min_orders: { type: "integer", min: 2, max: 20, default: 2, label: { en: "Orders to count as a good customer", ar: "طلبات لاعتباره عميلًا جيدًا" }, help: { en: "Customers with at least this many orders.", ar: "العملاء الذين لديهم هذا العدد من الطلبات على الأقل." } },
   },
-  capabilities: ["customers.search", "orders.list", "memory.assignments.save", "memory.recommendations.propose"],
+  capabilities: ["customers.search", "orders.list", "finance.erp_report", "memory.assignments.save", "memory.recommendations.propose"],
   events: [],
   schedule: { every_minutes: 1440 },
   notify: "managers_and_owners",
@@ -41,14 +41,21 @@ export default defineSkill({
       quiet = list.length
       if (list.length) {
         const spent = (x: any) => Number((x.total_spent ?? [])[0]?.amount ?? 0)
-        const top = list.sort((a, b) => spent(b) - spent(a)).slice(0, 5)
+        // Authoritative gross profit per customer, where the books have it; otherwise rank by what they spent (commerce).
+        const cp: any = await ctx.tryCall("finance.erp_report", { report: "customer_profitability", period: "this_year" })
+        const profit = new Map<string, number>()
+        if (cp.ok && cp.data?.available === true) for (const r of cp.data?.data?.rows ?? []) if (r.customer_id) profit.set(String(r.customer_id), Number(r.gross_profit))
+        const key = (x: any) => (profit.has(String(x.id)) ? profit.get(String(x.id)) as number : -Infinity)
+        const ranked = profit.size ? list.sort((a, b) => key(b) - key(a) || spent(b) - spent(a)) : list.sort((a, b) => spent(b) - spent(a))
+        const top = ranked.slice(0, 5)
+        const topProfit = top.filter((x) => profit.has(String(x.id))).reduce((a, x) => a + (profit.get(String(x.id)) as number), 0)
         const advice: Advice = {
           what: fill({ en: "{n} good customers have not been active for over {d} days.", ar: "{n} من العملاء الجيدين بلا نشاط منذ أكثر من {d} يومًا." }, { n: list.length, d: ctx.params.inactive_days }),
           why: { en: "Bringing back an existing customer costs far less than finding a new one.", ar: "استعادة عميل حالي أقل كلفة بكثير من إيجاد عميل جديد." },
           recommend: { en: "Send a short personal message to the top few, offering help or something new.", ar: "أرسل رسالة شخصية قصيرة لأهمهم، تعرض المساعدة أو جديدًا." },
           specialist: "sales", action: { en: "Open customers.", ar: "افتح العملاء." }, target: { screen: "customers.list" },
-          supporting: [fact("Quiet customers", "عملاء منقطعون", list.length, "commerce_estimate"), fact("Quiet for", "منقطعون منذ", `${ctx.params.inactive_days}+ days`)],
-          prepared: [followupTask({ id: "win_back_customers", now: ctx.now, label: { en: "A task to win back these customers, with a draft", ar: "مهمة لاستعادة هؤلاء العملاء مع مسودة" }, title: "Win back quiet customers", detail: `Customers with ${ctx.params.min_orders}+ orders and no activity for ${ctx.params.inactive_days}+ days: ${top.map((x) => x.id).join(", ")}. Contact the top few personally.`, draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: "" }), priority: "normal", dueInDays: 3, target: { screen: "customers.list" } })],
+          supporting: [fact("Quiet customers", "عملاء منقطعون", list.length, "commerce_estimate"), fact("Quiet for", "منقطعون منذ", `${ctx.params.inactive_days}+ days`), ...(profit.size ? [fact("Gross profit from the top ones, this year", "إجمالي الربح من أبرزهم هذه السنة", topProfit.toFixed(3), "accounting")] : [])],
+          prepared: [followupTask({ id: "win_back_customers", now: ctx.now, label: { en: "A task to win back these customers, with a draft", ar: "مهمة لاستعادة هؤلاء العملاء مع مسودة" }, title: "Win back quiet customers", detail: `Customers with ${ctx.params.min_orders}+ orders and no activity for ${ctx.params.inactive_days}+ days${profit.size ? ", most profitable first (from your books)" : ""}: ${top.map((x) => x.id).join(", ")}. Contact the top few personally.`, draft: draftOf("win_back", { biz: ctx.tenant.name ?? "us", items: "" }), priority: "normal", dueInDays: 3, target: { screen: "customers.list" } })],
         }
         breaches.push({ subject_key: `win_back:${monthKey(ctx.now)}`, subject_type: "business", subject_id: ctx.tenantId, severity: "info", data: { label: "Quiet customers", advice, kind: "win_back" } })
       }

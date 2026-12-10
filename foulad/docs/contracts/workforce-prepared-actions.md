@@ -85,6 +85,7 @@ Executed, awaiting and declined actions keep their state. Unrun actions of a res
 | customers.list | Customers list | none |
 | customers.detail | Customers, customer detail (fallback: Customers list) | customer id |
 | quotations.detail | Finance, Quotations, quotation detail (ledger only) | quotation id |
+| finance.reports | Finance, Reports (fallback: Finance) | report name (optional) |
 | finance.invoices | Finance, Invoices | none |
 | marketplace.vendor_orders | Marketplace, Vendor orders | vendor id (optional) |
 | products.list | Catalog, Products | none |
@@ -135,6 +136,7 @@ Each skill below is registered in `lib/foulad/workforce` and listed by `workforc
 | manager.policy_guard | every 30 min, foulad.approval.created | memory.policies.check | none (supporting facts only) | approvals.detail |
 | manager.strategic_insights | daily at time_of_day, first days of month | reports.sales_summary | follow-up task per insight (no) | reports.sales, campaigns.list |
 | sales.* (14 skills) | see `workforce-sales-intelligence.md` for triggers, subjects, prepared actions and targets per skill | orders, bookings, customers, finance quotations and receivables, reports | tasks with drafts (no); orders.delivery.mark_delivered, orders.customer_requests.decide, orders.ready, customers.notes.update run as the person | orders.detail, bookings.detail, customers.*, quotations.detail, finance.invoices, marketplace.vendor_orders, products.list, promotions.list |
+| manager.ledger_financial_insights | every 360 min | finance.erp_report (profit_and_loss, cash_flow, commitments, receivables_ageing, budget_vs_actual) | follow-up tasks (no); see `workforce-finance-intelligence.md` | finance.reports, finance.invoices |
 | manager.approvals_watch, daily_briefing, large_order_review | legacy notices (no `advice`) | see living-workforce-engine.md | none | existing notice |
 | sales.preparation_watch, inventory.stock_watch, marketing.product_content_check, finance.unpaid_followup | legacy notices | see living-workforce-engine.md | task only | existing notice |
 

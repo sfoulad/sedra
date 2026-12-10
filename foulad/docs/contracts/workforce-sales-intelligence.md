@@ -67,3 +67,7 @@ Receivables rows are read as `customer`, `outstanding`, `due_date` from ERP's re
 ## Errors and idempotency
 
 Skill runs never surface errors to the merchant: a refused or unavailable read produces no finding and a `decision` of `available: false` in the run record. Episodes are keyed by subject so a repeated tick or event does not notify twice; a prepared action is bound to one server record per episode and subject, so running it twice executes once.
+
+## Accounting figures from the ERP finance reports
+
+`sales.receivables_followup`, `sales.discount_impact` and `sales.customer_opportunities` use receivables ageing, customer payment behaviour, product profitability and customer profitability where the business has a ledger. Details, facts and previews: `workforce-finance-intelligence.md`. The receivables report named earlier in this document is replaced by `receivables_ageing`.
