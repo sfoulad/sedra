@@ -1,0 +1,1 @@
+Customer relationship changes now use a `customers.manage` permission (default manager). Staff can only withdraw marketing consent, never give it, and withdrawing consent or blocking a customer needs a reason code (audited). Contract: customer-records.md.
