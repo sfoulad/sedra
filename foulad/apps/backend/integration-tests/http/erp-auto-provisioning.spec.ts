@@ -11,6 +11,7 @@ import { allErpBusinesses, setErpProvisioningState } from "../../src/lib/foulad/
 import { erpEligible, erpSyncStatus, reconcilingItems } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, requestLedger, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
+import { ensureSynthetic, SYNTHETIC } from "../../src/migration-scripts/erp-pool-validation-businesses"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
@@ -135,6 +136,18 @@ medusaIntegrationTestRunner({
       })
 
       /* ------------------------------------------------------------------ backfill */
+
+      it("pool validation businesses: the deploy script requests their ledgers once, so the provisioner has them to consider; real merchants get none", async () => {
+        const first = await ensureSynthetic(c(), ON)
+        expect(first.map((x) => [x.handle, x.ledger])).toEqual(SYNTHETIC.map((x) => [x.handle, "requested"]))
+        const again = await ensureSynthetic(c(), ON)
+        expect(again.map((x) => x.ledger)).toEqual(["exists", "exists", "exists"])
+        for (const x of first) expect((await rowOf(x.id))?.state).toBe("requested")
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+        const out = await provisionPass(c(), { env: ON, config: CFG as any, startsPerPass: 5, deps: noGateway as any })
+        expect(out.considered).toBe(3)
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+      })
 
       it("the backfill requests a ledger for every eligible business without one, a few per pass, and never changes existing rows", async () => {
         const more: any[] = []

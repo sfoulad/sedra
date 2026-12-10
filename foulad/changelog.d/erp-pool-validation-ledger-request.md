@@ -1,0 +1,1 @@
+Fix: the three synthetic pool-validation businesses (qa-pool-a, qa-pool-b, qa-enterprise-a) now request their ledgers at deploy. Provisioning is lazy, so creating them and granting the accounting entitlement never asked for a ledger and the provisioner reported considered=0, started=0. Test businesses only; real merchant accounting activation is unchanged.

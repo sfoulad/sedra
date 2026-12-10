@@ -292,7 +292,7 @@ async function failure(c: any, biz: any, now: Date, reason: string, step: string
  * Never throws: the callers are hooks of unrelated flows (business creation, plan change).
  */
 export type LedgerRequestResult = { status: "requested" | "exists" | "skipped"; reason?: string }
-export async function requestLedger(c: any, tenantId: string, trigger: "business_created" | "plan_changed" | "backfill" | "profile_updated", env: NodeJS.ProcessEnv = process.env): Promise<LedgerRequestResult> {
+export async function requestLedger(c: any, tenantId: string, trigger: "business_created" | "plan_changed" | "backfill" | "profile_updated" | "validation", env: NodeJS.ProcessEnv = process.env): Promise<LedgerRequestResult> {
   try {
     if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
     if (await erpBusinessOf(c, tenantId)) return { status: "exists" }
