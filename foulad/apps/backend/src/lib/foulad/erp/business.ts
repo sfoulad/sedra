@@ -156,8 +156,8 @@ const NEXT: Record<StoredState, StoredState[]> = {
   requested: ["provisioning", "ready", "failed", "suspended"],
   provisioning: ["ready", "failed", "suspended"],
   ready: ["suspended"],
-  suspended: ["ready"],
-  failed: ["requested", "provisioning"],
+  suspended: ["ready", "requested"],
+  failed: ["requested", "provisioning", "suspended"],
 }
 
 export class ErpStateError extends Error {
@@ -190,4 +190,19 @@ export async function setErpProvisioningState(c: any, tenantId: string, state: S
 export function safeReason(r: unknown): string | null {
   const s = String(r ?? "").slice(0, 80)
   return s && /^[A-Za-z0-9_.:-]+$/.test(s) ? s : s ? "unspecified" : null
+}
+
+/**
+ * HQ control: suspend one business's accounting (merchant sees "suspended"; no new ledger start, nothing else is deleted).
+ * Resume returns a ledger that had been created at ERP to "ready", and one that never was to "requested" (it starts again
+ * at the next pass, subject to the platform pause and the eligibility gate).
+ */
+export async function suspendErpBusiness(c: any, tenantId: string, reason?: string | null) {
+  return setErpProvisioningState(c, tenantId, "suspended", { reason })
+}
+export async function resumeErpBusiness(c: any, tenantId: string) {
+  const row = await ensureErpBusiness(c, tenantId)
+  if (row.state !== "suspended") throw new ErpStateError("invalid_transition", `Accounting is ${row.state}, not suspended`)
+  const created = !!row.erp_company || row.erp_step === "active"
+  return setErpProvisioningState(c, tenantId, created ? "ready" : "requested")
 }

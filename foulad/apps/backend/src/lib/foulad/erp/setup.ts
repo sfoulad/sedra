@@ -3,6 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { erpBusinessOf } from "./business"
 import { buildProfile } from "./events"
 import { profileInputOf } from "./master"
+import { getPolicy } from "../onboarding/policy"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness, type ErpIneligibleReason } from "./outbox"
 
 /**
@@ -182,7 +183,7 @@ export async function erpSetupStatus(c: any, tenantId: string, env: NodeJS.Proce
   }
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
     `select count(*)::int as n, (count(*) filter (where last_error_reason = 'reconciliation_required'))::int as r from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped'`, [tenantId])
-  const startsPaused = !!row && row.state === "requested" && !row.provision_started_at && !erpAutoProvisionEnabled(env) && !!tenant && !isErpTestBusiness(tenant)
+  const startsPaused = !!row && row.state === "requested" && !row.provision_started_at && (!erpAutoProvisionEnabled(env) || (await getPolicy(c)).accounting_provisioning_paused) && !!tenant && !isErpTestBusiness(tenant)
   return buildSetupStatus({ enabled, row, ineligible, missing, skippedPreLedger: rows[0]?.n ?? 0, reconciliationRequired: rows[0]?.r ?? 0, startsPaused })
 }
 

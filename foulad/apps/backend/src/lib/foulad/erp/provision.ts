@@ -5,6 +5,7 @@ import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant,
 import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
+import { getPolicy } from "../onboarding/policy"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness } from "./outbox"
 import { ledgerEntitlement, type ErpEntitlement } from "./entitlement"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -187,7 +188,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
   // Emergency switch (SEDRA_DISABLE_ERP_AUTO_PROVISION): no ledger of a real merchant is STARTED at ERP (a queued request
   // waits as it is, the merchant sees "paused"). It never touches a ledger already running: polling a start in progress,
   // delivery of the outbox, reports and reconciliation all go on. Test businesses that opted in are not affected.
-  const startsPaused = !erpAutoProvisionEnabled(env) && !isErpTestBusiness(gate.tenant)
+  const startsPaused = (!erpAutoProvisionEnabled(env) || (await getPolicy(c)).accounting_provisioning_paused) && !isErpTestBusiness(gate.tenant)
 
   const input = await profileInputOf(c, biz.tenant_id, gate.tenant)
   const built = buildProfile(input, 1)

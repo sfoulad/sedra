@@ -155,3 +155,19 @@ One inbox item for the business's owners and managers when setup needs the merch
 - Idempotent: the sent state is stored on the ledger row and claimed with a conditional update, so there is one item
   per state transition, not per provisioning pass. When the state moves on (to setting_up, ready, not_eligible, or a
   different notice state) the previous item is resolved. Nothing is sent while setting_up, ready or not_eligible.
+
+## HQ control (platform admins, additive)
+
+For Sedra HQ. All routes are Platform Admin only (never merchant or AI), under `/sedra/app/admin/accounting` (also `/foulad/app/...`).
+
+- `GET /admin/accounting?state=&limit=&cursor=`: `platform` (`sync_enabled`, `real_merchant_activation`, `provisioning_paused`), `counts` by state
+  (`waiting`, `setting_up`, `ready`, `failed`, `suspended`) and `businesses[]` (`tenant_id`, `handle`, `name`, `state`, `state_changed_at`,
+  `requested_at`, `attempts`, `next_attempt_at`, `last_error_reason` (a code), `step`), newest change first; `next_cursor` when more.
+- `POST /admin/accounting/pause { paused, reason }`: pauses or resumes the START of new ledgers for real merchants platform-wide
+  (policy key `accounting_provisioning_paused`, with history). Ledgers already running, the outbox, reports and reconciliation are
+  not touched; a queued request waits and the merchant sees `reason: paused`. The environment gates
+  (`SEDRA_ERP_REAL_MERCHANT_ACTIVATION`, `SEDRA_DISABLE_ERP_AUTO_PROVISION`) still apply on top.
+- `POST /admin/accounting/{tenant}/suspend { reason }`: that business's setup state becomes `suspended` (from waiting, setting up,
+  ready or failed). Nothing is deleted. `POST /admin/accounting/{tenant}/resume { reason }`: a ledger that exists at ERP returns to
+  `ready`, one that never started returns to the queue (`waiting`). Both are audited (sensitive); 409 `conflict` with
+  `reason: invalid_transition` when the state does not allow it. Apps ask for Face ID and a reason.
