@@ -315,6 +315,42 @@ medusaIntegrationTestRunner({
         expect((await execute("manager.approvals_watch")).data.run.outcome).toMatchObject({ resolved: 1 })
       })
 
+      it("Khalid round 1: a behind objective and a blocked task open once with advice metadata, a recommendation and an audit trail; tenant isolated", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const src = { source_type: "person", source_actor_id: ctx.ownerId, source_channel: "app" } as any
+        const start = new Date(Date.now() - 20 * 864e5), end = new Date(Date.now() + 10 * 864e5)
+        const obj = await mem.createBusinessObjectives({ tenant_id: ctx.shop.id, title: "Reach 1000 net sales", kpi: "net_sales", status: "active", target_value: 1000, period_start: start, period_end: end, ...src })
+        await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Chase supplier", status: "blocked", blocker: "Supplier closed", executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        await configure("manager.objective_pace_watch")
+        await configure("manager.team_watch")
+        const dry = await call(person(ctx.ownerId, "owner"), "workforce.skills.run", { skill_key: "manager.objective_pace_watch", mode: "dry_run" })
+        expect(dry.ok).toBe(true)
+        expect(await episodes("manager.objective_pace_watch")).toHaveLength(0)
+        const obs = (await execute("manager.objective_pace_watch")).data.run
+        expect(obs.status).toBe("succeeded")
+        expect(obs.outcome).toMatchObject({ opened: 1, notifications: 1, recommendations: 1 })
+        expect((await episodes("manager.objective_pace_watch"))[0]).toMatchObject({ subject_key: `objective_behind:${obj.id}`, state: "open" })
+        const note = (await inbox(ctx.ownerId)).filter((x: any) => x.data.skill_key === "manager.objective_pace_watch")
+        expect(note).toHaveLength(1)
+        expect(note[0].data.advice[0]).toMatchObject({ specialist: "sales", target: { screen: "objectives.detail", id: obj.id } })
+        expect(note[0].data.advice[0].recommend.en).toBeTruthy()
+        expect(note[0].data.route).toBe("business.workforce.specialist")
+        expect((await inbox(ctx.managerId)).filter((x: any) => x.data.skill_key === "manager.objective_pace_watch")).toHaveLength(0) // owners only
+        const recs: any = await call(person(ctx.ownerId, "owner"), "memory.recommendations.list", {})
+        expect(recs.data.recommendations.filter((r: any) => r.status === "proposed" && r.title.includes("Reach 1000"))).toHaveLength(1)
+        // Exactly once: a second run neither notifies nor records another recommendation.
+        expect((await execute("manager.objective_pace_watch")).data.run.outcome).toMatchObject({ opened: 0, notifications: 0, recommendations: 0 })
+        const team = (await execute("manager.team_watch")).data.run
+        expect(team.outcome).toMatchObject({ opened: 1, notifications: 1 })
+        expect((await episodes("manager.team_watch"))[0].subject_key).toMatch(/^team_blocked:/)
+        const feed = await q(`select action from foulad_business_activity where tenant_id = ? and action in ('workforce_alert_opened') and summary like ?`, [ctx.shop.id, "%Team performance%"])
+        expect(feed.length).toBeGreaterThan(0)
+        expect(await q(`select 1 from foulad_workforce_episode where tenant_id = ? and skill_key in ('manager.objective_pace_watch','manager.team_watch')`, [ctx.other.id])).toHaveLength(0)
+        // The business's own actor wrote only through the declared capabilities (audit rows carry the specialist actor).
+        const actors = await q(`select distinct capability from foulad_audit_log where tenant_id = ? and actor_id = ?`, [ctx.shop.id, `sedra_workforce:${ctx.shop.id}:manager`])
+        expect(actors.map((a) => a.capability)).toEqual(expect.arrayContaining(["memory.objectives.list", "memory.recommendations.propose"]))
+      })
+
       it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
         // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
         const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)

@@ -33,7 +33,13 @@ export type Breach = {
   escalations?: { level: number; at: Date; to: Recipients }[]
 }
 
-export type Notice = { title: L10n; body: L10n; severity: Severity; requires_action?: boolean }
+export type Notice = {
+  title: L10n; body: L10n; severity: Severity; requires_action?: boolean
+  /** Presentation metadata for the apps (structured advice, related specialist, navigation target); merged into the notification data. */
+  data?: Record<string, unknown>
+}
+/** A recommendation the specialist records for the business (memory.recommendations.propose); people accept or decline it. */
+export type RecSpec = { category: "pricing" | "merchandising" | "marketing" | "website" | "operations" | "customers" | "other"; title: L10n; body: L10n; proposed_action?: { capability: string; input: Record<string, unknown>; note?: string }; evidence: { source: string; summary: string }[] }
 export type TaskSpec = { title: L10n; detail: L10n; priority: "low" | "normal" | "high" | "urgent"; due_at?: Date | null }
 
 /** What a monitor skill reports after one evaluation. */
@@ -67,6 +73,8 @@ export type SkillDef = {
   notice?: (ctx: any, kind: "opened" | "escalated" | "resolved", episodes: any[], level?: number) => Notice | null
   /** Monitors: the person's task created for each opened episode (null: no task). */
   task?: (ctx: any, episode: any) => TaskSpec | null
+  /** Monitors: a recommendation recorded for each opened episode (null: none). The skill must declare memory.recommendations.propose. */
+  recommend?: (ctx: any, episode: any) => RecSpec | null
   /** Who hears about newly opened episodes. Escalations name their own recipients. */
   notify?: Recipients
   /** Scheduled skills: one execution per schedule slot. */
