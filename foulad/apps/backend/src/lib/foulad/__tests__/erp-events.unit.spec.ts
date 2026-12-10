@@ -57,9 +57,20 @@ describe("order.invoiced", () => {
     expect(ev.event_id).toBe("ord_order_01ABC:invoiced")
     expect(ev.event_id).toBe(invoicedEventId("order_01ABC"))
     expect(ev.date).toBe("2026-12-04") // 22:30 UTC is the next day in Bahrain
-    expect(ev.lines).toEqual([{ sku: "SYN-WIDGET", qty: 2, price: 4.995 }, { sku: "variant_2", qty: 3, price: 0.3 }, { sku: DELIVERY_SKU, qty: 1, price: 0.5 }])
+    expect(ev.lines).toEqual([{ sku: "SYN-WIDGET", qty: 2, price: 4.995 }, { sku: "variant_2", qty: 3, price: 0.3, list_price: 0.333 }, { sku: DELIVERY_SKU, qty: 1, price: 0.5 }])
     expect(ev.customer_id).toBe("cus_1")
     expect(ev.walkin_key).toBeUndefined()
+  })
+  it("sends list_price only where a discount applied, never below the charged price, and the mirror accepts it", () => {
+    const o = order()
+    const withDiscount = { ...o, items: o.items.map((i: any, n: number) => (n === 0 ? { ...i, discount_subtotal: 2, subtotal: i.subtotal } : { ...i, discount_subtotal: 0 })) }
+    const ev = (buildInvoicedEvent(withDiscount, { vatRegistered: true }) as any).event
+    const first = ev.lines.filter((l: any) => l.sku === "SYN-WIDGET")
+    expect(first.length).toBeGreaterThan(0)
+    for (const l of first) { expect(typeof l.list_price).toBe("number"); expect(l.list_price).toBeGreaterThanOrEqual(l.price) }
+    for (const l of ev.lines.filter((l: any) => l.sku !== "SYN-WIDGET")) expect(l.list_price).toBeUndefined()
+    expect(erpContractViolation(ev)).toBeNull()
+    expect(erpContractViolation({ ...ev, lines: [{ ...ev.lines[0], list_price: 0.001 }, ...ev.lines.slice(1)] })).toMatch(/list_price/)
   })
   it("keeps Core's own figures out of the event (ERP refuses unknown fields) and in `core`", () => {
     const { event, core } = buildInvoicedEvent(order(), { vatRegistered: true }) as any

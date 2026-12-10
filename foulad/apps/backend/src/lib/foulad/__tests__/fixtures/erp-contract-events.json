@@ -15,7 +15,8 @@
    {
     "sku": "variant_2",
     "qty": 3,
-    "price": 0.3
+    "price": 0.3,
+    "list_price": 0.333
    },
    {
     "sku": "SEDRA-DELIVERY",
@@ -40,7 +41,8 @@
    {
     "sku": "variant_2",
     "qty": 3,
-    "price": 0.3
+    "price": 0.3,
+    "list_price": 0.333
    },
    {
     "sku": "SEDRA-DELIVERY",
