@@ -94,3 +94,42 @@ A new skill declares prepared actions through the same helpers (`taskAction`, `P
 ## 7. Security
 
 No new execution path. Core runs the stored capability and input as the signed-in person through the normal pipeline. Skills still cannot declare sensitive capabilities. The record stores the input Core prepared, not client input; the run request carries only `action_id`. Results stored on the record are redacted to `{status, audit_id, output?}`.
+
+## 8. Request and response schemas
+
+Both are ordinary capabilities invoked through `POST /sedra/app/invoke/{capability}` (envelope, error shape and idempotency rules: `docs/api.md`, `docs/app-api.md`). Their request schemas are published in the generated OpenAPI document (`/sedra/openapi`) with the rest of the registry, and listed in `docs/mcp-coverage.md`.
+
+`workforce.actions.get` (read, viewer, MCP: yes)
+- Request `input`: `{ ids: string[1..30] }` (each id 8 to 60 characters).
+- Response: `{ actions: Action[], unknown_ids: string[] }`.
+- `Action`: `{ id, kind, state, label{en,ar}, preview{en,ar}, capability, requires_approval, expires_at|null, executed_at|null, executed_by|null ("user:<id>"), approval_id|null, result|null, error_reason|null, closed_reason|null, attempts, episode_id|null }`.
+- `closed_reason`: `condition_cleared`, `approval_rejected`, or null. `result`: `{ status, audit_id, output? }` (redacted).
+
+`workforce.actions.run` (write, manager or above, humanOnly, MCP: exempt)
+- Request: `{ tenant, input: { action_id }, idempotency_key (8 to 128 characters), reason?, dry_run? }`. `dry_run: true` returns `{ will_run, preview, requires_approval, state }` and changes nothing.
+- Response (HTTP 200): `{ action: Action, already_executed?: true, already_requested?: true }`, with `state` `executed` or `awaiting_approval`.
+- Idempotency: the same key with the same request replays the stored response with status `replayed`; the same key with a different request is 409 `idempotency_conflict`. Different keys on one action are still protected by the record claim (section 3).
+- Errors: 404 `not_found` (`action_not_found`), 409 `conflict` with `details.reason` `action_in_progress`, `action_expired` or `action_declined`, 403 `forbidden` with `details.reason` `human_only`, and a failed run returns the underlying error plus `details.prepared_action` and `details.retryable: true`.
+
+## 9. Skill registry (documentation per skill)
+
+Each skill below is registered in `lib/foulad/workforce` and listed by `workforce.skills.list`. All are deterministic; `ai_assist` (daily briefing and strategic insights only) is off by default and falls back to the deterministic text. Notification payloads follow section 1; every skill's `advice[]` text is Core-rendered in English and Arabic.
+
+| Skill key | Trigger | Capabilities read | Prepared actions (approval) | Targets |
+|---|---|---|---|---|
+| manager.team_watch | every 60 min | workforce.performance.get, memory.assignments.list | extend_due (no), raise_priority (no) via memory.assignments.save | assignments.detail, workforce.performance |
+| manager.objective_pace_watch | every 120 min, order.placed, payment.captured | memory.objectives.list, .progress | recovery task (no) | objectives.detail |
+| manager.sales_anomaly_watch | daily at check_time | reports.sales_summary | comeback_draft: promotions.create, inactive (no) | orders.list, reports.sales |
+| manager.financial_health_watch | every 180 min, payment.captured | finance.installments.outstanding, accounting.sync_status, reports.sales_summary | retry_failed: accounting.retry_failed (yes); follow-up tasks (no) | finance.installments, accounting.status, reports.sales |
+| manager.setup_readiness | every 360 min | business.setup.status, accounting.setup_status | follow-up task (no) | business.setup, accounting.status, target from the setup item |
+| manager.continuity_watch | every 360 min | subscription.get, business.verification.status | follow-up task (no) | subscription, business.verification |
+| manager.policy_guard | every 30 min, foulad.approval.created | memory.policies.check | none (supporting facts only) | approvals.detail |
+| manager.strategic_insights | daily at time_of_day, first days of month | reports.sales_summary | follow-up task per insight (no) | reports.sales, campaigns.list |
+| manager.approvals_watch, daily_briefing, large_order_review | legacy notices (no `advice`) | see living-workforce-engine.md | none | existing notice |
+| sales.preparation_watch, inventory.stock_watch, marketing.product_content_check, finance.unpaid_followup | legacy notices | see living-workforce-engine.md | task only | existing notice |
+
+Per-skill purpose, thresholds and parameters: `docs/living-workforce-engine.md`. Real payloads: `workforce-notification-examples.json` (team_watch overdue and blocked, sales drop, books out of sync, past due subscription).
+
+## 10. Documentation is part of done for every round
+
+A specialist round is not complete until, in the same PR: this contract and the skill table are updated; new `target.screen` values are in `workforce/targets.ts` and section 5; new prepared action kinds have their capability, preview and approval stated; example payloads for each new skill are added to `workforce-notification-examples.json` (regenerate with `WRITE_FIXTURES=1`, run the unit test); `docs/mcp-coverage.md` lists any new capability; changes are additive and keep existing field names, with a breaking change needing a new version. Issue comments tell Apple what changed and never replace these documents.
