@@ -65,7 +65,8 @@ export const ERP_PSP_PROVIDERS = ["credimax", "benefit", "tap"] as const
 export type ErpPspProvider = (typeof ERP_PSP_PROVIDERS)[number]
 export type ErpProvider = ErpPspProvider | "cash" | "bank_transfer" | "other"
 
-export type AdapterLine = { sku: string; qty: number; price: number }
+/** `list_price` (optional): the net unit price before any discount, at least `price`. Sent only where a promotion or discount applied; absent means the discount is not recorded, never "no discount" (sedra-erp#58). */
+export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number }
 export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
@@ -153,10 +154,12 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
     net += lineNet
     const sku = lineSku(i)
     const residue = roundMoney(lineNet - price * qty, cur)
+    const list = itemDiscount > 0 ? roundMoney(num(i.subtotal) / qty, cur) : undefined
+    const withList = (p: number): AdapterLine => (list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p })
     if (residue !== 0 && Number.isInteger(qty) && qty >= 2 && price + residue >= 0) {
-      lines.push({ sku, qty: qty - 1, price }, { sku, qty: 1, price: roundMoney(price + residue, cur) })
+      lines.push({ ...withList(price), qty: qty - 1 }, { ...withList(roundMoney(price + residue, cur)), qty: 1 })
     } else {
-      lines.push({ sku, qty, price })
+      lines.push({ ...withList(price), qty })
     }
   }
   let shippingNet = 0
@@ -496,10 +499,11 @@ export function erpContractViolation(ev: any): string | null {
     if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 200) return "lines: 1 to 200 lines"
     const seen = new Set<string>()
     for (const [i, l] of ev.lines.entries()) {
-      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price"] : ["sku", "qty"]).includes(k))
+      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price"] : ["sku", "qty"]).includes(k))
       if (!l || extra.length || typeof l.sku !== "string" || l.sku.length < 1 || l.sku.length > 64) return `lines[${i}]: invalid`
       if (!money(l.qty) || l.qty > 1e6) return `lines[${i}].qty: invalid`
       if (withPrice && !money(l.price, true)) return `lines[${i}].price: invalid`
+      if (withPrice && l.list_price !== undefined && (!money(l.list_price, true) || l.list_price < l.price)) return `lines[${i}].list_price: invalid`
       if (!withPrice) {
         if (seen.has(l.sku)) return "lines: duplicate sku"
         seen.add(l.sku)

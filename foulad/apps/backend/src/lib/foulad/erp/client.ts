@@ -324,10 +324,10 @@ export async function feedEvents(cfg: ErpGatewayConfig, business: string, after:
 }
 
 /** The read-only reports ERP computes from a business's own ledger (sedra-erp endpoint/sedra_erp/reports.py REPORTS). */
-export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets", "payment_plans"] as const
+export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability"] as const
 export type ErpReportName = (typeof ERP_REPORTS)[number]
 /** Reports for which ERP requires from_date (reports.py NEEDS_FROM). */
-export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow"]
+export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "customer_payment_behaviour", "product_profitability", "customer_profitability"]
 export type ErpReportRequest = { report: ErpReportName; to_date: string; from_date?: string; account?: string; party_id?: string; statement_balance?: string | number }
 export type ErpReportResult =
   | { kind: "ok"; report: Record<string, unknown> }

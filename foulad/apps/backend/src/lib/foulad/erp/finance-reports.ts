@@ -16,7 +16,7 @@ import { erpEligible } from "./outbox"
  */
 
 /** The reports offered (ERP also has inventory_valuation, which Core does not expose: Core supplies availability). */
-export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans"] as const satisfies readonly ErpReportName[]
+export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability"] as const satisfies readonly ErpReportName[]
 export type FinanceReport = (typeof FINANCE_REPORTS)[number]
 export const FINANCE_REPORT_PERIODS = ["today", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year"] as const
 export type FinanceReportPeriod = (typeof FINANCE_REPORT_PERIODS)[number]
