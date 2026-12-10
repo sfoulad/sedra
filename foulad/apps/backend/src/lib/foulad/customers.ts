@@ -14,6 +14,7 @@ import { customerAuthV2 } from "./customer-auth-v2"
 import { assertQaCustomerAllowed } from "./qa-customer"
 import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
+import { classificationView, kindCondition, kindCounts, shopperSuggestion, sortOf } from "./customer-business"
 import { SERVING_FILTER, isPlatformHost } from "./custom-domain-policy"
 
 /**
@@ -131,11 +132,22 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 100)
   const off = cursorOf(q)
   const l = like(q.q)
-  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""
-  const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt}`
-  const binds = [tenantId, ...(l ? [l, l, l, l] : [])]
+  // Searching also matches the merchant's company name, CR and VAT number (business customers are found by company).
+  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ? or r.company_name ilike ? or r.cr_number ilike ? or r.vat_number ilike ?)" : ""
+  const kindSql = kindCondition(q.kind)
+  const sort = sortOf(q.sort)
+  const join = `left join foulad_customer_relationship r on r.tenant_id = lk.foulad_tenant_id and r.customer_id = c.id and r.deleted_at is null`
+  const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null ${join} where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt} ${kindSql ? `and ${kindSql}` : ""}`
+  const likeBinds = l ? [l, l, l, l, l, l, l] : []
+  const binds = [tenantId, ...likeBinds]
+  // Name, created and company sorts page in SQL first (so only the page is aggregated); activity sorts the aggregated set.
+  const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')), ''), c.email)), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""
+  const paged = presort ? `${presort} limit ${limit} offset ${off}` : ""
+  const finalOrder = presort ? `order by p.ord` : `order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`
   const { rows } = await pg(c).raw(
-    `with page as (select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at, lk.created_at as related_at ${base}),
+    `with page as (select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at, c.company_name as shopper_company, c.metadata as shopper_metadata, lk.created_at as related_at,
+                          r.customer_kind, r.kind_source, r.kind_updated_at, r.company_name, r.cr_number, r.vat_number, r.billing_address, r.payment_terms,
+                          row_number() over (${presort || "order by c.id"})::int as ord ${base} ${paged}),
           ord as (select o.customer_id, o.currency_code, count(*)::int as n, sum(${ORDER_TOTAL})::text as total, min(o.created_at) as first_at, max(o.created_at) as last_at
                     from "order" o join ${LATEST_SUMMARY} s on s.order_id = o.id join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?
                    where o.customer_id in (select id from page) and o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled' group by 1, 2),
@@ -149,8 +161,8 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
             r.marketing_consent, r.status as relationship_status
        from page p left join bk on bk.customer_id = p.id
        left join foulad_customer_relationship r on r.tenant_id = ? and r.customer_id = p.id and r.deleted_at is null
-      order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`,
-    [...binds, tenantId, tenantId, tenantId, limit, off]
+      ${finalOrder}`,
+    [...binds, tenantId, tenantId, tenantId, ...(presort ? [] : [limit, off])]
   )
   const { rows: [cnt] } = await pg(c).raw(`select count(*)::int as n ${base}`, binds)
   const full = canSeeContact(actor, tenantId)
@@ -161,9 +173,13 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
       account_type: r.has_account ? "registered" : "guest", orders_count: r.orders_count, reservations_count: r.reservations_count,
       total_spent: r.total_spent, first_activity_at: r.first_activity_at, last_activity_at: r.last_activity_at,
       marketing_consent: r.marketing_consent ?? false, relationship_status: r.relationship_status ?? "active",
+      ...classificationView(r, actor, tenantId),
+      // Company details the shopper wrote on their own record: unverified, shown to managers only, never used as the classification.
+      ...(full && (r.customer_kind ?? "retail") === "retail" ? { business_suggestion: shopperSuggestion({ company_name: r.shopper_company, metadata: r.shopper_metadata }) } : {}),
     })),
-    count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
-    note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected.",
+    count: cnt.n, next_cursor: next(off, rows.length, cnt.n), kind: q.kind ?? "all", sort,
+    counts: await kindCounts(c, tenantId, LINK, filt, likeBinds),
+    note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected. kind=business returns business and both; kind=retail returns retail and both; a customer with no classification is retail.",
   }
 }
 
@@ -191,6 +207,8 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
       email: full ? visibleEmail(cu.email) : maskEmail(visibleEmail(cu.email)), phone: full ? cu.phone : maskPhone(cu.phone), contact_masked: !full,
       account_type: cu.has_account ? "registered" : "guest",
     },
+    classification: classificationView(rel, actor, tenantId),
+    business_suggestion: full && (rel?.customer_kind ?? "retail") === "retail" ? shopperSuggestion(cu) : null,
     relationship: {
       status: rel?.status ?? "active", notes: rel?.notes ?? null, marketing_consent: rel?.marketing_consent ?? false,
       consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,

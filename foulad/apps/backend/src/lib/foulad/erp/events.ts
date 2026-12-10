@@ -179,6 +179,7 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   const date = localDate(order.created_at, opts.timeZone)
   const expectedTotal = roundMoney(net + shippingNet + itemTax + shippingTaxR, cur)
   const terms = termsOf(order.metadata)
+  const billToBusiness = !!order.customer_id && order.metadata?.bill_to === "business" && businessPartyEnabled()
   return {
     ok: true,
     event: {
@@ -186,8 +187,8 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
       event_id: invoicedEventId(order.id),
       order_id: order.id,
       date,
-      ...(order.customer_id ? { customer_id: String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
-      customer_name: order.customer_id ? name.slice(0, 140) || null : "Walk-in customer",
+      ...(order.customer_id ? { customer_id: billToBusiness ? businessPartyId(String(order.customer_id)) : String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
+      customer_name: order.customer_id ? (billToBusiness ? clean(order.metadata?.bill_to_name, 140) || name.slice(0, 140) || null : name.slice(0, 140) || null) : "Walk-in customer",
       lines,
       ...(terms && expectedTotal > 0 ? { payment_plan: scheduleOf(terms, date, expectedTotal, cur) } : {}),
     },
@@ -344,6 +345,36 @@ export function buildDeliveryItemEvent(version: number): ProductEvent {
 }
 
 const VAT_NUMBER_ERP = /^[0-9]{8,20}$/
+
+/**
+ * Business party (customer classification, owner decision 2026-12-10). A customer who also trades as a business has a second,
+ * separate accounting party for the company (customer_id "<id>:biz", type company). The personal party is never retyped and
+ * keeps all of its past invoices, so a person who represents a company never has personal transactions moved to it. An order is
+ * billed to the company only when it carries metadata.bill_to = "business". Off until ERP confirms the contract
+ * (SEDRA_ERP_BUSINESS_PARTY=1): without it every invoice still goes to the personal party.
+ */
+export const businessPartyId = (customerId: string) => `${customerId}:biz`
+export const businessPartyEnabled = (env: NodeJS.ProcessEnv = process.env) => env.SEDRA_ERP_BUSINESS_PARTY === "1"
+
+/** customer.upserted for the company party, from the merchant's business profile on that customer. Nothing from shopper data. */
+export function buildBusinessPartyEvent(customerId: string, profile: any, version: number): Built<CustomerEvent> {
+  const id = businessPartyId(String(customerId ?? ""))
+  if (!/^[A-Za-z0-9_.:@-]{1,64}$/.test(id)) return { ok: false, reason: "invalid_input" }
+  const name = clean(profile?.company_name, 140)
+  if (!name) return { ok: false, reason: "invalid_input" }
+  const vat = String(profile?.vat_number ?? "").replace(/[\s-]/g, "")
+  const a = profile?.billing_address
+  const line1 = clean(a?.line1, 140), city = clean(a?.city, 140)
+  return {
+    ok: true,
+    event: {
+      type: "customer.upserted", event_id: customerEventId(id, version), customer_id: id, version, customer_type: "company", name_en: name,
+      name_ar: null, vat_number: VAT_NUMBER_ERP.test(vat) ? vat : null,
+      ...(line1 && city ? { billing_address: { line1, line2: clean(a.line2, 140) || null, city, po_box: clean(a.po_box, 140) || null } } : {}),
+    },
+    core: undefined,
+  }
+}
 
 /**
  * customer.upserted. Data minimisation: name, type, VAT number (companies) and a billing address when the customer has a
