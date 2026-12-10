@@ -84,6 +84,11 @@ export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
   { skill_key: "finance.payables_ageing", classification: "safe", default: "on", reason: `Reads the payables report; adds a review task. Silent without a ledger. ${INTERNAL}` },
   { skill_key: "finance.bank_reconciliation_gap", classification: "safe", default: "on", reason: `Reads the bank reconciliation report; adds a task and prepares a bank clearing for approval with an empty statement date. Silent without a ledger. ${INTERNAL}` },
   { skill_key: "finance.expense_anomalies", classification: "safe", default: "on", reason: `Reads recorded expenses; adds review tasks and prepares deleting a duplicate manual expense for approval. ${INTERNAL}` },
+  { skill_key: "finance.cash_runway", classification: "safe", default: "on", reason: `Reads the cash flow report; adds a review task. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.cost_centre_pl", classification: "safe", default: "on", reason: `Reads the cost centre report; adds review tasks. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.fixed_assets_watch", classification: "safe", default: "on", reason: `Reads the fixed assets report; adds a task only. Posts nothing. ${INTERNAL}` },
+  { skill_key: "finance.quotation_to_invoice", classification: "safe", default: "on", reason: `Reads converted quotations; adds an invoicing task. Silent without a ledger. ${INTERNAL}` },
+  { skill_key: "finance.month_end_close", classification: "safe", default: "on", reason: `Reads balance sheet, trial balance, bank reconciliation and sync status; adds a review task. Closes and files nothing. ${INTERNAL}` },
   { skill_key: "sales.discount_impact", classification: "safe", default: "on", reason: `Reads promotion performance and the sales summary; reports a large discount share. ${INTERNAL}` },
   { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
 ]

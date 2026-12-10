@@ -10,6 +10,7 @@ const now = new Date("2026-12-10T10:00:00Z")
 const tenant = { id: "ten_1", name: "Shop", currency: "bhd", timezone: "Asia/Bahrain", default_locale: "en", is_test: false, created_at: "2026-10-01T00:00:00Z", status: "active" }
 /** Capabilities a skill must never list: they exist only as prepared actions a person approves. */
 const NEVER_DECLARED = ["finance.vat.close_period", "finance.purchases.pay", "finance.bank.clear", "accounting.retry_failed", "finance.expenses.delete", "finance.budgets.set", "finance.assets.acquire"]
+export const ZAIN_BATCH2 = ["finance.cash_runway", "finance.cost_centre_pl", "finance.fixed_assets_watch", "finance.quotation_to_invoice", "finance.month_end_close"]
 export const ZAIN_BATCH1 = ["finance.vat_return_readiness", "finance.supplier_bills_due", "finance.payables_ageing", "finance.bank_reconciliation_gap", "finance.expense_anomalies"]
 
 /** reports: map of report name to its data; a missing report answers like a ledger that cannot give it. */
@@ -36,7 +37,7 @@ const caps = (b: any) => adviceOf(b).prepared.map((p: any) => p.capability)
 
 describe("Zain: registration and least privilege", () => {
   it("every registered Zain skill is safe, default-on, bilingual, finance, with known targets and no sensitive capability declared", () => {
-    for (const k of ZAIN_BATCH1) {
+    for (const k of [...ZAIN_BATCH1, ...ZAIN_BATCH2]) {
       const s = getSkill(k)!
       expect(s).toBeDefined()
       expect(s.specialist).toBe("finance")
@@ -148,5 +149,71 @@ describe("finance.expense_anomalies", () => {
     const { ctx, skill } = fake("finance.expense_anomalies", { caps: { "finance.expenses.list": { expenses } } })
     const b = (await skill.evaluate!(ctx)).breaches[0]
     expect(caps(b)).toEqual(["memory.assignments.save"])
+  })
+})
+
+describe("finance.cash_runway", () => {
+  const cf = (closing: string, change: string) => ({ reports: { cash_flow: { opening_cash: "0", closing_cash: closing, net_change: change } } })
+  it("labels cash as accounting and the runway as a projection with its assumption", async () => {
+    const { ctx, skill } = fake("finance.cash_runway", cf("300.000", "-400.000"))
+    const b = (await skill.evaluate!(ctx)).breaches[0]
+    const sup = adviceOf(b).supporting
+    expect(sup.find((f: any) => f.label.en.startsWith("Cash and bank")).source).toBe("accounting")
+    expect(sup.find((f: any) => f.label.en.startsWith("Runway")).source).toBe("projection")
+    expect(sup.some((f: any) => f.label.en === "Assumption")).toBe(true)
+    expect(b.severity).toBe("warning")
+  })
+  it("is silent while cash grows, and without a ledger", async () => {
+    expect((await fake("finance.cash_runway", cf("900", "100")).skill.evaluate!(fake("finance.cash_runway", cf("900", "100")).ctx)).breaches).toEqual([])
+    const f = fake("finance.cash_runway", {})
+    expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.cost_centre_pl", () => {
+  it("flags a losing cost centre and heavy unassigned spending, silent when no cost centres are used", async () => {
+    const f = fake("finance.cost_centre_pl", { reports: { cost_center_pl: { rows: [{ cost_center: "Branch B", income: "100", expenses: "400", net: "-300" }, { cost_center: "(none)", income: "0", expenses: "500", net: "-500" }] } } })
+    const keys = (await f.skill.evaluate!(f.ctx)).breaches.map((b: any) => b.subject_key)
+    expect(keys).toEqual(["finance.cost_centre:Branch B:2026-12", "finance.cost_centre_unassigned:2026-12"])
+    const g = fake("finance.cost_centre_pl", { reports: { cost_center_pl: { rows: [{ cost_center: "(none)", income: "10", expenses: "50", net: "-40" }] } } })
+    expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("finance.fixed_assets_watch", () => {
+  it("asks about depreciation as a question with a task, and prepares nothing that posts", async () => {
+    const f = fake("finance.fixed_assets_watch", { reports: { fixed_assets: { rows: [{ asset: "A1", cost: "1000", accumulated_depreciation: "0", book_value: "1000", purchase_date: "2026-08-01", status: "Submitted" }, { asset: "A2", cost: "500", accumulated_depreciation: "0", purchase_date: "2026-12-01", status: "Submitted" }] } } })
+    const b = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    expect(caps(b)).toEqual(["memory.assignments.save"])
+    expect(adviceOf(b).supporting[0].value).toBe("1")
+  })
+})
+
+describe("finance.quotation_to_invoice", () => {
+  it("flags only converted quotations with an order and no invoice after the grace days", async () => {
+    const items = [{ id: "q1", document: "QTN-1", status: "converted", order_id: "ord_1", invoice: null, date: "2026-12-01", grand_total: "200.000", currency: "BHD" }, { id: "q2", status: "converted", order_id: "ord_2", invoice: "SINV-1", date: "2026-12-01" }, { id: "q3", status: "converted", order_id: "ord_3", invoice: null, date: "2026-12-09" }]
+    const f = fake("finance.quotation_to_invoice", { caps: { "finance.quotations.list": { available: true, items } } })
+    expect((await f.skill.evaluate!(f.ctx)).breaches.map((b: any) => b.subject_key)).toEqual(["finance.quotation_unbilled:q1"])
+  })
+})
+
+describe("finance.month_end_close", () => {
+  const reports = { balance_sheet: { balanced: true }, trial_balance: { total_debit: "10", total_credit: "10" }, bank_reconciliation: { uncleared: [{ event_id: "e", date: "2026-11-20", amount: "5" }] } }
+  it("builds a checklist for last month, separates closing from filing, and prepares no ledger change", async () => {
+    const f = fake("finance.month_end_close", { reports, caps: { "accounting.sync_status": { outbox: { pending: 0, dead_letter: 0, reconciliation_required: 0, held_closed_period: 0 } } } })
+    ;(f.ctx as any).now = new Date("2026-12-03T10:00:00Z")
+    const b = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    expect(b.subject_key).toBe("finance.month_end:2026-11")
+    expect(b.data.checklist.map((i: any) => i.state)).toEqual(["ok", "ok", "ok", "attention"])
+    expect(adviceOf(b).recommend.en).toMatch(/separate step after you have filed/i)
+    expect(caps(b)).toEqual(["memory.assignments.save"])
+  })
+  it("marks what it cannot see as not available and stays quiet outside the first days of the month", async () => {
+    const f = fake("finance.month_end_close", { reports: { balance_sheet: {} } })
+    ;(f.ctx as any).now = new Date("2026-12-03T10:00:00Z")
+    expect((await f.skill.evaluate!(f.ctx)).breaches[0].data.checklist.map((i: any) => i.state)).toEqual(["unknown", "unknown", "unknown", "unknown"])
+    const g = fake("finance.month_end_close", { reports })
+    ;(g.ctx as any).now = new Date("2026-12-15T10:00:00Z")
+    expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
   })
 })
