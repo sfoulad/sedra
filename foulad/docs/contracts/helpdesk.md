@@ -342,6 +342,14 @@ hour per person (429 `rate_limited`). A lookup reveals username and display name
 People can opt out of being found (`discoverable: false`). Block is per conversation (close it); report goes through
 escalation.
 
+**H3 as shipped (person usernames).** `GET /sedra/app/me/username` -> `{ username: { username, discoverable, can_change_at } }`;
+`POST /sedra/app/me/username { username }` claims or changes it (errors: 400 `invalid_input` with `details.reason` `invalid` or
+`reserved`; 409 `conflict` `taken`; 403 `forbidden` `too_soon`); `PATCH /sedra/app/me/username { discoverable }`;
+`GET /sedra/app/me/username/check?u=` -> `{ available, reason? }`; `GET /sedra/app/helpdesk/people/{username}` -> `{ username,
+display_name, type }` for operator-and-above business members and Platform Admin (403 `missing_permission` otherwise). A name that does
+not exist, is invalid or whose owner opted out answers the same 404 `not_found` (`username_not_found`). Customer usernames
+and starting a conversation by username follow with the storefront phase; `parties[].username` stays null until then.
+
 **Q9.3** Existing accounts have no username until they claim one; the app shows display names meanwhile.
 
 **Q9.4** Usernames appear in conversation parties, not in push payloads.

@@ -5,6 +5,7 @@ import { Invitation } from "./models/invitation"
 import { VendorApplication } from "./models/vendor-application"
 import { AppNotification } from "./models/notification"
 import { PushDevice } from "./models/push-device"
+import { Username } from "./models/username"
 
-class AppAccessModuleService extends MedusaService({ AppIdentity, AppSession, Invitation, VendorApplication, PushDevice, AppNotification }) {}
+class AppAccessModuleService extends MedusaService({ AppIdentity, AppSession, Invitation, VendorApplication, PushDevice, AppNotification, Username }) {}
 export default AppAccessModuleService
