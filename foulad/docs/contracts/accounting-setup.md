@@ -211,3 +211,19 @@ It is not a failure, is not dead-lettered and is never re-dated by Core: moving 
 filed return is a decision for the business's accountant. `accounting.sync_status` reports the count as
 `outbox.held_closed_period`; clients should show it next to the other reconciliation counts. Dateless events (customers,
 products, departments, bank accounts, statements, period closes) are never held. Facts that depend on a held fact wait for it.
+## Cost centers, fixed assets and budgets (additive, Beta)
+
+Over ERP's existing `cost_center.upserted`, `asset.acquired` and `budget.set` events (ERP creates the Cost Center, the Asset with its straight-line
+depreciation schedule, and the Budget). Same rules as the other write capabilities: `Idempotency-Key` required, 409 `erp_not_active`, 422
+`erp_contract_violation` for input ERP would refuse, assistants propose and a person approves, `dry_run` previews.
+
+| Route (`POST /sedra/app/businesses/{tenant}/finance/...`) | Capability | Permission (default role) | Body |
+|---|---|---|---|
+| `cost-centers` | `finance.cost_centers.upsert` | `departments.manage` (manager) | `{ code, name_en (max 100), parent_code? }` |
+| `assets` | `finance.assets.acquire` | `assets.manage` (manager) | `{ date, name, category, cost, salvage_value?, useful_life_months, paid_from?, cost_center? }` |
+| `budgets` | `finance.budgets.set` | `budgets.manage` (manager) | `{ category, year, amount, cost_center? }` |
+
+Asset `category`: `equipment`, `furniture`, `vehicle`, `it`, `other`. `useful_life_months` 3 to 600; `salvage_value` below `cost`; `paid_from` `bank` or
+`cash` (default `bank`). Budget `category`: `rent`, `utilities`, `salaries`, `marketing`, `supplies`, `bank_fees`, `other`; `year` 2000 to 2100. Money is a
+decimal string or number with at most 3 decimals (BHD). A `cost_center` or `parent_code` must be recorded first (404 `cost_center_not_found`); codes are
+immutable. An asset dated inside a filed VAT period is held (see the next section). Read-back of assets and budgets is through the existing ERP finance reports.

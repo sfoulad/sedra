@@ -428,7 +428,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -452,7 +452,14 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
   "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
   "opening.receivable": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  "cost_center.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
+  "asset.acquired": ["type", "event_id", "date", "name", "category", "cost", "salvage_value", "useful_life_months", "paid_from", "cost_center"],
+  "budget.set": ["type", "event_id", "category", "year", "amount", "cost_center"],
 }
+
+/** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
+export const ASSET_CATEGORIES = ["equipment", "furniture", "vehicle", "it", "other"] as const
+export const BUDGET_CATEGORIES = ["rent", "utilities", "salaries", "marketing", "supplies", "bank_fees", "other"] as const
 
 /**
  * A Core-side mirror of ERP's event validation (events.py): the first violated rule as `field: reason`, or null. An event
@@ -469,7 +476,7 @@ export function erpContractViolation(ev: any): string | null {
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
   const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
-  const DATELESS = ["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"]
+  const DATELESS = ["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"]
   if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
   const party = () => {
     const c = ev.customer_id, w = ev.walkin_key
@@ -543,6 +550,26 @@ export function erpContractViolation(ev: any): string | null {
       if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
       if (ev.parent_code !== undefined && (!CODE_RE.test(String(ev.parent_code)) || ev.parent_code === ev.code)) return "parent_code: invalid"
       return null
+    case "cost_center.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 100 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.parent_code !== undefined && (!CODE_RE.test(String(ev.parent_code)) || ev.parent_code === ev.code)) return "parent_code: invalid"
+      return null
+    case "asset.acquired": {
+      if (typeof ev.name !== "string" || !ev.name.trim() || ev.name.length > 140 || /[\u0000-\u001f<>]/.test(ev.name)) return "name: required"
+      if (!(ASSET_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!Number.isInteger(ev.useful_life_months) || ev.useful_life_months < 3 || ev.useful_life_months > 600) return "useful_life_months: 3 to 600"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (ev.cost_center !== undefined && !CODE_RE.test(String(ev.cost_center))) return "cost_center: invalid"
+      if (!money(ev.cost)) return "cost: invalid"
+      if (ev.salvage_value !== undefined && !money(ev.salvage_value, true)) return "salvage_value: invalid"
+      return (ev.salvage_value ?? 0) < ev.cost ? null : "salvage_value: must be below the cost"
+    }
+    case "budget.set":
+      if (!(BUDGET_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!Number.isInteger(ev.year) || ev.year < 2000 || ev.year > 2100) return "year: 2000 to 2100"
+      if (ev.cost_center !== undefined && !CODE_RE.test(String(ev.cost_center))) return "cost_center: invalid"
+      return money(ev.amount) ? null : "amount: invalid"
     case "bank_account.upserted":
       if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
       for (const f of ["account_name", "bank_name"]) if (typeof ev[f] !== "string" || !ev[f].trim() || ev[f].length > 140 || /[\u0000-\u001f<>]/.test(ev[f])) return `${f}: required`

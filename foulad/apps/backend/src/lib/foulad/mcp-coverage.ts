@@ -79,7 +79,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "DELETE finance/expenses/[id]": { capability: "finance.expenses.delete" }, "GET finance/expenses/[id]/attachment": { exempt: EX.receipt },
   "POST finance/purchases": { capability: "finance.purchases.invoice" }, "POST finance/purchases/payments": { capability: "finance.purchases.pay" },
   "GET finance/invoices": { capability: "finance.invoices.list" }, "GET finance/invoices/[id]": { capability: "finance.invoices.get" }, "GET finance/invoices/[id]/document": { capability: "finance.invoices.document_link" },
-  "POST finance/departments": { capability: "finance.departments.upsert" }, "POST finance/bank-accounts": { capability: "finance.bank_accounts.upsert" },
+  "POST finance/departments": { capability: "finance.departments.upsert" }, "POST finance/cost-centers": { capability: "finance.cost_centers.upsert" }, "POST finance/assets": { capability: "finance.assets.acquire" }, "POST finance/budgets": { capability: "finance.budgets.set" }, "POST finance/bank-accounts": { capability: "finance.bank_accounts.upsert" },
   "POST finance/bank-statements": { capability: "finance.bank_statements.import" }, "POST finance/vat/periods": { capability: "finance.vat.close_period" }, "POST finance/opening-receivables": { capability: "finance.opening_receivables.import" },
   "POST finance/bank-clearances": { capability: "finance.bank.clear" }, "GET finance/purchasing/status": { capability: "finance.purchases.status" }, "GET finance/purchasing/suppliers": { capability: "finance.purchases.suppliers" }, "GET finance/bank-clearances/clearable": { capability: "finance.bank.clearable" },
   "GET finance/reports/[report]": { capability: "finance.erp_report" },
