@@ -1184,6 +1184,7 @@
             "bank_account.upserted",
             "bank.statement_imported",
             "vat.period_closed",
+            "opening.receivable",
             "quotation.upserted",
             "quotation.sent",
             "quotation.lost",

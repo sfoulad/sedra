@@ -190,6 +190,18 @@ business first (404 `parent_not_found`, `bank_account_not_found`); a statement i
 a period overlapping a filed one is 409 `period_overlap`. Matching a statement line to a ledger entry stays with `finance.bank.clear`.
 After a period is closed ERP refuses postings dated inside it: Core holds such facts instead of sending them (see the next section).
 
+## Opening receivables and pre-books refunds (additive, Beta)
+
+`POST /sedra/app/businesses/{tenant}/finance/opening-receivables { dry_run?, order_ids?, limit? }` (capability
+`finance.opening_receivables.import`, permission `banking.manage`; assistants propose, a person approves; `Idempotency-Key` required) sends
+`opening.receivable` for orders placed before the books started: amount = order total less what was paid (net of refunds) before `books_start_at`.
+Settled, cancelled and non-BHD orders send nothing. One event per order (`ord_<order id>:opening`), at most 200 orders a call (`has_more`).
+`dry_run: true` returns `{ would_send, total_amount, results[] }` and changes nothing. 409 `erp_not_active`, 409 `books_not_started`. Payments
+after the books start already arrive as unallocated deposits; ERP allocates them against the receivable.
+
+A refund or chargeback inside the books for an order placed before them is now sent (ERP posts it against Opening Balance Equity) instead of
+being kept as `reconciliation_required`. Rows recorded as `reconciliation_required` earlier keep that state and stay listed in bank reconciliation.
+
 ## Facts dated inside a filed VAT period (additive, Beta)
 
 Once a `vat.period_closed` event is recorded for a business, any later fact whose posting date falls inside that period
