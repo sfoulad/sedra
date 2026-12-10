@@ -171,3 +171,22 @@ For Sedra HQ. All routes are Platform Admin only (never merchant or AI), under `
   ready or failed). Nothing is deleted. `POST /admin/accounting/{tenant}/resume { reason }`: a ledger that exists at ERP returns to
   `ready`, one that never started returns to the queue (`waiting`). Both are audited (sensitive); 409 `conflict` with
   `reason: invalid_transition` when the state does not allow it. Apps ask for Face ID and a reason.
+
+## Banking, departments and VAT close (additive, Beta)
+
+Four merchant writes over the ERP outbox, same shape as purchasing (`Idempotency-Key` required; 409 `erp_not_active`; 422 for input ERP would
+refuse; AI assistants only propose, a person approves). Each returns the outbox row (`event_id`, `state`, `waits_for`); status through
+`finance.purchases.status` (`GET finance/purchasing/status`, filter `type`).
+
+| Route (`/sedra/app/businesses/{tenant}/finance/...`) | Capability | Permission | Body |
+| --- | --- | --- | --- |
+| `POST departments` | `finance.departments.upsert` | `departments.manage` (manager) | `{ code, name_en, parent_code? }` |
+| `POST bank-accounts` | `finance.bank_accounts.upsert` | `banking.manage` | `{ code, account_name, bank_name, iban?, account_number?, is_default? }` |
+| `POST bank-statements` | `finance.bank_statements.import` | `banking.manage` | `{ bank_account_code, lines: 1..500 of { date, description?, reference?, deposit \| withdrawal } }` |
+| `POST vat/periods` | `finance.vat.close_period` | `vat.manage` | `{ period_start, period_end, return_reference }` |
+
+Rules: codes are immutable (an existing code is a no-op in ERP); a `parent_code` and a statement's `bank_account_code` must be recorded for the
+business first (404 `parent_not_found`, `bank_account_not_found`); a statement is not re-importable with the same lines (409 `duplicate_statement`);
+a period overlapping a filed one is 409 `period_overlap`. Matching a statement line to a ledger entry stays with `finance.bank.clear`.
+After a period is closed ERP refuses postings dated inside it: such events are dead-lettered with ERP's reason and shown in accounting sync status; Core
+does not yet hold or re-date them.

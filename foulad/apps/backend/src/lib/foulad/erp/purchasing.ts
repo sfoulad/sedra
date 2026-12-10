@@ -17,13 +17,17 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "bank.cleared"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
   "purchase.invoiced": { prefix: "pur", suffix: "invoiced" },
   "purchase.paid": { prefix: "ppay", suffix: "paid" },
   "bank.cleared": { prefix: "bnk", suffix: "cleared" },
+  "department.upserted": { prefix: "dept", suffix: "upserted" },
+  "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
+  "bank.statement_imported": { prefix: "stmt", suffix: "imported" },
+  "vat.period_closed": { prefix: "vatc", suffix: "closed" },
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
@@ -58,8 +62,8 @@ export async function requireActiveErp(c: any, tenantId: string, env: NodeJS.Pro
   if (!gate.ok) throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: gate.reason })
 }
 
-function check(event: Record<string, unknown>) {
-  if (!realDate(event.date)) throw unprocessable("date: ISO date expected")
+function check(event: Record<string, unknown>, dated = true) {
+  if (dated && !realDate(event.date)) throw unprocessable("date: ISO date expected")
   const v = erpContractViolation(event)
   if (v) throw unprocessable(v)
   return event
@@ -79,6 +83,33 @@ export function buildPaymentEvent(eventId: string, i: PaymentInput) {
 
 export function buildClearEvent(eventId: string, i: ClearInput) {
   return check({ type: "bank.cleared", event_id: eventId, date: i.date, items: i.items })
+}
+
+export type DepartmentInput = { code: string; name_en: string; parent_code?: string }
+export type BankAccountInput = { code: string; account_name: string; bank_name: string; iban?: string; account_number?: string; is_default?: boolean }
+export type StatementLineInput = { date: string; description?: string; reference?: string; deposit?: string | number; withdrawal?: string | number }
+export type StatementInput = { bank_account_code: string; lines: StatementLineInput[] }
+export type VatCloseInput = { period_start: string; period_end: string; return_reference: string }
+
+const optional = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "")) as Partial<T>
+
+export function buildDepartmentEvent(eventId: string, i: DepartmentInput) {
+  return check({ type: "department.upserted", event_id: eventId, code: i.code, name_en: i.name_en, ...optional({ parent_code: i.parent_code }) }, false)
+}
+export function buildBankAccountEvent(eventId: string, i: BankAccountInput) {
+  return check({ type: "bank_account.upserted", event_id: eventId, code: i.code, account_name: i.account_name, bank_name: i.bank_name, ...optional({ iban: i.iban?.replace(/\s+/g, "").toUpperCase(), account_number: i.account_number, is_default: i.is_default }) }, false)
+}
+export function buildStatementEvent(eventId: string, i: StatementInput) {
+  const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({
+    date: l?.date, ...optional({ description: l?.description, reference: l?.reference }),
+    ...(l?.deposit !== undefined && l?.deposit !== null && l?.deposit !== "" ? { deposit: decimalOf(l.deposit, `lines[${n}].deposit`) } : {}),
+    ...(l?.withdrawal !== undefined && l?.withdrawal !== null && l?.withdrawal !== "" ? { withdrawal: decimalOf(l.withdrawal, `lines[${n}].withdrawal`) } : {}),
+  }))
+  return check({ type: "bank.statement_imported", event_id: eventId, bank_account_code: i.bank_account_code, lines }, false)
+}
+export function buildVatCloseEvent(eventId: string, i: VatCloseInput) {
+  if (!realDate(i.period_start) || !realDate(i.period_end)) throw unprocessable("period: start and end ISO dates")
+  return check({ type: "vat.period_closed", event_id: eventId, period_start: i.period_start, period_end: i.period_end, return_reference: i.return_reference }, false)
 }
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -135,6 +166,30 @@ export async function duplicateBillOf(c: any, tenantId: string, supplierId: stri
 }
 const duplicateBill = (eventId: string) => new FouladError("conflict", "A supplier bill with this supplier and bill number is already recorded", { reason: "duplicate_bill", event_id: eventId })
 
+/** A live (not failed) event of this business of `type` whose payload has `payload->>field = value`, other than `exceptEventId`. */
+async function liveEvent(c: any, tenantId: string, type: string, field: string, value: string, exceptEventId = "") {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select event_id from foulad_erp_outbox where tenant_id = ? and type = ? and deleted_at is null and status <> 'failed_permanent' and payload->>? = ? and event_id <> ? limit 1`, [tenantId, type, field, value, exceptEventId])
+  return (rows[0]?.event_id as string | undefined) ?? null
+}
+
+/** Statements already imported for this account with the very same lines (a re-import under a new key would post every line twice). */
+async function duplicateStatement(c: any, tenantId: string, ev: any, exceptEventId: string) {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select event_id from foulad_erp_outbox where tenant_id = ? and type = 'bank.statement_imported' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'bank_account_code' = ? and payload->'lines' = ?::jsonb and event_id <> ? limit 1`, [tenantId, ev.bank_account_code, JSON.stringify(ev.lines), exceptEventId])
+  return (rows[0]?.event_id as string | undefined) ?? null
+}
+
+/** A filed (live) VAT period of this business overlapping [start, end], other than `exceptEventId`. */
+export async function closedPeriodOverlapping(c: any, tenantId: string, start: string, end: string, exceptEventId = "") {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select event_id, payload->>'period_start' as period_start, payload->>'period_end' as period_end from foulad_erp_outbox
+      where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent' and event_id <> ?
+        and payload->>'period_start' <= ? and payload->>'period_end' >= ? limit 1`, [tenantId, exceptEventId, end, start])
+  return (rows[0] as { event_id: string; period_start: string; period_end: string } | undefined) ?? null
+}
+
 type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
@@ -143,6 +198,31 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
     const ev = buildPaymentEvent(eventId, input)
     const bill = await billOf(ctx.container, ctx.tenantId!, input.purchase_event_id)
     return { type: kind, event: ev, dependsOn: [bill.event_id] }
+  }
+  if (kind === "department.upserted") {
+    const ev = buildDepartmentEvent(eventId, input)
+    const dep: string[] = []
+    if (ev.parent_code) {
+      const parent = await liveEvent(ctx.container, ctx.tenantId!, "department.upserted", "code", String(ev.parent_code), eventId)
+      if (!parent) throw new FouladError("not_found", "The parent department is not recorded for this business", { reason: "parent_not_found" })
+      dep.push(parent)
+    }
+    return { type: kind, event: ev, dependsOn: dep }
+  }
+  if (kind === "bank_account.upserted") return { type: kind, event: buildBankAccountEvent(eventId, input), dependsOn: [] }
+  if (kind === "bank.statement_imported") {
+    const ev = buildStatementEvent(eventId, input)
+    const account = await liveEvent(ctx.container, ctx.tenantId!, "bank_account.upserted", "code", String(ev.bank_account_code), eventId)
+    if (!account) throw new FouladError("not_found", "No bank account with this code is recorded for this business", { reason: "bank_account_not_found" })
+    const dup = await duplicateStatement(ctx.container, ctx.tenantId!, ev, eventId)
+    if (dup) throw new FouladError("conflict", "A statement with exactly these lines is already imported for this bank account", { reason: "duplicate_statement", event_id: dup })
+    return { type: kind, event: ev, dependsOn: [account] }
+  }
+  if (kind === "vat.period_closed") {
+    const ev = buildVatCloseEvent(eventId, input)
+    const overlap = await closedPeriodOverlapping(ctx.container, ctx.tenantId!, String(ev.period_start), String(ev.period_end), eventId)
+    if (overlap) throw new FouladError("conflict", "This period overlaps a period already marked as filed", { reason: "period_overlap", event_id: overlap.event_id, period_start: overlap.period_start, period_end: overlap.period_end })
+    return { type: kind, event: ev, dependsOn: [] }
   }
   const ev = buildClearEvent(eventId, input)
   return { type: kind, event: ev, dependsOn: await checkClearable(ctx.container, ctx.tenantId!, input.items, eventId) }
@@ -190,6 +270,13 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       }
       return enqueue()
     })
+  } else if (kind === "bank.statement_imported" || kind === "vat.period_closed") {
+    // Same-content statements and overlapping filed periods are refused under a per-business lock, so two requests with different keys cannot both pass.
+    r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:${kind}:${tenantId}`])
+      if (!(await findByEventId(ctx.container, eventId))) await shape(ctx, kind, input, eventId)
+      return enqueue()
+    })
   } else r = await enqueue()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: r.reason })
   if (r.row.status === "failed_permanent") throw new FouladError("unprocessable", "ERP would refuse this record", { reason: "erp_contract_violation", violation: r.row.last_error_reason ?? null })
@@ -204,6 +291,10 @@ function summaryOf(row: any) {
   const p = row.payload ?? {}
   if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
+  if (row.type === "department.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
+  if (row.type === "bank_account.upserted") return { code: p.code ?? null, account_name: p.account_name ?? null, bank_name: p.bank_name ?? null, is_default: p.is_default ?? null }
+  if (row.type === "bank.statement_imported") return { bank_account_code: p.bank_account_code ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
+  if (row.type === "vat.period_closed") return { period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null }
   return { date: p.date ?? null, items: Array.isArray(p.items) ? p.items.length : 0 }
 }
 
