@@ -294,6 +294,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | workforce | `workforce.skills.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 | workforce | `workforce.skills.run` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Starting a specialist's run is a manager's or owner's act in the Sedra app; assistants read the results with workforce.runs.list. | workforce-acceptance-production |
 | workforce | `workforce.specialists.status` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.performance.get` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 
 ## App routes without MCP equivalent (documented exemptions)
 
