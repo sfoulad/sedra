@@ -93,7 +93,9 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai |
 | checkout | `checkout.settings.get` | yes (`GET checkout-settings`, `GET vat`) | yes | yes | viewer | - | - | - |
 | checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
+| customers | `customers.business.create` | yes (`POST customers`) | yes | yes | manager | dry_run + idempotency | - | core |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
+| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | core |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |

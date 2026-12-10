@@ -11,6 +11,7 @@ import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
 import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { kindCondition } from "../customer-business"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -270,10 +271,19 @@ defineCapability({
   minRole: "viewer",
   tenantScoped: true,
   returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(100).optional(), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
+  input: z.object({ q: z.string().max(100).optional(), kind: z.enum(["all", "business", "retail", "business_only", "retail_only", "both_only"]).default("all"), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
     assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
-    const ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
+    let ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
+    if (input.kind && input.kind !== "all" && ids.length) {
+      const cond = kindCondition(input.kind)!
+      const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select r.customer_id from foulad_customer_relationship r where r.tenant_id = ? and r.deleted_at is null and ${cond}`, [ctx.tenantId])
+      const classified = new Set(rows.map((x: any) => x.customer_id))
+      // A customer with no relationship row is retail.
+      const rowsAll = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select r.customer_id from foulad_customer_relationship r where r.tenant_id = ? and r.deleted_at is null`, [ctx.tenantId])
+      const hasRow = new Set(rowsAll.rows.map((x: any) => x.customer_id))
+      ids = ids.filter((id) => (classified.has(id)) || (!hasRow.has(id) && ["retail", "retail_only"].includes(input.kind)))
+    }
     if (!ids.length) return { customers: [], count: 0 }
     const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
     return {

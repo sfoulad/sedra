@@ -7,7 +7,7 @@ import { vatRegistrationOf } from "../vat"
 import { erpBusinessOf } from "./business"
 import { branchAddressOf } from "./address"
 import {
-  buildCustomerEvent, buildDeliveryItemEvent, contentHash, buildProductEvent, buildProfile, customerEventId, productEventId, profileEventId, DELIVERY_SKU,
+  buildCustomerEvent, buildBusinessPartyEvent, businessPartyEnabled, businessPartyId, buildDeliveryItemEvent, contentHash, buildProductEvent, buildProfile, customerEventId, productEventId, profileEventId, DELIVERY_SKU,
   type Built, type ErpEventType, type ProfileInput,
 } from "./events"
 import { enqueueErpEvent, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor } from "./outbox"
@@ -103,7 +103,15 @@ export async function emitCustomerMaster(c: any, customerId: string, opts: { env
     entity: "customer", fields: ["id", "first_name", "last_name", "company_name", "metadata", "addresses.is_default_billing", "addresses.address_1", "addresses.address_2", "addresses.city", "addresses.postal_code"], filters: { id: customerId },
   })
   if (!customer) return { status: "skipped", reason: "customer_not_found" }
-  return emitVersioned(c, tenantId, "customer.upserted", customerId, (n) => buildCustomerEvent(customer, n), 1, env, opts.actor ?? SYSTEM)
+  const personal = await emitVersioned(c, tenantId, "customer.upserted", customerId, (n) => buildCustomerEvent(customer, n), 1, env, opts.actor ?? SYSTEM)
+  // A customer enabled for business use also gets a separate company party (never a retype of the personal one).
+  if (businessPartyEnabled(env)) {
+    const [rel] = await c.resolve(TENANT_MODULE).listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+    if (rel && rel.customer_kind !== "retail" && rel.company_name) {
+      await emitVersioned(c, tenantId, "customer.upserted", businessPartyId(customerId), (n) => buildBusinessPartyEvent(customerId, rel, n), 1, env, opts.actor ?? SYSTEM)
+    }
+  }
+  return personal
 }
 
 /** The delivery service item every invoice with a delivery charge uses. */
