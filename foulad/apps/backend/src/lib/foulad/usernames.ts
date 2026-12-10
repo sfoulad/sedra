@@ -79,6 +79,12 @@ export async function checkUsername(c: C, ownerType: "person" | "customer", owne
   return reason ? { available: false, reason } : { available: true }
 }
 
+/** The username an owner holds, or null (for conversation parties). */
+export async function usernameOf(c: C, ownerType: "person" | "customer", ownerId: string | null | undefined): Promise<string | null> {
+  if (!ownerId) return null
+  return ((await current(c, ownerType, ownerId))?.username as string | undefined) ?? null
+}
+
 export async function getMyUsername(c: C, ownerType: "person" | "customer", ownerId: string) {
   const own = await current(c, ownerType, ownerId)
   if (!own) return { username: null, discoverable: true, can_change_at: null }

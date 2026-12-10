@@ -230,7 +230,7 @@ async function conversationView(c: C, v: Viewer, conv: any, unread: number, name
   const bn = bizName === undefined ? await businessName(c, conv.tenant_id) : bizName
   const lastAt = v.party === "sedra" ? conv.last_message_at : conv.last_public_at ?? conv.last_message_at
   const parties: any[] = [{ type: "business", id: conv.tenant_id, display_name: bn, username: null, avatar: { media_id: null } }]
-  if (conv.kind === "customer_business") parties.unshift({ type: "customer", id: v.party === "customer" ? conv.customer_id : conv.customer_id, display_name: await customerName(c, conv.customer_id), username: null, avatar: { media_id: null } })
+  if (conv.kind === "customer_business") parties.unshift({ type: "customer", id: v.party === "customer" ? conv.customer_id : conv.customer_id, display_name: await customerName(c, conv.customer_id), username: await require("./usernames").usernameOf(c, "customer", conv.customer_id), avatar: { media_id: null } })
   if (conv.kind === "business_sedra" || conv.escalated) parties.push({ type: "sedra", id: null, display_name: SEDRA_SUPPORT_NAME, username: null, avatar: { media_id: null } })
   if (v.party === "customer") {
     // Customers see the conversation, the business as a whole, and that Sedra joined; nothing internal (Q5.2, Q10).
