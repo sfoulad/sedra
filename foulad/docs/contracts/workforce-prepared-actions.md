@@ -75,6 +75,8 @@ Show each as an editable text field prefilled with the value in the action's `in
 | `support.conversations.create` (customer message) | `subject` (3 to 140), `text` (1 to 4000) |
 | `memory.assignments.save` (task) | `title` (1 to 160), `detail` (0 to 1500) |
 
+Required fields (Zain, Round 3): an editable entry may carry `required: true`, `empty: true` and `format` (`reference` or `date_not_future`). Such a field starts empty in `input` and the run is refused with 400 `invalid_input`, `details.reason: "edit_required"` (and `details.field`) until `edits` supplies it; a bad value is `edit_invalid`. Current required fields: `finance.vat.close_period.return_reference` and `finance.bank.clear.date`. See `workforce-finance-controller.md` section 2.
+
 Anything else (order, amounts, prices, categories, ids, and every price or budget action) cannot be edited; a refused edit is 400 `invalid_input` with `details.reason` `edit_not_allowed`, `edit_invalid`, `edit_too_short` or `edit_too_long` and `details.field`, and it does not use an attempt or run anything. Text is trimmed. The edited input is kept on the record, so a retry or another device shows what was actually sent, and a repeat run returns the original outcome (`already_executed`), ignoring new edits. The action's `label`, `preview` and `capability` do not change. An action with an empty `editable` array has nothing to edit; omit `edits`.
 
 ## 4. When the condition clears

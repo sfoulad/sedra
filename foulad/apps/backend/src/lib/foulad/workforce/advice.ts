@@ -27,7 +27,7 @@ export type PreparedAction = {
 }
 /** A supporting fact shown with advice (real figures only): a plain label and a value already formatted for the merchant. */
 /** `source` tells the app where a figure comes from: the accounting ledger (authoritative) or an estimate from commerce data (orders). */
-export type Fact = { label: L10n; value: string; source?: "accounting" | "commerce_estimate" }
+export type Fact = { label: L10n; value: string; source?: "accounting" | "commerce_estimate" | "projection" }
 export type Advice = {
   what: L10n
   why: L10n

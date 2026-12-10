@@ -30,7 +30,8 @@ export type ActionState = "prepared" | "executing" | "awaiting_approval" | "exec
  * capability here, in code, so a stored action can never be edited into something else: only these top-level string fields of the
  * stored input, within these lengths. Nothing else in the input (order, amounts, prices, ids) can be changed by an edit.
  */
-export const EDITABLE_FIELDS: Record<string, Record<string, { max: number; min: number; label: { en: string; ar: string } }>> = {
+type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
+export const EDITABLE_FIELDS: Record<string, Record<string, EditableDef>> = {
   "support.conversations.create": {
     subject: { min: 3, max: 140, label: { en: "Subject", ar: "الموضوع" } },
     text: { min: 1, max: 4000, label: { en: "Message", ar: "الرسالة" } },
@@ -39,25 +40,47 @@ export const EDITABLE_FIELDS: Record<string, Record<string, { max: number; min: 
     title: { min: 1, max: 160, label: { en: "Title", ar: "العنوان" } },
     detail: { min: 0, max: 1500, label: { en: "Details", ar: "التفاصيل" } },
   },
+  // Required fields: facts only the person can supply. They are prepared EMPTY and the action refuses to run until they are filled.
+  "finance.vat.close_period": {
+    return_reference: { min: 3, max: 64, required: true, format: "reference", label: { en: "NBR filing reference", ar: "مرجع التقديم لدى الهيئة" } },
+  },
+  "finance.bank.clear": {
+    date: { min: 10, max: 10, required: true, format: "date_not_future", label: { en: "Bank statement date (YYYY-MM-DD)", ar: "تاريخ كشف الحساب البنكي (YYYY-MM-DD)" } },
+  },
 }
 /** The editable fields of one stored action: allowed for its capability and present as text in its input. */
 export function editableOf(capability: string, input: any) {
   const allowed = EDITABLE_FIELDS[capability] ?? {}
-  return Object.entries(allowed).filter(([f]) => typeof input?.[f] === "string").map(([field, d]) => ({ field, label: d.label, min: d.min, max: d.max }))
+  return Object.entries(allowed).filter(([f]) => typeof input?.[f] === "string").map(([field, d]) => ({ field, label: d.label, min: d.min, max: d.max, ...(d.required ? { required: true, empty: String(input[field]).trim() === "" } : {}), ...(d.format ? { format: d.format } : {}) }))
 }
-/** Applies a person's edits to the stored input; anything outside the declared fields or lengths is refused, never trimmed silently. */
-export function applyEdits(capability: string, input: Record<string, any>, edits: Record<string, unknown> | undefined) {
-  if (!edits || !Object.keys(edits).length) return input
+const REFERENCE = /^[A-Za-z0-9][A-Za-z0-9 ._\/-]{2,63}$/
+/** A calendar date (YYYY-MM-DD) that is real and not after today in Bahrain (UTC+3); `now` is passed in so the check is testable. */
+export function isPastOrToday(v: string, now: Date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const d = new Date(`${v}T00:00:00Z`)
+  if (Number.isNaN(+d) || d.toISOString().slice(0, 10) !== v) return false
+  return v <= new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10)
+}
+/**
+ * Applies a person's edits to the stored input; anything outside the declared fields, lengths or formats is refused, never trimmed
+ * silently. A required field that is still empty after the edits refuses the run (400 edit_required) whether or not any edit was sent.
+ */
+export function applyEdits(capability: string, input: Record<string, any>, edits: Record<string, unknown> | undefined, now: Date = new Date()) {
   const allowed = EDITABLE_FIELDS[capability] ?? {}
   const merged = { ...input }
-  for (const [field, value] of Object.entries(edits)) {
+  for (const [field, value] of Object.entries(edits ?? {})) {
     const d = allowed[field]
     if (!d || typeof input[field] !== "string") throw new FouladError("invalid_input", `The field "${field}" cannot be edited on this action`, { reason: "edit_not_allowed", field })
     if (typeof value !== "string") throw new FouladError("invalid_input", `The field "${field}" must be text`, { reason: "edit_invalid", field })
     const t = value.trim()
     if (t.length < d.min) throw new FouladError("invalid_input", `The field "${field}" is too short`, { reason: "edit_too_short", field, min: d.min })
     if (t.length > d.max) throw new FouladError("invalid_input", `The field "${field}" is too long`, { reason: "edit_too_long", field, max: d.max })
+    if (d.format === "date_not_future" && !isPastOrToday(t, now)) throw new FouladError("invalid_input", `The field "${field}" must be a real date (YYYY-MM-DD) that is not in the future`, { reason: "edit_invalid", field })
+    if (d.format === "reference" && !REFERENCE.test(t)) throw new FouladError("invalid_input", `The field "${field}" must be 3 to 64 letters, digits, spaces or . _ / -`, { reason: "edit_invalid", field })
     merged[field] = t
+  }
+  for (const [field, d] of Object.entries(allowed)) {
+    if (d.required && typeof input[field] === "string" && String(merged[field] ?? "").trim() === "") throw new FouladError("invalid_input", `Fill in "${field}" before running this action`, { reason: "edit_required", field })
   }
   return merged
 }
@@ -171,7 +194,7 @@ export async function executeAction(c: any, actor: { type: string; id: string },
   if (first.status === "expired") throw new FouladError("conflict", "This action has expired and is no longer offered", { reason: "action_expired", closed_reason: first.closed_reason ?? "expired", action: actionView(first) })
 
   // Edits are checked before the claim, so a refused edit never uses up an attempt.
-  const edited = applyEdits(first.capability, first.input ?? {}, edits)
+  const edited = applyEdits(first.capability, first.input ?? {}, edits, now)
   const claim = await pg(c).raw(
     `update foulad_workforce_action set status = 'executing', claimed_at = now(), attempts = attempts + 1, error_reason = null, updated_at = now()
       where id = ? and tenant_id = ? and deleted_at is null and expires_at > now()

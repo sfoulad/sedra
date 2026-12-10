@@ -40,3 +40,7 @@ Implemented against existing contracts: `finance.quotations.list` (quotation fol
 ## Finance intelligence reports integrated
 
 sedra-erp#58 reports are integrated in Core (`finance.erp_report`) and used by Khalid (`manager.ledger_financial_insights`: profit and loss, cash flow, commitments, receivables ageing, budget versus actual) and Sara (receivables ageing, payment behaviour, product and customer profitability). Previously missing contracts (aging buckets, payables, payment behaviour, product profitability, commitments) are now available. Still without a Core consumer: `payables` (Zain, Ali), `customer_profitability` beyond ranking, financial close checklist, dispute and refund status per invoice, purchase order contract. Contract: `workforce-finance-intelligence.md`.
+
+## Zain Round 3 (finance controller)
+
+Sixteen finance skills now consume the reports `vat`, `payables`, `commitments`, `payment_plans`, `receivables`, `receivables_ageing`, `customer_payment_behaviour`, `cash_flow`, `bank_reconciliation`, `cost_center_pl`, `fixed_assets`, `profit_and_loss`, `balance_sheet`, `trial_balance` and `inventory_valuation` (see `workforce-finance-controller.md`). Still requested from ERP on issue 39 and not used until confirmed: `vat_return`, credit-note and debit-note flags, supplier prepayments, depreciation fields, `closed_periods`, `data_integrity`, balance-sheet classification, `monthly_expenses`.
