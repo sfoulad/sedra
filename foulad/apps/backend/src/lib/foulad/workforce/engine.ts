@@ -89,10 +89,25 @@ export const workforceEnabled = (env: NodeJS.ProcessEnv = process.env) => featur
  * operator, no platform powers, no people permissions (hasPermission is false for machines). Its id carries the
  * business, so the pipeline's per-actor rate limits are per business and specialist.
  */
+/**
+ * The business role a specialist's system actor holds: operator, or the highest role that the skill's declared READ
+ * capabilities require (for example the accounting reads need manager). The role never widens what the skill may
+ * call: it can call only the capabilities it declares, none of them sensitive, and its scopes come from those.
+ */
+export function specialistRole(skill: SkillDef): "operator" | "manager" | "owner" {
+  const rank: Record<string, number> = { viewer: 0, operator: 1, manager: 2, owner: 3 }
+  let role = "operator"
+  for (const n of skill.capabilities) {
+    const cap = getCapability(n)
+    if (cap?.action === "read" && rank[cap.minRole] > rank[role]) role = cap.minRole
+  }
+  return (role === "owner" ? "manager" : role) as "operator" | "manager"
+}
+
 export function specialistActor(tenantId: string, skill: SkillDef): Actor {
   const scopes = [...new Set(skill.capabilities.map((n) => getCapability(n)?.scope).filter(Boolean))] as Scope[]
   const role = SPECIALIST_DEFAULTS.find((d) => d.key === skill.specialist)!.role.en
-  return { type: "system", id: `sedra_workforce:${tenantId}:${skill.specialist}`, name: `Sedra workforce: ${role}`, scopes, platformAdmin: false, memberships: { [tenantId]: "operator" } }
+  return { type: "system", id: `sedra_workforce:${tenantId}:${skill.specialist}`, name: `Sedra workforce: ${role}`, scopes, platformAdmin: false, memberships: { [tenantId]: specialistRole(skill) } }
 }
 
 export type TenantInfo = { id: string; name: string; status: string; timezone: string; default_locale: "en" | "ar"; currency: string; is_test: boolean; created_at?: string | null }
