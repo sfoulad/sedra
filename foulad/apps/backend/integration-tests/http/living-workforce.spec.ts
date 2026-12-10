@@ -442,6 +442,41 @@ medusaIntegrationTestRunner({
         expect(await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "Another" }, { take: 5 })).toHaveLength(0)
       })
 
+      it("prepared actions: a required field starts empty, is checked by type, and what the person types is what the approval request shows", async () => {
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const gov: any = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
+        const owner = person(ctx.ownerId, "owner")
+        const mk = (capability: string, input: any) => wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "finance.unpaid_followup", specialist: "finance", kind: `req_${capability}`, dedupe_key: `it-req:${capability}:${Date.now()}`, capability, input, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, requires_approval: true, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const bank = await mk("finance.bank.clear", { date: "", items: ["pay_x:captured"] })
+        const view = (await call(owner, "workforce.actions.get", { ids: [bank.id] })).data.actions[0]
+        expect(view.editable).toEqual([expect.objectContaining({ field: "date", required: true, empty: true, format: "date_not_future" })])
+        // Without the value, with a future date and with a wrong format: refused, and no attempt is used.
+        const future = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)
+        for (const [edits, reason] of [[undefined, "edit_required"], [{ date: future }, "edit_invalid"], [{ date: "10/12/2026" }, "edit_invalid"], [{ date: "2026-02-30" }, "edit_invalid"], [{ date: "   " }, "edit_too_short"]] as const) {
+          const r = await call(owner, "workforce.actions.run", edits ? { action_id: bank.id, edits } : { action_id: bank.id })
+          expect([reason, r.ok, r.error?.details?.reason]).toEqual([reason, false, reason])
+        }
+        expect((await call(owner, "workforce.actions.get", { ids: [bank.id] })).data.actions[0]).toMatchObject({ state: "prepared", attempts: 0 })
+        // Items and every other field stay as prepared: an edit cannot reach them.
+        expect((await call(owner, "workforce.actions.run", { action_id: bank.id, edits: { items: "x" } })).error.details.reason).toBe("edit_not_allowed")
+        // The VAT closing needs the filing reference typed by the person; Sedra never fills it.
+        const vat = await mk("finance.vat.close_period", { period_start: "2026-07-01", period_end: "2026-09-30", return_reference: "" })
+        expect((await call(owner, "workforce.actions.get", { ids: [vat.id] })).data.actions[0].editable[0]).toMatchObject({ field: "return_reference", required: true, empty: true, format: "reference" })
+        const noRef = await call(owner, "workforce.actions.run", { action_id: vat.id })
+        expect(noRef.error.details).toMatchObject({ reason: "edit_required", field: "return_reference" })
+        const badRef = await call(owner, "workforce.actions.run", { action_id: vat.id, edits: { return_reference: "<script>" } })
+        expect(badRef.error.details.reason).toBe("edit_invalid")
+        // A valid value is stored on the action and is what reaches the capability (and so the approval request).
+        const ran = await call(owner, "workforce.actions.run", { action_id: vat.id, edits: { return_reference: "NBR-2026-Q3-0001" } })
+        expect(ran.data.action.state).toMatch(/executed|awaiting_approval/)
+        const [row] = await wf.listWorkforceActions({ id: vat.id }, { take: 1 })
+        expect(row.input).toMatchObject({ period_start: "2026-07-01", period_end: "2026-09-30", return_reference: "NBR-2026-Q3-0001" })
+        // What ran (or what the approval request shows) carries the person's value: it is in the audit trail of the capability call.
+        const [aud] = (await q(`select input_redacted::text as i from foulad_audit_log where tenant_id = ? and capability = 'finance.vat.close_period' order by created_at desc limit 1`, [ctx.shop.id]).catch(() => [])) as any[]
+        const approvals = await gov.listApprovalRequests({ tenant_id: ctx.shop.id, capability: "finance.vat.close_period" }, { take: 5 })
+        expect(JSON.stringify([aud?.i ?? null, ...approvals.map((a: any) => a.input)])).toContain("NBR-2026-Q3-0001")
+      })
+
       it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
         // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
         const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)

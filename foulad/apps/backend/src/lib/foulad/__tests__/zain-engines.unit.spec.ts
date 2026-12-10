@@ -141,3 +141,25 @@ describe("recurring expenses", () => {
     expect(detectRecurring(up, "2026-11-15")[0]).toMatchObject({ increased: true, increase_pct: 20 })
   })
 })
+
+import { applyEdits, editableOf, isPastOrToday } from "../workforce/actions"
+describe("required edits", () => {
+  const now = new Date("2026-12-10T10:00:00Z")
+  it("a required field is exposed empty and refuses the run until the person fills it", () => {
+    expect(editableOf("finance.vat.close_period", { return_reference: "" })[0]).toMatchObject({ field: "return_reference", required: true, empty: true })
+    expect(() => applyEdits("finance.vat.close_period", { return_reference: "" }, undefined, now)).toThrow(/Fill in/)
+    expect(applyEdits("finance.vat.close_period", { return_reference: "" }, { return_reference: " NBR-1/2026 " }, now).return_reference).toBe("NBR-1/2026")
+    expect(() => applyEdits("finance.vat.close_period", { return_reference: "" }, { return_reference: "<x>" }, now)).toThrow(/letters, digits/)
+  })
+  it("dates must be real and not in the future (Bahrain time)", () => {
+    expect(isPastOrToday("2026-12-10", now)).toBe(true)
+    expect(isPastOrToday("2026-12-11", now)).toBe(false)
+    expect(isPastOrToday("2026-12-11", new Date("2026-12-10T22:00:00Z"))).toBe(true) // already Dec 11 in Bahrain
+    expect(isPastOrToday("2026-02-30", now)).toBe(false)
+    expect(isPastOrToday("10/12/2026", now)).toBe(false)
+    expect(() => applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2027-01-01" }, now)).toThrow(/not in the future/)
+  })
+  it("other capabilities are unaffected", () => {
+    expect(applyEdits("memory.assignments.save", { title: "a" }, undefined, now)).toEqual({ title: "a" })
+  })
+})
