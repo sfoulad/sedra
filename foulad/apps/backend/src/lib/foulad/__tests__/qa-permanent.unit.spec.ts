@@ -222,6 +222,8 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
       [TENANT_MODULE]: {
         listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
         listTenantMembers: async (f: any) => {
+          // A second owner remains, so the demotion is allowed (the last owner is never demoted by an invitation).
+          if (f.actor_type === "user" && f.role === "owner") return [{ id: "m_owner", role: "owner" }, { id: "m_owner2", role: "owner" }]
           if (f.actor_type === "user" && f.actor_id === "u_leaving") return [{ id: "m_owner", tenant_id: tenantId, actor_type: "user", actor_id: "u_leaving", role: "owner" }]
           if (f.actor_type === "api_client" && !f.actor_id) return clients.map((cl) => ({ id: `m_${cl.id}`, tenant_id: tenantId, actor_id: cl.id }))
           if (f.actor_type === "api_client") return [{ id: `m_${f.actor_id}`, tenant_id: tenantId, actor_id: f.actor_id }]
