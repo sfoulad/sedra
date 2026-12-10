@@ -348,7 +348,10 @@ escalation.
 `GET /sedra/app/me/username/check?u=` -> `{ available, reason? }`; `GET /sedra/app/helpdesk/people/{username}` -> `{ username,
 display_name, type }` for operator-and-above business members and Platform Admin (403 `missing_permission` otherwise). A name that does
 not exist, is invalid or whose owner opted out answers the same 404 `not_found` (`username_not_found`). Customer usernames
-and starting a conversation by username follow with the storefront phase; `parties[].username` stays null until then.
+are available on the storefront account: `GET /sedra/customer/account/username`, `POST` `{ username }`, `PATCH` `{ discoverable }` and
+`GET .../username/check?u=` (same rules, 30-day change limit and shapes as the person routes; a phone session needs the same step-up as other
+account reads). `parties[].username` carries the customer's username once claimed and stays null otherwise. Starting a conversation by
+username is not part of this phase: a customer's counterparty is always a business.
 
 **Q9.3** Existing accounts have no username until they claim one; the app shows display names meanwhile.
 
