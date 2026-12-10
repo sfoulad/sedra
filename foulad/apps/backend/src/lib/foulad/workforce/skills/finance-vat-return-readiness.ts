@@ -18,7 +18,7 @@ export default defineSkill({
   title: { en: "VAT return preview", ar: "معاينة إقرار ضريبة القيمة المضافة" },
   description: {
     en: "Prepares a preview of your VAT return for the last quarter from your accounting books, tells you what is missing or does not agree, and lists the steps: you file on the NBR portal, then record the filing reference to close the period in your books. Sedra never files for you.",
-    ar: "يجهّز معاينة لإقرار ضريبة القيمة المضافة للربع الأخير من دفاترك المحاسبية، ويبيّن ما ينقص أو لا يتطابق، ويعرض الخطوات: تقدّم الإقرار عبر بوابة الهيئة ثم تسجّل مرجع التقديم لإغلاق الفترة في دفاترك. سدرة لا تقدّم الإقرار نيابةً عنك.",
+    ar: "يجهّز معاينة لإقرار ضريبة القيمة المضافة للربع الأخير من دفاترك المحاسبية، ويبيّن ما ينقص أو لا يتطابق، ويعرض الخطوات: تقدّم الإقرار عبر بوابة الهيئة ثم تسجّل مرجع التقديم لإغلاق الفترة في دفاترك. سيدرا لا تقدّم الإقرار نيابةً عنك.",
   },
   triggers_text: { en: "Twice a day, once a quarter has ended.", ar: "مرتين يوميًا بعد انتهاء الربع." },
   covers: ["finance.vat_return_readiness@1"],

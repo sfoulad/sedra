@@ -17,7 +17,7 @@ export default defineSkill({
   title: { en: "Books integrity check", ar: "فحص سلامة الدفاتر" },
   description: {
     en: "Checks that your books balance, that nothing is held back by a closed period and that documents agree between Sedra and your ledger, and tells you when something does not add up.",
-    ar: "يتحقق من أن دفاترك متوازنة وأن شيئًا لا يُحجز بسبب فترة مغلقة وأن المستندات متطابقة بين سدرة ودفترك، ويبلّغك عندما لا يتطابق شيء.",
+    ar: "يتحقق من أن دفاترك متوازنة وأن شيئًا لا يُحجز بسبب فترة مغلقة وأن المستندات متطابقة بين سيدرا ودفترك، ويبلّغك عندما لا يتطابق شيء.",
   },
   triggers_text: { en: "Daily.", ar: "يوميًا." },
   covers: ["finance.data_integrity@1"],
@@ -41,7 +41,7 @@ export default defineSkill({
     if (held > 0) issues.push({ key: "held_closed_period", severity: "warning", what: { en: `${held} entries are held because they fall in a period already closed in your books.`, ar: `${held} قيود محجوزة لأنها تقع في فترة مغلقة في دفاترك.` }, why: { en: "They are not in your reports or your VAT return until the period issue is resolved.", ar: "لا تظهر في تقاريرك أو إقرار الضريبة حتى تُعالَج مشكلة الفترة." }, recommend: { en: "Decide with your accountant whether to reopen the period or post them in the current one.", ar: "قرّر مع محاسبك إعادة فتح الفترة أو ترحيلها في الفترة الحالية." }, facts: [acct("Held entries", "قيود محجوزة", String(held))] })
     const rc = sync.ok ? sync.data?.reconcile ?? {} : {}
     const miss = num(rc.erp_missing)
-    if (miss > 0) issues.push({ key: "erp_missing", severity: "warning", what: { en: `${miss} documents recorded in Sedra were not found in your books.`, ar: `${miss} مستندات مسجّلة في سدرة لم تُوجد في دفاترك.` }, why: { en: "Reports and VAT may miss these sales or purchases.", ar: "قد تغيب هذه المبيعات أو المشتريات عن التقارير والضريبة." }, recommend: { en: "Review the accounting status to see which documents.", ar: "راجع حالة المحاسبة لمعرفة المستندات." }, facts: [acct("Documents missing in the books", "مستندات غير موجودة في الدفاتر", String(miss))] })
+    if (miss > 0) issues.push({ key: "erp_missing", severity: "warning", what: { en: `${miss} documents recorded in Sedra were not found in your books.`, ar: `${miss} مستندات مسجّلة في سيدرا لم تُوجد في دفاترك.` }, why: { en: "Reports and VAT may miss these sales or purchases.", ar: "قد تغيب هذه المبيعات أو المشتريات عن التقارير والضريبة." }, recommend: { en: "Review the accounting status to see which documents.", ar: "راجع حالة المحاسبة لمعرفة المستندات." }, facts: [acct("Documents missing in the books", "مستندات غير موجودة في الدفاتر", String(miss))] })
     const breaches: Breach[] = issues.map((i) => zbreach(`integrity:${i.key}`, "ledger", i.key, i.severity, i.key, zadvice({ what: i.what, why: i.why, recommend: i.recommend, action: { en: "Open the accounting status.", ar: "افتح حالة المحاسبة." }, target: { screen: "accounting.status" }, supporting: i.facts, prepared: [ztask(ctx, { id: `review_${i.key}`, label: { en: "Add a task to resolve this", ar: "أضف مهمة لمعالجة هذا" }, title: `Books check: ${i.key.replace(/_/g, " ")}`, detail: i.what.en, priority: i.severity === "critical" ? "urgent" : "high", dueInDays: 2, target: { screen: "accounting.status" } })] })))
     return { breaches, decision: { ledger_available: !!(bs || tb), balanced: bs?.data.balanced ?? null, issues: issues.map((i) => i.key) } }
   },

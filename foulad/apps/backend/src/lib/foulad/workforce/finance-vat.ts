@@ -56,7 +56,7 @@ export function buildVatPreview(i: VatPreviewInput): VatPreview {
   const base = { kind: "vat_return_preview" as const, form: "Bahrain NBR VAT return" as const, period: { start: i.period_start, end: i.period_end }, currency: i.currency, filing_supported: false as const, not_a_filing: true as const }
   const disclaimer: L10n = {
     en: "This is a preview from your accounting books. It is not a filed return: Sedra does not submit to the NBR. Closing the period in your books only stops new postings in that period; it does not file the return.",
-    ar: "هذه معاينة من دفاترك المحاسبية وليست إقرارًا مُقدَّمًا: سدرة لا تقدّم إلى الهيئة الوطنية للإيرادات. إغلاق الفترة في دفاترك يمنع القيود الجديدة فيها فقط ولا يقدّم الإقرار.",
+    ar: "هذه معاينة من دفاترك المحاسبية وليست إقرارًا مُقدَّمًا: سيدرا لا تقدّم إلى الهيئة الوطنية للإيرادات. إغلاق الفترة في دفاترك يمنع القيود الجديدة فيها فقط ولا يقدّم الإقرار.",
   }
   if (i.closed_period) {
     return {
@@ -95,14 +95,14 @@ export function buildVatPreview(i: VatPreviewInput): VatPreview {
   if (s && (s.pending ?? 0) > 0) discrepancies.push(issue("unsynced_pending", "Some sales or purchases have not reached your books yet", "بعض المبيعات أو المشتريات لم تصل إلى دفاترك بعد", String(s.pending)))
   if (s && (s.dead_letter ?? 0) > 0) discrepancies.push(issue("unsynced_failed", "Some sales or purchases failed to reach your books", "فشل وصول بعض المبيعات أو المشتريات إلى دفاترك", String(s.dead_letter)))
   if (s && (s.held_closed_period ?? 0) > 0) discrepancies.push(issue("held_in_closed_period", "Some entries are held because they fall in an already closed period", "بعض القيود معلّقة لأنها تقع في فترة مغلقة", String(s.held_closed_period)))
-  if (s && (s.reconciliation_required ?? 0) > 0) discrepancies.push(issue("reconciliation_required", "Some documents disagree between Sedra and your books", "بعض المستندات غير متطابقة بين سدرة ودفاترك", String(s.reconciliation_required)))
+  if (s && (s.reconciliation_required ?? 0) > 0) discrepancies.push(issue("reconciliation_required", "Some documents disagree between Sedra and your books", "بعض المستندات غير متطابقة بين سيدرا ودفاترك", String(s.reconciliation_required)))
   const blocking = discrepancies.some((d) => ["unsynced_pending", "unsynced_failed", "reconciliation_required", "net_mismatch", "unclassified_vat", "lines_do_not_reconcile"].includes(d.code)) || missing.some((m) => m.code === "vat_number")
   const status: VatPreview["status"] = blocking || missing.length ? "needs_attention" : "ready"
   return {
     ...base, status, totals, lines: i.vat_return?.lines ?? null, missing, discrepancies, disclaimer,
     steps: [
       { key: "prepare", state: status === "ready" ? "done" : "ready", note: { en: status === "ready" ? "The preview is complete." : "Resolve what is missing or different first.", ar: status === "ready" ? "المعاينة مكتملة." : "عالج النواقص أو الفروقات أولًا." } },
-      { key: "file", state: "manual", note: { en: "A person files on the NBR portal. Sedra does not file.", ar: "يقدّم شخص الإقرار عبر بوابة الهيئة. سدرة لا تقدّم." } },
+      { key: "file", state: "manual", note: { en: "A person files on the NBR portal. Sedra does not file.", ar: "يقدّم شخص الإقرار عبر بوابة الهيئة. سيدرا لا تقدّم." } },
       { key: "close_period", state: "blocked", note: { en: "Only after the return is filed, with its filing reference, as a separate approved step.", ar: "فقط بعد تقديم الإقرار ومع مرجع التقديم، كخطوة منفصلة معتمدة." } },
     ],
   }

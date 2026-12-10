@@ -54,7 +54,7 @@
           ],
           "disclaimer": {
             "en": "This is a preview from your accounting books. It is not a filed return: Sedra does not submit to the NBR. Closing the period in your books only stops new postings in that period; it does not file the return.",
-            "ar": "هذه معاينة من دفاترك المحاسبية وليست إقرارًا مُقدَّمًا: سدرة لا تقدّم إلى الهيئة الوطنية للإيرادات. إغلاق الفترة في دفاترك يمنع القيود الجديدة فيها فقط ولا يقدّم الإقرار."
+            "ar": "هذه معاينة من دفاترك المحاسبية وليست إقرارًا مُقدَّمًا: سيدرا لا تقدّم إلى الهيئة الوطنية للإيرادات. إغلاق الفترة في دفاترك يمنع القيود الجديدة فيها فقط ولا يقدّم الإقرار."
           },
           "steps": [
             {
@@ -70,7 +70,7 @@
               "state": "manual",
               "note": {
                 "en": "A person files on the NBR portal. Sedra does not file.",
-                "ar": "يقدّم شخص الإقرار عبر بوابة الهيئة. سدرة لا تقدّم."
+                "ar": "يقدّم شخص الإقرار عبر بوابة الهيئة. سيدرا لا تقدّم."
               }
             },
             {
