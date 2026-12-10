@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   "support.view": { default_min_role: "operator", label: { en: "View support conversations", ar: "عرض محادثات الدعم" }, description: "Read support conversations and internal notes (Helpdesk)." },
   "support.reply": { default_min_role: "operator", label: { en: "Reply to support conversations", ar: "الرد على محادثات الدعم" }, description: "Reply, add internal notes, take a conversation and send attachments (Helpdesk)." },
   "support.manage": { default_min_role: "manager", label: { en: "Manage support conversations", ar: "إدارة محادثات الدعم" }, description: "Assign conversations and change their status, priority and category, close and reopen them (Helpdesk)." },
+  "customers.manage": { default_min_role: "manager", label: { en: "Manage customer records", ar: "إدارة سجلات العملاء" }, description: "Edit private customer notes, withdraw marketing consent and block or unblock a customer for this business." },
   "vat.manage": { default_min_role: "manager", label: { en: "Manage VAT returns", ar: "إدارة إقرارات ضريبة القيمة المضافة" }, description: "Prepare VAT returns from the accounting ledger when available. Reading the VAT report needs only the reports role." },
 } as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
 

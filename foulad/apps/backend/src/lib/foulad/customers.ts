@@ -201,7 +201,13 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
   }
 }
 
-export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked" }) {
+/** Reason codes for withdrawing consent or blocking a customer (audited; never shown to the customer). */
+export const CUSTOMER_CHANGE_REASONS = ["customer_request", "abuse", "fraud_risk", "chargeback_risk", "staff_error", "other"] as const
+
+export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked"; reason?: string }) {
+  // Marketing consent is given by the customer (account preferences). Staff can only record a withdrawal, with a reason.
+  if (p.marketing_consent === true) throw new FouladError("forbidden", "Marketing consent can only be given by the customer. Staff can record a withdrawal.", { reason: "consent_customer_only" })
+  if ((p.marketing_consent === false || p.status === "blocked") && !p.reason) throw new FouladError("invalid_input", "A reason is required to withdraw consent or block a customer", { reason: "reason_required", allowed: CUSTOMER_CHANGE_REASONS })
   await assertRelated(c, tenantId, customerId)
   const svc = c.resolve(TENANT_MODULE)
   const [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
@@ -213,7 +219,7 @@ export async function updateRelationship(c: C, actor: Actor, tenantId: string, c
     updated_by: `${actor.type}:${actor.id}`,
   }
   const row = rel ? await svc.updateCustomerRelationships({ id: rel.id, ...patch }) : await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId, ...patch })
-  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p) }, { relationship_id: row.id })
+  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p), reason: p.reason ?? null }, { relationship_id: row.id })
   return businessCustomer(c, actor, tenantId, customerId)
 }
 
