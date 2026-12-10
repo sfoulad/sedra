@@ -1,5 +1,5 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, type Advice } from "../advice"
+import { adviceNotice, type Advice, taskAction, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach } from "../types"
 import type { SpecialistKey } from "../../specialist-identity"
@@ -49,6 +49,7 @@ export default defineSkill({
         recommend: { en: "Finish this step next; it is the quickest way to your first sale.", ar: "أكمل هذه الخطوة تاليًا؛ إنها أسرع طريق إلى أول عملية بيع." },
         specialist: HELPER[i.key] ?? "manager", action: { en: "Open the setup checklist.", ar: "افتح قائمة الإعداد." }, target: i.target ?? { screen: "business.setup" },
       }
+      advice.prepared = [taskAction({ id: "setup_task", now: ctx.now, label: { en: "A task to finish this step", ar: "مهمة لإنهاء هذه الخطوة" }, preview: { en: "A task is added to your work list, due in three days.", ar: "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام." }, title: `Finish setup: ${i.title?.en ?? i.key}`, detail: "A required setup step is still open. Finish it to be ready for your first sale.", priority: "normal", dueInDays: 3, target: i.target ?? { screen: "business.setup" } })]
       breaches.push({ subject_key: `setup:${i.key}`, subject_type: "setup_step", subject_id: i.key, severity: "info", data: { label: i.title?.en ?? i.key, advice }, escalations: week(`setup:${i.key}`) })
     }
     const a: any = await ctx.tryCall("accounting.setup_status", {})
@@ -65,6 +66,7 @@ export default defineSkill({
           recommend: failed ? { en: "Contact Sedra support; setup needs a check on our side.", ar: "تواصل مع دعم سيدرا؛ يحتاج الإعداد فحصًا من جانبنا." } : { en: "Add the missing business details.", ar: "أضف بيانات النشاط الناقصة." },
           specialist: "finance", action: failed ? { en: "Open accounting status.", ar: "افتح حالة المحاسبة." } : { en: "Open business details and complete them.", ar: "افتح بيانات النشاط وأكملها." }, target: { screen: failed ? "accounting.status" : "business.profile" },
         }
+        advice.prepared = [taskAction({ id: "accounting_setup_task", now: ctx.now, label: { en: "A task to complete the accounting setup", ar: "مهمة لإكمال إعداد المحاسبة" }, preview: { en: "A task is added to your work list, due in three days.", ar: "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام." }, title: failed ? "Follow up the failed accounting setup" : "Provide your accounting details", detail: failed ? "The accounting books could not be set up. Contact Sedra support." : "Accounting needs details from you before the books can be set up.", priority: "normal", dueInDays: 3, target: { screen: "accounting.status" } })]
         breaches.push({ subject_key: "setup:accounting", subject_type: "accounting_setup", subject_id: st.state, severity: failed ? "warning" : "info", data: { label: "Accounting setup", advice, state: st.state }, escalations: week("setup:accounting") })
       }
     }

@@ -180,3 +180,23 @@ Prepared today (only real capabilities, only from verified data):
 | Books out of sync | `accounting.retry_failed` for the failed records | yes (manager approval) |
 
 Everything else (blocked task, subscription, setup, licence, policy findings, refund share) carries a navigation `target` only: no action is invented where no capability fits.
+
+### Apple contract: actionable notifications (required for Khalid round 1)
+
+Every Khalid notification (inbox and push) arrives through the existing Inbox and Activity feeds with the usual `type: "workforce"`, `specialist`, `skill_key`, `deep_link` and `route`. Additive fields in `data` (all optional; older clients ignore them):
+
+```
+advice[]            { what, why, recommend, specialist, action, target?, prepared?[], supporting?[] }   (L10n = { en, ar }; at most 5)
+related_specialist  role key of the specialist who can help (the app shows the merchant's own name for them)
+target              { screen, id?, capability? }  the main place to open
+prepared_actions[]  { id, label, preview, capability, input, requires_approval, target?, advice_index }
+supporting[]        { label, value, advice_index }  real figures the advice rests on
+```
+
+Presentation (existing Inbox and Talk detail, no new screen): show `what`, `why`, `recommend`, the `supporting` rows, then one button per prepared action labelled `label` with `preview` as its confirmation text, and an "Open" button for `target`.
+
+Executing a prepared action, one tap plus the confirmation: `POST /sedra/app/invoke/{capability}` with `{ tenant, input, idempotency_key, reason }` taken verbatim from the prepared action (`dry_run: true` first returns the same `preview` from Core if the app wants Core's own preview). It runs as the signed-in person, so role, scope, rate limits and audit are the same as any manual action. When `requires_approval` is true the response is the existing approval request (`approval_id`) and the person completes it in the existing Approvals screen with the existing Face ID step; the app must not skip that step. The same action is also stored on the recommendation as `proposed_action`, so accepting a recommendation in the existing Recommendations list can offer the same button.
+
+`target.screen` values the app maps to existing screens: assignments.detail, objectives.detail, approvals.detail, workforce.performance, workforce.runs, finance.installments, accounting.status, subscription, reports.sales, reports.inventory, orders.list, campaigns.list, catalog.products, business.setup, business.profile, business.verification, payments.settings. An unknown value falls back to `deep_link`.
+
+Prepared actions today: reschedule an overdue task, mark a blocked task urgent, recovery task for an objective behind pace, draft comeback code after a sales drop, retry failed accounting records (approval), follow-up tasks for overdue instalments, reconciliation review, refund investigation, setup steps, accounting setup, subscription payment or plan choice, licence renewal, and a follow-up task for each monthly insight. Subscription payment and licence renewal are tasks only: the payment and the upload stay in their own screens.

@@ -293,3 +293,33 @@ describe("manager.strategic_insights", () => {
     expect(notified).toEqual([])
   })
 })
+
+describe("prepared actions (actionable intelligence)", () => {
+  it("every prepared action names a real capability and a valid input; sensitive ones are flagged for approval; none is run by the skill", async () => {
+    const { getCapability } = require("../registry")
+    const found: any[] = []
+    const collect = (ev: any) => { for (const b of ev.breaches) for (const p of (b.data as any).advice?.prepared ?? []) found.push(p) }
+    const t = fake("manager.team_watch", {
+      "workforce.performance.get": { specialists: [] },
+      "memory.assignments.list": { count: 2, assignments: [{ id: "as_1", version: 2, title: "A", status: "blocked", blocker: "x" }, { id: "as_2", version: 3, title: "B", status: "todo", due_at: "2026-12-05T00:00:00Z" }] },
+    })
+    collect(await t.skill.evaluate!(t.ctx))
+    const f = fake("manager.financial_health_watch", {
+      "finance.installments.outstanding": { available: true, counts: { overdue: 3 }, overdue_total_bhd: "150.000" },
+      "accounting.sync_status": { provisioning: { state: "ready" }, dead_letter: 2, mismatch: 1, reconciliation_required: true, counts: { dead_letter: 2 } },
+      "reports.sales_summary": { orders: 30, revenue: 1000, refunded: 200, currency_code: "BHD" },
+    })
+    collect(await f.skill.evaluate!(f.ctx))
+    const c = fake("manager.continuity_watch", { "subscription.get": { status: "past_due", plan: { code: "g" }, grace_ends_at: "2026-12-14T00:00:00Z" }, "business.verification.status": { status: "expired" } })
+    collect(await c.skill.evaluate!(c.ctx))
+    expect(found.length).toBeGreaterThanOrEqual(5)
+    for (const p of found) {
+      const cap = getCapability(p.capability)
+      expect(cap).toBeTruthy()
+      expect(cap.input.safeParse(p.input).success).toBe(true)
+      expect(p.requires_approval).toBe(cap.action === "sensitive" || !!cap.humanApproval)
+      expect(AR.test(p.label.ar)).toBe(true)
+    }
+    expect([t, f, c].every((x) => x.calls.every((k: any) => !/^(accounting\.retry_failed|promotions\.create|memory\.assignments\.save)$/.test(k.cap)))).toBe(true)
+  })
+})

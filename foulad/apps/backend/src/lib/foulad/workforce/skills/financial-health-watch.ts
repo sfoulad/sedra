@@ -1,5 +1,5 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, adviceRecommendation, type Advice } from "../advice"
+import { adviceNotice, adviceRecommendation, type Advice, taskAction, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach } from "../types"
 
@@ -45,6 +45,8 @@ export default defineSkill({
         recommend: { en: "Contact the customers with overdue instalments and record each payment when it arrives.", ar: "تواصل مع العملاء أصحاب الأقساط المتأخرة وسجّل كل دفعة عند وصولها." },
         specialist: "finance", action: { en: "Open the outstanding instalments.", ar: "افتح الأقساط المستحقة." }, target: { screen: "finance.installments" },
       }
+      advice.supporting = [fact("Overdue instalments", "أقساط متأخرة", n), ...(total ? [fact("Overdue amount (BHD)", "المبلغ المتأخر (دينار)", total)] : [])]
+      advice.prepared = [taskAction({ id: "collect_instalments", now: ctx.now, label: { en: "A task to follow up the overdue instalments", ar: "مهمة لمتابعة الأقساط المتأخرة" }, preview: { en: "A high-priority task is added to your work list, due in two days.", ar: "ستُضاف مهمة عالية الأولوية إلى قائمة عملك تستحق خلال يومين." }, title: "Follow up overdue instalments", detail: `${n} customer instalments are overdue${total ? ` (${total} BHD)` : ""}. Contact each customer and record every payment when it arrives.`, priority: "high", dueInDays: 2, target: { screen: "finance.installments" } })]
       breaches.push({ subject_key: "fin:overdue_instalments", subject_type: "instalments", subject_id: "overdue", severity: "warning", data: { label: "Overdue instalments", advice, count: n, total_bhd: total ?? null }, escalations: [{ level: 1, at: new Date((openedAt.get("fin:overdue_instalments") ?? ctx.now).getTime() + 7 * 864e5), to: "owners" }] })
     }
     decision.instalments = inst.ok ? (inst.data?.available ? { overdue: inst.data?.counts?.overdue ?? 0 } : { available: false }) : { available: false }
@@ -73,6 +75,7 @@ export default defineSkill({
           recommend: { en: "Have your accountant review and post them.", ar: "اطلب من محاسبك مراجعتها وتسجيلها." },
           specialist: "finance", action: { en: "Open accounting status.", ar: "افتح حالة المحاسبة." }, target: { screen: "accounting.status" },
         }
+        advice.prepared = [taskAction({ id: "review_reconciliation", now: ctx.now, label: { en: "A task to review the reconciliation", ar: "مهمة لمراجعة المطابقة" }, preview: { en: "A task is added to your work list, due in three days.", ar: "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام." }, title: "Review accounting reconciliation", detail: "Your accounting books ask for a reconciliation review. Open accounting status and resolve the differences.", priority: "normal", dueInDays: 3, target: { screen: "accounting.status" } })]
         breaches.push({ subject_key: "fin:reconciliation_required", subject_type: "accounting", subject_id: "reconciliation", severity: "info", data: { label: "Entries to post", advice, count: rec } })
       }
       decision.books = { dead_letter: dead, mismatch, reconciliation_required: rec }
@@ -89,6 +92,8 @@ export default defineSkill({
           recommend: { en: "Find which products or orders are refunded most and fix the cause.", ar: "حدّد المنتجات أو الطلبات الأكثر استردادًا وعالج السبب." },
           specialist: "support", action: { en: "Open the sales report and the refunded orders.", ar: "افتح تقرير المبيعات والطلبات المستردة." }, target: { screen: "reports.sales" },
         }
+        advice.supporting = [fact("Refund share, last 30 days", "نسبة الاسترداد آخر 30 يومًا", `${share}%`), fact(`Refunded (${cur})`, `المسترد (${cur})`, s.data.refunded), fact(`Sales (${cur})`, `المبيعات (${cur})`, s.data.revenue), fact("Orders", "الطلبات", s.data.orders)]
+        advice.prepared = [taskAction({ id: "review_refunds", now: ctx.now, label: { en: "A task to find the cause of the refunds", ar: "مهمة لمعرفة سبب الاستردادات" }, preview: { en: "A task is added to your work list, due in five days.", ar: "ستُضاف مهمة إلى قائمة عملك تستحق خلال خمسة أيام." }, title: "Find why so many orders are refunded", detail: `${share}% of the last 30 days' sales were refunded. Review the refunded orders, find the products or deliveries involved and fix the cause.`, priority: "high", dueInDays: 5, target: { screen: "reports.sales" } })]
         breaches.push({ subject_key: "fin:refund_share", subject_type: "refunds", subject_id: "30d", severity: "warning", data: { label: "High refund share", advice, share, refunded: s.data.refunded, revenue: s.data.revenue, currency: cur } })
       }
     } else decision.refund_share = null

@@ -1,6 +1,6 @@
 import { defineSkill } from "../engine"
 import { SPECIALIST_DEFAULTS, type SpecialistKey } from "../../specialist-identity"
-import { adviceNotice, roleOf, type Advice } from "../advice"
+import { adviceNotice, roleOf, type Advice, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach, L10n } from "../types"
 
@@ -87,6 +87,8 @@ export default defineSkill({
           recommend: { en: "Clear the blocker or hand the task to someone who can.", ar: "أزل العائق أو سلّم المهمة لمن يستطيع." },
           specialist: spec, action: { en: "Open the task and update it.", ar: "افتح المهمة وحدّثها." }, target: { screen: "assignments.detail", id: a.id },
         }
+        if (a.version) advice.prepared = [{ id: "raise_priority", label: { en: "Mark the task urgent", ar: "تعليم المهمة كعاجلة" }, preview: { en: "The task moves to the top of its owner's list.", ar: "ستنتقل المهمة إلى أعلى قائمة صاحبها." }, capability: "memory.assignments.save", input: { id: a.id, if_version: a.version, priority: "urgent" }, requires_approval: false, target: { screen: "assignments.detail", id: a.id } }]
+        if (a.blocker) advice.supporting = [fact("Blocked by", "سبب التعطل", String(a.blocker).slice(0, 120))]
         breaches.push({ subject_key: `team_blocked:${a.id}`, subject_type: "assignment", subject_id: a.id, severity: "warning", data: { label: String(a.title).slice(0, 80), advice, specialist: spec } })
       } else if (a.due_at && new Date(a.due_at).getTime() + grace < ctx.now.getTime()) {
         overdue++

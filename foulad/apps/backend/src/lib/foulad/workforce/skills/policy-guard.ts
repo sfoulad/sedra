@@ -1,7 +1,7 @@
 import { defineSkill } from "../engine"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../modules/agent-governance"
 import { approvalPresentation } from "../../approval-kinds"
-import { adviceNotice, type Advice } from "../advice"
+import { adviceNotice, type Advice, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach } from "../types"
 
@@ -51,6 +51,7 @@ export default defineSkill({
         recommend: blocks ? { en: "Decline the request, or change the policy first if the policy is out of date.", ar: "ارفض الطلب، أو عدّل السياسة أولًا إن كانت قديمة." } : { en: "Review the request against the policy before you approve it.", ar: "راجع الطلب مقابل السياسة قبل الموافقة عليه." },
         specialist: "manager", action: { en: "Open the request in Approvals.", ar: "افتح الطلب في الموافقات." }, target: { screen: "approvals.detail", id: a.id },
       }
+      advice.supporting = v.slice(0, 3).map((x: any) => fact("Policy", "السياسة", String(x.message).slice(0, 160)))
       breaches.push({ subject_key: `policy:${a.id}`, subject_type: "approval", subject_id: a.id, severity: "warning", data: { label: String(p?.summary?.en ?? a.capability).slice(0, 80), advice, policy_ids: v.map((x) => x.policy_id).slice(0, 5), capability: a.capability, enforcement: blocks ? "block" : "warn" } })
     }
     return { breaches, decision: { pending: rows.length, checked, skipped_unevaluable: unevaluable, violating: breaches.length } }

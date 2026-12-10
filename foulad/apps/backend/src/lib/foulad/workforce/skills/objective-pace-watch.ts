@@ -1,5 +1,5 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, adviceRecommendation, type Advice } from "../advice"
+import { adviceNotice, adviceRecommendation, type Advice, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach } from "../types"
 
@@ -58,6 +58,7 @@ export default defineSkill({
           capability: "memory.assignments.save", input: { title: `Recover: ${String(o.title).slice(0, 60)}`, detail: "Plan this week's push to get back on pace.", objective_id: o.id, executor: "person", priority: "high", due_at: new Date(ctx.now.getTime() + 3 * 864e5).toISOString() }, requires_approval: false, target: { screen: "objectives.detail", id: o.id },
         }],
       }
+      advice.supporting = [fact("So far", "حتى الآن", p.current), fact("Expected by now", "المتوقع حتى الآن", Math.round(expected * 100) / 100), fact("Target", "الهدف", p.target)]
       breaches.push({
         subject_key: `objective_behind:${o.id}`, subject_type: "objective", subject_id: o.id, severity: "warning",
         data: { label: String(o.title).slice(0, 80), advice, specialist: helper, kpi: o.kpi, current: p.current, expected: Math.round(expected * 100) / 100, target: p.target, gap, elapsed_percent: p.period_elapsed_percent },

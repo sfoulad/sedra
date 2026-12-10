@@ -1,5 +1,5 @@
 import { defineSkill } from "../engine"
-import { adviceNotice, adviceRecommendation, type Advice } from "../advice"
+import { adviceNotice, adviceRecommendation, type Advice, fact } from "../advice"
 import { fill } from "../text"
 import type { Breach } from "../types"
 
@@ -62,6 +62,7 @@ export default defineSkill({
           capability: "promotions.create", input: { code: `BACK10-${y.slice(5, 7)}${y.slice(8, 10)}`, type: "percentage", value: 10, activate: false }, requires_approval: false, target: { screen: "campaigns.list" },
         }],
       }
+      advice.supporting = [fact(`Yesterday (${cur})`, `الأمس (${cur})`, yv.revenue), fact(`Typical day (${cur})`, `يوم معتاد (${cur})`, Math.round(mean)), fact("Orders yesterday", "طلبات الأمس", yv.orders)]
       breaches.push({ subject_key: "sales_anomaly:drop", subject_type: "sales_day", subject_id: y, severity: "warning", data: { label: `Sales drop ${y}`, advice, kind: "drop", ...base } })
     } else if (yv.revenue > mean + k * sd && yv.revenue > mean * 1.5 && yv.orders >= 3) {
       const advice: Advice = {

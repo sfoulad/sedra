@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { defineSkill } from "../engine"
-import { adviceBody, type Advice } from "../advice"
+import { adviceBody, type Advice, taskAction, fact } from "../advice"
 import { fill, join } from "../text"
 import { localDate, addDays } from "../../booking/time"
 import type { L10n } from "../types"
@@ -68,8 +68,12 @@ export default defineSkill({
     const facts = { month, orders, net_revenue: r2(rev), previous_net_revenue: r2(prevRev), previous_orders: prevOrders, change_percent: change, refund_share: refundShare, top: top.map((x) => x.title), recommendations: recs.length }
     const ai = await ctx.ai({ purpose: "recommendation", system: "You are a careful business advisor for a small shop. Write one short sentence of strategic context in English and Arabic using only the facts given. Do not invent numbers. Return JSON {\"en\": string, \"ar\": string}.", input: JSON.stringify(facts), max_output_tokens: 800, output_schema: { type: "object", properties: { en: { type: "string" }, ar: { type: "string" } }, required: ["en", "ar"] } }, { en: "", ar: "" })
     if (ai.ai) lines.push(ai.text)
+    for (const r of recs.slice(0, 3)) {
+      r.supporting = [fact("Month", "الشهر", month), fact("Orders", "الطلبات", orders), fact("Net sales", "صافي المبيعات", r2(rev))]
+      r.prepared = [taskAction({ id: "monthly_followup", now: ctx.now, label: { en: "A task to act on this insight", ar: "مهمة للتصرف وفق هذه الرؤية" }, preview: { en: "A task is added to your work list, due in a week.", ar: "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع." }, title: r.what.en.slice(0, 120), detail: `${r.recommend.en} (${month})`, priority: "normal", dueInDays: 7, target: r.target })]
+    }
     const body = join([...lines, ...recs.slice(0, 3).map((r) => adviceBody(r))])
-    await ctx.notify({ severity: "info", title: { en: "Your monthly insights", ar: "رؤى الشهر" }, body, data: { advice: recs.slice(0, 3), related_specialist: recs[0]?.specialist ?? null, kind: "monthly_insights", month } }, "owners", { kind: "insights", ai_assisted: ai.ai })
+    await ctx.notify({ severity: "info", title: { en: "Your monthly insights", ar: "رؤى الشهر" }, body, data: { advice: recs.slice(0, 3), prepared_actions: recs.slice(0, 3).flatMap((r, i) => (r.prepared ?? []).map((x) => ({ ...x, advice_index: i }))), supporting: recs.slice(0, 3).flatMap((r, i) => (r.supporting ?? []).map((x) => ({ ...x, advice_index: i }))), related_specialist: recs[0]?.specialist ?? null, kind: "monthly_insights", month } }, "owners", { kind: "insights", ai_assisted: ai.ai })
     for (const r of recs.slice(0, 3)) {
       const lang = ctx.tenant.default_locale, other = lang === "en" ? "ar" : "en"
       await ctx.tryCall("memory.recommendations.propose", { category: r.specialist === "marketing" ? "marketing" : "operations", title: r.what[lang].slice(0, 160), body: `${adviceBody(r)[lang]}\n\n${adviceBody(r)[other]}`.slice(0, 3900), evidence: [{ source: "reports.sales_summary", summary: `${month}: ${orders} orders, net ${r2(rev)} ${cur}; month before ${r2(prevRev)} ${cur}.`, as_of: ctx.now.toISOString() }], expires_at: new Date(ctx.now.getTime() + 30 * 864e5).toISOString() }, { idempotencyKey: `wf:insights:${ctx.tenant.id}:${month}:${r.specialist}:${r.what.en.slice(0, 20)}` })

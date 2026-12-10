@@ -25,6 +25,8 @@ export type PreparedAction = {
   requires_approval: boolean
   target?: AdviceTarget
 }
+/** A supporting fact shown with advice (real figures only): a plain label and a value already formatted for the merchant. */
+export type Fact = { label: L10n; value: string }
 export type Advice = {
   what: L10n
   why: L10n
@@ -35,7 +37,18 @@ export type Advice = {
   target?: AdviceTarget
   /** Actions prepared for the merchant (at most 2); see PreparedAction. */
   prepared?: PreparedAction[]
+  /** The figures the advice rests on, for the app to show under it (at most 6). */
+  supporting?: Fact[]
 }
+
+/** A prepared task for the merchant's own work list (memory.assignments.save): not sensitive, no approval, nothing external. */
+export function taskAction(o: { id: string; label: L10n; preview: L10n; title: string; detail: string; priority?: "low" | "normal" | "high" | "urgent"; dueInDays?: number; now: Date; objective_id?: string; target?: AdviceTarget }): PreparedAction {
+  return {
+    id: o.id, label: o.label, preview: o.preview, capability: "memory.assignments.save", requires_approval: false, target: o.target,
+    input: { title: o.title.slice(0, 160), detail: o.detail.slice(0, 1500), executor: "person", priority: o.priority ?? "normal", ...(o.dueInDays ? { due_at: new Date(o.now.getTime() + o.dueInDays * 864e5).toISOString() } : {}), ...(o.objective_id ? { objective_id: o.objective_id } : {}) },
+  }
+}
+export const fact = (en: string, ar: string, value: string | number): Fact => ({ label: { en, ar }, value: String(value) })
 
 export const roleOf = (k: SpecialistKey | null): L10n | null => (k ? SPECIALIST_DEFAULTS.find((d) => d.key === k)?.role ?? null : null)
 
@@ -59,8 +72,9 @@ export const adviceOf = (e: any): Advice | null => (e?.data?.advice && e.data.ad
 export function adviceNotice(title: { one: L10n; many: (n: number) => L10n }, eps: any[], severity: Severity = "warning"): Notice | null {
   const adv = eps.map(adviceOf).filter(Boolean) as Advice[]
   if (!adv.length) return null
+  const supporting = adv.slice(0, 5).flatMap((a, i) => (a.supporting ?? []).map((f) => ({ ...f, advice_index: i })))
   const prepared = adv.slice(0, 5).flatMap((a, i) => (a.prepared ?? []).map((p) => ({ ...p, advice_index: i })))
-  const meta = { advice: adv.slice(0, 5), ...(prepared.length ? { prepared_actions: prepared } : {}), related_specialist: adv[0].specialist, target: adv[0].target ?? null, ...(adv.length > 1 ? { more: adv.length - 5 > 0 ? adv.length - 5 : 0 } : {}) }
+  const meta = { advice: adv.slice(0, 5), ...(prepared.length ? { prepared_actions: prepared } : {}), ...(supporting.length ? { supporting } : {}), related_specialist: adv[0].specialist, target: adv[0].target ?? null, ...(adv.length > 1 ? { more: adv.length - 5 > 0 ? adv.length - 5 : 0 } : {}) }
   if (adv.length === 1) return { title: title.one, body: adviceBody(adv[0]), severity, requires_action: severity !== "info", data: meta }
   const list = listOf(adv.map((a) => a.what.en), 3)
   const listAr = listOf(adv.map((a) => a.what.ar), 3)
