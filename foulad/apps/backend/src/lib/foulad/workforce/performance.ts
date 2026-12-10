@@ -61,3 +61,23 @@ export const emptyPerf = (): Perf => ({
   tasks: { created: 0, completed: 0 },
   ai: { runs: 0, cost_usd: "0.0000" },
 })
+
+/** What a manager expects of one specialist over a period. Every field is optional; absent means no target. */
+export type PerfTargets = { success_rate_min?: number; resolution_rate_min?: number; tasks_completed_min?: number; ai_cost_usd_max?: string }
+
+/** Each set target against the measured figure: `met` is null when the measure is not known yet (no runs or alerts). Pure. */
+export function evaluateTargets(targets: PerfTargets | null | undefined, p: Perf) {
+  const t = targets ?? {}
+  const out: Record<string, { target: number | string; actual: number | string | null; met: boolean | null }> = {}
+  if (t.success_rate_min !== undefined) out.success_rate = { target: t.success_rate_min, actual: p.runs.success_rate, met: p.runs.success_rate === null ? null : p.runs.success_rate >= t.success_rate_min }
+  if (t.resolution_rate_min !== undefined) out.resolution_rate = { target: t.resolution_rate_min, actual: p.alerts.resolution_rate, met: p.alerts.resolution_rate === null ? null : p.alerts.resolution_rate >= t.resolution_rate_min }
+  if (t.tasks_completed_min !== undefined) out.tasks_completed = { target: t.tasks_completed_min, actual: p.tasks.completed, met: p.tasks.completed >= t.tasks_completed_min }
+  if (t.ai_cost_usd_max !== undefined) out.ai_cost_usd = { target: t.ai_cost_usd_max, actual: p.ai.cost_usd, met: Number(p.ai.cost_usd) <= Number(t.ai_cost_usd_max) }
+  return out
+}
+
+/** The targets stored for a business (`office.performance_targets`, by specialist key); invalid entries are ignored. */
+export function targetsOf(office: any): Record<string, PerfTargets> {
+  const raw = office?.performance_targets
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, PerfTargets>) : {}
+}

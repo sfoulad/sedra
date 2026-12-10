@@ -10,7 +10,8 @@ import { specialistForCapability } from "../office"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { assertLeastPrivilege, dbNow, getSkill, listSkills, nextSlot, runNow, settingOf, tenantInfo } from "../workforce"
 import { paramsSchema, resolveParams } from "../workforce/params"
-import { emptyPerf, performanceBetween, trendOf } from "../workforce/performance"
+import { emptyPerf, evaluateTargets, performanceBetween, targetsOf, trendOf, type PerfTargets } from "../workforce/performance"
+import { generateEntityId } from "@medusajs/framework/utils"
 
 /**
  * Living Workforce (lib/foulad/workforce): one set of capabilities for the Sedra app and MCP. Each specialist (role
@@ -274,8 +275,51 @@ defineCapability({
       specialists: SPECIALIST_DEFAULTS.filter((d) => keys.includes(d.key)).map((d) => {
         const id = identityOf(t, d, office)
         const a = cur.get(d.key) ?? emptyPerf(), b = prev.get(d.key) ?? emptyPerf()
-        return { key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, current: a, previous: b, change: trendOf(a, b) }
+        const targets = targetsOf(office)[d.key] ?? null
+        return { key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, current: a, previous: b, change: trendOf(a, b), targets, vs_target: evaluateTargets(targets, a) }
       }),
     }
+  },
+})
+
+defineCapability({
+  name: "workforce.performance.targets.set",
+  title: "Set what you expect of a specialist",
+  description: "A manager or owner sets or clears performance targets for a specialist: success_rate_min and resolution_rate_min (0 to 1), tasks_completed_min (per period) and ai_cost_usd_max (decimal string). Pass null for a specialist or a target to clear it. workforce.performance.get then reports each target as met or not, or unknown while there is no data. Targets are guidance for the merchant; they never change what a specialist is allowed to do.",
+  ...R, action: "write", scope: "memory:write", minRole: "manager", humanOnly: true,
+  mcpExempt: "Targets are the merchant's own management decision in the Sedra app; assistants read them with workforce.performance.get.",
+  input: z.object({
+    specialists: z.partialRecord(Specialist, z.object({
+      success_rate_min: z.number().min(0).max(1).nullable().optional(),
+      resolution_rate_min: z.number().min(0).max(1).nullable().optional(),
+      tasks_completed_min: z.number().int().min(0).max(100000).nullable().optional(),
+      ai_cost_usd_max: z.string().regex(/^\d{1,7}(\.\d{1,4})?$/, "Use a decimal such as 25.00").nullable().optional(),
+    }).strict().nullable()),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will: "set_performance_targets", specialists: Object.keys(i.specialists) }),
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    const t = ctx.tenantId!
+    const { row, office } = await officeSettingsOf(c, t)
+    const next: Record<string, PerfTargets> = { ...targetsOf(office) }
+    for (const [k, v] of Object.entries(i.specialists)) {
+      if (v === null) { delete next[k]; continue }
+      const cur: any = { ...(next[k] ?? {}) }
+      for (const [f, val] of Object.entries(v as Record<string, unknown>)) { if (val === null) delete cur[f]; else if (val !== undefined) cur[f] = val }
+      if (Object.keys(cur).length) next[k] = cur; else delete next[k]
+    }
+    const pgc = pg(c)
+    if (row) {
+      await pgc.raw(`update "foulad_business_workspace_settings" set office = jsonb_set(coalesce(office, '{}'::jsonb), '{performance_targets}', ?::jsonb, true), updated_by = ?, updated_at = now() where id = ? and tenant_id = ? and deleted_at is null`, [JSON.stringify(next), ctx.actor.id, row.id, t])
+    } else {
+      await pgc.raw(`insert into "foulad_business_workspace_settings" (id, tenant_id, office, updated_by) values (?, ?, ?::jsonb, ?) on conflict (tenant_id) where deleted_at is null do update set office = jsonb_set(coalesce("foulad_business_workspace_settings".office, '{}'::jsonb), '{performance_targets}', excluded.office->'performance_targets', true), updated_by = excluded.updated_by, updated_at = now()`, [generateEntityId(undefined, "bws"), t, JSON.stringify({ performance_targets: next }), ctx.actor.id])
+    }
+    try {
+      await c.resolve(BUSINESS_MEMORY_MODULE).createBusinessActivities({
+        tenant_id: t, entity_type: "settings", entity_id: row?.id ?? t, action: "workforce_targets_set", summary: "Specialist targets updated",
+        details: { specialists: Object.keys(i.specialists) }, actor_type: "person", actor_id: ctx.actor.id, actor_label: null, channel: ctx.channel, request_id: ctx.requestId,
+      })
+    } catch { /* the pipeline audit row is the authoritative record */ }
+    return { targets: next }
   },
 })
