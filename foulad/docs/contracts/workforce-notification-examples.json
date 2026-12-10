@@ -1,0 +1,616 @@
+{
+  "note": "Real output of the Khalid notice builders with synthetic business inputs and placeholder action ids (wfact_example_N). Production ids are wfact_<ulid>. Text is Core-rendered English and Arabic. Amounts are decimal strings.",
+  "generated_for": "Apple integration of the shared prepared-action lifecycle",
+  "examples": [
+    {
+      "skill_key": "manager.team_watch",
+      "subject": "team_overdue:as_overdue",
+      "severity": "warning",
+      "title": {
+        "en": "Your team needs a look",
+        "ar": "فريقك يحتاج مراجعة"
+      },
+      "body": {
+        "en": "The task \"Call customer\" is overdue. Why it matters: Late tasks pile up and the original reason for them may no longer be handled. Recommended: Finish it, move its due date, or cancel it if it is no longer needed. Your Business Operations Manager can help. You can: Open the task and update it. Prepared for you: Move the due date three days from now",
+        "ar": "المهمة \"Call customer\" متأخرة. لماذا يهم: المهام المتأخرة تتراكم وقد يبقى سببها دون معالجة. التوصية: أنجزها أو أجّل موعدها أو ألغها إن لم تعد مطلوبة. يمكن لـمدير العمليات المساعدة. يمكنك: افتح المهمة وحدّثها. جهّزنا لك: تأجيل الموعد ثلاثة أيام من الآن"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.team_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The task \"Call customer\" is overdue.",
+              "ar": "المهمة \"Call customer\" متأخرة."
+            },
+            "why": {
+              "en": "Late tasks pile up and the original reason for them may no longer be handled.",
+              "ar": "المهام المتأخرة تتراكم وقد يبقى سببها دون معالجة."
+            },
+            "recommend": {
+              "en": "Finish it, move its due date, or cancel it if it is no longer needed.",
+              "ar": "أنجزها أو أجّل موعدها أو ألغها إن لم تعد مطلوبة."
+            },
+            "specialist": "manager",
+            "action": {
+              "en": "Open the task and update it.",
+              "ar": "افتح المهمة وحدّثها."
+            },
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_overdue"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "extend_due",
+                "state": "prepared",
+                "label": {
+                  "en": "Move the due date three days from now",
+                  "ar": "تأجيل الموعد ثلاثة أيام من الآن"
+                },
+                "preview": {
+                  "en": "The task \"Call customer\" will be due on 2026-12-13.",
+                  "ar": "ستصبح المهمة \"Call customer\" مستحقة في 2026-12-13."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "id": "as_overdue",
+                  "if_version": 3,
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "assignments.detail",
+                  "id": "as_overdue"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "extend_due",
+            "state": "prepared",
+            "label": {
+              "en": "Move the due date three days from now",
+              "ar": "تأجيل الموعد ثلاثة أيام من الآن"
+            },
+            "preview": {
+              "en": "The task \"Call customer\" will be due on 2026-12-13.",
+              "ar": "ستصبح المهمة \"Call customer\" مستحقة في 2026-12-13."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "id": "as_overdue",
+              "if_version": 3,
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_overdue"
+            },
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "manager",
+        "target": {
+          "screen": "assignments.detail",
+          "id": "as_overdue"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.team_watch",
+      "subject": "team_blocked:as_blocked",
+      "severity": "warning",
+      "title": {
+        "en": "Your team needs a look",
+        "ar": "فريقك يحتاج مراجعة"
+      },
+      "body": {
+        "en": "The task \"Restock oud\" is blocked: Supplier closed. Why it matters: Work waiting on a blocker holds up whatever depends on it. Recommended: Clear the blocker or hand the task to someone who can. Your Operations & Inventory can help. You can: Open the task and update it. Prepared for you: Mark the task urgent",
+        "ar": "المهمة \"Restock oud\" متعطلة: Supplier closed. لماذا يهم: العمل المعلّق بسبب عائق يؤخر كل ما يعتمد عليه. التوصية: أزل العائق أو سلّم المهمة لمن يستطيع. يمكن لـالعمليات والمخزون المساعدة. يمكنك: افتح المهمة وحدّثها. جهّزنا لك: تعليم المهمة كعاجلة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.team_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The task \"Restock oud\" is blocked: Supplier closed.",
+              "ar": "المهمة \"Restock oud\" متعطلة: Supplier closed."
+            },
+            "why": {
+              "en": "Work waiting on a blocker holds up whatever depends on it.",
+              "ar": "العمل المعلّق بسبب عائق يؤخر كل ما يعتمد عليه."
+            },
+            "recommend": {
+              "en": "Clear the blocker or hand the task to someone who can.",
+              "ar": "أزل العائق أو سلّم المهمة لمن يستطيع."
+            },
+            "specialist": "inventory",
+            "action": {
+              "en": "Open the task and update it.",
+              "ar": "افتح المهمة وحدّثها."
+            },
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_blocked"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "raise_priority",
+                "state": "prepared",
+                "label": {
+                  "en": "Mark the task urgent",
+                  "ar": "تعليم المهمة كعاجلة"
+                },
+                "preview": {
+                  "en": "The task moves to the top of its owner's list.",
+                  "ar": "ستنتقل المهمة إلى أعلى قائمة صاحبها."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "id": "as_blocked",
+                  "if_version": 1,
+                  "priority": "urgent"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "assignments.detail",
+                  "id": "as_blocked"
+                }
+              }
+            ],
+            "supporting": [
+              {
+                "label": {
+                  "en": "Blocked by",
+                  "ar": "سبب التعطل"
+                },
+                "value": "Supplier closed"
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "raise_priority",
+            "state": "prepared",
+            "label": {
+              "en": "Mark the task urgent",
+              "ar": "تعليم المهمة كعاجلة"
+            },
+            "preview": {
+              "en": "The task moves to the top of its owner's list.",
+              "ar": "ستنتقل المهمة إلى أعلى قائمة صاحبها."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "id": "as_blocked",
+              "if_version": 1,
+              "priority": "urgent"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_blocked"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Blocked by",
+              "ar": "سبب التعطل"
+            },
+            "value": "Supplier closed",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "assignments.detail",
+          "id": "as_blocked"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.sales_anomaly_watch",
+      "subject": "sales_anomaly:drop",
+      "severity": "warning",
+      "title": {
+        "en": "Sales were unusually low yesterday",
+        "ar": "كانت المبيعات منخفضة على غير المعتاد أمس"
+      },
+      "body": {
+        "en": "Yesterday's sales were 80% below a normal day like it: 20 BHD against about 100 BHD. Why it matters: A sudden drop can mean a problem customers hit (checkout, payment, stock or the website), and every day it continues costs sales. Recommended: Place a test order, check that products are in stock and that the website is published, then look at what changed. Your Sales can help. You can: Open your orders and your website status. Prepared for you: A draft 10% comeback code to review",
+        "ar": "كانت مبيعات الأمس أقل بنسبة 80% من يوم عادي مماثل: 20 BHD مقابل نحو 100 BHD. لماذا يهم: قد يعني الانخفاض المفاجئ مشكلة تواجه العملاء (الدفع أو المخزون أو الموقع) وكل يوم يستمر فيه يكلّفك مبيعات. التوصية: جرّب طلبًا تجريبيًا وتأكد من توفر المنتجات ونشر الموقع ثم راجع ما الذي تغيّر. يمكن لـالمبيعات المساعدة. يمكنك: افتح طلباتك وحالة موقعك. جهّزنا لك: رمز عودة بخصم 10% كمسودة للمراجعة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.sales_anomaly_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Yesterday's sales were 80% below a normal day like it: 20 BHD against about 100 BHD.",
+              "ar": "كانت مبيعات الأمس أقل بنسبة 80% من يوم عادي مماثل: 20 BHD مقابل نحو 100 BHD."
+            },
+            "why": {
+              "en": "A sudden drop can mean a problem customers hit (checkout, payment, stock or the website), and every day it continues costs sales.",
+              "ar": "قد يعني الانخفاض المفاجئ مشكلة تواجه العملاء (الدفع أو المخزون أو الموقع) وكل يوم يستمر فيه يكلّفك مبيعات."
+            },
+            "recommend": {
+              "en": "Place a test order, check that products are in stock and that the website is published, then look at what changed.",
+              "ar": "جرّب طلبًا تجريبيًا وتأكد من توفر المنتجات ونشر الموقع ثم راجع ما الذي تغيّر."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open your orders and your website status.",
+              "ar": "افتح طلباتك وحالة موقعك."
+            },
+            "target": {
+              "screen": "orders.list"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "comeback_draft",
+                "state": "prepared",
+                "label": {
+                  "en": "A draft 10% comeback code to review",
+                  "ar": "رمز عودة بخصم 10% كمسودة للمراجعة"
+                },
+                "preview": {
+                  "en": "A draft discount code of 10% will be created. It stays off until you turn it on.",
+                  "ar": "سيُنشأ رمز خصم بنسبة 10% كمسودة ويبقى متوقفًا حتى تفعّله."
+                },
+                "capability": "promotions.create",
+                "input": {
+                  "code": "BACK10-1209",
+                  "type": "percentage",
+                  "value": 10,
+                  "activate": false
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "campaigns.list"
+                }
+              }
+            ],
+            "supporting": [
+              {
+                "label": {
+                  "en": "Yesterday (BHD)",
+                  "ar": "الأمس (BHD)"
+                },
+                "value": "20"
+              },
+              {
+                "label": {
+                  "en": "Typical day (BHD)",
+                  "ar": "يوم معتاد (BHD)"
+                },
+                "value": "100"
+              },
+              {
+                "label": {
+                  "en": "Orders yesterday",
+                  "ar": "طلبات الأمس"
+                },
+                "value": "1"
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "comeback_draft",
+            "state": "prepared",
+            "label": {
+              "en": "A draft 10% comeback code to review",
+              "ar": "رمز عودة بخصم 10% كمسودة للمراجعة"
+            },
+            "preview": {
+              "en": "A draft discount code of 10% will be created. It stays off until you turn it on.",
+              "ar": "سيُنشأ رمز خصم بنسبة 10% كمسودة ويبقى متوقفًا حتى تفعّله."
+            },
+            "capability": "promotions.create",
+            "input": {
+              "code": "BACK10-1209",
+              "type": "percentage",
+              "value": 10,
+              "activate": false
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Yesterday (BHD)",
+              "ar": "الأمس (BHD)"
+            },
+            "value": "20",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Typical day (BHD)",
+              "ar": "يوم معتاد (BHD)"
+            },
+            "value": "100",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Orders yesterday",
+              "ar": "طلبات الأمس"
+            },
+            "value": "1",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.list"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.financial_health_watch",
+      "subject": "fin:books_out_of_sync",
+      "severity": "warning",
+      "title": {
+        "en": "A financial point needs attention",
+        "ar": "أمر مالي يحتاج انتباهك"
+      },
+      "body": {
+        "en": "2 sales or payments could not be recorded in your accounting books. Why it matters: Your reports and VAT figures will be wrong until they are recorded. Recommended: Ask for the failed records to be sent again; a manager approves it. Your Finance can help. You can: Open accounting status and retry the failed records. Prepared for you: Send the failed records again",
+        "ar": "تعذّر تسجيل 2 من المبيعات أو المدفوعات في دفاترك المحاسبية. لماذا يهم: ستكون تقاريرك وأرقام الضريبة غير صحيحة إلى أن تُسجَّل. التوصية: اطلب إعادة إرسال السجلات الفاشلة؛ يوافق عليها مدير. يمكن لـالمالية المساعدة. يمكنك: افتح حالة المحاسبة وأعد إرسال السجلات الفاشلة. جهّزنا لك: إعادة إرسال السجلات الفاشلة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.financial_health_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "2 sales or payments could not be recorded in your accounting books.",
+              "ar": "تعذّر تسجيل 2 من المبيعات أو المدفوعات في دفاترك المحاسبية."
+            },
+            "why": {
+              "en": "Your reports and VAT figures will be wrong until they are recorded.",
+              "ar": "ستكون تقاريرك وأرقام الضريبة غير صحيحة إلى أن تُسجَّل."
+            },
+            "recommend": {
+              "en": "Ask for the failed records to be sent again; a manager approves it.",
+              "ar": "اطلب إعادة إرسال السجلات الفاشلة؛ يوافق عليها مدير."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open accounting status and retry the failed records.",
+              "ar": "افتح حالة المحاسبة وأعد إرسال السجلات الفاشلة."
+            },
+            "target": {
+              "screen": "accounting.status",
+              "capability": "accounting.retry_failed"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "retry_failed",
+                "state": "prepared",
+                "label": {
+                  "en": "Send the failed records again",
+                  "ar": "إعادة إرسال السجلات الفاشلة"
+                },
+                "preview": {
+                  "en": "2 failed records will be put back in line for delivery to your books. A manager approves first.",
+                  "ar": "سيُعاد 2 من السجلات الفاشلة إلى قائمة الإرسال إلى دفاترك بعد موافقة مدير."
+                },
+                "capability": "accounting.retry_failed",
+                "input": {},
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "accounting.status"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "retry_failed",
+            "state": "prepared",
+            "label": {
+              "en": "Send the failed records again",
+              "ar": "إعادة إرسال السجلات الفاشلة"
+            },
+            "preview": {
+              "en": "2 failed records will be put back in line for delivery to your books. A manager approves first.",
+              "ar": "سيُعاد 2 من السجلات الفاشلة إلى قائمة الإرسال إلى دفاترك بعد موافقة مدير."
+            },
+            "capability": "accounting.retry_failed",
+            "input": {},
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "accounting.status"
+            },
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "accounting.status",
+          "capability": "accounting.retry_failed"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.continuity_watch",
+      "subject": "continuity:past_due",
+      "severity": "critical",
+      "title": {
+        "en": "Keep your business running",
+        "ar": "حافظ على استمرار نشاطك"
+      },
+      "body": {
+        "en": "Your Sedra subscription payment is overdue; access continues until 2026-12-14. Why it matters: When the grace period ends your business moves to the free package and paid features stop. Recommended: Pay the open invoice or update the payment method. Your Finance can help. You can: Open your subscription. Prepared for you: A task for the owner to settle the subscription",
+        "ar": "دفعة اشتراكك في سيدرا متأخرة؛ يستمر الوصول حتى 2026-12-14. لماذا يهم: عند انتهاء المهلة ينتقل نشاطك إلى الباقة المجانية وتتوقف الميزات المدفوعة. التوصية: ادفع الفاتورة المفتوحة أو حدّث طريقة الدفع. يمكن لـالمالية المساعدة. يمكنك: افتح اشتراكك. جهّزنا لك: مهمة للمالك لتسوية الاشتراك"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.continuity_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Your Sedra subscription payment is overdue; access continues until 2026-12-14.",
+              "ar": "دفعة اشتراكك في سيدرا متأخرة؛ يستمر الوصول حتى 2026-12-14."
+            },
+            "why": {
+              "en": "When the grace period ends your business moves to the free package and paid features stop.",
+              "ar": "عند انتهاء المهلة ينتقل نشاطك إلى الباقة المجانية وتتوقف الميزات المدفوعة."
+            },
+            "recommend": {
+              "en": "Pay the open invoice or update the payment method.",
+              "ar": "ادفع الفاتورة المفتوحة أو حدّث طريقة الدفع."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open your subscription.",
+              "ar": "افتح اشتراكك."
+            },
+            "target": {
+              "screen": "subscription"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Status",
+                  "ar": "الحالة"
+                },
+                "value": "past due"
+              },
+              {
+                "label": {
+                  "en": "Access continues until",
+                  "ar": "يستمر الوصول حتى"
+                },
+                "value": "2026-12-14"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "pay_subscription",
+                "state": "prepared",
+                "label": {
+                  "en": "A task for the owner to settle the subscription",
+                  "ar": "مهمة للمالك لتسوية الاشتراك"
+                },
+                "preview": {
+                  "en": "An urgent task is added to your work list. Payment itself happens in your subscription screen.",
+                  "ar": "ستُضاف مهمة عاجلة إلى قائمة عملك. يتم الدفع نفسه من شاشة اشتراكك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Settle the overdue Sedra subscription",
+                  "detail": "The subscription payment is overdue. Pay the open invoice or update the payment method before the grace period ends.",
+                  "executor": "person",
+                  "priority": "urgent",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "target": {
+                  "screen": "subscription"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "pay_subscription",
+            "state": "prepared",
+            "label": {
+              "en": "A task for the owner to settle the subscription",
+              "ar": "مهمة للمالك لتسوية الاشتراك"
+            },
+            "preview": {
+              "en": "An urgent task is added to your work list. Payment itself happens in your subscription screen.",
+              "ar": "ستُضاف مهمة عاجلة إلى قائمة عملك. يتم الدفع نفسه من شاشة اشتراكك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Settle the overdue Sedra subscription",
+              "detail": "The subscription payment is overdue. Pay the open invoice or update the payment method before the grace period ends.",
+              "executor": "person",
+              "priority": "urgent",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "target": {
+              "screen": "subscription"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Status",
+              "ar": "الحالة"
+            },
+            "value": "past due",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Access continues until",
+              "ar": "يستمر الوصول حتى"
+            },
+            "value": "2026-12-14",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "subscription"
+        }
+      }
+    }
+  ]
+}

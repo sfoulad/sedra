@@ -259,6 +259,8 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
       if (!ids.length) { actions.push({ type: "notification", status: "no_recipients", to }); return 0 }
       const langs = await localesOf(c, ids, tenant.default_locale)
       const { notifyUsers } = require("../push")
+      // Prepared actions get a server-side record (shared lifecycle): their ids and state travel with the notification.
+      const bound = n.data ? await require("./actions").bindPrepared(c, { tenant_id: tenant.id, skill_key: skill.key, specialist: skill.specialist, episode_ids: Array.isArray(data.episode_ids) ? (data.episode_ids as string[]) : undefined, now: ctx.now }, n.data as Record<string, any>) : undefined
       for (const lang of ["en", "ar"] as const) {
         const group = ids.filter((id) => langs.get(id) === lang)
         if (!group.length) continue
@@ -266,7 +268,7 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
           title: n.title[lang], body: n.body[lang], severity: n.severity, ...(n.requires_action !== undefined ? { requires_action: n.requires_action } : {}),
           data: {
             type: "workforce", tenant_id: tenant.id, specialist: skill.specialist, sender_role: skill.specialist, skill_key: skill.key, run_id: run.id,
-            i18n: { title: n.title, body: n.body }, deep_link: `sedra://business/${tenant.id}/workforce/${skill.specialist}`, route: "business.workforce.specialist", ...(n.data ?? {}), ...data,
+            i18n: { title: n.title, body: n.body }, deep_link: `sedra://business/${tenant.id}/workforce/${skill.specialist}`, route: "business.workforce.specialist", ...(bound ?? n.data ?? {}), ...data,
           },
         })
       }
@@ -416,6 +418,7 @@ async function runMonitor(ctx: RunCtx) {
     const r: any = await ctx.tryCall("memory.assignments.save", { id: task.id, if_version: task.version, status: "done", result_note: "Resolved: the condition cleared. / تمت المعالجة: زال السبب." }, { idempotencyKey: `wf:${e.id}:task:done` })
     if (r.ok) ctx.outcome.tasks_closed++
   }
+  if (resolved.length && !ctx.run.dry_run) await require("./actions").closeForEpisodes(c, t.id, resolved.map((e: any) => e.id)).catch(() => 0)
   const rn = resolved.length ? s.notice!(ctx, "resolved", resolved) : null
   if (rn) await ctx.notify(rn, s.notify ?? "managers_and_owners", { kind: "resolved", episode_ids: resolved.map((e: any) => e.id).slice(0, 50) })
 

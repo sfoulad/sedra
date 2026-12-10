@@ -323,3 +323,37 @@ defineCapability({
     return { targets: next }
   },
 })
+
+const ActionId = z.string().min(8).max(60)
+
+defineCapability({
+  name: "workforce.actions.get",
+  title: "State of prepared actions",
+  description: "The authoritative state of actions a specialist prepared (ids come with the notification): prepared, executing, awaiting_approval, executed, failed, declined or expired, with who ran it and when, the approval id when one is needed, the result or the failure reason and when it expires. Reconciles expiry and the outcome of an approval before answering. The apps call it when a notification opens, so a completed action stays completed on every device.",
+  ...READ,
+  input: z.object({ ids: z.array(ActionId).min(1).max(30) }).strict(),
+  handler: async (ctx, i) => {
+    const { reconcile, actionView } = require("../workforce/actions")
+    const rows = await reconcile(ctx.container, ctx.tenantId!, [...new Set(i.ids as string[])])
+    return { actions: rows.map(actionView), unknown_ids: (i.ids as string[]).filter((id) => !rows.some((r: any) => r.id === id)) }
+  },
+})
+
+defineCapability({
+  name: "workforce.actions.run",
+  title: "Run a prepared action",
+  description: "A person runs an action a specialist prepared, with one confirmation. Core runs the stored capability and input exactly as prepared, as that person, through the normal path: their role and scopes apply, and an action that needs approval becomes the usual approval request (status awaiting_approval with approval_id) decided in Approvals. Safe to repeat from any device: an action that already ran returns its original outcome (already_executed true) and one that is waiting returns its approval; a second run at the same moment answers 409 action_in_progress, an expired one 409 action_expired, a declined one 409 action_declined. A failure leaves it retryable until it expires.",
+  ...R, action: "write", scope: "memory:write", minRole: "manager", humanOnly: true,
+  mcpExempt: "Running a prepared action is a person's decision in the Sedra app; assistants read the state with workforce.actions.get and can only propose the same capability themselves.",
+  input: z.object({ action_id: ActionId }).strict(),
+  preview: async (ctx, i) => {
+    const { reconcile, actionView } = require("../workforce/actions")
+    const [r] = await reconcile(ctx.container, ctx.tenantId!, [i.action_id])
+    return r ? { will_run: r.capability, preview: r.preview, requires_approval: !!r.requires_approval, state: actionView(r).state } : { will_run: null }
+  },
+  handler: async (ctx, i) => {
+    const { executeAction } = require("../workforce/actions")
+    const { invoke } = require("../pipeline")
+    return executeAction(ctx.container, ctx.actor, ctx.tenantId!, i.action_id, (req: any) => invoke(ctx.container, ctx.actor, req, { channel: ctx.channel }))
+  },
+})
