@@ -1,0 +1,169 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { WORKFORCE_MODULE } from "../../../modules/workforce"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { FouladError } from "../errors"
+import { stableHash } from "../keys"
+import { redactDeep } from "../redact"
+
+/**
+ * The shared prepared-action lifecycle (every specialist, every round). A skill puts `prepared` actions on its advice; when the
+ * notification is sent they are bound to one server-side record each (foulad_workforce_action) whose id and state travel with the
+ * payload. The record, not the app, is the truth: it survives leaving the screen, restarts and other devices.
+ *
+ *   prepared -> executing -> executed | failed (retry until expiry) | awaiting_approval -> executed | declined | expired
+ *
+ * Execution (workforce.actions.run) is people only, claims the record with one compare-and-set update (two devices or two taps
+ * never run it twice), then runs the stored capability and input verbatim as that person through the normal capability pipeline,
+ * so permissions, approvals, step-up and audit are unchanged. Nothing here executes anything on its own.
+ */
+export const ACTION_TTL_MS = 7 * 864e5
+/** An action claimed but never finished (a crashed request) is claimable again after this long. */
+export const CLAIM_STALE_MS = 2 * 60_000
+const svc = (c: any) => c.resolve(WORKFORCE_MODULE)
+const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+const iso = (d: any) => (d ? new Date(d).toISOString() : null)
+
+export type ActionState = "prepared" | "executing" | "awaiting_approval" | "executed" | "failed" | "declined" | "expired"
+
+/** The shape the apps read (in the notification and from workforce.actions.get). */
+export function actionView(r: any) {
+  return {
+    id: r.id, kind: r.kind, state: r.status as ActionState, label: r.label, preview: r.preview, capability: r.capability,
+    requires_approval: !!r.requires_approval, expires_at: iso(r.expires_at), executed_at: iso(r.executed_at), executed_by: r.executed_by ?? null,
+    approval_id: r.approval_id ?? null, result: r.result ?? null, error_reason: r.error_reason ?? null, closed_reason: r.closed_reason ?? null, attempts: r.attempts ?? 0,
+    episode_id: r.episode_id ?? null,
+  }
+}
+
+/** The compact form embedded in a notification: the app refreshes the rest with workforce.actions.get. */
+const inPayload = (r: any, p: any) => ({
+  id: r.id, kind: r.kind, state: r.status, label: p.label, preview: p.preview, capability: p.capability, input: p.input,
+  requires_approval: !!p.requires_approval, expires_at: iso(r.expires_at), ...(p.target ? { target: p.target } : {}),
+})
+
+/**
+ * Rebuilds a notice's data with server ids, state and expiry on every prepared action (advice[].prepared and the flat
+ * prepared_actions stay consistent). `rowFor` returns the record for one prepared action: the database in production, a fixed
+ * row for the published examples (which is why this part is pure).
+ */
+export async function rebuildPrepared(data: Record<string, any>, rowFor: (adviceIndex: number, p: any) => Promise<any> | any) {
+  if (!Array.isArray(data?.advice) || !data.advice.some((a: any) => a?.prepared?.length)) return data
+  const flat: any[] = []
+  const advice: any[] = []
+  for (let i = 0; i < data.advice.length; i++) {
+    const a = data.advice[i]
+    if (!a?.prepared?.length) { advice.push(a); continue }
+    const bound: any[] = []
+    for (const p of a.prepared.slice(0, 2)) {
+      const out = inPayload(await rowFor(i, p), p)
+      bound.push(out)
+      flat.push({ ...out, advice_index: i })
+    }
+    advice.push({ ...a, prepared: bound })
+  }
+  return { ...data, advice, prepared_actions: flat }
+}
+
+/** Binds the prepared actions in a notice's data to server records (idempotent per business, skill, episode, kind and input). */
+export async function bindPrepared(c: any, info: { tenant_id: string; skill_key: string; specialist: string; episode_ids?: string[]; now: Date }, data: Record<string, any>) {
+  const s = svc(c)
+  const aligned = info.episode_ids && info.episode_ids.length === data?.advice?.length
+  return rebuildPrepared(data, async (i, p) => {
+    const episode = aligned ? info.episode_ids![i] : info.episode_ids?.length === 1 ? info.episode_ids[0] : null
+    const dedupe_key = `${info.skill_key}:${episode ?? "-"}:${p.id}:${stableHash({ c: p.capability, i: p.input }).slice(0, 24)}`
+    let [row] = await s.listWorkforceActions({ tenant_id: info.tenant_id, dedupe_key }, { take: 1 })
+    if (row) return row
+    try {
+      return await s.createWorkforceActions({
+        tenant_id: info.tenant_id, skill_key: info.skill_key, specialist: info.specialist, kind: String(p.id).slice(0, 60), dedupe_key, episode_id: episode,
+        capability: p.capability, input: p.input ?? {}, label: p.label, preview: p.preview, requires_approval: !!p.requires_approval,
+        status: "prepared", expires_at: new Date(info.now.getTime() + ACTION_TTL_MS),
+      })
+    } catch {
+      // A parallel worker prepared the same action: the unique index decided, so read the winner.
+      ;[row] = await s.listWorkforceActions({ tenant_id: info.tenant_id, dedupe_key }, { take: 1 })
+      if (!row) throw new FouladError("internal", "Could not prepare the action")
+      return row
+    }
+  })
+}
+
+/** Moves records whose truth changed without a request (expiry, the approval's outcome) and returns them fresh. */
+export async function reconcile(c: any, tenantId: string, ids: string[], now = new Date()) {
+  const s = svc(c)
+  const list: any[] = await s.listWorkforceActions({ tenant_id: tenantId, id: ids }, { take: ids.length })
+  const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
+  const out: any[] = []
+  for (const r of list) {
+    let patch: Record<string, unknown> | null = null
+    if (r.status === "awaiting_approval" && r.approval_id) {
+      const [ap] = await gov.listApprovalRequests({ id: r.approval_id, tenant_id: tenantId }, { take: 1 })
+      if (ap?.status === "approved" || ap?.status === "executed") patch = { status: "executed", executed_at: ap.decided_at ?? now, executed_by: ap.decided_by ? `user:${ap.decided_by}` : null, result: { status: "approved", approval_id: ap.id } }
+      else if (ap?.status === "rejected") patch = { status: "declined", closed_reason: "approval_rejected" }
+      else if (ap?.status === "expired") patch = { status: "expired", closed_reason: "approval_expired" }
+      else if (ap?.status === "failed") patch = { status: "failed", error_reason: "approved_action_failed" }
+    } else if ((r.status === "prepared" || r.status === "failed") && new Date(r.expires_at).getTime() <= now.getTime()) patch = { status: "expired", closed_reason: "expired" }
+    if (patch) { await s.updateWorkforceActions({ id: r.id, ...patch }); out.push({ ...r, ...patch }) } else out.push(r)
+  }
+  return out
+}
+
+/** Expires the unrun actions of episodes whose condition cleared (they would act on something that is no longer true). */
+export async function closeForEpisodes(c: any, tenantId: string, episodeIds: string[]) {
+  if (!episodeIds.length) return 0
+  const r = await pg(c).raw(
+    `update foulad_workforce_action set status = 'expired', closed_reason = 'condition_cleared', updated_at = now() where tenant_id = ? and episode_id = any(?) and status in ('prepared', 'failed') and deleted_at is null returning id`,
+    [tenantId, episodeIds])
+  return (r.rows ?? []).length
+}
+
+/**
+ * Runs one prepared action for the signed-in person. Duplicate protection: the claim is a single conditional UPDATE, so a second
+ * device, a second tap or a retry after a lost response either gets the original outcome (already executed or waiting for
+ * approval) or a clear conflict (in progress, expired, declined). A failure leaves the action retryable until it expires.
+ */
+export async function executeAction(c: any, actor: { type: string; id: string }, tenantId: string, id: string, invoke: (req: any) => Promise<any>, now = new Date()) {
+  if (actor.type !== "user") throw new FouladError("forbidden", "Prepared actions are run by a person", { reason: "human_only" })
+  const s = svc(c)
+  const [first] = await reconcile(c, tenantId, [id], now)
+  if (!first) throw new FouladError("not_found", "That action does not exist for this business", { reason: "action_not_found" })
+  const done = (r: any, extra: Record<string, unknown> = {}) => ({ action: actionView(r), ...extra })
+  if (first.status === "executed") return done(first, { already_executed: true })
+  if (first.status === "awaiting_approval") return done(first, { already_requested: true })
+  if (first.status === "declined") throw new FouladError("conflict", "The approval for this action was declined", { reason: "action_declined", action: actionView(first) })
+  if (first.status === "expired") throw new FouladError("conflict", "This action has expired and is no longer offered", { reason: "action_expired", closed_reason: first.closed_reason ?? "expired", action: actionView(first) })
+
+  const claim = await pg(c).raw(
+    `update foulad_workforce_action set status = 'executing', claimed_at = now(), attempts = attempts + 1, error_reason = null, updated_at = now()
+      where id = ? and tenant_id = ? and deleted_at is null and expires_at > now()
+        and (status in ('prepared', 'failed') or (status = 'executing' and claimed_at < now() - (? || ' milliseconds')::interval)) returning *`,
+    [id, tenantId, String(CLAIM_STALE_MS)])
+  const row = claim.rows?.[0]
+  if (!row) {
+    const [now2] = await reconcile(c, tenantId, [id], now)
+    if (now2?.status === "executed") return done(now2, { already_executed: true })
+    if (now2?.status === "awaiting_approval") return done(now2, { already_requested: true })
+    if (now2?.status === "expired") throw new FouladError("conflict", "This action has expired and is no longer offered", { reason: "action_expired", action: actionView(now2) })
+    throw new FouladError("conflict", "This action is already being run", { reason: "action_in_progress", action: actionView(now2 ?? first) })
+  }
+
+  let res: any
+  try {
+    res = await invoke({ capability: row.capability, tenant: tenantId, input: row.input, idempotency_key: `wfa:${row.id}:${row.attempts}`, reason: String((row.label as any)?.en ?? row.kind).slice(0, 200) })
+  } catch (e: any) {
+    res = { ok: false, error: { code: e?.code ?? "internal", message: String(e?.message ?? "failed").slice(0, 200), details: e?.details } }
+  }
+  if (res?.ok && res.status === "pending_approval") {
+    const updated = await s.updateWorkforceActions({ id: row.id, status: "awaiting_approval", approval_id: res.approval_id ?? null, result: { status: "pending_approval", audit_id: res.meta?.audit_id ?? null } })
+    return done({ ...row, ...updated, status: "awaiting_approval", approval_id: res.approval_id ?? null }, { approval_id: res.approval_id ?? null })
+  }
+  if (res?.ok) {
+    const out = JSON.stringify(redactDeep(res.data ?? null))
+    const patch = { status: "executed", executed_at: now, executed_by: `${actor.type}:${actor.id}`, result: { status: res.status, audit_id: res.meta?.audit_id ?? null, ...(out && out.length <= 3000 ? { output: JSON.parse(out) } : {}) } }
+    await s.updateWorkforceActions({ id: row.id, ...patch })
+    return done({ ...row, ...patch })
+  }
+  const reason = String(res?.error?.details?.reason ?? res?.error?.code ?? "failed").slice(0, 80)
+  await s.updateWorkforceActions({ id: row.id, status: "failed", error_reason: reason, result: { status: "error", code: res?.error?.code ?? "internal", audit_id: res?.meta?.audit_id ?? null } })
+  throw new FouladError(res?.error?.code ?? "internal", res?.error?.message ?? "The action could not be completed", { ...(res?.error?.details ?? {}), reason, prepared_action: row.id, retryable: true })
+}

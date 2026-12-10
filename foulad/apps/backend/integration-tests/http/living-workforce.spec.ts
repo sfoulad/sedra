@@ -360,6 +360,61 @@ medusaIntegrationTestRunner({
         expect(actors.map((a) => a.capability)).toEqual(expect.arrayContaining(["memory.objectives.list", "memory.recommendations.propose"]))
       })
 
+      it("prepared actions: bound to server records, run once across devices, replay returns the outcome, approval and expiry handled", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const owner = person(ctx.ownerId, "owner")
+        const src = { source_type: "person", source_actor_id: ctx.ownerId, source_channel: "app" } as any
+        const blocked = await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Chase supplier", status: "blocked", blocker: "Supplier closed", executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        const late = await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Call customer", status: "todo", due_at: new Date(Date.now() - 5 * 864e5), executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        await configure("manager.team_watch")
+        expect((await execute("manager.team_watch")).data.run.outcome).toMatchObject({ opened: 2 })
+        const note = (await inbox(ctx.ownerId)).filter((x: any) => x.data.skill_key === "manager.team_watch")[0]
+        const pa = note.data.prepared_actions.find((p: any) => p.kind === "raise_priority")
+        const ext = note.data.prepared_actions.find((p: any) => p.kind === "extend_due")
+        expect(pa.input.id).toBe(blocked.id)
+        expect(pa).toMatchObject({ kind: "raise_priority", state: "prepared", capability: "memory.assignments.save", requires_approval: false })
+        expect(pa.id).toMatch(/^wfact_/)
+        expect(note.data.advice[0].prepared[0].id).toBe(pa.id)
+        const a0 = (await call(owner, "workforce.actions.get", { ids: [pa.id] })).data
+        expect(a0.actions[0]).toMatchObject({ id: pa.id, state: "prepared", executed_at: null })
+        // Two devices at once: exactly one runs it; the other gets the outcome or "in progress", never a second execution.
+        const [x, y] = await Promise.all([call(owner, "workforce.actions.run", { action_id: pa.id }), call(owner, "workforce.actions.run", { action_id: pa.id })])
+        const results = [x, y]
+        expect(results.filter((r) => r.ok && r.data.action.state === "executed" && !r.data.already_executed)).toHaveLength(1)
+        for (const r of results) if (!r.ok) expect(r.error.details.reason).toBe("action_in_progress")
+        const target = (await mem.listBusinessAssignments({ id: pa.input.id }, { take: 1 }))[0]
+        expect(target.priority).toBe("urgent")
+        const again = await call(owner, "workforce.actions.run", { action_id: pa.id })
+        expect(again.data).toMatchObject({ already_executed: true, action: { state: "executed", executed_by: `user:${ctx.ownerId}` } })
+        expect((await mem.listBusinessAssignments({ id: pa.input.id }, { take: 1 }))[0].version).toBe(target.version)
+        expect((await call(owner, "workforce.actions.get", { ids: [pa.id] })).data.actions[0]).toMatchObject({ state: "executed", result: { status: "success" } })
+        // Only people run actions; another business cannot see or run it.
+        expect((await call({ type: "api_client", id: "ac_1", scopes: "*", platformAdmin: false, memberships: { [ctx.shop.id]: "owner" } } as any, "workforce.actions.run", { action_id: pa.id })).ok).toBe(false)
+        expect((await call(person(ctx.ownerId, "owner", ctx.other.id), "workforce.actions.run", { action_id: pa.id }, ctx.other.id)).ok).toBe(false)
+        // A sensitive action becomes the usual approval request; its outcome comes back through get.
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const sens = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.financial_health_watch", specialist: "manager", kind: "retry_failed", dedupe_key: `it:${Date.now()}`, capability: "accounting.retry_failed", input: {}, label: { en: "Retry", ar: "إعادة" }, preview: { en: "p", ar: "p" }, requires_approval: true, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const pend = await call(owner, "workforce.actions.run", { action_id: sens.id })
+        expect(pend.ok).toBe(true)
+        expect(pend.data.action).toMatchObject({ state: "awaiting_approval" })
+        expect(pend.data.approval_id).toMatch(/^apr_/)
+        expect((await call(owner, "workforce.actions.run", { action_id: sens.id })).data.already_requested).toBe(true)
+        await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).updateApprovalRequests({ id: pend.data.approval_id, status: "rejected" })
+        expect((await call(owner, "workforce.actions.get", { ids: [sens.id] })).data.actions[0]).toMatchObject({ state: "declined" })
+        // The condition clears before anyone acts: the unrun action expires and is refused.
+        await mem.updateBusinessAssignments({ id: late.id, status: "done" })
+        await execute("manager.team_watch")
+        const closed = (await call(owner, "workforce.actions.get", { ids: [ext.id] })).data.actions[0]
+        expect(closed).toMatchObject({ state: "expired", closed_reason: "condition_cleared" })
+        expect((await call(owner, "workforce.actions.run", { action_id: ext.id })).error.details.reason).toBe("action_expired")
+        // Expiry: an unrun action past its time is expired and refused; so is one whose condition cleared.
+        const old = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.team_watch", specialist: "manager", kind: "k", dedupe_key: `it-old:${Date.now()}`, capability: "memory.assignments.save", input: { title: "x" }, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, status: "prepared", expires_at: new Date(Date.now() - 1000) })
+        const exp = await call(owner, "workforce.actions.run", { action_id: old.id })
+        expect(exp.ok).toBe(false)
+        expect(exp.error.details.reason).toBe("action_expired")
+        expect(await q(`select count(*)::int as n from foulad_workforce_action where tenant_id = ? and id = ?`, [ctx.other.id, pa.id])).toEqual([{ n: 0 }])
+      })
+
       it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
         // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
         const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)
