@@ -106,7 +106,7 @@ const OMIT = new Set(["report", "company", "currency", "from_date", "to_date", "
 export type EmptyReason = "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" | "not_bahrain" | "auto_provision_disabled" | "not_live_business" | "gateway_not_configured" | "ledger_not_ready" | "ledger_none"
 
 export type FinanceReportResult =
-  | { available: true; status: "beta"; source: "erp"; report: FinanceReport; currency: string | null; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: Record<string, unknown>; notes?: Record<string, unknown> }
+  | { available: true; status: "beta"; source: "erp"; report: FinanceReport; currency: string | null; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: Record<string, unknown>; notes?: Record<string, unknown>; /** bank_reconciliation only (additive). */ unposted_reconciling_items?: { items: unknown[]; totals: unknown[]; count: number; has_more: boolean } }
   | { available: false; status: "beta"; reason: "erp_not_active"; detail: EmptyReason; report: FinanceReport; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: null; setup?: unknown }
 
 export type RunOptions = { env?: NodeJS.ProcessEnv; config?: ErpGatewayConfig | null; now?: Date; send?: ErpSendOptions }
@@ -167,6 +167,8 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
       return {
         available: true, status: "beta", source: "erp", report: input.report, currency, period, data,
         ...(input.report === "vat" ? { notes: { computed_from: "ledger", filing_supported: false } } : {}),
+        // R1: money Core kept as reconciliation_required is listed beside the ledger's figures, never hidden.
+        ...(input.report === "bank_reconciliation" ? { unposted_reconciling_items: await require("./outbox").reconcilingItems(c, tenantId, dates.to) } : {}),
       }
     }
     case "invalid":

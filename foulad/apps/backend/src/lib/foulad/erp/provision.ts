@@ -129,10 +129,6 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
   const cfg = opts.config === undefined ? erpGatewayConfig(env) : opts.config
   if (!cfg) return { ...out, skipped: "not_configured" }
   const now = opts.now ?? new Date()
-  // Only rows that are due: a row waiting for a profile detail or a backoff must not crowd out the others.
-  const rows = await svc(c).listErpBusinesses(
-    { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
-    { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
   if (capacityBlock && capacityBlock.until <= now.getTime()) capacityBlock = null
   const lim = provisionLimits(env)
   const cap = lim.maxLedgers
@@ -140,6 +136,11 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
   return pg(c).transaction(async (trx: any) => {
     const { rows: [lock] } = await trx.raw(`select pg_try_advisory_xact_lock(?) as ok`, [PROVISION_LOCK_KEY])
     if (!lock?.ok) return { ...out, skipped: "locked" }
+    // Read inside the lock, so a worker that waited never acts on a row the previous pass already moved on.
+    // Only rows that are due: a row waiting for a profile detail or a backoff must not crowd out the others.
+    const rows = await svc(c).listErpBusinesses(
+      { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
+      { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
     return runPass(c, rows, out, now, env, cfg, opts, lim, cap)
   })
 }

@@ -8,7 +8,7 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { assignPlan } from "../../src/lib/foulad/plans"
 import { allErpBusinesses, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { erpEligible, erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
+import { erpEligible, erpSyncStatus, reconcilingItems } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, requestLedger, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
@@ -371,9 +371,18 @@ medusaIntegrationTestRunner({
         expect(((await emitOrderInvoiced(c(), old.id, null, ON)) as any).row).toMatchObject({ status: "skipped", last_error_reason: "pre_ledger" })
         expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 1, dead_letter: 0 })
         expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(1)
+        // R1: bank reconciliation lists it as an unposted reconciling item, with exact decimal totals and a date cut-off.
+        await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refund_late2', 0.1, '{"value":"0.1","precision":20}'::jsonb, 'pay_late', 'user_x', 'succeeded', now(), now())`)
+        await emitPaymentRefunded(c(), "pay_late", null, ON)
+        const rec = await reconcilingItems(c(), t.A.tenant.id)
+        expect(rec).toMatchObject({ count: 2, has_more: false, totals: [{ currency: "bhd", count: 2, in: "0", out: "2.1" }] })
+        expect(rec.items[0]).toMatchObject({ type: "payment.refunded", source_id: "refund_late", amount: "2", currency: "bhd", direction: "out" })
+        expect(rec.items[0].date).toEqual(expect.any(String))
+        expect((await reconcilingItems(c(), t.A.tenant.id, "2000-01-01")).count).toBe(0)
+        expect((await reconcilingItems(c(), t.B.tenant.id)).count).toBe(0)
         // The sweep adds nothing more (the advance counts as the capture's fact).
         await sweepMissingFacts(c(), { env: ON, skipMaster: true })
-        expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(3)
+        expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(4)
       })
 
       it("the emergency switch pauses every new start but never the ledgers that run", async () => {
