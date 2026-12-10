@@ -95,11 +95,11 @@ export function specialistActor(tenantId: string, skill: SkillDef): Actor {
   return { type: "system", id: `sedra_workforce:${tenantId}:${skill.specialist}`, name: `Sedra workforce: ${role}`, scopes, platformAdmin: false, memberships: { [tenantId]: "operator" } }
 }
 
-export type TenantInfo = { id: string; name: string; status: string; timezone: string; default_locale: "en" | "ar"; currency: string; is_test: boolean }
+export type TenantInfo = { id: string; name: string; status: string; timezone: string; default_locale: "en" | "ar"; currency: string; is_test: boolean; created_at?: string | null }
 export async function tenantInfo(c: any, id: string): Promise<TenantInfo | null> {
   try {
     const t = await c.resolve(TENANT_MODULE).retrieveTenant(id)
-    return { id: t.id, name: t.name, status: t.status, timezone: isValidTimeZone(t.timezone) ? t.timezone : "Asia/Bahrain", default_locale: t.default_locale === "ar" ? "ar" : "en", currency: t.default_currency_code ?? "bhd", is_test: isTestBusiness(t) }
+    return { id: t.id, name: t.name, status: t.status, timezone: isValidTimeZone(t.timezone) ? t.timezone : "Asia/Bahrain", default_locale: t.default_locale === "ar" ? "ar" : "en", currency: t.default_currency_code ?? "bhd", is_test: isTestBusiness(t), created_at: t.created_at ? new Date(t.created_at).toISOString() : null }
   } catch { return null }
 }
 
@@ -210,7 +210,7 @@ export type RunCtx = ReturnType<typeof makeCtx>
 function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: Params, now: Date, env: NodeJS.ProcessEnv) {
   const actor = specialistActor(tenant.id, skill)
   const actions: any[] = []
-  const outcome = { opened: 0, resolved: 0, escalated: 0, linked: 0, notifications: 0, suppressed: 0, tasks_created: 0, tasks_closed: 0 }
+  const outcome = { opened: 0, resolved: 0, escalated: 0, linked: 0, notifications: 0, suppressed: 0, tasks_created: 0, tasks_closed: 0, recommendations: 0 }
   const usage: any = { mode: "deterministic", input_tokens: 0, output_tokens: 0, cost_usd_e4: 0, ai_run_id: null }
   let sentToday: number | null = null
   const ctx = {
@@ -266,7 +266,7 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
           title: n.title[lang], body: n.body[lang], severity: n.severity, ...(n.requires_action !== undefined ? { requires_action: n.requires_action } : {}),
           data: {
             type: "workforce", tenant_id: tenant.id, specialist: skill.specialist, sender_role: skill.specialist, skill_key: skill.key, run_id: run.id,
-            i18n: { title: n.title, body: n.body }, deep_link: `sedra://business/${tenant.id}/workforce/${skill.specialist}`, route: "business.workforce.specialist", ...data,
+            i18n: { title: n.title, body: n.body }, deep_link: `sedra://business/${tenant.id}/workforce/${skill.specialist}`, route: "business.workforce.specialist", ...(n.data ?? {}), ...data,
           },
         })
       }
@@ -367,6 +367,21 @@ async function runMonitor(ctx: RunCtx) {
         await rows(c, `update foulad_workforce_episode set task_id = ?, updated_at = now() where id = ? and task_id is null`, [taskId, e.id])
         ctx.outcome.tasks_created++
       }
+    }
+  }
+
+  // 4b. Recommendations for people (through memory.recommendations.propose; idempotent per episode). A person accepts or declines.
+  if (s.recommend) {
+    for (const e of claimed.slice(0, ENGINE.MAX_TASKS_PER_RUN)) {
+      const spec = s.recommend(ctx, e)
+      if (!spec) continue
+      const lang = t.default_locale, other = lang === "en" ? "ar" : "en"
+      const r: any = await ctx.tryCall("memory.recommendations.propose", {
+        category: spec.category, title: spec.title[lang].slice(0, 160), body: `${spec.body[lang]}\n\n${spec.body[other]}`.slice(0, 3900),
+        evidence: spec.evidence.slice(0, 10).map((x) => ({ source: x.source.slice(0, 80), summary: x.summary.slice(0, 500), as_of: ctx.now.toISOString() })),
+        expires_at: new Date(ctx.now.getTime() + 14 * 864e5).toISOString(),
+      }, { idempotencyKey: `wf:${e.id}:rec` })
+      if (r.ok) ctx.outcome.recommendations++
     }
   }
 

@@ -45,8 +45,8 @@ export type DefaultEntry = {
   params?: Record<string, number | boolean | string>
 }
 
-/** Capabilities a safe skill may call besides reads: creating a task (assignment) for the business's own people. */
-export const SAFE_INTERNAL_WRITES = ["memory.assignments.save"] as const
+/** Capabilities a safe skill may call besides reads: creating a task (assignment) or recording a recommendation for the business's own people (a person accepts or declines; nothing is executed). */
+export const SAFE_INTERNAL_WRITES = ["memory.assignments.save", "memory.recommendations.propose"] as const
 
 const INTERNAL = "Internal and deterministic; notifies only the business's managers and owners; no customer contact, no money, no AI spend."
 
@@ -57,6 +57,14 @@ export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
   { skill_key: "manager.approvals_watch", classification: "safe", default: "on", reason: `Reads pending approvals and reminds the owners; it never decides one. ${INTERNAL}` },
   { skill_key: "manager.daily_briefing", classification: "safe", default: "on", reason: `Reads the daily briefing report and sends it to the managers and owners. The optional AI step (ai_assist) stays off, so there is no AI credit spend. ${INTERNAL}` },
   { skill_key: "manager.large_order_review", classification: "safe", default: "on", reason: `Reads orders; tells the managers and owners about a large one. ${INTERNAL}` },
+  { skill_key: "manager.team_watch", classification: "safe", default: "on", reason: `Reads specialist performance and tasks; tells the managers and owners about failing checks, missed targets and blocked or overdue tasks. It never retries, cancels or reassigns. ${INTERNAL}` },
+  { skill_key: "manager.objective_pace_watch", classification: "safe", default: "on", reason: `Reads objective progress; tells the owners an objective is behind its pace and records a recommendation for a person to accept or decline. ${INTERNAL}` },
+  { skill_key: "manager.sales_anomaly_watch", classification: "safe", default: "on", reason: `Reads the sales summary; tells the owners of an unusually low or high sales day and records a recommendation. Silent without enough history. ${INTERNAL}` },
+  { skill_key: "manager.financial_health_watch", classification: "safe", default: "on", reason: `Reads overdue instalments, accounting sync status and refunds; tells the owners and records a recommendation. Silent where accounting is not active; moves no money. ${INTERNAL}` },
+  { skill_key: "manager.setup_readiness", classification: "safe", default: "on", reason: `Reads the setup checklist and accounting setup status; reminds the owners of open steps after a grace period. ${INTERNAL}` },
+  { skill_key: "manager.continuity_watch", classification: "safe", default: "on", reason: `Reads the subscription and business verification state; warns the owners before something lapses. It changes no plan and charges nothing. ${INTERNAL}` },
+  { skill_key: "manager.policy_guard", classification: "safe", default: "on", reason: `Checks pending approvals against the business's own policies and tells the owners of a conflict. Advisory: it never approves or rejects. ${INTERNAL}` },
+  { skill_key: "manager.strategic_insights", classification: "safe", default: "on", reason: `Monthly summary from the sales summary with up to three recommendations. The deterministic summary needs no AI; an optional AI sentence is added only where Sedra AI is enabled for the business and its credit controls admit it. ${INTERNAL}` },
   { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
 ]
 

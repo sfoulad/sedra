@@ -58,6 +58,23 @@ Same engine, same switch (on by default; kill switch `SEDRA_DISABLE_LIVING_WORKF
 | `manager.large_order_review` | manager | `manager.large_order_review@1` | Order and preparation events, every 30 minutes | Reads `orders.list`. Tells the managers and owners once when an order at or above the merchant's amount (`amount`, business currency, default 500) is still being prepared. Resolves when the order is ready, fulfilled or canceled. Orders in another currency are skipped, never converted or added. Sandbox orders of a real business are ignored. Changes nothing. |
 | `marketing.product_content_check` | marketing | `marketing.product_content_check@1` | Daily | Reads `catalog.products.search` (published products, up to 500). Tells the team once about products with no photo (`check_images`) or no or a very short description (`check_description`, `min_description_length`, default 30). Resolves when the product is fixed, unpublished or deleted. Never edits a product and never writes text. |
 
+## Khalid round 1 skills (Business Operations; deterministic, reads plus tasks and recommendations)
+
+Round 1 of the specialist intelligence layer. Same engine, same switch, same rules (least privilege, notify once per episode, resolve when the condition clears, per-business notification budget). Every notification and recommendation says what happened, why it matters, what Khalid recommends, which specialist can help and what the merchant can do, in plain business language and both languages (`workforce/advice.ts`). The structured form travels in the notification data (`advice`, `related_specialist`, `target`) next to the existing `route` and `deep_link`, so the existing Inbox, Activity, Talk, task, approval and performance screens present them without a new contract. Recommendations are recorded through `memory.recommendations.propose` (a person accepts or declines; nothing is executed). Nothing is said without enough real data.
+
+| Skill | Covers (catalogue) | Trigger | Reads | Output |
+| --- | --- | --- | --- | --- |
+| `manager.team_watch` | `manager.workforce_health@1`, `manager.handoff_coordinator@1` (coordination: blocked and overdue work, specialists missing a target) | Hourly | `workforce.performance.get`, `memory.assignments.list` | Owner and manager notice per issue; never retries, cancels or reassigns |
+| `manager.objective_pace_watch` | `manager.objective_pace_watch@1` | Orders, payments, every 2 hours | `memory.objectives.list`, `memory.objectives.progress` | Owner notice, recommendation, firmer reminder at 75% of the period |
+| `manager.sales_anomaly_watch` | `manager.sales_anomaly_watch@1` | Daily (09:30) | `reports.sales_summary` | Owner notice and recommendation for an unusually low (risk) or high (opportunity) day |
+| `manager.financial_health_watch` | additional (accounting and refunds) | Payments, every 3 hours | `finance.installments.outstanding`, `accounting.sync_status`, `reports.sales_summary` | Overdue instalments, books out of sync, refunds waiting to post, high refund share; silent where accounting is not active |
+| `manager.setup_readiness` | `manager.setup_readiness@1` plus accounting readiness | Every 6 hours | `business.setup.status`, `accounting.setup_status` | One reminder per open required step after a grace period; follows up accounting that stayed unresolved |
+| `manager.continuity_watch` | additional (subscription and verification) | Every 6 hours | `subscription.get`, `business.verification.status` | Past due, ending trial or period, expiring or expired verification; changes and charges nothing |
+| `manager.policy_guard` | `manager.policy_guard@1` | New approvals, every 30 minutes | the business's pending approvals, `memory.policies.check` | Owner notice when a pending request breaks a policy; advisory only |
+| `manager.strategic_insights` | `manager.strategic_insights@1` | First days of each month | `reports.sales_summary` | Monthly summary and up to three recommendations; optional AI sentence (`ai_assist`, off by default) only where native AI admits the business |
+
+Coverage of the twelve original Khalid skills: daily briefing (`manager.daily_briefing`), approval expiry and pending approvals digest (`manager.approvals_watch`), large order review (`manager.large_order_review`), and the eight above cover eleven; the weekly and monthly review is the existing Business Workspace job (`sedra-business-workspace`, `prepareReview`, one pack per period, managers notified), kept as is. Workforce health failures also appear in the daily briefing line. Not built: starting a dependent skill run automatically when another completes (no skill declares a dependency today).
+
 ## Default skill configuration (owner decision 2026-12-03)
 
 One reusable configuration for every business (Midad, Sedra Marketplace, Foulad Store, qa-shop and every future
@@ -82,8 +99,16 @@ check before every apply fail otherwise).
 | `manager.daily_briefing` | safe | on | Reads the briefing report; sends it to managers and owners; AI step off. |
 | `manager.large_order_review` | safe | on | Reads orders; tells managers and owners. |
 | `marketing.product_content_check` | safe | on | Reads the catalogue; edits and publishes nothing. |
+| `manager.team_watch` | safe | on | Reads performance and tasks; tells managers and owners. Never retries, cancels or reassigns. |
+| `manager.objective_pace_watch` | safe | on | Reads objective progress; tells owners; records a recommendation. |
+| `manager.sales_anomaly_watch` | safe | on | Reads the sales summary; tells owners; records a recommendation. |
+| `manager.financial_health_watch` | safe | on | Reads instalments, accounting sync and refunds; moves no money. |
+| `manager.setup_readiness` | safe | on | Reads the setup checklist and accounting setup status. |
+| `manager.continuity_watch` | safe | on | Reads subscription and verification state; changes and charges nothing. |
+| `manager.policy_guard` | safe | on | Checks pending approvals against policies; advisory. |
+| `manager.strategic_insights` | safe | on | Monthly summary; AI sentence off by default. |
 
-Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks), notifies only the
+Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks and `memory.recommendations.propose` recommendations), notifies only the
 business's own managers and owners (never vendor seats), and moves no money, contacts no customer, takes no external
 action. Sensitive skills (money, customer messages, external actions) are `off`, or `propose_only` only where the skill
 already routes the action through an approval the pipeline enforces; a sensitive skill can never be `on`. None of the
