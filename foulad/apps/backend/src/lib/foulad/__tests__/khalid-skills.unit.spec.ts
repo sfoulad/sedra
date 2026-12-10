@@ -1,6 +1,9 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import "../capabilities"
 import { assertLeastPrivilege, getSkill, listSkills, specialistActor } from "../workforce"
+import { specialistRole } from "../workforce/engine"
+import { hasRole } from "../authz"
+import { getCapability } from "../registry"
 import { resolveParams } from "../workforce/params"
 import { SAFE_INTERNAL_WRITES, defaultFor } from "../workforce/defaults"
 
@@ -53,6 +56,18 @@ describe("Khalid: registration, least privilege and catalogue coverage", () => {
   it("every new skill is scheduled or event-driven, and every monitor tells people in both languages with advice metadata", () => {
     for (const k of NEW) { const s = getSkill(k)!; expect("every_minutes" in s.schedule || "daily_at_param" in s.schedule).toBe(true) }
     expect(["manager.objective_pace_watch", "manager.financial_health_watch", "manager.policy_guard"].every((k) => getSkill(k)!.events.length > 0)).toBe(true)
+  })
+})
+
+describe("specialist role for the reads a skill declares", () => {
+  it("every capability a skill declares is callable by its own actor (manager-level accounting and subscription reads included)", () => {
+    for (const s of listSkills()) {
+      const a = specialistActor("ten_1", s)
+      for (const n of s.capabilities) expect([s.key, n, hasRole(a, "ten_1", getCapability(n)!.minRole)]).toEqual([s.key, n, true])
+    }
+    expect(specialistRole(getSkill("manager.financial_health_watch")!)).toBe("manager")
+    expect(specialistRole(getSkill("manager.continuity_watch")!)).toBe("manager")
+    expect(specialistRole(getSkill("manager.team_watch")!)).toBe("operator")
   })
 })
 
