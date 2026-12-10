@@ -208,7 +208,7 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
 }
 
 /** Event types that carry a posting date and so can fall inside a filed period (the dateless master and period events cannot). */
-const NEVER_LATE = new Set(["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"])
+const NEVER_LATE = new Set(["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"])
 
 /** The live `vat.period_closed` period that contains the event's posting date, or null. Tenant-scoped. */
 export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>) {

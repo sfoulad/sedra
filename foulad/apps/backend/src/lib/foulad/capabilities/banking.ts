@@ -67,3 +67,36 @@ defineCapability({
   preview: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), { ...i, dry_run: true }),
   handler: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), i),
 })
+
+const AssetCategory = z.enum(["equipment", "furniture", "vehicle", "it", "other"])
+const BudgetCategory = z.enum(["rent", "utilities", "salaries", "marketing", "supplies", "bank_fees", "other"])
+
+defineCapability({
+  name: "finance.cost_centers.upsert",
+  title: "Create a cost center",
+  description: "Creates a cost center in the business's accounting ledger (budgets and assets can be assigned to one): code (1 to 30 characters, immutable), name_en (up to 100 characters) and an optional parent_code (a cost center recorded earlier). Needs an active accounting (ERP) connection: 409 erp_not_active otherwise. Beta; proposals only for assistants.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "departments.manage", tenantScoped: true, humanApproval: true,
+  input: z.object({ code: Code, name_en: z.string().min(1).max(100), parent_code: Code.optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "cost_center.upserted", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "cost_center.upserted", i),
+})
+
+defineCapability({
+  name: "finance.assets.acquire",
+  title: "Record a fixed asset",
+  description: "Records a fixed asset bought on a date: name, category (equipment, furniture, vehicle, it, other), cost (BHD, up to 3 decimals), optional salvage_value below the cost, useful_life_months (3 to 600, straight-line depreciation), paid_from (bank or cash, default bank) and an optional cost_center code recorded earlier. Accounting creates the asset and its depreciation schedule. A date inside a filed VAT period is held, not sent. Needs an active accounting (ERP) connection. Beta; proposals only for assistants.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "assets.manage", tenantScoped: true, humanApproval: true,
+  input: z.object({ date: Dt, name: Text, category: AssetCategory, cost: Money, salvage_value: Money.optional(), useful_life_months: z.number().int().min(3).max(600), paid_from: z.enum(["bank", "cash"]).optional(), cost_center: Code.optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "asset.acquired", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "asset.acquired", i),
+})
+
+defineCapability({
+  name: "finance.budgets.set",
+  title: "Set a yearly budget",
+  description: "Sets the yearly budget for an expense category (rent, utilities, salaries, marketing, supplies, bank_fees, other): year (2000 to 2100), amount (BHD, up to 3 decimals) and an optional cost_center code recorded earlier. Accounting is the system of record. Needs an active accounting (ERP) connection. Beta; proposals only for assistants.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "budgets.manage", tenantScoped: true, humanApproval: true,
+  input: z.object({ category: BudgetCategory, year: z.number().int().min(2000).max(2100), amount: Money, cost_center: Code.optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "budget.set", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "budget.set", i),
+})

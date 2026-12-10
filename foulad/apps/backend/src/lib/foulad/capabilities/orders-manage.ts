@@ -49,6 +49,8 @@ defineCapability({
     items: z.array(z.object({ variant_id: z.string(), quantity: z.number().int().min(1).max(999) }).strict()).min(1).max(50),
     shipping_address: Address.optional(),
     note: z.string().max(1000).optional(),
+    /** Pay in instalments: 2 to 12 equal instalments, the first due today, then every interval_days (7 to 92). The schedule is sent to the books with the invoice and read back with finance.erp_report payment_plans. */
+    installments: z.object({ count: z.number().int().min(2).max(12), interval_days: z.number().int().min(7).max(92) }).strict().optional(),
   }).strict().refine((b) => !(b.contact && b.guest), "send contact or guest, not both"),
   preview: async (ctx, i) => {
     if (!i.customer_id) {
@@ -103,7 +105,7 @@ defineCapability({
         items: i.items.map((x) => ({ variant_id: x.variant_id, quantity: x.quantity })),
         ...(address ? { shipping_address: address } : {}),
         metadata: {
-          channel: "manual", note: i.note ?? null, created_by: `${ctx.actor.type}:${ctx.actor.id}`,
+          channel: "manual", note: i.note ?? null, ...(i.installments ? { installments: i.installments } : {}), created_by: `${ctx.actor.type}:${ctx.actor.id}`,
           // Offline identification (ADR 0019 point 6): "staff_recorded" = the contact below was typed by staff and is NOT verified.
           identity, identity_verified: identity === "customer" && matchedBy !== "selected", identity_matched_by: matchedBy,
           ...(identity === "staff_recorded" ? { staff_contact: { name: contact?.name ?? null, phone: contactPhone, email } } : {}),

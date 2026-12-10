@@ -115,6 +115,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | finance | `finance.expenses.summary` | yes (`GET finance/expenses/summary`) | yes | yes | manager | - | - | - |
 | finance | `finance.expenses.update` | yes (`PATCH finance/expenses/[id]`, `POST finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.erp_report` | yes (`GET finance/reports/[report]`) | yes | yes | manager | - | - | - |
+| finance | `finance.installments.outstanding` | yes (`GET finance/installments/outstanding`) | yes | yes | manager | - | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |

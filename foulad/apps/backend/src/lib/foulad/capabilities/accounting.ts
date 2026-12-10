@@ -6,6 +6,7 @@ import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
+import { outstandingOf } from "../erp/installments"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -70,7 +71,7 @@ const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 defineCapability({
   name: "finance.erp_report",
   title: "Accounting report from the ledger",
-  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger; filing a VAT return is not supported), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only.",
+  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger; filing a VAT return is not supported), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account), plus fixed_assets (asset register: cost, accumulated depreciation, book value, as of the end date), budget_vs_actual and cost_center_pl (use from and to), and payment_plans (instalment schedules of invoices). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only.",
   action: "read",
   scope: "reports:read",
   minRole: "manager",
@@ -91,5 +92,22 @@ defineCapability({
     const feature = input.report === "vat" ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
     if (feature) await assertFeature(ctx.container, ctx.tenantId!, feature, "This report is not included in this business's plan")
     return runFinanceReport(ctx.container, ctx.tenantId!, input)
+  },
+})
+
+defineCapability({
+  name: "finance.installments.outstanding",
+  title: "Outstanding instalments",
+  description: "Lists the customer instalments still owed (overdue, upcoming or partly paid), from the instalment schedules the business's ledger holds (the payment_plans report): invoice, order, customer, due date, amount, paid and remaining, with counts and the overdue total. Choose the as-of date with to (YYYY-MM-DD, default today) and filter with status. A business without an active ledger gets available=false with reason erp_not_active. Beta. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({ to: reportDate.optional(), status: z.enum(["overdue", "upcoming", "partial"]).optional() }).strict(),
+  handler: async (ctx, input) => {
+    const r: any = await runFinanceReport(ctx.container, ctx.tenantId!, { report: "payment_plans", ...(input.to ? { from: input.to, to: input.to } : { period: "today" }) } as any)
+    if (!r.available) return r
+    return { available: true, status: "beta", source: "erp", period: r.period, ...outstandingOf(r.data, input.status) }
   },
 })
