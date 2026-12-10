@@ -44,3 +44,25 @@ export function scheduleOf(terms: InstallmentTerms, invoiceDate: string, total: 
   }
   return rows
 }
+
+export type OutstandingInstalment = { invoice: string; order_id: string | null; customer: string | null; currency: string | null; due_date: string; amount: string; paid: string; remaining: string; status: "overdue" | "upcoming" | "partial" }
+
+/**
+ * The instalments still owed, from ERP's `payment_plans` report data (decimal strings already): one row per unpaid or partly
+ * paid instalment, ordered by due date, with counts and the overdue total ERP computed. Pure; computes no accounting beyond
+ * subtracting ERP's own paid figure from ERP's own amount.
+ */
+export function outstandingOf(data: any, status?: "overdue" | "upcoming" | "partial") {
+  const rows: OutstandingInstalment[] = []
+  for (const p of Array.isArray(data?.plans) ? data.plans : []) {
+    for (const r of Array.isArray(p?.instalments) ? p.instalments : []) {
+      if (r?.status !== "overdue" && r?.status !== "upcoming" && r?.status !== "partial") continue
+      if (status && r.status !== status) continue
+      const remaining = (Math.round((Number(r.amount) - Number(r.paid)) * 1000) / 1000).toFixed(3)
+      rows.push({ invoice: String(p.invoice), order_id: p.order_id ?? null, customer: p.customer ?? null, currency: p.currency ?? null, due_date: String(r.due_date), amount: String(r.amount), paid: String(r.paid), remaining, status: r.status })
+    }
+  }
+  rows.sort((a, b) => (a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : a.invoice < b.invoice ? -1 : 1))
+  const count = (s: string) => rows.filter((r) => r.status === s).length
+  return { instalments: rows, counts: { overdue: count("overdue"), upcoming: count("upcoming"), partial: count("partial") }, overdue_total_bhd: data?.overdue_total_bhd ?? null }
+}

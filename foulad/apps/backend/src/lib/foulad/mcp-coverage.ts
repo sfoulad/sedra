@@ -83,6 +83,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "POST finance/bank-statements": { capability: "finance.bank_statements.import" }, "POST finance/vat/periods": { capability: "finance.vat.close_period" }, "POST finance/opening-receivables": { capability: "finance.opening_receivables.import" },
   "POST finance/bank-clearances": { capability: "finance.bank.clear" }, "GET finance/purchasing/status": { capability: "finance.purchases.status" }, "GET finance/purchasing/suppliers": { capability: "finance.purchases.suppliers" }, "GET finance/bank-clearances/clearable": { capability: "finance.bank.clearable" },
   "GET finance/reports/[report]": { capability: "finance.erp_report" },
+  "GET finance/installments/outstanding": { capability: "finance.installments.outstanding" },
   "GET finance/quotations": { capability: "finance.quotations.list" }, "POST finance/quotations": { capability: "finance.quotations.save" }, "GET finance/quotations/[id]": { capability: "finance.quotations.get" },
   "PATCH finance/quotations/[id]": { capability: "finance.quotations.save" }, "POST finance/quotations/[id]": { capability: "finance.quotations.save" }, "POST finance/quotations/[id]/send": { capability: "finance.quotations.send" },
   "POST finance/quotations/[id]/lost": { capability: "finance.quotations.lost" }, "POST finance/quotations/[id]/convert": { capability: "finance.quotations.convert" }, "GET finance/quotations/[id]/pdf": { capability: "finance.quotations.pdf" },
