@@ -119,7 +119,7 @@ export function localDate(at: Date | string, timeZone = "Asia/Bahrain"): string 
 
 const num = (v: unknown) => Number(v ?? 0)
 const BHD = "bhd"
-const isBhd = (c: unknown) => String(c ?? "").toLowerCase() === ERP_LEDGER_CURRENCY
+export const isBhd = (c: unknown) => String(c ?? "").toLowerCase() === ERP_LEDGER_CURRENCY
 
 /** The sku a Core line is posted under: variant SKU, else variant id, else line id (the same rule product sync uses). */
 export const lineSku = (i: any) => String(i.variant_sku || i.variant_id || i.id)
@@ -428,7 +428,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -451,6 +451,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
   "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
+  "opening.receivable": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
 }
 
 /**
@@ -466,7 +467,7 @@ export function erpContractViolation(ev: any): string | null {
   if (typeof ev.event_id !== "string" || !ID_RE.test(ev.event_id)) return "event_id: invalid"
   const money = (v: unknown, zero = false) => typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) && v <= 1e9 && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
-  const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened"]
+  const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
   const DATELESS = ["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed"]
   if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
@@ -501,6 +502,7 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
       return null
     case "payment.refunded": return money(ev.amount) ? null : "amount: invalid"
+    case "opening.receivable": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "payout.settled":
       if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"

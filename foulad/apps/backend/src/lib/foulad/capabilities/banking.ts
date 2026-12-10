@@ -1,6 +1,8 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { previewPurchasing, recordPurchasing } from "../erp/purchasing"
+import { importOpeningReceivables } from "../erp/opening"
+import { actorFrom } from "../erp/outbox"
 
 /**
  * Departments, bank accounts, bank statements and VAT period close, through the ERP outbox (docs/contracts/accounting-setup.md,
@@ -54,4 +56,14 @@ defineCapability({
   input: z.object({ period_start: Dt, period_end: Dt, return_reference: z.string().min(1).max(64) }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "vat.period_closed", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "vat.period_closed", i),
+})
+
+defineCapability({
+  name: "finance.opening_receivables.import",
+  title: "Import opening receivables",
+  description: "Sends the accounting ledger the amounts customers still owed on orders placed before the books started: for each such order, the order total less what was paid (net of refunds) before the books start; settled, cancelled and non-BHD orders send nothing. Later payments are allocated against it by accounting. dry_run=true lists exactly what would be sent (order, amount) and changes nothing. Optional order_ids narrows it; at most 200 orders a call (has_more tells you to call again). One event per order, so repeating is safe. Needs an active accounting (ERP) connection (409 erp_not_active) and started books (409 books_not_started). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
+  input: z.object({ dry_run: z.boolean().optional(), order_ids: z.array(z.string().min(8).max(96)).max(200).optional(), limit: z.number().int().min(1).max(200).optional() }).strict(),
+  preview: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), { ...i, dry_run: true }),
+  handler: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), i),
 })
