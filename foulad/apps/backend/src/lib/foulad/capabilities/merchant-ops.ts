@@ -7,6 +7,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
 import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
+import { BusinessProfileInput, CUSTOMER_KINDS, CUSTOMER_SORTS, KIND_FILTERS, createBusinessCustomer, saveClassification } from "../customer-business"
 import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
@@ -52,7 +53,14 @@ defineCapability({
   title: "Search customers",
   description: "Searches this business's customers (name or email; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(100).optional(), sort: z.string().max(30).optional(), limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }).strict(),
+  input: z.object({
+    q: z.string().max(100).optional(),
+    /** all | business (business and both) | retail (retail and both) | business_only | retail_only | both_only. */
+    kind: z.enum(KIND_FILTERS).default("all"),
+    /** activity (default) | name | created | company. */
+    sort: z.enum(CUSTOMER_SORTS).optional(),
+    limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
+  }).strict(),
   handler: async (ctx, i) => {
     assertAssistantLookup(ctx.actor, i.q, CUSTOMER_LOOKUP)
     return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i))
@@ -67,6 +75,30 @@ defineCapability({
   input: z.object({ customer_id: z.string().min(3).max(64), notes: z.string().max(2000).nullable() }).strict(),
   preview: async (_ctx, i) => ({ will_set_notes_for: i.customer_id }),
   handler: async (ctx, i) => mask(ctx, await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { notes: i.notes })),
+})
+
+defineCapability({
+  name: "customers.kind.set",
+  title: "Classify a customer",
+  description: "Sets whether a customer of this business is retail, business or both, and optionally the company details this business holds for it (company name, CR number, VAT number, billing address, payment terms). The same customer keeps one identity: enabling a retail customer for business use creates no second profile and moves no personal transactions to the company. Details are private to this business. Owners and managers only. Moving to business or both needs a company name. Supports dry_run.",
+  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ customer_id: z.string().min(3).max(64), kind: z.enum(CUSTOMER_KINDS).optional(), business: BusinessProfileInput.partial().optional(), reason: z.string().max(200).optional() }).strict()
+    .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
+  preview: async (_ctx, i) => ({ will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) }),
+  handler: async (ctx, i) => mask(ctx, await saveClassification(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { kind: i.kind, profile: i.business, reason: i.reason })),
+})
+
+defineCapability({
+  name: "customers.business.create",
+  title: "Create a business customer",
+  description: "Creates a business customer for this business without an order: company name, CR number, VAT number (15 digits), billing address, payment terms and an optional contact person. Searching by CR or VAT number or by a contact already on this business enables the existing customer instead of creating a duplicate. The record is private to this business and has no sign-in. Owners and managers only. Supports dry_run.",
+  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({
+    business: BusinessProfileInput, kind: z.enum(["business", "both"]).default("business"),
+    contact: z.object({ first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will_create_business_customer: i.business.company_name, kind: i.kind, duplicates: "matched by CR number, VAT number or contact on this business" }),
+  handler: async (ctx, i) => mask(ctx, await createBusinessCustomer(ctx.container, ctx.actor, ctx.tenantId!, { profile: i.business, kind: i.kind, contact: i.contact })),
 })
 
 /* ---------------------------------------------------------------- orders: shipping, delivery, notes */

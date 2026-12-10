@@ -37,7 +37,7 @@ export default defineSkill({
     const recent = ctx.now.getTime() - 90 * dayMs
     const orders = yearOrders.filter((o) => new Date(o.created_at).getTime() >= recent)
     const nameOf = (i: any): string => String(i.title ?? "")
-    const c: any = await ctx.tryCall("customers.search", { limit: 100 })
+    const c: any = await ctx.tryCall("customers.search", { limit: 100, kind: "retail" })
     let quiet = 0
     if (c.ok) {
       const rows = (c.data?.customers ?? c.data ?? []) as any[]
