@@ -158,6 +158,7 @@ export const HUMAN_ONLY_ONBOARDING: Record<string, string> = {
   "POST /sedra/app/onboarding/provision": "Creating a business includes accepting the merchant terms (legal declaration); done by the person.",
   "POST /sedra/app/onboarding/invitation": "Registration invitations are redeemed by the invited person.",
   "POST /sedra/app/admin/verifications/{tenant}/decide": "Verification decisions are made by Platform Admin reviewers.",
+  "GET /sedra/app/admin/payments/queue": "The live payment approval queue is a Platform Admin view; credentials are never returned.",
   "GET /sedra/app/admin/accounting": "Accounting provisioning control is a Platform Admin operation; merchants only read their own setup status (accounting.setup_status).",
   "POST /sedra/app/admin/accounting/pause": "Accounting provisioning control is a Platform Admin operation; merchants only read their own setup status (accounting.setup_status).",
   "POST /sedra/app/admin/accounting/{tenant}/suspend": "Accounting provisioning control is a Platform Admin operation; merchants only read their own setup status (accounting.setup_status).",

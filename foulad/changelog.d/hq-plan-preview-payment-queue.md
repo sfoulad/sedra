@@ -1,0 +1,1 @@
+Sedra HQ can preview a plan migration (`dry_run` on `POST /sedra/app/admin/plans/{code}/migrate`) and see one platform-wide queue of verified live payment accounts awaiting approval (`GET /sedra/app/admin/payments/queue`). Platform admins only; additive.

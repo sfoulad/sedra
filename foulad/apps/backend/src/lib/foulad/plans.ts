@@ -58,7 +58,7 @@ export async function assignPlan(c: C, tenantId: string, code: string, opts: { v
  * listed, or, without a list, every business on that code whose pinned version is `from_version` (or any other version
  * when none is given). Returns what moved; the caller audits it.
  */
-export async function migratePlanVersion(c: C, code: string, b: { to_version?: number; from_version?: number; tenant_ids?: string[] }) {
+export async function migratePlanVersion(c: C, code: string, b: { to_version?: number; from_version?: number; tenant_ids?: string[]; dry_run?: boolean }) {
   const svc = c.resolve(BUSINESS_MODULE)
   const [target] = await svc.listPlans(b.to_version !== undefined ? { code, version: b.to_version, status: "active" } : { code, status: "active" }, { take: 1, order: { version: "DESC" } })
   if (!target) throw new FouladError("not_found", "Target plan version is not active", { reason: "plan_not_found" })
@@ -74,10 +74,12 @@ export async function migratePlanVersion(c: C, code: string, b: { to_version?: n
     const from = Number.isInteger(s.plan_version) ? s.plan_version : null
     if (from === target.version) continue
     if (b.from_version !== undefined && from !== b.from_version) continue
-    await writeTenantSettingKeys(c, t.id, { plan_code: code, plan_version: target.version })
-    invalidateModuleGate(t.id)
-    await require("./erp/hooks").afterMerchantDetailsChanged(c, t.id, "plan_changed")
+    if (!b.dry_run) {
+      await writeTenantSettingKeys(c, t.id, { plan_code: code, plan_version: target.version })
+      invalidateModuleGate(t.id)
+      await require("./erp/hooks").afterMerchantDetailsChanged(c, t.id, "plan_changed")
+    }
     moved.push({ tenant_id: t.id, from_version: from })
   }
-  return { plan_code: code, to_version: target.version, moved: moved.length, businesses: moved, skipped }
+  return { plan_code: code, to_version: target.version, dry_run: !!b.dry_run, moved: moved.length, businesses: moved, skipped }
 }
