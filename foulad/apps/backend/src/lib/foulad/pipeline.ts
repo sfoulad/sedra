@@ -189,7 +189,10 @@ export async function invoke(
 
     const parsed = cap.input.safeParse(req.input ?? {})
     if (!parsed.success) {
-      return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
+      // A validator that names a machine-readable reason (params.reason) has it surfaced as details.reason (additive),
+      // so clients can map it to a localized message without parsing the validation tree.
+      const reason = parsed.error.issues.find((i: any) => i.code === "custom" && typeof i.params?.reason === "string")?.params?.reason
+      return await fail(new FouladError("invalid_input", "Input failed validation", { ...z.treeifyError(parsed.error), ...(reason ? { reason } : {}) }), "denied")
     }
     const input = parsed.data
     const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
