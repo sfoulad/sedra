@@ -114,6 +114,9 @@ AI assistants and integrations (MCP)
   always creates a `draft` a person sends or discards. Every other `support.*` capability refuses them (403). Results are
   marked untrusted content. Business scope and the business's tenant apply as for every capability.
 
+Response clocks (additive, business and Sedra views only)
+- `last_customer_message_at`, `last_business_reply_at` (a public business message; a draft is not a reply) and `status_changed_at`, ISO or `null`. Used by Maryam's support skills (`workforce-support-maryam.md`).
+
 Notifications
 - Business (`conversation`): `conversation.new`, `conversation.message`, `conversation.handoff`, `conversation.escalated`.
 - Sedra (`helpdesk_admin`): `conversation.escalated` while a customer conversation is escalated, then its messages.

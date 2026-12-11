@@ -2113,7 +2113,17 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
-                "editable": [],
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for the decision",
+                      "ar": "سبب القرار"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_3"
@@ -2140,7 +2150,17 @@
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-17T10:00:00.000Z",
-                "editable": [],
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for the decision",
+                      "ar": "سبب القرار"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
                 "target": {
                   "screen": "orders.detail",
                   "id": "ord_3"
@@ -2171,7 +2191,17 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
-            "editable": [],
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for the decision",
+                  "ar": "سبب القرار"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
             "target": {
               "screen": "orders.detail",
               "id": "ord_3"
@@ -2199,7 +2229,17 @@
             },
             "requires_approval": false,
             "expires_at": "2026-12-17T10:00:00.000Z",
-            "editable": [],
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for the decision",
+                  "ar": "سبب القرار"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
             "target": {
               "screen": "orders.detail",
               "id": "ord_3"

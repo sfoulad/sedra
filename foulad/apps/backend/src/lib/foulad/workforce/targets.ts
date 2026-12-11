@@ -39,6 +39,8 @@ export const TARGET_SCREENS: Record<string, TargetEntry> = {
   "marketplace.vendor_orders": { destination: "Marketplace > Vendor orders", id: "vendor id (optional)" },
   "products.list": { destination: "Catalog > Products", id: null },
   "promotions.list": { destination: "Promotions", id: null },
+  "support.conversations": { destination: "Customer Messages > conversations list", id: null, note: "The helpdesk inbox (support.conversations.list)." },
+  "support.conversation": { destination: "Customer Messages > conversation", id: "conversation id", note: "If the app has no direct link, open the conversations list and search by recent activity." },
   "workforce.performance": {
     destination: "Team & Access > AI Team > Performance",
     id: "specialist key (optional)",
