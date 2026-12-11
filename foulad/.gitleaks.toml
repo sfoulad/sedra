@@ -4,8 +4,18 @@ useDefault = true
 [allowlist]
 description = "Build output, dependencies, and documented non-secret development fixtures"
 paths = [
-  '''node_modules''', '''\.medusa/''', '''\.wrangler/''',
+  '''(^|/)node_modules/''', '''(^|/)\.medusa/''', '''(^|/)\.wrangler/''',
   '''apps/backend/\.env\.test$''', '''infra/docker-compose\.dev\.yml$''',
+]
+# History scan (foulad-security.yml scans every commit of foulad/, .github/ and the agent configuration paths). These five
+# commits were reviewed on 2026-12-11; each finding in them is a synthetic test fixture or code, not a credential:
+# a storefront test token literal (since replaced), idempotency-key strings in a booking test, a QA redaction-list fixture,
+# a CI-only test encryption key literal (CI now generates it per run) and push.ts building a PEM header around an
+# environment value. The five commits are listed in full so nothing else is ignored; history is not rewritten.
+commits = [
+  "43a301fcc6fd4ed33330446dbd7aae809c77878e", "e31bb0cb15a0c1e1cd9cc574d2d30edffb5866fb",
+  "fff74a9bfe1f92a5eb9b6c1f6c58294a191cf8b0", "05a453329574a4642c99f0beeb337a588de9c652",
+  "55bfe01d8625d099d2837e4acc4e48939cdfb4a9",
 ]
 # Medusa publishable API keys (pk_...) are public by design: they only select a storefront sales channel.
 regexes = [
