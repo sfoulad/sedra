@@ -111,12 +111,12 @@ export type ErpOutcome =
  * The ERP `rejected` codes Core knows by name (the codes documented in erp-expenses.md in sedra-erp). Any 422 `rejected` carries its
  * code into an expense.* dead-letter reason, known or not (see classifyResponse); this set only decides which codes the merchant
  * vocabulary shows as themselves (syncReasonOf), the rest read `rejected_other`.
- * `registration_history_unknown` is a PLACEHOLDER for the registration-history refusal ERP is expected to add: ERP will confirm the
- * real name. Further codes can be added without a deploy through SEDRA_ERP_EXPENSE_HOLD_CODES (comma separated, plain code words).
+ * `tax_registration_unknown` is the code ERP confirmed for a tax-registration status it cannot determine: held for a person, never retried. Further
+ * codes can be added without a deploy through SEDRA_ERP_EXPENSE_HOLD_CODES (comma separated, plain code words).
  */
 export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
   "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
-  "registration_history_unknown",
+  "tax_registration_unknown",
 ])
 const CODE_WORD = /^[a-z][a-z0-9_]{1,39}$/
 export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> => {

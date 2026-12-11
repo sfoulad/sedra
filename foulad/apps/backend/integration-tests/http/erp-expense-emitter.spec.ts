@@ -7,7 +7,7 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { deliverDue, retryFailedErpEvents, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { classifyResponse } from "../../src/lib/foulad/erp/client"
-import { afterExpenseCreated, afterExpenseUpdated, attachErpSync, reconcileExpenses } from "../../src/lib/foulad/erp/expense-emit"
+import { afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, attachErpSync, erpCorrections, reconcileExpenses } from "../../src/lib/foulad/erp/expense-emit"
 
 jest.setTimeout(240 * 1000)
 
@@ -86,7 +86,7 @@ medusaIntegrationTestRunner({
         await deliver(bad.send); await deliver(bad.send, later(3))
         expect(bad.calls.filter((i) => i.endsWith(":rev2"))).toHaveLength(1)
         expect(bad.calls.filter((i) => i.endsWith(":rec2"))).toHaveLength(1) // refused once, never retried
-        expect(await status(e2)).toEqual({ status: "held", reason: "period_closed" })
+        expect(await status(e2)).toEqual({ status: "held", reason: "period_closed", correction: "replacement_held" })
         expect((await erp().listErpOutboxEvents({ event_id: `exp_${e.id}:rec2` }, { take: 1 }))[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "http_422:rejected:period_closed" })
         // the cause is fixed: the dead letter is retried under the same id
         await retryFailedErpEvents(c(), t.A.tenant.id, [`exp_${e.id}:rec2`], { env: ENV })
@@ -97,6 +97,26 @@ medusaIntegrationTestRunner({
         const rows = await outbox(e.id)
         expect(rows.filter((r: any) => r.type === "expense.reversed")).toHaveLength(1)
         expect(rows.filter((r: any) => r.type === "expense.recorded").map((r: any) => r.event_id)).toEqual([`exp_${e.id}:recorded`, `exp_${e.id}:rec2`])
+      })
+
+      it("E3: a delete whose reversal ERP refuses stays discoverable, held and counted; once accepted it reads removed; a retry is idempotent", async () => {
+        const e = await mk()
+        await afterExpenseCreated(c(), x(), e, ENV)
+        await deliver(gateway((ev) => ok(ev)).send)
+        await mp().softDeleteExpenses(e.id)
+        const gone = (await mp().listExpenses({ id: e.id }, { take: 1, withDeleted: true }))[0]
+        await afterExpenseDeleted(c(), x(), gone, ENV)
+        await deliver(gateway((ev) => refuse(ev, "already_reversed")).send)
+        const held = { status: "held", reason: "already_reversed", correction: "reversal_held" }
+        expect(await status(gone)).toEqual(held)
+        expect((await erpCorrections(c(), t.A.tenant.id, ENV))?.map((i: any) => ({ id: i.row.id, ...i.erp_sync }))).toEqual([{ id: e.id, ...held }])
+        expect(await reconcileExpenses(c(), { tenantId: t.A.tenant.id, dryRun: false }, ENV)).toMatchObject({ held: 1, gaps: 0, enqueued: 0, corrections: { reversal_held: 1 } })
+        await afterExpenseDeleted(c(), x(), gone, ENV) // replay
+        await retryFailedErpEvents(c(), t.A.tenant.id, [`exp_${e.id}:deleted`], { env: ENV })
+        await deliver(gateway((ev) => ok(ev)).send)
+        expect(await status(gone)).toEqual({ status: "synced", reason: null })
+        expect(await erpCorrections(c(), t.A.tenant.id, ENV)).toEqual([])
+        expect((await outbox(e.id)).filter((r: any) => r.type === "expense.reversed")).toHaveLength(1)
       })
 
       describe("D: conformance with the documented ERP replies (erp-expenses.md), not the deployed ERP", () => {

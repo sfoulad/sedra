@@ -267,7 +267,7 @@ async function applyDelete(c: any, x: ExpenseActorCtx, row: any, live: Live | nu
   if (!live.in_ledger) return { status: "skipped", reason: "not_in_ledger" }
   const id = expenseDeletedEventId(row.id)
   const r = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(id, live.date, live.event_id) }, "expense.reversed", id, row.id, actorOf(x), env, { dependsOn: [live.event_id] })
-  return r.status === "skipped" ? { status: "skipped", reason: r.reason } : { status: "enqueued", events: [id] }
+  return r.status === "skipped" ? { status: "skipped", reason: r.reason } : r.status === "exists" ? { status: "skipped", reason: "exists" } : { status: "enqueued", events: [id] }
 }
 
 /**
@@ -311,7 +311,10 @@ export async function afterExpenseDeleted(c: any, x: ExpenseActorCtx, row: any, 
 /* ------------------------------------------------------------------ merchant-visible sync status */
 
 export type ExpenseSyncStatus = "synced" | "pending" | "held" | "not_synced"
-export type ExpenseSync = { status: ExpenseSyncStatus; reason: string | null }
+/** Present only while a correction is in flight or held: the ledger still holds what Core already removed or replaced. */
+export type ExpenseCorrection = "reversal_pending" | "reversal_held" | "replacement_pending" | "replacement_held"
+export const ERP_SYNC_CORRECTIONS: readonly ExpenseCorrection[] = ["reversal_pending", "reversal_held", "replacement_pending", "replacement_held"]
+export type ExpenseSync = { status: ExpenseSyncStatus; reason: string | null; correction?: ExpenseCorrection }
 
 /**
  * The closed merchant vocabulary of `erp_sync.reason`. Raw outbox reasons (http statuses, Frappe exception class names, retry
@@ -319,7 +322,7 @@ export type ExpenseSync = { status: ExpenseSyncStatus; reason: string | null }
  */
 export const ERP_SYNC_REASONS = [
   "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account",
-  "tax_not_configured", "registration_history_unknown", "unmapped_category", "pre_ledger", "never_sent", "out_of_date", "not_in_ledger",
+  "tax_not_configured", "tax_registration_unknown", "unmapped_category", "pre_ledger", "never_sent", "out_of_date", "not_in_ledger",
   "erp_unavailable", "erp_not_ready", "rejected_other", "held",
 ] as const
 const UNAVAILABLE = /^(retries_exhausted|http_(401|408|425|429|5\d\d)(:|$)|client_error$|timeout$|network$|erp_site_missing$|missing_document_name$|erp_sync_disabled$)/
@@ -340,29 +343,42 @@ const ofRow = (r: any, all: any[]): ExpenseSync => {
   if (r.status === "applied") return { status: "synced", reason: null }
   if (r.status === "failed_permanent") return { status: "held", reason: syncReasonOf(r.last_error_reason) }
   if (r.status === "skipped") return r.last_error_reason === "pre_ledger" ? { status: "not_synced", reason: "pre_ledger" } : { status: "held", reason: syncReasonOf(r.last_error_reason) }
-  const dead = all.find((o) => (r.depends_on ?? []).includes(o.event_id) && o.status === "failed_permanent")
+  const dead = all.find((o) => (r.depends_on ?? []).includes(o.event_id) && (o.status === "failed_permanent" || (o.status === "skipped" && o.last_error_reason !== "pre_ledger")))
   if (dead) return { status: "held", reason: syncReasonOf(dead.last_error_reason) }
   // A pending row that is being retried says why (ERP unavailable or not ready); a fresh one has no reason.
   const why = r.last_error_reason ? syncReasonOf(r.last_error_reason) : null
   return { status: "pending", reason: why === "erp_unavailable" || why === "erp_not_ready" ? why : null }
 }
 
-/** The sync state of one expense from its outbox rows (pure). `not_synced` with reason never_sent or out_of_date is a gap reconcileExpenses repairs. */
+const withCorrection = (s: ExpenseSync, correction: ExpenseCorrection | null): ExpenseSync => (correction ? { ...s, correction } : s)
+const isHeld = (r: any) => r.status === "failed_permanent" || (r.status === "skipped" && r.last_error_reason !== "pre_ledger")
+
+/**
+ * The sync state of one expense from its outbox rows (pure). `not_synced` with reason never_sent or out_of_date is a gap reconcileExpenses
+ * repairs. `correction` says that a delete or an edit is not finished in the ledger: a deleted expense never reads synced until ERP
+ * accepted its reversal, and an edit whose reversal succeeded but whose replacement did not reads held with `replacement_held`.
+ */
 export function syncStatusOf(expense: any, rows: any[] = []): ExpenseSync {
   const recs = rows.filter((r) => r.type === "expense.recorded"), revs = rows.filter((r) => r.type === "expense.reversed")
   const last = recs[recs.length - 1]
   if (expense.deleted_at) {
     if (!last) return { status: "not_synced", reason: "not_in_ledger" }
-    const del = revs[revs.length - 1]
-    if (del && del.payload?.original_event_id === last.event_id) return ofRow(del, rows)
-    return last.status === "failed_permanent" || last.status === "skipped" ? ofRow(last, rows) : { status: "not_synced", reason: "out_of_date" }
+    const del = revs.filter((r) => r.payload?.original_event_id === last.event_id).pop()
+    if (del) return withCorrection(ofRow(del, rows), del.status === "applied" ? null : isHeld(del) ? "reversal_held" : "reversal_pending")
+    if (isHeld(last)) return ofRow(last, rows) // never reached the ledger: nothing to remove
+    return { status: "not_synced", reason: "out_of_date", correction: "reversal_pending" } // in the ledger, reversal not enqueued yet
   }
   if (!last) return { status: "not_synced", reason: "never_sent" }
-  if (last.status === "failed_permanent" || last.status === "skipped") return ofRow(last, rows)
+  const rv = revs.find((r) => (last.depends_on ?? []).includes(r.event_id)) // the reversal this record replaces
+  if (isHeld(last)) return withCorrection(ofRow(last, rows), rv && rv.status !== "failed_permanent" ? "replacement_held" : null)
   const rev = revs.filter((r) => r.payload?.original_event_id === last.event_id).pop()
-  if (rev) return rev.status === "failed_permanent" ? ofRow(rev, rows) : { status: "not_synced", reason: "out_of_date" }
+  if (rev) return rev.status === "failed_permanent" ? withCorrection(ofRow(rev, rows), "reversal_held") : { status: "not_synced", reason: "out_of_date" }
   if (!sameAsLedger(expense, { payload: last.payload } as any)) return { status: "not_synced", reason: "out_of_date" }
-  return ofRow(last, rows)
+  const s = ofRow(last, rows)
+  if (!rv) return s
+  if (isHeld(rv)) return withCorrection(s, "reversal_held")
+  if (rv.status !== "applied") return withCorrection(s, "reversal_pending")
+  return withCorrection(s, last.status === "applied" ? null : "replacement_pending")
 }
 
 /**
@@ -411,7 +427,8 @@ export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS
   const limit = Math.min(Math.max(o.limit ?? 500, 1), 2000)
   const x: ExpenseActorCtx = { tenantId: o.tenantId, actor: { type: "system", id: "expense-reconcile" } }
   const counts: Record<string, number> = {}
-  const summary = { status: "ok" as const, dry_run: dryRun, scanned: 0, pages: 0, truncated: false, gaps: 0, held: 0, counts, sample: [] as any[], enqueued: 0, failed: 0, next_cursor: null as string | null }
+  const corrections: Record<string, number> = {}
+  const summary = { status: "ok" as const, dry_run: dryRun, scanned: 0, pages: 0, truncated: false, gaps: 0, held: 0, counts, corrections, sample: [] as any[], enqueued: 0, failed: 0, next_cursor: null as string | null }
   let cursor = decodeCursor(o.cursor)
   for (;;) {
     const { rows: exps } = await pg(c).raw(
@@ -426,11 +443,17 @@ export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS
     const plan: Array<{ id: string; action: "record_missing" | "re_record_stale" | "re_record_missing" | "reverse_deleted" }> = []
     for (const e of batch) {
       const rows = byId.get(e.id), live = liveOf(rows)
-      if (e.deleted_at) { if (live?.in_ledger) plan.push({ id: e.id, action: "reverse_deleted" }); continue }
+      const st = syncStatusOf(e, rows)
+      if (st.correction) { corrections[st.correction] = (corrections[st.correction] ?? 0) + 1; if (st.status === "held") summary.held++ }
+      if (e.deleted_at) {
+        // A reversal ERP holds is for a person (counted in held); one never enqueued is a gap; one in flight is only listed under corrections.
+        if (live?.in_ledger && !(rows ?? []).some((r) => r.type === "expense.reversed" && r.payload?.original_event_id === live.event_id)) plan.push({ id: e.id, action: "reverse_deleted" })
+        continue
+      }
       if (!live) plan.push({ id: e.id, action: "record_missing" })
       else if (live.in_ledger && !sameAsLedger(e, live)) plan.push({ id: e.id, action: "re_record_stale" })
       else if (live.reversed && !(rows ?? []).some((r) => r.event_id === expenseReRecordedEventId(e.id, Number(e.revision)))) plan.push({ id: e.id, action: "re_record_missing" })
-      else if (live && !live.in_ledger && !live.reversed) summary.held++
+      else if (live && !live.in_ledger && !live.reversed && !st.correction) summary.held++
     }
     for (const p of plan) counts[p.action] = (counts[p.action] ?? 0) + 1
     summary.gaps += plan.length
@@ -460,6 +483,26 @@ export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS
     if (o.maxPages && summary.pages >= o.maxPages) { summary.truncated = true; summary.next_cursor = encodeCursor(cursor[0], cursor[1]); break }
   }
   return summary
+}
+
+/**
+ * Deleted-in-Core expenses whose ledger reversal ERP has not accepted (pending, held or not yet enqueued), with their sync status, so they stay
+ * discoverable: the expense list returns them additively as `erp_corrections`. Null with the emitter off or without a ledger (the field is then absent).
+ */
+export async function erpCorrections(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env, limit = 200): Promise<Array<{ row: any; erp_sync: ExpenseSync }> | null> {
+  if (!expenseEmitterEnabled(env)) return null
+  try {
+    if (!(await erpBusinessOf(c, tenantId))) return null
+    const { rows: exps } = await pg(c).raw(
+      `select e.* from foulad_expense e where e.tenant_id = ? and e.vendor_id is null and coalesce(e.source, 'manual') = 'manual' and e.deleted_at is not null
+          and exists (select 1 from foulad_erp_outbox o where o.tenant_id = e.tenant_id and o.source_id = e.id and o.type = 'expense.recorded' and o.status in ('pending', 'sent', 'applied') and o.deleted_at is null)
+          and not exists (select 1 from foulad_erp_outbox r where r.tenant_id = e.tenant_id and r.source_id = e.id and r.type = 'expense.reversed' and r.status = 'applied' and r.deleted_at is null)
+        order by e.deleted_at desc limit ?`, [tenantId, limit])
+    const byId = await outboxRowsOf(c, tenantId, exps.map((e: any) => e.id))
+    return exps.map((row: any) => ({ row, erp_sync: syncStatusOf(row, byId.get(row.id)) })).filter((x: any) => x.erp_sync.correction)
+  } catch {
+    return null
+  }
 }
 
 export { erpContractViolation }
