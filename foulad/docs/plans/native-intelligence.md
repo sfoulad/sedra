@@ -579,6 +579,8 @@ set passes the thresholds recorded in the plan (the D1 gate needs both the Gulf 
 
 ### 12.1 Language strategy (owner direction D9, 2026-12-11) and the Translation Service
 
+Scope (confirmed by Apple's check): the Translation Service covers the merchant's own Arabic requests to a specialist as well as customer text; the same rule applies, the output is a proposal and nothing acts from translated text.
+
 Principle: **English is complete and independent.** English is widely used in Bahrain business, so the full supported English
 intelligence experience (sections 4 to 9) is implemented first and ships on its own phases. No Apple Intelligence feature is
 restricted, delayed or reduced because of an Arabic limitation; Arabic gates apply only to Arabic features.
@@ -844,7 +846,7 @@ independently of every Arabic gate.
 ### 17.4 Decision implementation tables (proposals)
 
 D7 limits for controlled Mac-only benchmarks. All values are a proposal for Guardian (Mac Guardian agent) to accept or change; how
-Guardian enforces them is not described in any file read and is owner decision N4 (section 19.11).
+Guardian enforces them is not described in any file read and is owner decision O4 (section 19.11, decided).
 
 | Limit | Proposal |
 | --- | --- |
@@ -856,7 +858,7 @@ Guardian enforces them is not described in any file read and is owner decision N
 | Evidence | Report: model, pinned revision, licence read (D6), size, peak memory, time, scores, cleanup confirmed |
 
 D8 retention (merchant control: a per-business policy setting, proposed; legal retention periods for the merchant's country are
-UNVERIFIED and are owner decision N5):
+decided as O5 in section 19.11):
 
 | Item | Default | Deleted when |
 | --- | --- | --- |
@@ -864,7 +866,7 @@ UNVERIFIED and are owner decision N5):
 | Confirmed expense or bill scan kept as accounting evidence | Kept by Core as the private expense `attachment` (immutable once posted, C15) where required by the merchant's retention policy | Only by the retention policy, not by a user edit |
 | Confirmed scan not needed as a business record (temporary scan) | Deleted from the device after confirmation | After the form is saved |
 | Verification and identity documents | Existing flow, unchanged | Existing rules |
-| Product photo original | Stays in the person's Photos library (N2) | Person's choice |
+| Product photo original | Stays on the device by default; optional private cloud retention (O2) | Person's choice |
 | Edited image saved to the library | Kept as the merchant's asset | `media.delete` when unused |
 | Merchant control | Policy modes (proposed): keep all evidence, keep when required (default), delete temporary scans | Merchant setting, audited |
 
@@ -916,7 +918,7 @@ from the coordinator's summary of it (section 20).
 | M-P4 | Accounting evidence is retained where required and never silently replaced (D8, section 17.4) | Retention table tests |
 | M-P5 | Every edit has a complete no-edit path: the unedited photo can always be uploaded | "Model off" and "edit failed" tests |
 | M-P0 | Three trust classes, set by the caller before an editor opens (per Apple's assessment B1). Evidence (invoices, receipts, bank statements, verification papers): never altered or AI-processed; only an optional display derivative (rotate, deskew, crop, compress), original and hash kept. Product photos: truthful edits only, no generated or repainted product pixels. Brand and marketing: full toolset, generated content labelled | Type-level test: the evidence class has no AI operation |
-| M-P6 | An edited image is disclosed as edited (provenance, 19.6); no generative step may add or change product features | Policy test; owner decision N3 |
+| M-P6 | An edited image is disclosed as edited (provenance, 19.6); no generative step may add or change product features | Policy test; owner decision O3 (decided) |
 | M-P7 | No activation gate is added or lifted by this feature; commercial activation gates are unchanged; features ship visible with Beta until the device report passes (enable-by-default) | Existing rule |
 | M-P8 | Zero additional spend: K0 for Apple frameworks; K1 only for a model the owner approves after D6 and the D7 benchmark | Section 15.1 |
 
@@ -1018,23 +1020,23 @@ must deploy a field before the app sends it; until then the app sends today's fi
 | # | Proposed, open for Core | Why | Phase |
 | --- | --- | --- | --- |
 | C10 | Optional small edit manifest on asset creation and in the asset view (Apple proposes `edit_manifest`, `derived_from`, `ai_generated`): `edited_on_device` (boolean), `operations[]` (closed list: `crop`, `compress`, `enhance`, `background_removed`, `object_removed`, `upscaled`), `engine` (closed enum: `apple_framework`, `local_model`), `ai_generated_regions` (boolean) and original hash; bounded size, no free text | Asset provenance and "edited on device" metadata | M2 |
-| C11 | Per-asset AI-edit disclosure: boolean derived by Core from `operations` (object removal, restoration, upscaling count; compression, enhancement and background removal do not), shown in the asset view so the merchant or a storefront can label | Disclosure and authenticity (M-P6); label policy is owner decision N3 | M2 |
-| C12 | Derivative linkage: optional `derived_from` (asset id) and `role` (`original`, `derivative`); `media.unused` and `media.delete` treat an original referenced by a derivative as in use | Avoids losing a kept original through cleanup | M3, only if N2 chooses Core retention |
-| C13 | Optional `retain_original` on upload, storing the original privately (not at a public media URL, because an original can carry location data and an unedited background); counts against the allowance | Original-retention flag; storage cost | M3, only if N2 chooses Core retention |
+| C11 | Per-asset AI-edit disclosure: boolean derived by Core from `operations` (object removal, restoration, upscaling count; compression, enhancement and background removal do not), shown in the asset view so the merchant or a storefront can label | Disclosure and authenticity (M-P6); label policy is owner decision O3 (decided) | M2 |
+| C12 | Derivative linkage: optional `derived_from` (asset id) and `role` (`original`, `derivative`); `media.unused` and `media.delete` treat an original referenced by a derivative as in use | Avoids losing a kept original through cleanup | M3, only for merchant-requested private retention (O2) |
+| C13 | Optional `retain_original` on upload, storing the original privately (not at a public media URL, because an original can carry location data and an unedited background); counts against the allowance | Original-retention flag; storage cost | M3, only for merchant-requested private retention (O2) |
 | C14 | Add `max_input_bytes`, `accepted_types` and `alpha_preserved` to the `media.usage` response | Size limits published instead of guessed (5 MB route, 15 MB link, Apple's 2 MB cap) | M1 |
 | C15 | Evidence retention: an expense `attachment` cannot be replaced or removed once the expense is posted or synced to the ERP; supplier bills get an attachment field in `contracts/erp-purchasing.md`. ERP coordination by the coordinator | Immutable accounting evidence where required (D8) | M1 for expenses |
 | C16 | Image moderation for public storefront images (none found) | Safety of public content | Later, not blocking |
 
 Reconciliation with Apple's assessment (B9, B7): Apple assumes the library stores both the original and the derived asset.
 Today the library is public and one row per sha256, so a stored original has a public URL and counts against the allowance
-(C13, N2). Apple's proposed `class` field (`evidence`, `product`, `brand`) is not needed on library assets: evidence never goes
+(C13, O2). Apple's proposed `class` field (`evidence`, `product`, `brand`) is not needed on library assets: evidence never goes
 to the library (receipts are private expense attachments, C15). Core can raise Noor findings from library metadata that Core
 already holds (missing alt text via `media.search`, small `width` and `height`); "dark" or "cluttered" needs pixels and stays on
 the device, as a device-side suggestion, not a Core skill change. Usage reporting of media edits: counts only through the usage
 contract (Apple's Q14 answer: `engine` and `task`, no content); media edits need a new closed `task` value (proposed, with C2).
 
 Storage cost: derivatives replace the original in the library (optimised size counted today); a kept original is extra
-allowance. Default recommendation (N2): the original stays in the person's own Photos library, costing Sedra nothing; Core
+allowance. Decision O2: the original stays in the person's own Photos library, costing Sedra nothing; Core
 retention is optional and later.
 
 ### 19.7 Siri and App Intents
@@ -1050,7 +1052,7 @@ confirms nothing.
 | Stock of a product | Read-only | C1 | `inventory.levels.list` | Product entity chosen by the person's own catalogue |
 | Order status by number | Read-only | C2 | `orders.get` | Customer name and contact details are not spoken or shown on a locked screen |
 | Open the scanner or studio | Opens app | none | none | Lands on the capture flow |
-| Add a note or task | Draft-creating | C1 | `memory.assignments.save` after confirmation | Opens the app prefilled; saving needs the person's tap (default; N1) |
+| Add a note or task | Draft-creating | C1 | `memory.assignments.save` after confirmation | Opens the app prefilled; saving needs the person's tap (O1: reversible drafts may be saved to Core by an authenticated, authorised intent) |
 | Start an expense from a photo | Draft-creating | C3 | none until the person confirms | Opens the review form (section 6); no C3 in any intent response |
 | Not offered by intent | n/a | n/a | n/a | Record or refund a payment, publish or unpublish, change prices, message customers or suppliers, delete media, approve anything, team and settings |
 
@@ -1112,7 +1114,7 @@ Settings UI contract (one screen, "Intelligence and media", labels in English an
 | Topic | Rule |
 | --- | --- |
 | Data classes | Product photos C1; receipts, bills, bank or ID documents C3; faces and IDs analysed only as the document the person chose (section 9). None of them goes to PCC (D3 and section 11) or any cloud path |
-| Upload | Only the saved result; originals stay on the device unless the person chooses to keep them (N2) |
+| Upload | Only the saved result; originals stay on the device unless the merchant asks for private retention (O2) |
 | Money | A scan never records a payment; it produces a review form; `finance.expenses.create` and `finance.purchases.invoice` are written by the person's tap with a stable `Idempotency-Key` per scan |
 | Retention | Section 17.4 |
 | Interface | One capture and edit flow, automatic defaults, advanced hidden (M-P1); no new tab; entry points are the existing product photo, library and expense screens |
@@ -1134,18 +1136,39 @@ handover. Design, fixtures and development against published contracts may run i
 | M0 | This section, decisions D1 to D8 recorded | none | none | R0 | Brand guard |
 | M1 first, zero cost | Better image compression (alpha kept as PNG, HEIC converted, Core's limits), shared document scanner reuse, read-only App Intents | K0 | C14 (read-only field) optional; C15 for expense evidence | R2 for compression and scanner reuse; R3 for intents because they expose business data outside the app | Unit tests with fakes; network-blocked test; intents cannot call write capabilities; one independent review (R3: security-focused) |
 | M2 | Background removal, enhancement, photo guidance, alt text; provenance | K0 | C10, C11 | R2 | Benchmark report on the media set; "model off" tests; one independent review |
-| M3 | ModelManager generalisation (no new download until N2 and N4 are closed), Siri draft-creating intents, per-business consent and revocation clearing | K0 | C12, C13 only if N2 chooses Core retention | R3 | Isolation and deletion tests; security-focused review |
+| M3 | ModelManager generalisation (no new download until N2 and N4 are closed), Siri draft-creating intents, per-business consent and revocation clearing | K0 | C12, C13 only for merchant-requested private retention (O2) | R3 | Isolation and deletion tests; security-focused review |
 | M4 | Object removal, restoration, upscaling from an approved open-source model | K1 | none beyond M2 | R3 | D6 verification, D7 benchmark, G1 to G8, red-team, owner approval per model |
 
-### 19.11 Owner decisions needed
+### 19.11 Owner decisions (decided 2026-12-11)
 
-| # | Decision | Recommendation |
+These use the prefix O to avoid confusion with Apple's Build 17 review items N2, N4, N5 and N7.
+
+| # | Decision | Implementation consequence |
 | --- | --- | --- |
-| N1 | May a Siri draft-creating intent save a draft in Core without opening the app? | No: open the app and save on the person's tap |
-| N2 | Where do kept originals live: only on the device (Photos), or privately in Core (costs allowance, C12 and C13)? | Device only for now |
-| N3 | Storefront label policy for AI-edited product images (C11) and whether object removal or restoration is allowed on product photos at all | Disclose edits; no generative addition of product features; decide before M4 |
-| N4 | Which Mac runs the D7 benchmarks, and how Guardian enforces the limits in 17.4 (nothing in the repositories describes this) | Name the Mac and the enforcement mechanism before the first run |
-| N5 | Legal retention periods for accounting evidence in the merchant's country (not stated in any file read; UNVERIFIED) | Accountant or legal confirmation before the "keep when required" default ships |
+| O1 | Siri may prepare and save reversible drafts to Core through authenticated and authorised App Intents. Publishing, sending, posting financial entries and sensitive actions keep their existing approval requirements | Draft-creating intents call the existing capabilities with the person's own session and scope; every saved draft is reversible (discard or edit) and carries `assisted_by`; no intent publishes, sends, posts or pays; the approval path is unchanged |
+| O2 | Original commercial photos stay on the device by default. Optional private cloud retention where the merchant requests it, within storage quotas | C12 and C13 go ahead as optional, private (never a public media URL), counted against the allowance with a clear quota message; off by default |
+| O3 | AI enhancement, background removal, background replacement and removal of unrelated background objects are permitted. Product characteristics, packaging, labels, quantities and condition must not be altered. AI editing metadata is recorded, and materially AI-edited commercial images carry an appropriate disclosure | C10 records the edit manifest; C11 derives the disclosure (background removal and replacement, and object removal count as material when they change what the image shows; compression and exposure enhancement do not); the policy test M-P6 forbids generative additions to the product, its label or its count; the storefront label wording is a product copy decision within this policy |
+| O4 | D7 benchmarks use the existing Mac mini under Guardian's approved storage, memory, execution and cleanup controls. No benchmarks during builds or under excessive swap | Section 17.4 limits apply as Guardian approves them; a run starts only when no build is running and swap use is low (Guardian sets the threshold) and stops if swap rises |
+| O5 | Bahrain VAT accounting records generally need ten-year retention under current NBR guidance, fifteen years for real estate VAT records. Implement configurable jurisdiction-specific retention policies and legal holds. Preserve original financial evidence securely and prevent destructive modification of posted accounting documents | See 19.11.1. The statutory periods are the owner's statement of current NBR guidance and are configuration, not code; Core does not give legal advice |
+
+#### 19.11.1 Retention, legal hold and evidence integrity (implementation notes)
+
+- Retention policy is configuration per jurisdiction and record class: Bahrain defaults of 10 years for VAT accounting records and 15 years for real estate VAT records, editable by the platform, never hard-coded; other jurisdictions get their own entries.
+- A legal hold on a business, a record class or a record overrides expiry and blocks deletion until released; holds and releases are audited.
+- Posted or synced accounting documents and their original evidence are append-only: no destructive edit or delete (C15); corrections are new linked documents; originals are stored with a content hash that is checked on read; deletion of expired evidence is a logged, reviewable job that skips anything on hold.
+- Merchant modes in 17.4 stay (keep all, keep when required, delete temporary scans), but "keep when required" resolves its period from the jurisdiction policy above, and a temporary scan is never treated as the evidence for a posted document.
+- Owner-approved wording for the merchant: evidence is kept for the legally required period; the merchant cannot shorten it below the configured minimum.
+
+#### 19.11.2 Expense attachment size review (2 MB)
+
+Findings from the code: the expense attachment is limited to 2 MB by the receipt check in offline payments (`MAX_ATTACHMENT`) and to about 2.9 million base64 characters on the expense capability input, which is roughly 2.1 MB of file; helpdesk attachments allow 10 MB. A single-page receipt photo compressed on the device to about 2000 px on the long edge is typically well under 1 MB and stays readable, so 2 MB is enough for scanned receipts. Multi-page supplier bills and tax invoices as PDF can exceed 2 MB (UNVERIFIED sizes, to be measured with real examples). Proposal (C15, additive, for Guardian review before any change):
+
+1. Keep 2 MB for images and rely on the on-device compression in the scan flow (never below a readable minimum, with a "too small to read" warning).
+2. Allow up to 5 MB for PDF evidence (supplier bills, tax invoices), with the file type and size checked on the server, not only the app.
+3. Allow more than one attachment per document only through the evidence store, under a per-business evidence quota that is separate from the product media allowance, so storage stays bounded.
+4. Raise the request body limit only where needed and keep base64 within it; measure before changing.
+
+PNG transparency (owner direction): the editing and upload pipeline keeps the alpha channel end to end. Cut-outs are exported and uploaded as PNG, never flattened to JPEG; compression for transparent images uses lossless PNG optimisation or a format that supports alpha; tests check that alpha survives edit, save, upload, Core storage and every derived size, and that a flattened result is rejected for assets marked as cut-outs. Whether Core's WebP variants keep transparency remains to be verified (Appendix B).
 
 ## 20. Coordination status with Apple
 
