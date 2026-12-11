@@ -130,11 +130,17 @@ export class AuthzClaim {
    * (batched by each isolate, monitor.ts). Crossing each alert percentage of a metric's daily allowance raises one
    * alert (log and a signed notice to Sedra Core, which notifies platform administrators).
    */
-  private async usage(o: { add: Record<Metric, number>; misses?: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
+  private async usage(o: { add: Record<Metric, number>; stop?: Record<Metric, number>; misses?: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
     const s = this.state.storage
     const totals: Record<string, number> = {}
     const misses = ((await s.get<number>("misses")) ?? 0) + Math.max(0, Math.floor(o.misses || 0))
     await s.put("misses", misses)
+    // Trusted totals (authenticated work only): the only input of the gateway's hard stop (monitor.ts atCapacity).
+    const stopTotals: Record<string, number> = {}
+    for (const metric of ["do", "kv_read", "kv_write"] as Metric[]) {
+      stopTotals[metric] = ((await s.get<number>(`stop:${metric}`)) ?? 0) + Math.max(0, Math.floor(o.stop?.[metric] || 0))
+      await s.put(`stop:${metric}`, stopTotals[metric])
+    }
     const alerted: string[] = (await s.get<string[]>("alerted")) ?? []
     for (const metric of ["do", "kv_read", "kv_write"] as Metric[]) {
       const total = ((await s.get<number>(`count:${metric}`)) ?? 0) + Math.max(0, Math.floor(o.add?.[metric] || 0))
@@ -151,7 +157,7 @@ export class AuthzClaim {
       }
     }
     if (!(await s.get("expire_at"))) { await s.put("expire_at", Date.now() + 3 * 86400_000); await this.arm() }
-    return { totals, misses, alerted }
+    return { totals, stopTotals, misses, alerted }
   }
 
   /** Drops entries whose expiry and tombstone time have passed (access tokens accumulate, one per refresh). */
@@ -234,7 +240,7 @@ export async function legacyRegistry(ns: DurableObjectNamespace, maxAgeMs: numbe
   return r.json()
 }
 /** Adds to today's usage counter. */
-export async function addUsage(ns: DurableObjectNamespace, o: { add: Record<Metric, number>; misses: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
+export async function addUsage(ns: DurableObjectNamespace, o: { add: Record<Metric, number>; stop?: Record<Metric, number>; misses: number; allowances: Record<Metric, number>; percents: number[]; day: string }) {
   const r = await ns.get(ns.idFromName(`usage:${o.day}`)).fetch("https://claim/usage", { method: "POST", body: JSON.stringify(o) })
   return r.ok ? r.json() : null
 }

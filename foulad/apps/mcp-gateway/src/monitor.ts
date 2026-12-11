@@ -64,17 +64,21 @@ export async function tokenCheckEvent(env: Partial<Env>, kind: CheckKind, o: { r
 export type Metric = "do" | "kv_read" | "kv_write"
 const METRICS: Metric[] = ["do", "kv_read", "kv_write"]
 let pending: Record<Metric, number> = { do: 0, kv_read: 0, kv_write: 0 }
+// Same counts, but only for work an authenticated or authentic-connection request caused. The hard stop uses these alone, so
+// anonymous traffic (junk bearers, /register, page loads) can raise alerts but can never switch new sessions off.
+let pendingStop: Record<Metric, number> = { do: 0, kv_read: 0, kv_write: 0 }
 let pendingMiss = 0, lastFlush = 0
 const FLUSH_MS = 60_000, FLUSH_AT = 500
-export const countDo = (n = 1) => { pending.do += n }
-export const countKvRead = (n = 1) => { pending.kv_read += n }
-export const countKvWrite = (n = 1) => { pending.kv_write += n }
+/** `trusted`: the work was caused by a request that passed authentication (counts toward the hard stop as well). */
+export const countDo = (n = 1, trusted = false) => { pending.do += n; if (trusted) pendingStop.do += n }
+export const countKvRead = (n = 1, trusted = false) => { pending.kv_read += n; if (trusted) pendingStop.kv_read += n }
+export const countKvWrite = (n = 1, trusted = false) => { pending.kv_write += n; if (trusted) pendingStop.kv_write += n }
 export const countMiss = (n = 1) => { pendingMiss += n }
 export const utcDay = (t = Date.now()) => new Date(t).toISOString().slice(0, 10)
 
 /*
  * Hard stop at 100% of a daily allowance: NEW sessions and authorization claims are refused with 503 `capacity`; sessions
- * already open and token refreshes keep working. Decided in this isolate from the totals the usage object last returned
+ * already open and token refreshes keep working. Decided in this isolate from the TRUSTED totals the usage object last returned
  * (refreshed about once a minute by flushUsage, so no extra Durable Object request per call) plus what this isolate
  * has counted since. Totals are the day's; a new UTC day clears the stop.
  */
@@ -85,7 +89,7 @@ export function atCapacity(env: Partial<Env>, now = Date.now()) {
   const cfg = config(env)
   for (const m of METRICS) {
     const base = known && known.day === day ? known.totals[m] ?? 0 : 0
-    if (base + pending[m] >= cfg.allowances[m]) return true
+    if (base + pendingStop[m] >= cfg.allowances[m]) return true
   }
   return false
 }
@@ -112,15 +116,16 @@ export function flushUsage(env: Env, ctx?: { waitUntil(p: Promise<unknown>): voi
   if (!force && total < FLUSH_AT && now - lastFlush < FLUSH_MS) return null
   if (!total && !pendingMiss) return null
   const add = { ...pending, do: pending.do + 1 }, misses = pendingMiss // + 1: the flush itself is a DO request
-  pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = now
+  const stop = { ...pendingStop, do: pendingStop.do + 1 }
+  pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingStop = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = now
   const cfg = config(env)
   const p = (async () => {
     try {
       const { addUsage } = await import("./claim")
-      const r = await addUsage(env.AUTHZ_CLAIM, { add, misses, allowances: cfg.allowances, percents: cfg.percents, day: utcDay(now) })
-      noteTotals(utcDay(now), (r as any)?.totals)
+      const r = await addUsage(env.AUTHZ_CLAIM, { add, stop, misses, allowances: cfg.allowances, percents: cfg.percents, day: utcDay(now) })
+      noteTotals(utcDay(now), (r as any)?.stopTotals)
     } catch {
-      for (const m of METRICS) pending[m] += add[m]
+      for (const m of METRICS) { pending[m] += add[m]; pendingStop[m] += stop[m] }
       pendingMiss += misses
     }
   })()
@@ -150,4 +155,4 @@ export async function usageAlert(env: Env | undefined, a: UsageAlert) {
 }
 
 /** Tests only. */
-export const _reset = () => { known = null; counts.clear(); pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = 0 }
+export const _reset = () => { known = null; counts.clear(); pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingStop = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = 0 }

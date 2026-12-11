@@ -355,11 +355,12 @@ function buildGateway(env: Env) {
       }
       const found = await authorizationServer.validateToken<Props>(resource, token, env)
       if (!found) { countMiss(); await recordMiss(env, g.connection); await tokenCheckEvent(env, "miss", { request, connection: g.connection }) }
-      else { grantSeen(g.connection, g.grant); await logGate(env, request, g) }
+      else { grantSeen(g.connection, g.grant); await logGate(env, request, g); countDo(2, true) } // the MCP session object: binding check and the request
       return found
     }
     try {
       const cat = await new FouladApi(env.FOULAD_API_URL, token).catalog()
+      countDo(2, true)
       return { props: { apiToken: token, actorId: cat.actor.id, actorName: cat.actor.name }, audience: resource, scope: [] as string[] }
     } catch {
       return null
@@ -393,11 +394,9 @@ export default {
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":
-        if (request.headers.has("authorization")) countDo(2) // the MCP session object: binding check and the request
         return g.mcp.fetch(request, env, ctx)
       case "prm_root":
       case "root":
-        if (request.headers.has("authorization")) countDo(2)
         return g.root.fetch(request, env, ctx)
       case "as": {
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.

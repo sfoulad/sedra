@@ -3,7 +3,7 @@
   "name": "foulad-os-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  // CPU time per request (cost control).below.
+  // CPU time per request (cost control).
   "limits": { "cpu_ms": 200 },
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // Runs the Worker close to the Railway backend (Amsterdam) to minimize round trips.

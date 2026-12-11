@@ -13,7 +13,8 @@ const NAME = /^foulad-os-\d{8}T\d{6}Z\.dump\.enc$/
 const MAX_BYTES = 200 * 1024 * 1024
 // Daily ceiling (UTC day, by the time R2 stored the object) on what this Worker accepts. A normal day is one dump; the
 // ceiling stops a leaked token or a retry loop from filling R2. Measured from the bucket itself (one list per PUT, only
-// after authentication), so no new store and no per-request write.
+// after authentication), so no new store and no per-request write. Monitor 429 "Daily limit reached" (Workers Logs): the
+// nightly job fails loudly on it, but a leaked token can also fill the slots with valid-named objects.
 const MAX_OBJECTS_PER_DAY = 12
 const MAX_BYTES_PER_DAY = 1024 * 1024 * 1024
 
