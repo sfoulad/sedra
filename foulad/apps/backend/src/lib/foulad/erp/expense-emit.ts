@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { booksStartFor, ensureErpBusiness } from "./business"
+import { booksStartFor, ensureErpBusiness, erpBusinessOf } from "./business"
 import {
   ERP_LEDGER_CURRENCY, erpContractViolation, expenseDeletedEventId, expenseRecordedEventId, expenseReRecordedEventId, expenseReversedEventId, localDate,
 } from "./events"
@@ -108,19 +108,32 @@ const beforeBooks = (biz: any, date: string, tz: string) => !!biz?.books_start_a
 export type ExpenseActorCtx = { tenantId: string; actor: { type: string; id: string }; correlationId?: string | null }
 const actorOf = (x: ExpenseActorCtx): ErpActor => actorFrom(`${x.actor.type === "api_client" ? "api_client" : x.actor.type}:${x.actor.id}`, x.correlationId ?? null)
 
-/** The latest `expense.recorded` row of an expense, whether ERP has it (pending, sent or applied) and whether it was already reversed. */
-async function liveRecord(c: any, tenantId: string, expenseId: string): Promise<{ event_id: string; status: string; date: string; reversed: boolean; in_ledger: boolean } | null> {
+type Live = { event_id: string; status: string; date: string; payload: any; reversed: boolean; in_ledger: boolean }
+
+/** Every expense.* outbox row of the given expenses of one business, oldest first, grouped by expense id. */
+async function outboxRowsOf(c: any, tenantId: string, expenseIds: string[]): Promise<Map<string, any[]>> {
+  const out = new Map<string, any[]>()
+  if (!expenseIds.length) return out
   const { rows } = await pg(c).raw(
-    `select event_id, status, payload->>'date' as date from foulad_erp_outbox where tenant_id = ? and type = 'expense.recorded' and source_id = ? and deleted_at is null order by created_at desc, id desc limit 1`,
-    [tenantId, expenseId])
-  const r = rows[0]
-  if (!r) return null
-  const { rows: rev } = await pg(c).raw(
-    `select 1 from foulad_erp_outbox where tenant_id = ? and type = 'expense.reversed' and source_id = ? and deleted_at is null and status <> 'failed_permanent' and payload->>'original_event_id' = ? limit 1`,
-    [tenantId, expenseId, r.event_id])
-  const reversed = rev.length > 0
-  return { event_id: r.event_id, status: r.status, date: String(r.date ?? ""), reversed, in_ledger: ["pending", "sent", "applied"].includes(r.status) && !reversed }
+    `select event_id, type, status, source_id, payload, depends_on, last_error_reason from foulad_erp_outbox
+      where tenant_id = ? and source_id = any(?) and type in ('expense.recorded', 'expense.reversed') and deleted_at is null order by created_at asc, id asc`, [tenantId, expenseIds])
+  for (const r of rows) out.set(r.source_id, [...(out.get(r.source_id) ?? []), r])
+  return out
 }
+
+/** The latest `expense.recorded` row of an expense, whether ERP has it (pending, sent or applied) and whether it was already reversed. */
+function liveOf(rows: any[] = []): Live | null {
+  const recs = rows.filter((r) => r.type === "expense.recorded")
+  const r = recs[recs.length - 1]
+  if (!r) return null
+  const reversed = rows.some((o) => o.type === "expense.reversed" && o.status !== "failed_permanent" && o.payload?.original_event_id === r.event_id)
+  return { event_id: r.event_id, status: r.status, date: String(r.payload?.date ?? ""), payload: r.payload ?? {}, reversed, in_ledger: ["pending", "sent", "applied"].includes(r.status) && !reversed }
+}
+const liveRecord = async (c: any, tenantId: string, expenseId: string) => liveOf((await outboxRowsOf(c, tenantId, [expenseId])).get(expenseId))
+
+/** The posted fields of an event, without its id: two events with the same fingerprint post the same thing. */
+const fingerprint = (e: any) => JSON.stringify(Object.keys(e ?? {}).filter((k) => k !== "event_id").sort().map((k) => [k, e[k]]))
+const sameAsLedger = (row: any, live: Live) => { const b = buildExpenseRecordedEvent(row, "x"); return b.ok && fingerprint(b.event) === fingerprint(live.payload) }
 
 async function enqueue(c: any, tenantId: string, built: Built, type: "expense.recorded" | "expense.reversed", eventId: string, expenseId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; preLedger?: boolean } = {}): Promise<EnqueueResult> {
   const r = await enqueueErpEvent(c, {
@@ -146,23 +159,40 @@ async function record(c: any, g: Gate, x: ExpenseActorCtx, row: any, eventId: st
   return enqueue(c, x.tenantId, built, "expense.recorded", eventId, row.id, actorOf(x), env, { dependsOn, preLedger: pre })
 }
 
+const gapLog = (c: any, what: string, id: unknown, e: unknown) => { const l = log(c); (l.error ?? l.warn)?.call(l, `[erp] expense gap: ${what} for ${id}: ${(e as Error)?.message?.slice(0, 80)}`) }
+
 /** After a create (and after a replay of it): `expense.recorded`. Best effort: a failure is logged and never fails the merchant's action. */
 export async function afterExpenseCreated(c: any, x: ExpenseActorCtx, row: any, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult | Skipped> {
   if (!expenseEmitterEnabled(env)) return { status: "skipped", reason: "expense_emitter_off" }
   try {
     if (!isCompanyExpense(row)) return { status: "skipped", reason: "not_company_expense" }
+    if (row.deleted_at) return { status: "skipped", reason: "deleted" } // a replay of a create whose expense was deleted since must not record a phantom
     const g = await gate(c, x.tenantId, env)
     if (!isGate(g)) return g
     return await record(c, g, x, row, expenseRecordedEventId(row.id), env)
   } catch (e) {
-    log(c).warn?.(`[erp] expense.recorded not enqueued for ${row?.id}: ${(e as Error)?.message?.slice(0, 80)}`)
+    // The gap is visible (erp_sync.status not_synced on the expense) and repaired by reconcileExpenses; the merchant's action still succeeds.
+    gapLog(c, "expense.recorded not enqueued", row?.id, e)
     return { status: "skipped", reason: "emit_failed" }
   }
 }
 
+const notPostable = (cause: string) => new FouladError("conflict", "This change would remove the expense from the accounting ledger, so it was not applied", { reason: "expense_not_postable", cause },
+  { en: "This change cannot be posted to the accounting ledger (for example an unsupported category or currency), so it was not applied", ar: "لا يمكن ترحيل هذا التعديل إلى دفتر الحسابات (مثل فئة أو عملة غير مدعومة)، لذلك لم يُطبَّق" })
+
+/** Why the new state of an expense cannot be posted, or null when it can. Checked before anything is reversed. */
+async function unpostableReason(c: any, tenantId: string, after: any): Promise<string | null> {
+  const built = buildExpenseRecordedEvent(after, `exp_${after.id}:rec0`)
+  if (!built.ok) return built.reason
+  const violation = erpContractViolation(built.event)
+  if (violation) return `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}`
+  const biz = await erpBusinessOf(c, tenantId)
+  if (biz && beforeBooks(biz, String(after.expense_date).slice(0, 10), "Asia/Bahrain")) return "before_books_start"
+  return null
+}
+
 /** 409 period_closed when an already-synced expense would be reversed or re-recorded on a date inside a filed VAT period. Nothing is changed. */
-async function assertOpenPeriods(c: any, tenantId: string, expenseId: string, dates: Array<string | null>) {
-  const live = await liveRecord(c, tenantId, expenseId)
+async function assertOpenPeriods(c: any, tenantId: string, live: Live | null, dates: Array<string | null>) {
   if (!live?.in_ledger) return
   for (const d of [live.date, ...dates]) {
     if (!d) continue
@@ -174,75 +204,208 @@ async function assertOpenPeriods(c: any, tenantId: string, expenseId: string, da
   }
 }
 
-/** Before an edit is written: refuses (409) a posting-relevant change of an already-synced expense when a date involved is in a closed period. */
+/**
+ * Before an edit is written, for an expense ERP holds: refuses (409 period_closed) when a date involved is in a filed period, and
+ * (409 expense_not_postable) when the new state could not be posted (unmapped category, other currency, VAT not below the amount,
+ * a date before the books) so the reversal would remove the expense from the ledger. Nothing is changed on a refusal.
+ */
 export async function beforeExpenseUpdated(c: any, tenantId: string, before: any, after: any, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (!expenseEmitterEnabled(env) || !erpSyncEnabled(env)) return
   if (!isCompanyExpense(before) || !expensePostingChanged(before, after)) return
-  await assertOpenPeriods(c, tenantId, before.id, [String(after.expense_date).slice(0, 10)])
+  const live = await liveRecord(c, tenantId, before.id)
+  if (!live?.in_ledger) return
+  const bad = await unpostableReason(c, tenantId, { ...after, id: before.id })
+  if (bad) throw notPostable(bad)
+  await assertOpenPeriods(c, tenantId, live, [String(after.expense_date).slice(0, 10)])
 }
 
 /** Before a delete is written: refuses (409) when the synced expense's date is in a closed period. */
 export async function beforeExpenseDeleted(c: any, tenantId: string, row: any, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (!expenseEmitterEnabled(env) || !erpSyncEnabled(env)) return
   if (!isCompanyExpense(row)) return
-  await assertOpenPeriods(c, tenantId, row.id, [])
+  await assertOpenPeriods(c, tenantId, await liveRecord(c, tenantId, row.id), [])
+}
+
+type Outcome = { status: string; reason?: string; events?: string[] }
+
+/** Reverse the live record (when ERP holds it) then record the new state. The new state is validated first, so a reversal never removes the expense. */
+async function applyEdit(c: any, g: Gate, x: ExpenseActorCtx, live: Live, after: any, n: number, env: NodeJS.ProcessEnv): Promise<Outcome> {
+  const events: string[] = []
+  let dependsOn: string[] = []
+  if (live.in_ledger) {
+    const bad = await unpostableReason(c, x.tenantId, after)
+    if (bad) return { status: "held", reason: `expense_not_postable:${bad}` }
+    const revId = expenseReversedEventId(after.id, n)
+    const rev = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(revId, live.date, live.event_id) }, "expense.reversed", revId, after.id, actorOf(x), env, { dependsOn: [live.event_id] })
+    if (rev.status === "skipped" || rev.row.status === "failed_permanent") return { status: "held", reason: rev.status === "skipped" ? rev.reason : String(rev.row.last_error_reason ?? "reversal_failed") }
+    events.push(revId)
+    dependsOn = [revId]
+  }
+  const recId = expenseReRecordedEventId(after.id, n)
+  const rec = await record(c, g, x, after, recId, env, dependsOn)
+  if (rec.status !== "skipped") events.push(recId)
+  return { status: "enqueued", events }
+}
+
+/** Reverse the live record of a deleted expense under its own id. Nothing in the ledger sends nothing. */
+async function applyDelete(c: any, x: ExpenseActorCtx, row: any, live: Live | null, env: NodeJS.ProcessEnv): Promise<Outcome> {
+  if (!live) return { status: "skipped", reason: "not_synced" }
+  if (!live.in_ledger) return { status: "skipped", reason: "not_in_ledger" }
+  const id = expenseDeletedEventId(row.id)
+  const r = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(id, live.date, live.event_id) }, "expense.reversed", id, row.id, actorOf(x), env, { dependsOn: [live.event_id] })
+  return r.status === "skipped" ? { status: "skipped", reason: r.reason } : { status: "enqueued", events: [id] }
 }
 
 /**
  * After an edit: reverse the live record (dated like the record), then record the new state. The reversal waits for the record
  * it reverses and the new record waits for the reversal, so ERP applies them in that order. A record ERP does not hold (held,
- * dead-lettered, pre-ledger) has nothing to reverse: the new state is recorded under its own id. No row at all: nothing is sent.
+ * dead-lettered, pre-ledger) has nothing to reverse: the new state is recorded under its own id. An expense with no record at all is
+ * `not_synced` (see erp_sync on the expense): nothing is reversed or sent until reconcileExpenses records it.
  */
-export async function afterExpenseUpdated(c: any, x: ExpenseActorCtx, before: any, after: any, env: NodeJS.ProcessEnv = process.env): Promise<{ status: string; reason?: string; events?: string[] }> {
+export async function afterExpenseUpdated(c: any, x: ExpenseActorCtx, before: any, after: any, env: NodeJS.ProcessEnv = process.env): Promise<Outcome> {
   if (!expenseEmitterEnabled(env)) return { status: "skipped", reason: "expense_emitter_off" }
   try {
     if (!isCompanyExpense(before)) return { status: "skipped", reason: "not_company_expense" }
     if (!expensePostingChanged(before, after)) return { status: "skipped", reason: "unchanged" }
     const g = await gate(c, x.tenantId, env)
     if (!isGate(g)) return g
-    const n = Number(after.revision)
     return await underLock(c, x.tenantId, before.id, async () => {
       const live = await liveRecord(c, x.tenantId, before.id)
       if (!live) return { status: "skipped", reason: "not_synced" }
-      const events: string[] = []
-      let dependsOn: string[] = []
-      if (live.in_ledger) {
-        const revId = expenseReversedEventId(before.id, n)
-        const rev = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(revId, live.date, live.event_id) }, "expense.reversed", revId, before.id, actorOf(x), env, { dependsOn: [live.event_id] })
-        if (rev.status === "skipped" || rev.row.status === "failed_permanent") return { status: "held", reason: rev.status === "skipped" ? rev.reason : String(rev.row.last_error_reason ?? "reversal_failed") }
-        events.push(revId)
-        dependsOn = [revId]
-      }
-      const recId = expenseReRecordedEventId(before.id, n)
-      const rec = await record(c, g, x, after, recId, env, dependsOn)
-      if (rec.status !== "skipped") events.push(recId)
-      return { status: "enqueued", events }
+      return applyEdit(c, g, x, live, { ...after, id: before.id }, Number(after.revision), env)
     })
   } catch (e) {
-    log(c).warn?.(`[erp] expense edit not enqueued for ${before?.id}: ${(e as Error)?.message?.slice(0, 80)}`)
+    gapLog(c, "expense edit not enqueued", before?.id, e)
     return { status: "skipped", reason: "emit_failed" }
   }
 }
 
-/** After a delete: reverse the live record under `exp_<id>:deleted`. Nothing to reverse (no row, not in the ledger) sends nothing. */
-export async function afterExpenseDeleted(c: any, x: ExpenseActorCtx, row: any, env: NodeJS.ProcessEnv = process.env): Promise<{ status: string; reason?: string; events?: string[] }> {
+/** After a delete: reverse the live record under `exp_<id>:deleted`. The expense stays in Core (soft-deleted, readable with its erp_sync status) whatever ERP answers. */
+export async function afterExpenseDeleted(c: any, x: ExpenseActorCtx, row: any, env: NodeJS.ProcessEnv = process.env): Promise<Outcome> {
   if (!expenseEmitterEnabled(env)) return { status: "skipped", reason: "expense_emitter_off" }
   try {
     if (!isCompanyExpense(row)) return { status: "skipped", reason: "not_company_expense" }
     const g = await gate(c, x.tenantId, env)
     if (!isGate(g)) return g
-    return await underLock(c, x.tenantId, row.id, async () => {
-      const live = await liveRecord(c, x.tenantId, row.id)
-      if (!live) return { status: "skipped", reason: "not_synced" }
-      if (!live.in_ledger) return { status: "skipped", reason: "not_in_ledger" }
-      const id = expenseDeletedEventId(row.id)
-      const r = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(id, live.date, live.event_id) }, "expense.reversed", id, row.id, actorOf(x), env, { dependsOn: [live.event_id] })
-      return r.status === "skipped" ? { status: "skipped", reason: r.reason } : { status: "enqueued", events: [id] }
-    })
+    return await underLock(c, x.tenantId, row.id, async () => applyDelete(c, x, row, await liveRecord(c, x.tenantId, row.id), env))
   } catch (e) {
-    log(c).warn?.(`[erp] expense delete not enqueued for ${row?.id}: ${(e as Error)?.message?.slice(0, 80)}`)
+    gapLog(c, "expense delete not enqueued", row?.id, e)
     return { status: "skipped", reason: "emit_failed" }
   }
+}
+
+/* ------------------------------------------------------------------ merchant-visible sync status */
+
+export type ExpenseSyncStatus = "synced" | "pending" | "held" | "not_synced"
+export type ExpenseSync = { status: ExpenseSyncStatus; reason: string | null }
+
+/** ERP's hold codes and Core's own reasons as one short code: period_closed, duplicate_reference, already_reversed, unmapped_category, pre_ledger, ... */
+export function syncReasonOf(raw: unknown): string {
+  const s = String(raw ?? "")
+  const m = /:(period_closed|duplicate_reference|already_reversed)$/.exec(s)
+  if (m) return m[1]
+  return s === "closed_period" ? "period_closed" : s || "held"
+}
+
+const ofRow = (r: any, all: any[]): ExpenseSync => {
+  if (r.status === "applied") return { status: "synced", reason: null }
+  if (r.status === "failed_permanent") return { status: "held", reason: syncReasonOf(r.last_error_reason) }
+  if (r.status === "skipped") return r.last_error_reason === "pre_ledger" ? { status: "not_synced", reason: "pre_ledger" } : { status: "held", reason: syncReasonOf(r.last_error_reason) }
+  const dead = all.find((o) => (r.depends_on ?? []).includes(o.event_id) && o.status === "failed_permanent")
+  return dead ? { status: "held", reason: syncReasonOf(dead.last_error_reason) } : { status: "pending", reason: null }
+}
+
+/** The sync state of one expense from its outbox rows (pure). `not_synced` with reason never_sent or out_of_date is a gap reconcileExpenses repairs. */
+export function syncStatusOf(expense: any, rows: any[] = []): ExpenseSync {
+  const recs = rows.filter((r) => r.type === "expense.recorded"), revs = rows.filter((r) => r.type === "expense.reversed")
+  const last = recs[recs.length - 1]
+  if (expense.deleted_at) {
+    if (!last) return { status: "not_synced", reason: "not_in_ledger" }
+    const del = revs[revs.length - 1]
+    if (del && del.payload?.original_event_id === last.event_id) return ofRow(del, rows)
+    return last.status === "failed_permanent" || last.status === "skipped" ? ofRow(last, rows) : { status: "not_synced", reason: "out_of_date" }
+  }
+  if (!last) return { status: "not_synced", reason: "never_sent" }
+  if (last.status === "failed_permanent" || last.status === "skipped") return ofRow(last, rows)
+  const rev = revs.filter((r) => r.payload?.original_event_id === last.event_id).pop()
+  if (rev) return rev.status === "failed_permanent" ? ofRow(rev, rows) : { status: "not_synced", reason: "out_of_date" }
+  if (!sameAsLedger(expense, { payload: last.payload } as any)) return { status: "not_synced", reason: "out_of_date" }
+  return ofRow(last, rows)
+}
+
+/**
+ * Additive `erp_sync: { status, reason }` on expense views, only when the emitter is on and the business has a ledger (otherwise the
+ * views are returned untouched, byte for byte). Never throws.
+ */
+export async function attachErpSync<T extends { id: string }>(c: any, tenantId: string, rows: any[], views: T[], env: NodeJS.ProcessEnv = process.env): Promise<T[]> {
+  if (!expenseEmitterEnabled(env)) return views
+  try {
+    if (!(await erpBusinessOf(c, tenantId))) return views
+    const byId = await outboxRowsOf(c, tenantId, rows.filter(isCompanyExpense).map((r) => r.id))
+    return views.map((v, i) => (isCompanyExpense(rows[i]) ? { ...v, erp_sync: syncStatusOf(rows[i], byId.get(rows[i].id)) } : v))
+  } catch {
+    return views
+  }
+}
+
+/* ------------------------------------------------------------------ reconcile and backfill */
+
+export type ReconcileOptions = { tenantId: string; dryRun?: boolean; limit?: number }
+const RECON_SAMPLE = 50
+
+/**
+ * Closes the ledger gaps of one business, explicitly and idempotently; nothing calls it by itself (see scripts/reconcile-erp-expenses.ts).
+ * It covers expenses made while the emitter was off (the backfill, only expenses dated on or after the books start), an enqueue that
+ * failed after the commit, an edit or delete that was not sent, and a reversal whose re-record is missing. Deterministic ids make a
+ * second run a no-op. A record ERP holds (dead letter, closed period) is left for a person. `dryRun` (the default) writes nothing.
+ */
+export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS.ProcessEnv = process.env) {
+  const dryRun = o.dryRun !== false
+  if (!expenseEmitterEnabled(env)) return { status: "skipped" as const, reason: "expense_emitter_off" }
+  const g = await gate(c, o.tenantId, env)
+  if (!isGate(g)) return g
+  const biz = await erpBusinessOf(c, o.tenantId)
+  if (!biz?.books_start_at) return { status: "skipped" as const, reason: "no_ledger" }
+  const tz = g.tenant.timezone ?? "Asia/Bahrain"
+  const limit = Math.min(Math.max(o.limit ?? 500, 1), 2000)
+  const { rows: exps } = await pg(c).raw(
+    `select id, tenant_id, vendor_id, source, currency_code, expense_date, amount::text as amount, category, description, payment_method, vat_amount::text as vat_amount, vat_recoverable, revision, created_at, deleted_at
+       from foulad_expense where tenant_id = ? and vendor_id is null and coalesce(source, 'manual') = 'manual' and expense_date >= ? order by created_at asc, id asc limit ?`,
+    [o.tenantId, localDate(new Date(biz.books_start_at), tz), limit + 1])
+  const truncated = exps.length > limit
+  const batch = exps.slice(0, limit)
+  const byId = await outboxRowsOf(c, o.tenantId, batch.map((e: any) => e.id))
+  const plan: Array<{ id: string; action: "record_missing" | "re_record_stale" | "re_record_missing" | "reverse_deleted" }> = []
+  for (const e of batch) {
+    const rows = byId.get(e.id), live = liveOf(rows)
+    if (e.deleted_at) { if (live?.in_ledger) plan.push({ id: e.id, action: "reverse_deleted" }); continue }
+    if (!live) plan.push({ id: e.id, action: "record_missing" })
+    else if (live.in_ledger && !sameAsLedger(e, live)) plan.push({ id: e.id, action: "re_record_stale" })
+    else if (live.reversed && !(rows ?? []).some((r) => r.event_id === expenseReRecordedEventId(e.id, Number(e.revision)))) plan.push({ id: e.id, action: "re_record_missing" })
+  }
+  const counts: Record<string, number> = {}
+  for (const p of plan) counts[p.action] = (counts[p.action] ?? 0) + 1
+  const summary = { status: "ok" as const, dry_run: dryRun, scanned: batch.length, truncated, gaps: plan.length, counts, sample: plan.slice(0, RECON_SAMPLE), enqueued: 0, failed: 0 }
+  if (dryRun) return summary
+  const x: ExpenseActorCtx = { tenantId: o.tenantId, actor: { type: "system", id: "expense-reconcile" } }
+  const byExpense = new Map<string, any>(batch.map((e: any) => [e.id, e]))
+  for (const p of plan) {
+    const e = byExpense.get(p.id)
+    try {
+      const out = await underLock(c, o.tenantId, p.id, async () => {
+        const live = await liveRecord(c, o.tenantId, p.id)
+        if (p.action === "record_missing") return live ? { status: "skipped" } : { status: "enqueued", r: await record(c, g, x, e, expenseRecordedEventId(p.id), env) }
+        if (p.action === "reverse_deleted") return applyDelete(c, x, e, live, env)
+        if (p.action === "re_record_missing") return { status: "enqueued", r: await record(c, g, x, e, expenseReRecordedEventId(p.id, Number(e.revision)), env) }
+        return live ? applyEdit(c, g, x, live, e, Number(e.revision), env) : { status: "skipped" }
+      })
+      if (out.status === "enqueued") summary.enqueued++
+    } catch (err) {
+      summary.failed++
+      gapLog(c, `reconcile ${p.action} failed`, p.id, err)
+    }
+  }
+  return summary
 }
 
 export { erpContractViolation }
