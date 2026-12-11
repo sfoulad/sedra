@@ -5,7 +5,7 @@ import type { Breach } from "../types"
 /**
  * Ali: a published product with no stock at all (every variant, every location) that sold in the last 30 days. Prepares hiding it from
  * the storefront (status draft) as an action the person runs (reversible; the preview says so), plus a task to publish it again once
- * restocked. Ali never changes the product itself. Not offered when sales cannot be read in full.
+ * restocked. Ali does not run it: Ali's skills declare reads only, and hide_product is the one non-task prepared action. The person runs it as themselves, so no second approval applies (only AI assistants and integrations need approval, and only to publish). Not offered when sales cannot be read in full.
  */
 export default defineSkill({
   key: "inventory.hide_out_of_stock",

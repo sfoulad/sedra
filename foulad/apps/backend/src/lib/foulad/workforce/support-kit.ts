@@ -63,7 +63,7 @@ export async function loadConversations(ctx: any, o: { status?: string; escalate
 }
 
 /** Order facts for the link between a conversation and its order (no customer or contact data). Null when unreadable. */
-export type OrderFacts = { id: string; label: string; status: string | null; fulfillment: string | null; payment: string | null; preparation: string | null; currency: string; paid: number; refunded: number; delivered_at: string | null; items: string[] }
+export type OrderFacts = { id: string; label: string; status: string | null; fulfillment: string | null; payment: string | null; preparation: string | null; currency: string; paid: number; refunded: number; delivered_at: string | null; items: string[]; /** Line items with their value (the order's own totals), for previews. */ lines?: { title: string; quantity: number; total: number | null }[] }
 export async function orderFacts(ctx: any, id: string): Promise<OrderFacts | null> {
   const r: any = await ctx.tryCall("orders.get", { id })
   if (!r?.ok || !r.data) return null
@@ -73,6 +73,10 @@ export async function orderFacts(ctx: any, id: string): Promise<OrderFacts | nul
     id: String(o.id ?? id), label: orderRef(o.display_id ?? ""), status: o.status ?? null, fulfillment: o.fulfillment_status ?? null, payment: o.payment_status ?? null, preparation: o.preparation_status ?? null,
     currency: String(o.currency_code ?? "").toUpperCase(), paid: Number(o.paid_total ?? 0), refunded: Number(o.refunded_total ?? 0), delivered_at: delivered,
     items: (o.items_detail ?? o.items ?? []).map((i: any) => String(i?.title ?? "").slice(0, 120)).filter(Boolean),
+    lines: (o.items_detail ?? o.items ?? []).filter((i: any) => i?.title).map((i: any) => {
+      const q = Number(i.quantity), t = Number(i.total ?? (Number.isFinite(Number(i.unit_price)) && i.unit_price != null ? Number(i.unit_price) * (Number.isFinite(q) ? q : 1) : NaN))
+      return { title: String(i.title).slice(0, 120), quantity: Number.isFinite(q) && q > 0 ? q : 1, total: i.total != null || i.unit_price != null ? (Number.isFinite(t) ? t : null) : null }
+    }),
   }
 }
 /** Up to `max` order lookups for a list of conversations, one per distinct order, never more (each is one read). */

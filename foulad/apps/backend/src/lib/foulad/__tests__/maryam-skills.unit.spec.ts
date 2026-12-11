@@ -340,3 +340,43 @@ describe("prepared action edits", () => {
     expect(bad("support.conversations.update", { conversation_id: "c", status: "resolved", reason: "done" }, { status: "closed" })).toBe("edit_not_allowed")
   })
 })
+
+describe("Maryam review follow-ups", () => {
+  const req = (id: string, status: string, days: number) => ({ id, order_id: "ord_1", order_display_id: 1001, kind: "return", status, status_label: { en: status, ar: status }, requested_at: hoursAgo(days * 24), reason: "x" })
+  it("the refund preview lists the order's line items with their values and keeps the amount non-editable", async () => {
+    const items = [{ title: "Oud Oil", quantity: 2, total: 12 }, { title: "Rose Water", quantity: 1, unit_price: 8 }]
+    const { ctx, skill } = fake("support.return_refund_backlog", { caps: { "orders.customer_requests.list": { requests: [req("rq_acc", "accepted", 5)], count: 1 }, "orders.get": order({ paid_total: 20, items_detail: items }), "support.conversations.list": list([]) } })
+    const [refund] = adviceOf((await skill.evaluate!(ctx)).breaches[0]).prepared
+    expect(refund.preview.en).toContain("Oud Oil x2 (12.000 BHD)")
+    expect(refund.preview.en).toContain("Rose Water x1 (8.000 BHD)")
+    expect(refund.preview.ar).toContain("Oud Oil x2")
+    expect(refund.preview.ar).toMatch(AR)
+    expect(refund.input.amount).toBe("20.000")
+    expect(editableOf("orders.refund", refund.input).map((e: any) => e.field)).toEqual(["note"])
+  })
+  it("no skill or the engine ever executes a prepared reply or action: replies are only prepared", async () => {
+    const fs = await import("fs"), path = await import("path")
+    const dir = path.join(__dirname, "../workforce")
+    const files = [...fs.readdirSync(path.join(dir, "skills")).filter((f: string) => f.startsWith("support-")).map((f: string) => path.join(dir, "skills", f)), path.join(dir, "support-kit.ts"), path.join(dir, "engine.ts")]
+    for (const f of files) expect(fs.readFileSync(f, "utf8")).not.toMatch(/executeAction|workforce\.actions\.run/)
+    const rows = [conv("cnv_a", { wait: 30, order: "ord_1", tags: ["complaint"], over: { priority: "urgent" } })]
+    let prepared = 0
+    for (const k of MARYAM) {
+      const { ctx, skill, calls } = fake(k, { caps: { "support.conversations.list": list(rows), "orders.get": order(), "orders.customer_requests.list": { requests: [req("rq_a", "accepted", 5)], count: 1 } } })
+      if (!skill.evaluate) continue
+      const ev = await skill.evaluate(ctx)
+      for (const c of calls) expect(NEVER_DECLARED).not.toContain(c.cap)
+      for (const b of ev.breaches) for (const p of adviceOf(b).prepared ?? []) { prepared++; if (p.capability === "support.messages.send") expect(p.requires_approval).toBe(false) }
+    }
+    expect(prepared).toBeGreaterThan(0)
+  })
+  it("memory.assignments.save is only reached through the shared taskAction helper", async () => {
+    const fs = await import("fs"), path = await import("path")
+    const dir = path.join(__dirname, "../workforce")
+    const files = [...fs.readdirSync(path.join(dir, "skills")).filter((f: string) => f.startsWith("support-")).map((f: string) => path.join(dir, "skills", f)), path.join(dir, "support-kit.ts")]
+    for (const f of files) expect(fs.readFileSync(f, "utf8")).not.toMatch(/capability:\s*["']memory\.assignments\.save["']/)
+    expect(fs.readFileSync(path.join(dir, "support-kit.ts"), "utf8")).toMatch(/taskAction\(\{/)
+    expect(fs.readFileSync(path.join(dir, "advice.ts"), "utf8")).toMatch(/capability: "memory\.assignments\.save"/)
+    for (const f of files.filter((x: string) => !x.endsWith("support-kit.ts"))) expect(fs.readFileSync(f, "utf8")).not.toMatch(/\btaskAction\b/)
+  })
+})
