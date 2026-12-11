@@ -25,6 +25,7 @@ jest.setTimeout(240 * 1000)
  * The ledger legs (inventory value, COGS, revenue, VAT, receivable) are ERP's and are pending until ERP confirms the wire names (Q1, Q2)
  * and partial invoicing exists (Q3): see the `it.todo` entries.
  */
+/** The process-wide flag is only set by tests that need the capability hooks; tests that call the recorders pass `ON` explicitly, so the (async) event subscriber never races them. */
 const GOLDEN = { baselineUnits: 10, unitCost: "2.000", sale: { units: 4, remainingUnits: 6, inventory: "12.000", cogs: "8.000" }, partial: { day1: { units: 1, remaining: 9, inventory: "18.000", cogs: "2.000" }, day3: { units: 3, remaining: 6, inventory: "12.000", cogs: "8.000" } } }
 const value = (units: number) => MathBN.mult(units, GOLDEN.unitCost).toNumber().toFixed(3)
 
@@ -160,7 +161,6 @@ medusaIntegrationTestRunner({
 
       it("golden single step: fulfilling 4 of the 10 baseline units records one sale of -4; replay and cancellation behave", async () => {
         await ledger()
-        flag(true)
         const o = await order(GOLDEN.sale.units)
         const f = await fulfil(o)
         const first = await recordFulfilment(c(), o.id, f, ON)
@@ -189,7 +189,6 @@ medusaIntegrationTestRunner({
 
       it("golden partial delivery: 1 then 3 units are two sales with exact running quantities", async () => {
         await ledger()
-        flag(true)
         const o = await order(4)
         const f1 = await fulfil(o, GOLDEN.partial.day1.units)
         await recordFulfilment(c(), o.id, f1, ON)
@@ -208,13 +207,11 @@ medusaIntegrationTestRunner({
 
       it("reconciliation: dry run reports missing, misordered, chain breaks and gaps per variant and changes nothing; apply repairs only what is missing", async () => {
         await ledger()
-        flag(true)
         const o = await order(2)
         const f1 = await fulfil(o, 1)
         await recordFulfilment(c(), o.id, f1, ON)
-        flag(false) // the subscriber is off from here: this fulfilment is missed
+        // f2 is never recorded: the process-wide flag stays off in this test, so the event subscriber cannot race the explicit calls.
         const f2 = await fulfil(o, 1)
-        flag(true)
         const a: any = await recordMovement(c(), base({ inventoryItemId: ctx.mug.item, movementId: "mv_chain_a_0001", sourceRef: "adj:ca", quantity: 5, stockBefore: 5, stockAfter: 10 }), ON)
         await recordMovement(c(), base({ inventoryItemId: ctx.mug.item, movementId: "mv_chain_b_0001", sourceRef: "adj:cb", quantity: 3, stockBefore: 12, stockAfter: 15, effectiveAt: new Date(Date.now() - 36e5) }), ON) // chain break (10 vs 12) and earlier than its predecessor
         expect(a.status).toBe("created")
