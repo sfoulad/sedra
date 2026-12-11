@@ -1,0 +1,3 @@
+business profile: phone and email OTP verification of the business contact
+
+- Business platform. New `GET/POST /sedra/app/businesses/{t}/profile/contact-verification[/{phone|email}/start|confirm]` and an additive `contact_verification` object on the business profile (phone_verified_at, email_verified_at, verified values). Additive only; commercial activation, business verification and checkout are unchanged. Both channels are off by default (SEDRA_BUSINESS_EMAIL_OTP, SEDRA_BUSINESS_PHONE_OTP); no real SMS is sent (test numbers only until the owner activates SMS). New table foulad_business_contact_verification. Contract: docs/contracts/business-profile.md. Confirmation is human-only (MCP exemption); the verified state is readable through business.profile.get.
