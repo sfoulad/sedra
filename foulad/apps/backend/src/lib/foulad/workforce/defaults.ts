@@ -96,7 +96,15 @@ export const WORKFORCE_DEFAULT_SKILLS: DefaultEntry[] = [
   { skill_key: "finance.data_integrity", classification: "safe", default: "on", reason: `Reads balance sheet, trial balance and sync status; adds review tasks. Changes nothing in the books. ${INTERNAL}` },
   { skill_key: "finance.monthly_briefing", classification: "safe", default: "on", reason: `Reads ledger reports and sends one briefing a month to owners and managers. No AI, no writes. ${INTERNAL}` },
   { skill_key: "sales.discount_impact", classification: "safe", default: "on", reason: `Reads promotion performance and the sales summary; reports a large discount share. ${INTERNAL}` },
-  { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo or description. It edits nothing and publishes nothing. ${INTERNAL}` },
+  { skill_key: "marketing.product_content_check", classification: "safe", default: "on", reason: `Reads the catalogue; tells the team about products with no photo, description or Arabic text and prepares suggested text for a person to edit and save. It edits and publishes nothing itself. ${INTERNAL}` },
+  { skill_key: "marketing.seasonal_campaign_preview", classification: "safe", default: "on", reason: `Reads the commerce calendar, campaign proposals and website status; prepares a DRAFT campaign and a DRAFT website announcement for the person to run. It schedules and publishes nothing. ${INTERNAL}` },
+  { skill_key: "marketing.campaign_review", classification: "safe", default: "on", reason: `Reads draft campaigns; prepares a private preview link and the scheduling approval a person gives. It schedules nothing itself. ${INTERNAL}` },
+  { skill_key: "marketing.website_draft_review", classification: "safe", default: "on", reason: `Reads the website draft and its differences from the live site; prepares a preview link and the publishing approval a person gives. It publishes nothing itself. ${INTERNAL}` },
+  { skill_key: "marketing.storefront_health", classification: "safe", default: "on", reason: `Reads the website; flags a stale site, missing home sections or no search description and adds a task. It changes nothing. ${INTERNAL}` },
+  { skill_key: "marketing.seasonal_offer_draft", classification: "safe", default: "on", reason: `Reads campaign proposals and promotions; only where a maximum discount is set, prepares a DRAFT discount code that lowers no price until a person activates it. ${INTERNAL}` },
+  { skill_key: "marketing.promotion_performance", classification: "safe", default: "on", reason: `Reads promotions and their performance; prepares turning off an unused active code for a person to run. Changes nothing itself. ${INTERNAL}` },
+  { skill_key: "marketing.sales_opportunities", classification: "safe", default: "on", reason: `Reads product performance and the catalogue; suggests featuring an in-stock product with rising sales and adds a task. Changes nothing. ${INTERNAL}` },
+  { skill_key: "marketing.seasonal_outlook", classification: "safe", default: "on", reason: `Reads the commerce calendar; sends one monthly look at the next seasonal moments, Hijri dates marked approximate. No writes. ${INTERNAL}` },
 ]
 
 /** The default for a skill key, or null when it is not classified (an unclassified skill is never switched on). */

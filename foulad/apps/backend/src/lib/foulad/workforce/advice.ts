@@ -8,7 +8,7 @@ import type { L10n, Notice, RecSpec, Severity } from "./types"
  * thresholds' internals or capability names. Stored with each episode (`data.advice`) so the notification, the task and
  * the recommendation all say the same thing, and sent as structured metadata so the apps can present and link it.
  */
-export type AdviceTarget = { screen: string; capability?: string; id?: string }
+export type AdviceTarget = { screen: string; capability?: string; id?: string; /** Several records of the screen (catalog.products): the app filters the list to these ids; where it cannot, it shows the list and the notification still carries each item. */ ids?: string[] }
 /**
  * An action Khalid has prepared for the merchant: the exact capability and input, a plain-language preview, and whether
  * it needs an approval. Khalid never runs it: the merchant runs it as themselves through the normal capability path, so

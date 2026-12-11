@@ -4,6 +4,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { stableHash } from "../keys"
 import { redactDeep } from "../redact"
+import { NOOR_EDITABLE } from "./marketing-editables"
 
 /**
  * The shared prepared-action lifecycle (every specialist, every round). A skill puts `prepared` actions on its advice; when the
@@ -32,6 +33,7 @@ export type ActionState = "prepared" | "executing" | "awaiting_approval" | "exec
  */
 type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
 export const EDITABLE_FIELDS: Record<string, Record<string, EditableDef>> = {
+  ...NOOR_EDITABLE,
   "support.conversations.create": {
     subject: { min: 3, max: 140, label: { en: "Subject", ar: "الموضوع" } },
     text: { min: 1, max: 4000, label: { en: "Message", ar: "الرسالة" } },
