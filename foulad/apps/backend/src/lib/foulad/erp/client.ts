@@ -108,10 +108,11 @@ export type ErpOutcome =
   | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable refusal code, only from EXPENSE_HOLD_CODES (a closed allowlist; never free text). */ code?: string }
 
 /**
- * The ERP refusal codes of expense events that are held for a person, never retried: a filed period, a repeated supplier
- * invoice, a second reversal (erp-expenses.md in sedra-erp). Only these words are kept; the outbox reads them for expense.* rows only.
+ * The ERP refusal codes of expense events (the `rejected` codes documented in erp-expenses.md in sedra-erp) that are held for a person, never retried. Only these words are kept; the outbox reads them for expense.* rows only.
  */
-export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set(["period_closed", "duplicate_reference", "already_reversed"])
+export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
+  "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
+])
 
 /** The dead-letter reason of a permanent refusal: ERP's hold code is appended for expense.* rows only; every other type keeps its reason. */
 export const permanentReason = (type: unknown, outcome: { reason: string; code?: string }) => (String(type).startsWith("expense.") && outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)

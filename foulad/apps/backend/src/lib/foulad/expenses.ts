@@ -9,7 +9,7 @@ import { parseMoney } from "./finance/money"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
 import { hasRole, vendorScopeIn, type Actor } from "./authz"
-import { afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated } from "./erp/expense-emit"
+import { attachErpSync, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated } from "./erp/expense-emit"
 
 /**
  * Merchant expenses: what a business spends (inventory purchases, rent, salaries, utilities, ...), so finance reports
@@ -470,7 +470,8 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
 export async function getExpense(ctx: any, id: string) {
   const r = await scoped(ctx, id, { withDeleted: true })
   const events = await svc(ctx.container).listExpenseEvents({ expense_id: r.id, tenant_id: ctx.tenantId }, { take: 200, order: { created_at: "ASC" } })
-  return { expense: expenseView(r), history: events.map(eventView) }
+  const [view] = await attachErpSync(ctx.container, ctx.tenantId, [r], [expenseView(r)]) // additive erp_sync, only while the emitter is on
+  return { expense: view, history: events.map(eventView) }
 }
 
 export async function expenseAttachment(ctx: { container: C; tenantId: string; vendorId?: string | null }, id: string) {
@@ -505,7 +506,7 @@ export async function listExpenses(ctx: any, f: ExpenseListFilters) {
     filters: Object.fromEntries(Object.entries({ from_date: f.from_date, to_date: f.to_date, category: f.category, payment_method: f.payment_method }).filter(([, v]) => v !== undefined)),
     count, next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
     totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, ...totalsWithVat(x.total, x.recoverable_vat, x.non_recoverable_vat, x.currency_code) })) },
-    expenses: rows.map(expenseView),
+    expenses: await attachErpSync(ctx.container, ctx.tenantId, rows, rows.map(expenseView)),
   }
 }
 
