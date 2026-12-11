@@ -1,0 +1,1 @@
+Admin: `convert-to-merchant` now refuses (409 `already_a_merchant`, `has_accounting_ledger`) a business that is already a real merchant or has an accounting ledger, before any preview or purge. Additive protection.

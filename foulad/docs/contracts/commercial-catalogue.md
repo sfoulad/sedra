@@ -107,3 +107,11 @@ on an older version keep it (pinned versions).
 
 The subscription and usage APIs for a signed-in business are delivered separately. Entitlement keys are defined in
 `docs/commercial-catalog.md`.
+
+## HQ additions (platform admins, additive, 2026-12-10)
+
+- `POST /sedra/app/admin/plans/{code}/migrate` accepts `dry_run: true`: the same body and response (`moved`, `businesses[]` with
+  `from_version`, `skipped[]`) as a preview. Nothing is changed, no audit row, no ledger notification.
+- `GET /sedra/app/admin/payments/queue`: platform-wide queue of verified LIVE merchant payment accounts awaiting approval
+  (`accounts[]`: `id`, `tenant_id`, `business {handle, name}`, `provider`, `mode`, `status`, `verified_at`; oldest first, 200 at most).
+  Approving stays `POST /admin/payments/accounts/{id}/enable` (allowlist, amount cap, reason, audit). No credentials are returned.

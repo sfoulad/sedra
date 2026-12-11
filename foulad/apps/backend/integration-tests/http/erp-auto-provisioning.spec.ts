@@ -8,9 +8,10 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { assignPlan } from "../../src/lib/foulad/plans"
 import { allErpBusinesses, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { erpEligible, erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
+import { erpEligible, erpSyncStatus, reconcilingItems } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { BACKFILL_PER_PASS, maxLedgers, provisionLimits, PROVISION_STARTS_PER_HOUR, provisionPass, requestAutoProvisioning, requestLedger, resetProvisionCapacityBlock } from "../../src/lib/foulad/erp/provision"
+import { ensureSynthetic, SYNTHETIC } from "../../src/migration-scripts/erp-pool-validation-businesses"
 import { erpSetupStatus } from "../../src/lib/foulad/erp/setup"
 import { syncSetupNotice } from "../../src/lib/foulad/erp/notice"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
@@ -135,6 +136,18 @@ medusaIntegrationTestRunner({
       })
 
       /* ------------------------------------------------------------------ backfill */
+
+      it("pool validation businesses: the deploy script requests their ledgers once, so the provisioner has them to consider; real merchants get none", async () => {
+        const first = await ensureSynthetic(c(), ON)
+        expect(first.map((x) => [x.handle, x.ledger])).toEqual(SYNTHETIC.map((x) => [x.handle, "requested"]))
+        const again = await ensureSynthetic(c(), ON)
+        expect(again.map((x) => x.ledger)).toEqual(["exists", "exists", "exists"])
+        for (const x of first) expect((await rowOf(x.id))?.state).toBe("requested")
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+        const out = await provisionPass(c(), { env: ON, config: CFG as any, startsPerPass: 5, deps: noGateway as any })
+        expect(out.considered).toBe(3)
+        expect(await rowOf(t.A.tenant.id)).toBeUndefined()
+      })
 
       it("the backfill requests a ledger for every eligible business without one, a few per pass, and never changes existing rows", async () => {
         const more: any[] = []
@@ -352,7 +365,7 @@ medusaIntegrationTestRunner({
         expect(((await emitOrderInvoiced(c(), later.id, null, ON)) as any).row.status).toBe("pending")
       })
 
-      it("money moved after the books started on an earlier order is posted or kept for reconciliation, never lost", async () => {
+      it("money moved after the books started on an earlier order is is sent to the books, never lost", async () => {
         const old = await orderOf(t.A)
         await requestAutoProvisioning(c(), ON)
         await new Promise((r) => setTimeout(r, 20))
@@ -362,15 +375,16 @@ medusaIntegrationTestRunner({
         expect(adv.row).toMatchObject({ type: "deposit.received", status: "pending", event_id: "pay_pay_late:advance:capt_pay_late", depends_on: [] })
         expect(adv.row.payload).toMatchObject({ amount: 5, walkin_key: "walkin" })
         expect(adv.row.payload.order_id).toBeUndefined()
-        // A refund after the books started: no document to post it against yet; kept with its figures, flagged.
+        // A refund after the books started on an order placed before them is sent (it posts against Opening Balance Equity),
+        // no longer parked for reconciliation. The invoice of the earlier order stays out of the books (pre_ledger).
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refund_late', 2, '{"value":"2","precision":20}'::jsonb, 'pay_late', 'user_x', 'succeeded', now(), now())`)
         const [ref] = (await emitPaymentRefunded(c(), "pay_late", null, ON)) as any
-        expect(ref.row).toMatchObject({ status: "skipped", last_error_reason: "reconciliation_required" })
-        expect(ref.row.meta).toMatchObject({ reconciliation_required: true, movement: { amount: "2", currency: "bhd", direction: "out" } })
-        // The invoice of the earlier order stays out of the books (pre_ledger).
+        expect(ref.row).toMatchObject({ type: "payment.refunded", status: "pending" })
         expect(((await emitOrderInvoiced(c(), old.id, null, ON)) as any).row).toMatchObject({ status: "skipped", last_error_reason: "pre_ledger" })
-        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 1, dead_letter: 0 })
-        expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(1)
+        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ reconciliation_required: 0, dead_letter: 0 })
+        expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).reconciliation_required).toBe(0)
+        expect((await reconcilingItems(c(), t.A.tenant.id)).count).toBe(0)
+        expect((await reconcilingItems(c(), t.B.tenant.id)).count).toBe(0)
         // The sweep adds nothing more (the advance counts as the capture's fact).
         await sweepMissingFacts(c(), { env: ON, skipMaster: true })
         expect(await erp().listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 20 })).toHaveLength(3)

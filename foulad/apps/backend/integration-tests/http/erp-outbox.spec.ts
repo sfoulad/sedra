@@ -175,6 +175,16 @@ medusaIntegrationTestRunner({
         expect((await byId("ord_order_sys:invoiced")).meta).toMatchObject({ erp_duplicate: true })
       })
 
+      it("the not-ready bypass and its time cap are expense-only: any other event type is dead-lettered at the attempt cap", async () => {
+        await enqInvoice(t.A.tenant.id, "order_not_ready")
+        await ready(t.A.tenant.id)
+        await erp().updateErpOutboxEvents({ id: (await rows())[0].id, attempts: ERP_MAX_ATTEMPTS })
+        const notReady = fake(() => ({ kind: "retryable", reason: "erp_not_ready", status: 503 }))
+        await deliver(notReady.send)
+        expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready" })
+        expect((await rows())[0].meta?.erp_not_ready_since ?? null).toBeNull()
+      })
+
       it("ERP unavailable: the row stays pending with exponential backoff and is retried when due", async () => {
         await enqInvoice(t.A.tenant.id, "order_retry")
         await ready(t.A.tenant.id)

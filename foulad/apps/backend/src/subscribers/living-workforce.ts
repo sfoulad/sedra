@@ -10,7 +10,7 @@ import TenantStockLocationLink from "../links/tenant-stock-location"
  * Wakes the Living Workforce skills that listen to an event (lib/foulad/workforce/engine.ts wake), for the business the
  * event belongs to. Best-effort: never affects the commerce operation; the scheduled tick still guarantees progress.
  */
-export const WORKFORCE_EVENTS = ["order.placed", "order.canceled", "order.fulfillment_created", "payment.captured", "foulad.order.preparation_changed", "foulad.approval.created", "inventory.inventory-level.updated"]
+export const WORKFORCE_EVENTS = ["order.placed", "order.canceled", "order.fulfillment_created", "payment.captured", "foulad.order.preparation_changed", "foulad.approval.created", "inventory.inventory-level.updated", "foulad.customer.request", "foulad.booking.status_changed"]
 
 async function tenantOf(c: any, name: string, data: any): Promise<{ tenantId: string; ref: string } | null> {
   if (data?.tenant_id && name.startsWith("foulad.")) return { tenantId: data.tenant_id, ref: String(data.id ?? data.order_id ?? "") }

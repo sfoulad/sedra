@@ -105,7 +105,29 @@ export type ErpOutcome =
   | { kind: "applied"; document: string; status: number; duplicate: boolean; /** The `quotation` block ERP returns with quotation events (ERP-computed totals and status). */ result?: Record<string, unknown> }
   | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
   | { kind: "retryable"; reason: string; status: number | null }
-  | { kind: "permanent"; reason: string; status: number | null }
+  | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable `rejected` code, verbatim, only when it is a plain lowercase code word (never free text). */ code?: string }
+
+/**
+ * The ERP `rejected` codes Core knows by name (the codes documented in erp-expenses.md in sedra-erp). Any 422 `rejected` carries its
+ * code into an expense.* dead-letter reason, known or not (see classifyResponse); this set only decides which codes the merchant
+ * vocabulary shows as themselves (syncReasonOf), the rest read `rejected_other`.
+ * `tax_registration_unknown` is the code ERP confirmed for a tax-registration status it cannot determine: held for a person, never retried. Further
+ * codes can be added without a deploy through SEDRA_ERP_EXPENSE_HOLD_CODES (comma separated, plain code words).
+ */
+export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
+  "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
+  "tax_registration_unknown",
+])
+const CODE_WORD = /^[a-z][a-z0-9_]{1,39}$/
+export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> => {
+  const extra = String(env.SEDRA_ERP_EXPENSE_HOLD_CODES ?? "").split(",").map((x) => x.trim()).filter((x) => CODE_WORD.test(x))
+  return extra.length ? new Set([...EXPENSE_HOLD_CODES, ...extra]) : EXPENSE_HOLD_CODES
+}
+/** ERP is up but its expense migration has not finished: not a refusal. Retried with backoff, never dead-lettered. */
+export const ERP_NOT_READY = "erp_not_ready"
+
+/** The dead-letter reason of a permanent refusal: ERP's hold code is appended for expense.* rows only; every other type keeps its reason. */
+export const permanentReason = (type: unknown, outcome: { reason: string; code?: string }) => (String(type).startsWith("expense.") && outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
 
 /** A safe reason suffix: Frappe's exception class name (never its message). */
 const excType = (body: any) => {
@@ -124,24 +146,27 @@ const errWord = (m: any) => {
 }
 
 /** Pure classification of a gateway answer to apply_event (status and parsed JSON body, or null). */
-export function classifyResponse(status: number, body: any): ErpOutcome {
+export function classifyResponse(status: number, body: any, eventType?: unknown): ErpOutcome {
   const m = unwrap(body)
   if (status >= 200 && status < 300) {
     const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
     const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
     return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
+  // Scoped to expense.* events: every other event type (and any call without an event type) classifies exactly as before.
+  if (String(eventType ?? "").startsWith("expense.") && (status === 422 || status === 503) && (m?.code === "migration_not_ready" || m?.error === "migration_not_ready")) return { kind: "retryable", reason: ERP_NOT_READY, status }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
   if (status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
-  return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status }
+  const code = status === 422 && m?.error === "rejected" && typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
+  return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string> }>
 
-export type ErpSendOptions = { fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
+export type ErpSendOptions = { eventType?: string; fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
 
 export type Transport = { kind: "response"; status: number; body: any } | { kind: "retryable" | "permanent"; reason: string; status: null }
 
@@ -179,7 +204,7 @@ export async function transport(cfg: ErpGatewayConfig, method: "GET" | "POST", p
 /** Sends one signed apply_event style call. Never throws: every failure becomes an outcome with a reason code. */
 export async function sendSigned(cfg: ErpGatewayConfig, method: "GET" | "POST", path: string, business: string, body: Buffer, opts: ErpSendOptions = {}): Promise<ErpOutcome> {
   const t = await transport(cfg, method, path, business, body, opts)
-  return t.kind === "response" ? classifyResponse(t.status, t.body) : t
+  return t.kind === "response" ? classifyResponse(t.status, t.body, opts.eventType) : t
 }
 
 /** The actor sent to ERP: `{user_id, role}` matching ^[A-Za-z0-9_.:@-]{1,64}$ (ERP stores it on the document). */
@@ -208,7 +233,7 @@ export function applyEventBody(event: Record<string, unknown>, actor: ErpWireAct
 }
 
 export function applyEvent(cfg: ErpGatewayConfig, business: string, event: Record<string, unknown>, actor: ErpWireActor, correlationId: string, opts: ErpSendOptions = {}) {
-  return sendSigned(cfg, "POST", APPLY_EVENT_PATH, business, applyEventBody(event, actor, correlationId), { requestId: correlationId, ...opts })
+  return sendSigned(cfg, "POST", APPLY_EVENT_PATH, business, applyEventBody(event, actor, correlationId), { requestId: correlationId, eventType: String(event.type ?? ""), ...opts })
 }
 
 /** Provisioning agent states (sedra-erp provisioning/agent.py): requested, db_ready, registered, configured, active. */
@@ -324,10 +349,10 @@ export async function feedEvents(cfg: ErpGatewayConfig, business: string, after:
 }
 
 /** The read-only reports ERP computes from a business's own ledger (sedra-erp endpoint/sedra_erp/reports.py REPORTS). */
-export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets"] as const
+export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "readiness"] as const
 export type ErpReportName = (typeof ERP_REPORTS)[number]
 /** Reports for which ERP requires from_date (reports.py NEEDS_FROM). */
-export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow"]
+export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "customer_payment_behaviour", "product_profitability", "customer_profitability"]
 export type ErpReportRequest = { report: ErpReportName; to_date: string; from_date?: string; account?: string; party_id?: string; statement_balance?: string | number }
 export type ErpReportResult =
   | { kind: "ok"; report: Record<string, unknown> }

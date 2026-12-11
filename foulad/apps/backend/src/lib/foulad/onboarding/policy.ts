@@ -82,6 +82,8 @@ const BAHRAIN: CountryConfigT = CountryConfig.parse({
 })
 
 export const POLICY_DEFAULTS = {
+  /** Platform pause of NEW accounting ledger starts for real merchants (HQ control; ledgers already running are never touched). */
+  accounting_provisioning_paused: false as boolean,
   /**
    * "public" lets any eligible verified account register (owner decision 2026-12-05: public self-service registration);
    * "invitation_only" needs a registration invitation.
@@ -134,6 +136,7 @@ export const POLICY_DEFAULTS = {
 export type Policy = typeof POLICY_DEFAULTS
 
 const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
+  accounting_provisioning_paused: z.boolean(),
   registration_mode: z.enum(["public", "invitation_only"]),
   free_business_limit: z.number().int().min(0).max(100),
   free_plan_code: z.string().max(60).nullable(),

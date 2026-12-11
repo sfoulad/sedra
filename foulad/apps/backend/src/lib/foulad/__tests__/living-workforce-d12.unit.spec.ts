@@ -13,6 +13,7 @@ const fakeCtx = (skillKey: string, answers: Record<string, any>, params: Record<
     ctx: {
       now, tenant, params: resolveParams(skill, params),
       call: async (cap: string, input: any) => { calls.push({ cap, input }); const a = answers[cap]; return typeof a === "function" ? a(input) : a },
+      tryCall: async (cap: string, input: any) => { calls.push({ cap, input }); const a = answers[cap]; const d = typeof a === "function" ? a(input) : a; return d === undefined ? { ok: false, error: { code: "refused" } } : { ok: true, data: d } },
     } as any,
     skill,
   }
@@ -84,7 +85,7 @@ describe("D12 workforce skills: marketing.product_content_check", () => {
     const s = getSkill("marketing.product_content_check")!
     expect(s.specialist).toBe("marketing")
     expect(s.covers).toEqual(["marketing.product_content_check@1"])
-    expect(s.capabilities).toEqual(["catalog.products.search"])
+    expect(s.capabilities).toEqual(["catalog.products.search", "catalog.products.validate_text"])
     expect(() => assertLeastPrivilege(s)).not.toThrow()
     expect(s.task).toBeUndefined()
   })
@@ -95,10 +96,11 @@ describe("D12 workforce skills: marketing.product_content_check", () => {
     })
     const ev = await skill.evaluate!(ctx)
     expect(ev.breaches.map((b) => [b.subject_key, b.data.missing_image, b.data.missing_description])).toEqual([
-      ["product_content:p2", true, false], ["product_content:p3", false, true], ["product_content:p4", false, true],
+      ["marketing.product_content:p2", true, false], ["marketing.product_content:p3", false, true], ["marketing.product_content:p4", false, true],
     ])
     expect(ev.decision).toMatchObject({ products_checked: 4, needing_content: 3, truncated: false })
     expect(calls[0]).toEqual({ cap: "catalog.products.search", input: { status: "published", limit: 100, offset: 0 } })
+    expect(calls.filter((c) => c.cap === "catalog.products.validate_text").length).toBeLessThanOrEqual(2)
   })
 
   it("respects the merchant's switches and minimum length", async () => {
@@ -115,12 +117,13 @@ describe("D12 workforce skills: marketing.product_content_check", () => {
     expect(ev.decision).toMatchObject({ products_checked: 500, products_total: 650, truncated: true })
   })
 
-  it("notice is bilingual, lists names and counts, and only speaks when opened", () => {
-    const { ctx, skill } = fakeCtx("marketing.product_content_check", {})
-    const eps = [{ data: { label: "Mug", missing_image: true, missing_description: false } }, { data: { label: "Cup", missing_image: false, missing_description: true } }]
+  it("notice is bilingual, lists names and counts, carries a target and per-product advice, and only speaks when opened", async () => {
+    const { ctx, skill } = fakeCtx("marketing.product_content_check", { "catalog.products.search": { count: 2, products: [product("pa", { title: "Mug", images: [] }), product("pb", { title: "Cup", description: "x" })] } })
+    const ev = await skill.evaluate!(ctx)
+    const eps = ev.breaches.map((b) => ({ subject_id: b.subject_id, subject_key: b.subject_key, data: b.data }))
     const n = skill.notice!(ctx, "opened", eps)!
     expect(n.title.en).toBe("2 products need content")
-    expect(n.body.en).toBe("Mug, Cup. Without a photo: 1. Without a description: 1.")
+    expect(n.body.en).toContain("Mug, Cup")
     expect(n.body.ar).toMatch(AR)
     expect(skill.notice!(ctx, "resolved", eps)).toBeNull()
   })

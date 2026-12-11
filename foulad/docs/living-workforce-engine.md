@@ -58,6 +58,23 @@ Same engine, same switch (on by default; kill switch `SEDRA_DISABLE_LIVING_WORKF
 | `manager.large_order_review` | manager | `manager.large_order_review@1` | Order and preparation events, every 30 minutes | Reads `orders.list`. Tells the managers and owners once when an order at or above the merchant's amount (`amount`, business currency, default 500) is still being prepared. Resolves when the order is ready, fulfilled or canceled. Orders in another currency are skipped, never converted or added. Sandbox orders of a real business are ignored. Changes nothing. |
 | `marketing.product_content_check` | marketing | `marketing.product_content_check@1` | Daily | Reads `catalog.products.search` (published products, up to 500). Tells the team once about products with no photo (`check_images`) or no or a very short description (`check_description`, `min_description_length`, default 30). Resolves when the product is fixed, unpublished or deleted. Never edits a product and never writes text. |
 
+## Khalid round 1 skills (Business Operations; deterministic, reads plus tasks and recommendations)
+
+Round 1 of the specialist intelligence layer. Same engine, same switch, same rules (least privilege, notify once per episode, resolve when the condition clears, per-business notification budget). Every notification and recommendation says what happened, why it matters, what Khalid recommends, which specialist can help and what the merchant can do, in plain business language and both languages (`workforce/advice.ts`). The structured form travels in the notification data (`advice`, `related_specialist`, `target`) next to the existing `route` and `deep_link`, so the existing Inbox, Activity, Talk, task, approval and performance screens present them without a new contract. Recommendations are recorded through `memory.recommendations.propose` (a person accepts or declines; nothing is executed). Nothing is said without enough real data.
+
+| Skill | Covers (catalogue) | Trigger | Reads | Output |
+| --- | --- | --- | --- | --- |
+| `manager.team_watch` | `manager.workforce_health@1`, `manager.handoff_coordinator@1` (coordination: blocked and overdue work, specialists missing a target) | Hourly | `workforce.performance.get`, `memory.assignments.list` | Owner and manager notice per issue; never retries, cancels or reassigns |
+| `manager.objective_pace_watch` | `manager.objective_pace_watch@1` | Orders, payments, every 2 hours | `memory.objectives.list`, `memory.objectives.progress` | Owner notice, recommendation, firmer reminder at 75% of the period |
+| `manager.sales_anomaly_watch` | `manager.sales_anomaly_watch@1` | Daily (09:30) | `reports.sales_summary` | Owner notice and recommendation for an unusually low (risk) or high (opportunity) day |
+| `manager.financial_health_watch` | additional (accounting and refunds) | Payments, every 3 hours | `finance.installments.outstanding`, `accounting.sync_status`, `reports.sales_summary` | Overdue instalments, books out of sync, refunds waiting to post, high refund share; silent where accounting is not active |
+| `manager.setup_readiness` | `manager.setup_readiness@1` plus accounting readiness | Every 6 hours | `business.setup.status`, `accounting.setup_status` | One reminder per open required step after a grace period; follows up accounting that stayed unresolved |
+| `manager.continuity_watch` | additional (subscription and verification) | Every 6 hours | `subscription.get`, `business.verification.status` | Past due, ending trial or period, expiring or expired verification; changes and charges nothing |
+| `manager.policy_guard` | `manager.policy_guard@1` | New approvals, every 30 minutes | the business's pending approvals, `memory.policies.check` | Owner notice when a pending request breaks a policy; advisory only |
+| `manager.strategic_insights` | `manager.strategic_insights@1` | First days of each month | `reports.sales_summary` | Monthly summary and up to three recommendations; optional AI sentence (`ai_assist`, off by default) only where native AI admits the business |
+
+Coverage of the twelve original Khalid skills: daily briefing (`manager.daily_briefing`), approval expiry and pending approvals digest (`manager.approvals_watch`), large order review (`manager.large_order_review`), and the eight above cover eleven; the weekly and monthly review is the existing Business Workspace job (`sedra-business-workspace`, `prepareReview`, one pack per period, managers notified), kept as is. Workforce health failures also appear in the daily briefing line. Not built: starting a dependent skill run automatically when another completes (no skill declares a dependency today).
+
 ## Default skill configuration (owner decision 2026-12-03)
 
 One reusable configuration for every business (Midad, Sedra Marketplace, Foulad Store, qa-shop and every future
@@ -77,13 +94,36 @@ check before every apply fail otherwise).
 | --- | --- | --- | --- |
 | `inventory.stock_watch` | safe | on | Reads stock; restock task for the team. |
 | `sales.preparation_watch` | safe | on | Reads orders; late-preparation alert and task. |
+| `sales.new_order_check` | safe | on | Reads orders and stock; flags a missing delivery address or phone and oversold items; task with a draft. See contracts/workforce-sales-intelligence.md. |
+| `sales.delivery_confirmation` | safe | on | Reads shipped orders; asks the merchant to confirm delivery, never infers it. See contracts/workforce-sales-intelligence.md. |
+| `sales.order_exception_watch` | safe | on | Orders needing action and open return requests; resolution task. See contracts/workforce-sales-intelligence.md. |
+| `sales.cancellation_request` | safe | on | Open cancellation requests; prepares accept or decline for the manager. See contracts/workforce-sales-intelligence.md. |
+| `sales.pickup_ready` | safe | on | Preparing too long (mark ready) and ready but uncollected (task). See contracts/workforce-sales-intelligence.md. |
+| `sales.booking_no_show` | safe | on | Repeat no-shows; prepares a customer note. See contracts/workforce-sales-intelligence.md. |
+| `sales.booking_reminders` | safe | on | Appointments with no staff or unconfirmed. See contracts/workforce-sales-intelligence.md. |
+| `sales.vendor_fulfilment_sla` | safe | on | Marketplace vendor orders late. See contracts/workforce-sales-intelligence.md. |
+| `sales.daily_demand_outlook` | safe | on | Tomorrow's expected demand. See contracts/workforce-sales-intelligence.md. |
+| `sales.quotation_followup` | safe | on | Sent quotations expiring or unanswered (ledger). See contracts/workforce-sales-intelligence.md. |
+| `sales.sales_trend` | safe | on | Weekly growth or decline. See contracts/workforce-sales-intelligence.md. |
+| `sales.customer_opportunities` | safe | on | Quiet good customers and products bought together. See contracts/workforce-sales-intelligence.md. |
+| `sales.receivables_followup` | safe | on | Instalments due and customer credit exposure (ledger). See contracts/workforce-sales-intelligence.md. |
+| `sales.discount_impact` | safe | on | Discount share of sales. See contracts/workforce-sales-intelligence.md. |
 | `finance.unpaid_followup` | safe | on | Reads transactions; tells the team and adds a task. Never records money; no customer reminder. |
 | `manager.approvals_watch` | safe | on | Reads pending approvals; reminds owners; never decides one. |
 | `manager.daily_briefing` | safe | on | Reads the briefing report; sends it to managers and owners; AI step off. |
 | `manager.large_order_review` | safe | on | Reads orders; tells managers and owners. |
 | `marketing.product_content_check` | safe | on | Reads the catalogue; edits and publishes nothing. |
+| `manager.team_watch` | safe | on | Reads performance and tasks; tells managers and owners. Never retries, cancels or reassigns. |
+| `manager.objective_pace_watch` | safe | on | Reads objective progress; tells owners; records a recommendation. |
+| `manager.sales_anomaly_watch` | safe | on | Reads the sales summary; tells owners; records a recommendation. |
+| `manager.financial_health_watch` | safe | on | Reads instalments, accounting sync and refunds; moves no money. |
+| `manager.setup_readiness` | safe | on | Reads the setup checklist and accounting setup status. |
+| `manager.continuity_watch` | safe | on | Reads subscription and verification state; changes and charges nothing. |
+| `manager.policy_guard` | safe | on | Checks pending approvals against policies; advisory. |
+| `manager.ledger_financial_insights` | safe | on | Authoritative accounting reports: loss, commitments above cash, old customer balances, budgets. See contracts/workforce-finance-intelligence.md. |
+| `manager.strategic_insights` | safe | on | Monthly summary; AI sentence off by default. |
 
-Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks), notifies only the
+Safe means internal, read-only or deterministic (reads plus `memory.assignments.save` tasks and `memory.recommendations.propose` recommendations), notifies only the
 business's own managers and owners (never vendor seats), and moves no money, contacts no customer, takes no external
 action. Sensitive skills (money, customer messages, external actions) are `off`, or `propose_only` only where the skill
 already routes the action through an approval the pipeline enforces; a sensitive skill can never be `on`. None of the
@@ -113,9 +153,11 @@ The app calls `POST /sedra/app/invoke/{capability}`; MCP and API clients use the
 | Capability | Role | MCP | Returns |
 | --- | --- | --- | --- |
 | `workforce.specialists.status` | viewer | yes | For each specialist: its role key and merchant-set name; its responsibilities (skills and whether each is on); its activity (`state`: working, queued, attention or idle, with `since`, runs in progress with their real `started_at`, the queue, `next_run_at` and `last_finished`); what it completed; what needs attention (open alerts with their tasks, open tasks, approvals routed to it); and outcomes for the period (alerts raised and resolved, median minutes to resolve, escalations, tasks created and completed, runs, notifications, AI usage). The Apple specialist animations read this. Nothing in it is simulated. |
+| `workforce.performance.get` | viewer | yes | Performance per specialist over `period_days` (1 to 365, default 30) and over the equal period before it, with the change between them: runs (total, succeeded, failed, success rate, average duration), alerts (raised, resolved, resolution rate, escalated, median minutes to resolve), tasks (created, completed) and AI runs with cost. Real runs only; a rate is `null` when there is nothing to divide by. Called as `POST /sedra/app/invoke/workforce.performance.get`. |
 | `workforce.skills.list` | viewer | yes | Skills with en/ar title, description and trigger text, a parameter schema (integer, hours, percentage, boolean, time_of_day, enum, with en/ar labels), current values, state and last run. |
 | `workforce.runs.list` | viewer | yes | Run history, newest first: trigger, `dry_run`, status, attempts, timestamps, decision, actions (with audit ids), outcome and usage. Page with `before`. |
 | `workforce.skills.configure` | manager, people only | exempt | Enables or disables a skill and sets its parameters (`if_version`). Disabling resolves the skill's open alerts. Audited, with a continuity-log row recording the values before and after. |
+| `workforce.performance.targets.set` | manager, people only | exempt | Sets or clears per-specialist targets (success_rate_min, resolution_rate_min, tasks_completed_min, ai_cost_usd_max); `workforce.performance.get` returns `targets` and `vs_target` (met, not met, or null while unknown). |
 | `workforce.skills.run` | manager, people only | exempt | `mode: dry_run \| execute`; returns the recorded run. |
 
 **Notifications.** Type `workforce`, category `workforce` ("Specialist updates" / "تحديثات المختصين"), which is
@@ -138,3 +180,40 @@ additive in the profile's notification categories.
    (run ids, episode ids and audit ids) to a JSON report.
 4. Merchants switch skills on or off in the app. Tasks need the Business Workspace; while its kill switch `SEDRA_DISABLE_BUSINESS_WORKSPACE` is set, the task step
    is recorded as refused (`feature_disabled`) and the notification is still sent.
+
+Specialist role: a skill's system actor holds the operator role, raised to the highest role required by the READ capabilities the skill declares (for example manager for `finance.installments.outstanding`, `accounting.sync_status`, `finance.erp_report`). Sensitive and human-only capabilities are never callable by a skill.
+
+### Prepared actions (actionable intelligence standard)
+
+A piece of advice may carry up to two prepared actions (`advice.prepared`, also sent as `prepared_actions` in the notification data, each with `advice_index`): `{id, label, preview, capability, input, requires_approval, target}`. Khalid never runs them. The merchant runs the exact capability and input as themselves through the normal pipeline, so permissions, approvals, Face ID and financial controls apply unchanged; `requires_approval: true` tells the app the capability goes through an approval. The first prepared action is also recorded on the recommendation as `proposed_action` (policy-checked by `memory.recommendations.propose`).
+
+Prepared today (only real capabilities, only from verified data):
+
+| Advice | Prepared action | Approval |
+|---|---|---|
+| Overdue task (team watch) | `memory.assignments.save` moves the due date three days out | no |
+| Objective behind pace | `memory.assignments.save` creates a recovery task linked to the objective | no |
+| Sales drop | `promotions.create` draft 10 percent code, inactive until the merchant turns it on | no |
+| Books out of sync | `accounting.retry_failed` for the failed records | yes (manager approval) |
+
+Everything else (blocked task, subscription, setup, licence, policy findings, refund share) carries a navigation `target` only: no action is invented where no capability fits.
+
+### Apple contract: actionable notifications (required for Khalid round 1)
+
+Every Khalid notification (inbox and push) arrives through the existing Inbox and Activity feeds with the usual `type: "workforce"`, `specialist`, `skill_key`, `deep_link` and `route`. Additive fields in `data` (all optional; older clients ignore them):
+
+```
+advice[]            { what, why, recommend, specialist, action, target?, prepared?[], supporting?[] }   (L10n = { en, ar }; at most 5)
+related_specialist  role key of the specialist who can help (the app shows the merchant's own name for them)
+target              { screen, id?, capability? }  the main place to open
+prepared_actions[]  { id, label, preview, capability, input, requires_approval, target?, advice_index }
+supporting[]        { label, value, advice_index }  real figures the advice rests on
+```
+
+Presentation (existing Inbox and Talk detail, no new screen): show `what`, `why`, `recommend`, the `supporting` rows, then one button per prepared action labelled `label` with `preview` as its confirmation text, and an "Open" button for `target`.
+
+Executing a prepared action, one tap plus the confirmation: `POST /sedra/app/invoke/workforce.actions.run` with `{ tenant, input: { action_id }, idempotency_key }`. Do NOT post the prepared `input` to the underlying capability: Core stores the capability and input server-side (`foulad_workforce_action`), claims the record once, runs it verbatim as the signed-in person through the normal pipeline, and records the outcome, so two devices or two taps never run it twice. When the action needs approval the record moves to `awaiting_approval` with the `approval_id`, which the person completes in the existing Approvals screen with the existing Face ID step. Full lifecycle, states, errors, target mapping and payload examples: `docs/contracts/workforce-prepared-actions.md` and `docs/contracts/workforce-notification-examples.json`.
+
+Navigation: every `target.screen` is listed with its existing Apple destination in `workforce/targets.ts` (a unit test fails when a skill emits a screen that is not listed).
+
+Prepared actions today: reschedule an overdue task, mark a blocked task urgent, recovery task for an objective behind pace, draft comeback code after a sales drop, retry failed accounting records (approval), follow-up tasks for overdue instalments, reconciliation review, refund investigation, setup steps, accounting setup, subscription payment or plan choice, licence renewal, and a follow-up task for each monthly insight. Subscription payment and licence renewal are tasks only: the payment and the upload stay in their own screens.

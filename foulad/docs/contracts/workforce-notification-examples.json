@@ -1,0 +1,3162 @@
+{
+  "note": "Real output of the Khalid notice builders with synthetic business inputs and placeholder action ids (wfact_example_N). Production ids are wfact_<ulid>. Text is Core-rendered English and Arabic. Amounts are decimal strings.",
+  "generated_for": "Apple integration of the shared prepared-action lifecycle",
+  "examples": [
+    {
+      "skill_key": "manager.team_watch",
+      "subject": "team_overdue:as_overdue",
+      "severity": "warning",
+      "title": {
+        "en": "Your team needs a look",
+        "ar": "فريقك يحتاج مراجعة"
+      },
+      "body": {
+        "en": "The task \"Call customer\" is overdue. Why it matters: Late tasks pile up and the original reason for them may no longer be handled. Recommended: Finish it, move its due date, or cancel it if it is no longer needed. Your Business Operations Manager can help. You can: Open the task and update it. Prepared for you: Move the due date three days from now",
+        "ar": "المهمة \"Call customer\" متأخرة. لماذا يهم: المهام المتأخرة تتراكم وقد يبقى سببها دون معالجة. التوصية: أنجزها أو أجّل موعدها أو ألغها إن لم تعد مطلوبة. يمكن لـمدير العمليات المساعدة. يمكنك: افتح المهمة وحدّثها. جهّزنا لك: تأجيل الموعد ثلاثة أيام من الآن"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.team_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The task \"Call customer\" is overdue.",
+              "ar": "المهمة \"Call customer\" متأخرة."
+            },
+            "why": {
+              "en": "Late tasks pile up and the original reason for them may no longer be handled.",
+              "ar": "المهام المتأخرة تتراكم وقد يبقى سببها دون معالجة."
+            },
+            "recommend": {
+              "en": "Finish it, move its due date, or cancel it if it is no longer needed.",
+              "ar": "أنجزها أو أجّل موعدها أو ألغها إن لم تعد مطلوبة."
+            },
+            "specialist": "manager",
+            "action": {
+              "en": "Open the task and update it.",
+              "ar": "افتح المهمة وحدّثها."
+            },
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_overdue"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "extend_due",
+                "state": "prepared",
+                "label": {
+                  "en": "Move the due date three days from now",
+                  "ar": "تأجيل الموعد ثلاثة أيام من الآن"
+                },
+                "preview": {
+                  "en": "The task \"Call customer\" will be due on 2026-12-13.",
+                  "ar": "ستصبح المهمة \"Call customer\" مستحقة في 2026-12-13."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "id": "as_overdue",
+                  "if_version": 3,
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "assignments.detail",
+                  "id": "as_overdue"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "extend_due",
+            "state": "prepared",
+            "label": {
+              "en": "Move the due date three days from now",
+              "ar": "تأجيل الموعد ثلاثة أيام من الآن"
+            },
+            "preview": {
+              "en": "The task \"Call customer\" will be due on 2026-12-13.",
+              "ar": "ستصبح المهمة \"Call customer\" مستحقة في 2026-12-13."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "id": "as_overdue",
+              "if_version": 3,
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_overdue"
+            },
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "manager",
+        "target": {
+          "screen": "assignments.detail",
+          "id": "as_overdue"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.team_watch",
+      "subject": "team_blocked:as_blocked",
+      "severity": "warning",
+      "title": {
+        "en": "Your team needs a look",
+        "ar": "فريقك يحتاج مراجعة"
+      },
+      "body": {
+        "en": "The task \"Restock oud\" is blocked: Supplier closed. Why it matters: Work waiting on a blocker holds up whatever depends on it. Recommended: Clear the blocker or hand the task to someone who can. Your Operations & Inventory can help. You can: Open the task and update it. Prepared for you: Mark the task urgent",
+        "ar": "المهمة \"Restock oud\" متعطلة: Supplier closed. لماذا يهم: العمل المعلّق بسبب عائق يؤخر كل ما يعتمد عليه. التوصية: أزل العائق أو سلّم المهمة لمن يستطيع. يمكن لـالعمليات والمخزون المساعدة. يمكنك: افتح المهمة وحدّثها. جهّزنا لك: تعليم المهمة كعاجلة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.team_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The task \"Restock oud\" is blocked: Supplier closed.",
+              "ar": "المهمة \"Restock oud\" متعطلة: Supplier closed."
+            },
+            "why": {
+              "en": "Work waiting on a blocker holds up whatever depends on it.",
+              "ar": "العمل المعلّق بسبب عائق يؤخر كل ما يعتمد عليه."
+            },
+            "recommend": {
+              "en": "Clear the blocker or hand the task to someone who can.",
+              "ar": "أزل العائق أو سلّم المهمة لمن يستطيع."
+            },
+            "specialist": "inventory",
+            "action": {
+              "en": "Open the task and update it.",
+              "ar": "افتح المهمة وحدّثها."
+            },
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_blocked"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "raise_priority",
+                "state": "prepared",
+                "label": {
+                  "en": "Mark the task urgent",
+                  "ar": "تعليم المهمة كعاجلة"
+                },
+                "preview": {
+                  "en": "The task moves to the top of its owner's list.",
+                  "ar": "ستنتقل المهمة إلى أعلى قائمة صاحبها."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "id": "as_blocked",
+                  "if_version": 1,
+                  "priority": "urgent"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "assignments.detail",
+                  "id": "as_blocked"
+                }
+              }
+            ],
+            "supporting": [
+              {
+                "label": {
+                  "en": "Blocked by",
+                  "ar": "سبب التعطل"
+                },
+                "value": "Supplier closed"
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "raise_priority",
+            "state": "prepared",
+            "label": {
+              "en": "Mark the task urgent",
+              "ar": "تعليم المهمة كعاجلة"
+            },
+            "preview": {
+              "en": "The task moves to the top of its owner's list.",
+              "ar": "ستنتقل المهمة إلى أعلى قائمة صاحبها."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "id": "as_blocked",
+              "if_version": 1,
+              "priority": "urgent"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "assignments.detail",
+              "id": "as_blocked"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Blocked by",
+              "ar": "سبب التعطل"
+            },
+            "value": "Supplier closed",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "assignments.detail",
+          "id": "as_blocked"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.sales_anomaly_watch",
+      "subject": "sales_anomaly:drop",
+      "severity": "warning",
+      "title": {
+        "en": "Sales were unusually low yesterday",
+        "ar": "كانت المبيعات منخفضة على غير المعتاد أمس"
+      },
+      "body": {
+        "en": "Yesterday's sales were 80% below a normal day like it: 20 BHD against about 100 BHD. Why it matters: A sudden drop can mean a problem customers hit (checkout, payment, stock or the website), and every day it continues costs sales. Recommended: Place a test order, check that products are in stock and that the website is published, then look at what changed. Your Sales can help. You can: Open your orders and your website status. Prepared for you: A draft 10% comeback code to review",
+        "ar": "كانت مبيعات الأمس أقل بنسبة 80% من يوم عادي مماثل: 20 BHD مقابل نحو 100 BHD. لماذا يهم: قد يعني الانخفاض المفاجئ مشكلة تواجه العملاء (الدفع أو المخزون أو الموقع) وكل يوم يستمر فيه يكلّفك مبيعات. التوصية: جرّب طلبًا تجريبيًا وتأكد من توفر المنتجات ونشر الموقع ثم راجع ما الذي تغيّر. يمكن لـالمبيعات المساعدة. يمكنك: افتح طلباتك وحالة موقعك. جهّزنا لك: رمز عودة بخصم 10% كمسودة للمراجعة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.sales_anomaly_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Yesterday's sales were 80% below a normal day like it: 20 BHD against about 100 BHD.",
+              "ar": "كانت مبيعات الأمس أقل بنسبة 80% من يوم عادي مماثل: 20 BHD مقابل نحو 100 BHD."
+            },
+            "why": {
+              "en": "A sudden drop can mean a problem customers hit (checkout, payment, stock or the website), and every day it continues costs sales.",
+              "ar": "قد يعني الانخفاض المفاجئ مشكلة تواجه العملاء (الدفع أو المخزون أو الموقع) وكل يوم يستمر فيه يكلّفك مبيعات."
+            },
+            "recommend": {
+              "en": "Place a test order, check that products are in stock and that the website is published, then look at what changed.",
+              "ar": "جرّب طلبًا تجريبيًا وتأكد من توفر المنتجات ونشر الموقع ثم راجع ما الذي تغيّر."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open your orders and your website status.",
+              "ar": "افتح طلباتك وحالة موقعك."
+            },
+            "target": {
+              "screen": "orders.list"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "comeback_draft",
+                "state": "prepared",
+                "label": {
+                  "en": "A draft 10% comeback code to review",
+                  "ar": "رمز عودة بخصم 10% كمسودة للمراجعة"
+                },
+                "preview": {
+                  "en": "A draft discount code of 10% will be created. It stays off until you turn it on.",
+                  "ar": "سيُنشأ رمز خصم بنسبة 10% كمسودة ويبقى متوقفًا حتى تفعّله."
+                },
+                "capability": "promotions.create",
+                "input": {
+                  "code": "BACK10-1209",
+                  "type": "percentage",
+                  "value": 10,
+                  "activate": false
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "campaigns.list"
+                }
+              }
+            ],
+            "supporting": [
+              {
+                "label": {
+                  "en": "Yesterday (BHD)",
+                  "ar": "الأمس (BHD)"
+                },
+                "value": "20"
+              },
+              {
+                "label": {
+                  "en": "Typical day (BHD)",
+                  "ar": "يوم معتاد (BHD)"
+                },
+                "value": "100"
+              },
+              {
+                "label": {
+                  "en": "Orders yesterday",
+                  "ar": "طلبات الأمس"
+                },
+                "value": "1"
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "comeback_draft",
+            "state": "prepared",
+            "label": {
+              "en": "A draft 10% comeback code to review",
+              "ar": "رمز عودة بخصم 10% كمسودة للمراجعة"
+            },
+            "preview": {
+              "en": "A draft discount code of 10% will be created. It stays off until you turn it on.",
+              "ar": "سيُنشأ رمز خصم بنسبة 10% كمسودة ويبقى متوقفًا حتى تفعّله."
+            },
+            "capability": "promotions.create",
+            "input": {
+              "code": "BACK10-1209",
+              "type": "percentage",
+              "value": 10,
+              "activate": false
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Yesterday (BHD)",
+              "ar": "الأمس (BHD)"
+            },
+            "value": "20",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Typical day (BHD)",
+              "ar": "يوم معتاد (BHD)"
+            },
+            "value": "100",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Orders yesterday",
+              "ar": "طلبات الأمس"
+            },
+            "value": "1",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.list"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.financial_health_watch",
+      "subject": "fin:books_out_of_sync",
+      "severity": "warning",
+      "title": {
+        "en": "A financial point needs attention",
+        "ar": "أمر مالي يحتاج انتباهك"
+      },
+      "body": {
+        "en": "2 sales or payments could not be recorded in your accounting books. Why it matters: Your reports and VAT figures will be wrong until they are recorded. Recommended: Ask for the failed records to be sent again; a manager approves it. Your Finance can help. You can: Open accounting status and retry the failed records. Prepared for you: Send the failed records again",
+        "ar": "تعذّر تسجيل 2 من المبيعات أو المدفوعات في دفاترك المحاسبية. لماذا يهم: ستكون تقاريرك وأرقام الضريبة غير صحيحة إلى أن تُسجَّل. التوصية: اطلب إعادة إرسال السجلات الفاشلة؛ يوافق عليها مدير. يمكن لـالمالية المساعدة. يمكنك: افتح حالة المحاسبة وأعد إرسال السجلات الفاشلة. جهّزنا لك: إعادة إرسال السجلات الفاشلة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.financial_health_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "2 sales or payments could not be recorded in your accounting books.",
+              "ar": "تعذّر تسجيل 2 من المبيعات أو المدفوعات في دفاترك المحاسبية."
+            },
+            "why": {
+              "en": "Your reports and VAT figures will be wrong until they are recorded.",
+              "ar": "ستكون تقاريرك وأرقام الضريبة غير صحيحة إلى أن تُسجَّل."
+            },
+            "recommend": {
+              "en": "Ask for the failed records to be sent again; a manager approves it.",
+              "ar": "اطلب إعادة إرسال السجلات الفاشلة؛ يوافق عليها مدير."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open accounting status and retry the failed records.",
+              "ar": "افتح حالة المحاسبة وأعد إرسال السجلات الفاشلة."
+            },
+            "target": {
+              "screen": "accounting.status",
+              "capability": "accounting.retry_failed"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "retry_failed",
+                "state": "prepared",
+                "label": {
+                  "en": "Send the failed records again",
+                  "ar": "إعادة إرسال السجلات الفاشلة"
+                },
+                "preview": {
+                  "en": "2 failed records will be put back in line for delivery to your books. A manager approves first.",
+                  "ar": "سيُعاد 2 من السجلات الفاشلة إلى قائمة الإرسال إلى دفاترك بعد موافقة مدير."
+                },
+                "capability": "accounting.retry_failed",
+                "input": {},
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "accounting.status"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "retry_failed",
+            "state": "prepared",
+            "label": {
+              "en": "Send the failed records again",
+              "ar": "إعادة إرسال السجلات الفاشلة"
+            },
+            "preview": {
+              "en": "2 failed records will be put back in line for delivery to your books. A manager approves first.",
+              "ar": "سيُعاد 2 من السجلات الفاشلة إلى قائمة الإرسال إلى دفاترك بعد موافقة مدير."
+            },
+            "capability": "accounting.retry_failed",
+            "input": {},
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "accounting.status"
+            },
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "accounting.status",
+          "capability": "accounting.retry_failed"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.continuity_watch",
+      "subject": "continuity:past_due",
+      "severity": "critical",
+      "title": {
+        "en": "Keep your business running",
+        "ar": "حافظ على استمرار نشاطك"
+      },
+      "body": {
+        "en": "Your Sedra subscription payment is overdue; access continues until 2026-12-14. Why it matters: When the grace period ends your business moves to the free package and paid features stop. Recommended: Pay the open invoice or update the payment method. Your Finance can help. You can: Open your subscription. Prepared for you: A task for the owner to settle the subscription",
+        "ar": "دفعة اشتراكك في سيدرا متأخرة؛ يستمر الوصول حتى 2026-12-14. لماذا يهم: عند انتهاء المهلة ينتقل نشاطك إلى الباقة المجانية وتتوقف الميزات المدفوعة. التوصية: ادفع الفاتورة المفتوحة أو حدّث طريقة الدفع. يمكن لـالمالية المساعدة. يمكنك: افتح اشتراكك. جهّزنا لك: مهمة للمالك لتسوية الاشتراك"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.continuity_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Your Sedra subscription payment is overdue; access continues until 2026-12-14.",
+              "ar": "دفعة اشتراكك في سيدرا متأخرة؛ يستمر الوصول حتى 2026-12-14."
+            },
+            "why": {
+              "en": "When the grace period ends your business moves to the free package and paid features stop.",
+              "ar": "عند انتهاء المهلة ينتقل نشاطك إلى الباقة المجانية وتتوقف الميزات المدفوعة."
+            },
+            "recommend": {
+              "en": "Pay the open invoice or update the payment method.",
+              "ar": "ادفع الفاتورة المفتوحة أو حدّث طريقة الدفع."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open your subscription.",
+              "ar": "افتح اشتراكك."
+            },
+            "target": {
+              "screen": "subscription"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Status",
+                  "ar": "الحالة"
+                },
+                "value": "past due"
+              },
+              {
+                "label": {
+                  "en": "Access continues until",
+                  "ar": "يستمر الوصول حتى"
+                },
+                "value": "2026-12-14"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "pay_subscription",
+                "state": "prepared",
+                "label": {
+                  "en": "A task for the owner to settle the subscription",
+                  "ar": "مهمة للمالك لتسوية الاشتراك"
+                },
+                "preview": {
+                  "en": "An urgent task is added to your work list. Payment itself happens in your subscription screen.",
+                  "ar": "ستُضاف مهمة عاجلة إلى قائمة عملك. يتم الدفع نفسه من شاشة اشتراكك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Settle the overdue Sedra subscription",
+                  "detail": "The subscription payment is overdue. Pay the open invoice or update the payment method before the grace period ends.",
+                  "executor": "person",
+                  "priority": "urgent",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "subscription"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "pay_subscription",
+            "state": "prepared",
+            "label": {
+              "en": "A task for the owner to settle the subscription",
+              "ar": "مهمة للمالك لتسوية الاشتراك"
+            },
+            "preview": {
+              "en": "An urgent task is added to your work list. Payment itself happens in your subscription screen.",
+              "ar": "ستُضاف مهمة عاجلة إلى قائمة عملك. يتم الدفع نفسه من شاشة اشتراكك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Settle the overdue Sedra subscription",
+              "detail": "The subscription payment is overdue. Pay the open invoice or update the payment method before the grace period ends.",
+              "executor": "person",
+              "priority": "urgent",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "subscription"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Status",
+              "ar": "الحالة"
+            },
+            "value": "past due",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Access continues until",
+              "ar": "يستمر الوصول حتى"
+            },
+            "value": "2026-12-14",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "subscription"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.setup_readiness",
+      "subject": "setup:payment_methods",
+      "severity": "info",
+      "title": {
+        "en": "A setup step is waiting for you",
+        "ar": "خطوة إعداد بانتظارك"
+      },
+      "body": {
+        "en": "Setup step still open: Choose how customers pay. Why it matters: Your business cannot take orders confidently until the required steps are done. Recommended: Finish this step next; it is the quickest way to your first sale. Your Finance can help. You can: Open the setup checklist. Prepared for you: A task to finish this step",
+        "ar": "خطوة إعداد ما زالت مفتوحة: اختر طرق الدفع. لماذا يهم: لا يستطيع نشاطك استقبال الطلبات بثقة قبل إتمام الخطوات المطلوبة. التوصية: أكمل هذه الخطوة تاليًا؛ إنها أسرع طريق إلى أول عملية بيع. يمكن لـالمالية المساعدة. يمكنك: افتح قائمة الإعداد. جهّزنا لك: مهمة لإنهاء هذه الخطوة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.setup_readiness",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Setup step still open: Choose how customers pay.",
+              "ar": "خطوة إعداد ما زالت مفتوحة: اختر طرق الدفع."
+            },
+            "why": {
+              "en": "Your business cannot take orders confidently until the required steps are done.",
+              "ar": "لا يستطيع نشاطك استقبال الطلبات بثقة قبل إتمام الخطوات المطلوبة."
+            },
+            "recommend": {
+              "en": "Finish this step next; it is the quickest way to your first sale.",
+              "ar": "أكمل هذه الخطوة تاليًا؛ إنها أسرع طريق إلى أول عملية بيع."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open the setup checklist.",
+              "ar": "افتح قائمة الإعداد."
+            },
+            "target": {
+              "screen": "payments.settings"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "setup_task",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to finish this step",
+                  "ar": "مهمة لإنهاء هذه الخطوة"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in three days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Finish setup: Choose how customers pay",
+                  "detail": "A required setup step is still open. Finish it to be ready for your first sale.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "payments.settings"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "setup_task",
+            "state": "prepared",
+            "label": {
+              "en": "A task to finish this step",
+              "ar": "مهمة لإنهاء هذه الخطوة"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in three days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Finish setup: Choose how customers pay",
+              "detail": "A required setup step is still open. Finish it to be ready for your first sale.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "payments.settings"
+            },
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "payments.settings"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.objective_pace_watch",
+      "subject": "objective_behind:obj_1",
+      "severity": "warning",
+      "title": {
+        "en": "An objective is falling behind",
+        "ar": "هدف يتأخر عن وتيرته"
+      },
+      "body": {
+        "en": "\"December sales\" is behind: 100 so far, where about 300 was expected by now (target 1000). Why it matters: The longer it stays behind, the harder it is to recover before the period ends. Recommended: Decide whether to push this week (promotions, follow-ups) or move the target. Your Sales can help. You can: Open the objective and review its plan. Prepared for you: Create a recovery task for this objective",
+        "ar": "\"December sales\" متأخر: 100 حتى الآن بينما كان المتوقع نحو 300 (الهدف 1000). لماذا يهم: كلما طال التأخر صعب التعويض قبل نهاية المدة. التوصية: قرّر هل تدفع هذا الأسبوع (عروض ومتابعات) أم تعدّل الهدف. يمكن لـالمبيعات المساعدة. يمكنك: افتح الهدف وراجع خطته. جهّزنا لك: إنشاء مهمة تعافٍ لهذا الهدف"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.objective_pace_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "\"December sales\" is behind: 100 so far, where about 300 was expected by now (target 1000).",
+              "ar": "\"December sales\" متأخر: 100 حتى الآن بينما كان المتوقع نحو 300 (الهدف 1000)."
+            },
+            "why": {
+              "en": "The longer it stays behind, the harder it is to recover before the period ends.",
+              "ar": "كلما طال التأخر صعب التعويض قبل نهاية المدة."
+            },
+            "recommend": {
+              "en": "Decide whether to push this week (promotions, follow-ups) or move the target.",
+              "ar": "قرّر هل تدفع هذا الأسبوع (عروض ومتابعات) أم تعدّل الهدف."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the objective and review its plan.",
+              "ar": "افتح الهدف وراجع خطته."
+            },
+            "target": {
+              "screen": "objectives.detail",
+              "id": "obj_1"
+            },
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "recovery_task",
+                "state": "prepared",
+                "label": {
+                  "en": "Create a recovery task for this objective",
+                  "ar": "إنشاء مهمة تعافٍ لهذا الهدف"
+                },
+                "preview": {
+                  "en": "A task \"Recover: December sales\" will be added to your team's work for you to plan this week's push.",
+                  "ar": "ستُضاف مهمة \"تعافٍ: December sales\" إلى عمل فريقك لتخطيط دفعة هذا الأسبوع."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Recover: December sales",
+                  "detail": "Plan this week's push to get back on pace.",
+                  "objective_id": "obj_1",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "objectives.detail",
+                  "id": "obj_1"
+                }
+              }
+            ],
+            "supporting": [
+              {
+                "label": {
+                  "en": "So far",
+                  "ar": "حتى الآن"
+                },
+                "value": "100"
+              },
+              {
+                "label": {
+                  "en": "Expected by now",
+                  "ar": "المتوقع حتى الآن"
+                },
+                "value": "300"
+              },
+              {
+                "label": {
+                  "en": "Target",
+                  "ar": "الهدف"
+                },
+                "value": "1000"
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "recovery_task",
+            "state": "prepared",
+            "label": {
+              "en": "Create a recovery task for this objective",
+              "ar": "إنشاء مهمة تعافٍ لهذا الهدف"
+            },
+            "preview": {
+              "en": "A task \"Recover: December sales\" will be added to your team's work for you to plan this week's push.",
+              "ar": "ستُضاف مهمة \"تعافٍ: December sales\" إلى عمل فريقك لتخطيط دفعة هذا الأسبوع."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Recover: December sales",
+              "detail": "Plan this week's push to get back on pace.",
+              "objective_id": "obj_1",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "objectives.detail",
+              "id": "obj_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "So far",
+              "ar": "حتى الآن"
+            },
+            "value": "100",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Expected by now",
+              "ar": "المتوقع حتى الآن"
+            },
+            "value": "300",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Target",
+              "ar": "الهدف"
+            },
+            "value": "1000",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "objectives.detail",
+          "id": "obj_1"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.policy_guard",
+      "subject": "policy:ap_1",
+      "severity": "warning",
+      "title": {
+        "en": "A request goes against your policy",
+        "ar": "طلب يخالف سياستك"
+      },
+      "body": {
+        "en": "A request waiting for approval (Change prices) goes against your policy \"Max discount 20%\". Why it matters: Discount 40% is above the limit of 20% Recommended: Decline the request, or change the policy first if the policy is out of date. Your Business Operations Manager can help. You can: Open the request in Approvals.",
+        "ar": "طلب ينتظر الموافقة (تغيير الأسعار) يخالف سياستك \"Max discount 20%\". لماذا يهم: يخرج هذا الطلب عن الحدود التي وضعتها لنشاطك. التوصية: ارفض الطلب، أو عدّل السياسة أولًا إن كانت قديمة. يمكن لـمدير العمليات المساعدة. يمكنك: افتح الطلب في الموافقات."
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.policy_guard",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A request waiting for approval (Change prices) goes against your policy \"Max discount 20%\".",
+              "ar": "طلب ينتظر الموافقة (تغيير الأسعار) يخالف سياستك \"Max discount 20%\"."
+            },
+            "why": {
+              "en": "Discount 40% is above the limit of 20%",
+              "ar": "يخرج هذا الطلب عن الحدود التي وضعتها لنشاطك."
+            },
+            "recommend": {
+              "en": "Decline the request, or change the policy first if the policy is out of date.",
+              "ar": "ارفض الطلب، أو عدّل السياسة أولًا إن كانت قديمة."
+            },
+            "specialist": "manager",
+            "action": {
+              "en": "Open the request in Approvals.",
+              "ar": "افتح الطلب في الموافقات."
+            },
+            "target": {
+              "screen": "approvals.detail",
+              "id": "ap_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Policy",
+                  "ar": "السياسة"
+                },
+                "value": "Discount 40% is above the limit of 20%"
+              }
+            ]
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Policy",
+              "ar": "السياسة"
+            },
+            "value": "Discount 40% is above the limit of 20%",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "manager",
+        "target": {
+          "screen": "approvals.detail",
+          "id": "ap_1"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.strategic_insights",
+      "subject": "scheduled",
+      "severity": "info",
+      "title": {
+        "en": "Your monthly insights",
+        "ar": "رؤى الشهر"
+      },
+      "body": {
+        "en": "2026-11: 30 orders, 700 BHD net sales (-30% vs the month before). Best sellers: Oud. Net sales fell 30% against the month before. Why it matters: A lasting fall compounds month after month. Recommended: Review what changed (stock, prices, promotions, website) and plan one promotion for this month. Your Marketing can help. You can: Open campaigns and plan one. Prepared for you: A task to act on this insight 22.2% of sales were refunded. Why it matters: Refunds are lost revenue and often point to one fixable cause. Recommended: Find the most refunded products and fix their description, quality or delivery. Your Customer Support can help. You can: Open the sales report. Prepared for you: A task to act on this insight One product, Oud, brought 67% of sales. Why it matters: Relying on one product is risky if it runs out or its demand changes. Recommended: Promote a second product alongside it. Your Marketing can help. You can: Open your products. Prepared for you: A task to act on this insight",
+        "ar": "2026-11: 30 طلبات، صافي مبيعات 700 BHD (-30% مقارنة بالشهر الذي قبله). الأكثر مبيعًا: Oud. انخفض صافي المبيعات 30% مقارنة بالشهر الذي قبله. لماذا يهم: الانخفاض المستمر يتراكم شهرًا بعد شهر. التوصية: راجع ما الذي تغيّر (المخزون والأسعار والعروض والموقع) وخطّط لعرض واحد هذا الشهر. يمكن لـالتسويق المساعدة. يمكنك: افتح الحملات وخطّط لواحدة. جهّزنا لك: مهمة للتصرف وفق هذه الرؤية 22.2% من المبيعات تم استردادها. لماذا يهم: الاستردادات إيراد ضائع وغالبًا تشير إلى سبب واحد يمكن إصلاحه. التوصية: حدّد المنتجات الأكثر استردادًا وأصلح وصفها أو جودتها أو توصيلها. يمكن لـدعم العملاء المساعدة. يمكنك: افتح تقرير المبيعات. جهّزنا لك: مهمة للتصرف وفق هذه الرؤية منتج واحد، Oud، حقق 67% من المبيعات. لماذا يهم: الاعتماد على منتج واحد محفوف بالمخاطر إن نفد أو تغيّر الطلب عليه. التوصية: روّج لمنتج ثانٍ إلى جانبه. يمكن لـالتسويق المساعدة. يمكنك: افتح منتجاتك. جهّزنا لك: مهمة للتصرف وفق هذه الرؤية"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.strategic_insights",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Net sales fell 30% against the month before.",
+              "ar": "انخفض صافي المبيعات 30% مقارنة بالشهر الذي قبله."
+            },
+            "why": {
+              "en": "A lasting fall compounds month after month.",
+              "ar": "الانخفاض المستمر يتراكم شهرًا بعد شهر."
+            },
+            "recommend": {
+              "en": "Review what changed (stock, prices, promotions, website) and plan one promotion for this month.",
+              "ar": "راجع ما الذي تغيّر (المخزون والأسعار والعروض والموقع) وخطّط لعرض واحد هذا الشهر."
+            },
+            "specialist": "marketing",
+            "action": {
+              "en": "Open campaigns and plan one.",
+              "ar": "افتح الحملات وخطّط لواحدة."
+            },
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Month",
+                  "ar": "الشهر"
+                },
+                "value": "2026-11"
+              },
+              {
+                "label": {
+                  "en": "Orders",
+                  "ar": "الطلبات"
+                },
+                "value": "30"
+              },
+              {
+                "label": {
+                  "en": "Net sales",
+                  "ar": "صافي المبيعات"
+                },
+                "value": "700"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "monthly_followup",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to act on this insight",
+                  "ar": "مهمة للتصرف وفق هذه الرؤية"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in a week.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Net sales fell 30% against the month before.",
+                  "detail": "Review what changed (stock, prices, promotions, website) and plan one promotion for this month. (2026-11)",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-09T06:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "campaigns.list"
+                }
+              }
+            ]
+          },
+          {
+            "what": {
+              "en": "22.2% of sales were refunded.",
+              "ar": "22.2% من المبيعات تم استردادها."
+            },
+            "why": {
+              "en": "Refunds are lost revenue and often point to one fixable cause.",
+              "ar": "الاستردادات إيراد ضائع وغالبًا تشير إلى سبب واحد يمكن إصلاحه."
+            },
+            "recommend": {
+              "en": "Find the most refunded products and fix their description, quality or delivery.",
+              "ar": "حدّد المنتجات الأكثر استردادًا وأصلح وصفها أو جودتها أو توصيلها."
+            },
+            "specialist": "support",
+            "action": {
+              "en": "Open the sales report.",
+              "ar": "افتح تقرير المبيعات."
+            },
+            "target": {
+              "screen": "reports.sales"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Month",
+                  "ar": "الشهر"
+                },
+                "value": "2026-11"
+              },
+              {
+                "label": {
+                  "en": "Orders",
+                  "ar": "الطلبات"
+                },
+                "value": "30"
+              },
+              {
+                "label": {
+                  "en": "Net sales",
+                  "ar": "صافي المبيعات"
+                },
+                "value": "700"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_2",
+                "kind": "monthly_followup",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to act on this insight",
+                  "ar": "مهمة للتصرف وفق هذه الرؤية"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in a week.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "22.2% of sales were refunded.",
+                  "detail": "Find the most refunded products and fix their description, quality or delivery. (2026-11)",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-09T06:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.sales"
+                }
+              }
+            ]
+          },
+          {
+            "what": {
+              "en": "One product, Oud, brought 67% of sales.",
+              "ar": "منتج واحد، Oud، حقق 67% من المبيعات."
+            },
+            "why": {
+              "en": "Relying on one product is risky if it runs out or its demand changes.",
+              "ar": "الاعتماد على منتج واحد محفوف بالمخاطر إن نفد أو تغيّر الطلب عليه."
+            },
+            "recommend": {
+              "en": "Promote a second product alongside it.",
+              "ar": "روّج لمنتج ثانٍ إلى جانبه."
+            },
+            "specialist": "marketing",
+            "action": {
+              "en": "Open your products.",
+              "ar": "افتح منتجاتك."
+            },
+            "target": {
+              "screen": "catalog.products"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Month",
+                  "ar": "الشهر"
+                },
+                "value": "2026-11"
+              },
+              {
+                "label": {
+                  "en": "Orders",
+                  "ar": "الطلبات"
+                },
+                "value": "30"
+              },
+              {
+                "label": {
+                  "en": "Net sales",
+                  "ar": "صافي المبيعات"
+                },
+                "value": "700"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_3",
+                "kind": "monthly_followup",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to act on this insight",
+                  "ar": "مهمة للتصرف وفق هذه الرؤية"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in a week.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "One product, Oud, brought 67% of sales.",
+                  "detail": "Promote a second product alongside it. (2026-11)",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-09T06:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-09T06:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "monthly_followup",
+            "state": "prepared",
+            "label": {
+              "en": "A task to act on this insight",
+              "ar": "مهمة للتصرف وفق هذه الرؤية"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in a week.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Net sales fell 30% against the month before.",
+              "detail": "Review what changed (stock, prices, promotions, website) and plan one promotion for this month. (2026-11)",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-09T06:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "monthly_followup",
+            "state": "prepared",
+            "label": {
+              "en": "A task to act on this insight",
+              "ar": "مهمة للتصرف وفق هذه الرؤية"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in a week.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "22.2% of sales were refunded.",
+              "detail": "Find the most refunded products and fix their description, quality or delivery. (2026-11)",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-09T06:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.sales"
+            },
+            "advice_index": 1
+          },
+          {
+            "id": "wfact_example_3",
+            "kind": "monthly_followup",
+            "state": "prepared",
+            "label": {
+              "en": "A task to act on this insight",
+              "ar": "مهمة للتصرف وفق هذه الرؤية"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in a week.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال أسبوع."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "One product, Oud, brought 67% of sales.",
+              "detail": "Promote a second product alongside it. (2026-11)",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-09T06:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-09T06:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "catalog.products"
+            },
+            "advice_index": 2
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Month",
+              "ar": "الشهر"
+            },
+            "value": "2026-11",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Orders",
+              "ar": "الطلبات"
+            },
+            "value": "30",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Net sales",
+              "ar": "صافي المبيعات"
+            },
+            "value": "700",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Month",
+              "ar": "الشهر"
+            },
+            "value": "2026-11",
+            "advice_index": 1
+          },
+          {
+            "label": {
+              "en": "Orders",
+              "ar": "الطلبات"
+            },
+            "value": "30",
+            "advice_index": 1
+          },
+          {
+            "label": {
+              "en": "Net sales",
+              "ar": "صافي المبيعات"
+            },
+            "value": "700",
+            "advice_index": 1
+          },
+          {
+            "label": {
+              "en": "Month",
+              "ar": "الشهر"
+            },
+            "value": "2026-11",
+            "advice_index": 2
+          },
+          {
+            "label": {
+              "en": "Orders",
+              "ar": "الطلبات"
+            },
+            "value": "30",
+            "advice_index": 2
+          },
+          {
+            "label": {
+              "en": "Net sales",
+              "ar": "صافي المبيعات"
+            },
+            "value": "700",
+            "advice_index": 2
+          }
+        ],
+        "related_specialist": "marketing",
+        "kind": "monthly_insights",
+        "month": "2026-11"
+      }
+    },
+    {
+      "skill_key": "sales.new_order_check",
+      "subject": "order_check:ord_1",
+      "severity": "warning",
+      "title": {
+        "en": "A new order needs attention",
+        "ar": "طلب جديد يحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Order #1042 needs attention: the delivery address has no city; there is no phone number to reach the customer. Why it matters: A problem found now is cheap to fix; found at packing time it delays the customer. Recommended: Contact the customer or restock before preparing the order. Your Sales can help. You can: Open the order and resolve the issue. Prepared for you: A task to resolve this order, with a message draft",
+        "ar": "الطلب #1042 يحتاج انتباهًا: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل. لماذا يهم: المشكلة التي تُكتشف الآن سهلة الحل، أما عند التجهيز فتؤخر العميل. التوصية: تواصل مع العميل أو أعد التزويد بالمخزون قبل تجهيز الطلب. يمكن لـالمبيعات المساعدة. يمكنك: افتح الطلب وعالج المشكلة. جهّزنا لك: مهمة لمعالجة هذا الطلب مع مسودة رسالة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.new_order_check",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Order #1042 needs attention: the delivery address has no city; there is no phone number to reach the customer.",
+              "ar": "الطلب #1042 يحتاج انتباهًا: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل."
+            },
+            "why": {
+              "en": "A problem found now is cheap to fix; found at packing time it delays the customer.",
+              "ar": "المشكلة التي تُكتشف الآن سهلة الحل، أما عند التجهيز فتؤخر العميل."
+            },
+            "recommend": {
+              "en": "Contact the customer or restock before preparing the order.",
+              "ar": "تواصل مع العميل أو أعد التزويد بالمخزون قبل تجهيز الطلب."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the order and resolve the issue.",
+              "ar": "افتح الطلب وعالج المشكلة."
+            },
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1042"
+              },
+              {
+                "label": {
+                  "en": "Issue",
+                  "ar": "المشكلة"
+                },
+                "value": "the delivery address has no city; there is no phone number to reach the customer"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "resolve_order_issue",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to resolve this order, with a message draft",
+                  "ar": "مهمة لمعالجة هذا الطلب مع مسودة رسالة"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, we are looking at order #1042: the delivery address has no city; there is no phone number to reach the customer. We will update you as soon as it is resolved. Thank you for your patience.\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، نراجع الطلب #1042: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل. سنوافيك بالتحديث فور حل الأمر. شكرًا لصبرك.\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Resolve order #1042",
+                  "detail": "Order #1042: the delivery address has no city; there is no phone number to reach the customer. Contact the customer or fix the stock, then prepare the order.\n\nDraft message (English):\nHello, we are looking at order #1042: the delivery address has no city; there is no phone number to reach the customer. We will update you as soon as it is resolved. Thank you for your patience.\n\nمسودة الرسالة (عربي):\nمرحبًا، نراجع الطلب #1042: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل. سنوافيك بالتحديث فور حل الأمر. شكرًا لصبرك.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_1"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "resolve_order_issue",
+            "state": "prepared",
+            "label": {
+              "en": "A task to resolve this order, with a message draft",
+              "ar": "مهمة لمعالجة هذا الطلب مع مسودة رسالة"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, we are looking at order #1042: the delivery address has no city; there is no phone number to reach the customer. We will update you as soon as it is resolved. Thank you for your patience.\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، نراجع الطلب #1042: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل. سنوافيك بالتحديث فور حل الأمر. شكرًا لصبرك.\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Resolve order #1042",
+              "detail": "Order #1042: the delivery address has no city; there is no phone number to reach the customer. Contact the customer or fix the stock, then prepare the order.\n\nDraft message (English):\nHello, we are looking at order #1042: the delivery address has no city; there is no phone number to reach the customer. We will update you as soon as it is resolved. Thank you for your patience.\n\nمسودة الرسالة (عربي):\nمرحبًا، نراجع الطلب #1042: عنوان التوصيل بلا مدينة؛ لا يوجد رقم هاتف للتواصل مع العميل. سنوافيك بالتحديث فور حل الأمر. شكرًا لصبرك.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1042",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Issue",
+              "ar": "المشكلة"
+            },
+            "value": "the delivery address has no city; there is no phone number to reach the customer",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.detail",
+          "id": "ord_1"
+        }
+      }
+    },
+    {
+      "skill_key": "sales.delivery_confirmation",
+      "subject": "delivery_unconfirmed:ful_1",
+      "severity": "info",
+      "title": {
+        "en": "A shipment has no delivery recorded",
+        "ar": "شحنة بلا تسجيل تسليم"
+      },
+      "body": {
+        "en": "Order #1038 was shipped 9 days ago and no delivery is recorded. Why it matters: An unconfirmed delivery leaves the order open in your reports and may hide a lost parcel. Recommended: Check with the customer or the courier first. Confirm delivery only if the goods arrived. Your Sales can help. You can: Open the order and confirm delivery when you know it arrived. Prepared for you: A task to check this delivery; I confirm it was delivered",
+        "ar": "الطلب #1038 شُحن قبل 9 أيام ولا يوجد تسجيل لتسليمه. لماذا يهم: التسليم غير المؤكد يُبقي الطلب مفتوحًا في تقاريرك وقد يخفي طردًا مفقودًا. التوصية: تحقق من العميل أو شركة الشحن أولًا. أكّد التسليم فقط إن وصلت البضاعة. يمكن لـالمبيعات المساعدة. يمكنك: افتح الطلب وأكّد التسليم عندما تتأكد من وصوله. جهّزنا لك: مهمة للتحقق من هذا التسليم؛ أؤكد أنه سُلّم"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.delivery_confirmation",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Order #1038 was shipped 9 days ago and no delivery is recorded.",
+              "ar": "الطلب #1038 شُحن قبل 9 أيام ولا يوجد تسجيل لتسليمه."
+            },
+            "why": {
+              "en": "An unconfirmed delivery leaves the order open in your reports and may hide a lost parcel.",
+              "ar": "التسليم غير المؤكد يُبقي الطلب مفتوحًا في تقاريرك وقد يخفي طردًا مفقودًا."
+            },
+            "recommend": {
+              "en": "Check with the customer or the courier first. Confirm delivery only if the goods arrived.",
+              "ar": "تحقق من العميل أو شركة الشحن أولًا. أكّد التسليم فقط إن وصلت البضاعة."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the order and confirm delivery when you know it arrived.",
+              "ar": "افتح الطلب وأكّد التسليم عندما تتأكد من وصوله."
+            },
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_2"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1038"
+              },
+              {
+                "label": {
+                  "en": "Shipped",
+                  "ar": "تاريخ الشحن"
+                },
+                "value": "2026-12-01"
+              },
+              {
+                "label": {
+                  "en": "Days since shipping",
+                  "ar": "أيام منذ الشحن"
+                },
+                "value": "9"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "check_delivery",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to check this delivery",
+                  "ar": "مهمة للتحقق من هذا التسليم"
+                },
+                "preview": {
+                  "en": "A task is added to your list.",
+                  "ar": "تُضاف مهمة إلى قائمتك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Check delivery of order #1038",
+                  "detail": "Order #1038 was shipped 9 days ago with no delivery recorded. Ask the customer or the courier. Confirm delivery on the order only once you know the goods arrived.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_2"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "confirm_delivered",
+                "state": "prepared",
+                "label": {
+                  "en": "I confirm it was delivered",
+                  "ar": "أؤكد أنه سُلّم"
+                },
+                "preview": {
+                  "en": "Only if you know the goods reached the customer: order #1038 will be marked delivered. A delay alone is not delivery.",
+                  "ar": "فقط إن كنت تعلم أن البضاعة وصلت للعميل: سيُعلَّم الطلب #1038 كمُسلَّم. التأخير وحده ليس تسليمًا."
+                },
+                "capability": "orders.delivery.mark_delivered",
+                "input": {
+                  "order_id": "ord_2",
+                  "fulfillment_id": "ful_1"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_2"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "check_delivery",
+            "state": "prepared",
+            "label": {
+              "en": "A task to check this delivery",
+              "ar": "مهمة للتحقق من هذا التسليم"
+            },
+            "preview": {
+              "en": "A task is added to your list.",
+              "ar": "تُضاف مهمة إلى قائمتك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Check delivery of order #1038",
+              "detail": "Order #1038 was shipped 9 days ago with no delivery recorded. Ask the customer or the courier. Confirm delivery on the order only once you know the goods arrived.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_2"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "confirm_delivered",
+            "state": "prepared",
+            "label": {
+              "en": "I confirm it was delivered",
+              "ar": "أؤكد أنه سُلّم"
+            },
+            "preview": {
+              "en": "Only if you know the goods reached the customer: order #1038 will be marked delivered. A delay alone is not delivery.",
+              "ar": "فقط إن كنت تعلم أن البضاعة وصلت للعميل: سيُعلَّم الطلب #1038 كمُسلَّم. التأخير وحده ليس تسليمًا."
+            },
+            "capability": "orders.delivery.mark_delivered",
+            "input": {
+              "order_id": "ord_2",
+              "fulfillment_id": "ful_1"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_2"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1038",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Shipped",
+              "ar": "تاريخ الشحن"
+            },
+            "value": "2026-12-01",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days since shipping",
+              "ar": "أيام منذ الشحن"
+            },
+            "value": "9",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.detail",
+          "id": "ord_2"
+        }
+      }
+    },
+    {
+      "skill_key": "sales.cancellation_request",
+      "subject": "cancel_request:req_1",
+      "severity": "warning",
+      "title": {
+        "en": "A customer asked to cancel an order",
+        "ar": "عميل طلب إلغاء طلب"
+      },
+      "body": {
+        "en": "A customer asked to cancel order #1040. Why it matters: A quick, clear answer keeps the customer's trust and avoids preparing an order that will be cancelled. Recommended: Decide today: accept if it has not been prepared, decline if it is already on its way. Your Sales can help. You can: Open the order and decide the request. Prepared for you: Accept the cancellation; Decline the cancellation",
+        "ar": "طلب عميل إلغاء الطلب #1040. لماذا يهم: الجواب السريع والواضح يحفظ ثقة العميل ويجنّبك تجهيز طلب سيُلغى. التوصية: قرر اليوم: اقبل إن لم يُجهَّز، وارفض إن كان في طريقه. يمكن لـالمبيعات المساعدة. يمكنك: افتح الطلب وقرر الطلب. جهّزنا لك: قبول الإلغاء؛ رفض الإلغاء"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.cancellation_request",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A customer asked to cancel order #1040.",
+              "ar": "طلب عميل إلغاء الطلب #1040."
+            },
+            "why": {
+              "en": "A quick, clear answer keeps the customer's trust and avoids preparing an order that will be cancelled.",
+              "ar": "الجواب السريع والواضح يحفظ ثقة العميل ويجنّبك تجهيز طلب سيُلغى."
+            },
+            "recommend": {
+              "en": "Decide today: accept if it has not been prepared, decline if it is already on its way.",
+              "ar": "قرر اليوم: اقبل إن لم يُجهَّز، وارفض إن كان في طريقه."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the order and decide the request.",
+              "ar": "افتح الطلب وقرر الطلب."
+            },
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_3"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1040"
+              },
+              {
+                "label": {
+                  "en": "Preparation",
+                  "ar": "التجهيز"
+                },
+                "value": "new"
+              },
+              {
+                "label": {
+                  "en": "Payment",
+                  "ar": "الدفع"
+                },
+                "value": "paid"
+              },
+              {
+                "label": {
+                  "en": "Order total",
+                  "ar": "إجمالي الطلب"
+                },
+                "value": "undefined "
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "accept_cancellation",
+                "state": "prepared",
+                "label": {
+                  "en": "Accept the cancellation",
+                  "ar": "قبول الإلغاء"
+                },
+                "preview": {
+                  "en": "Order #1040 will be cancelled. The order was paid: accepting is refused until the payment is refunded, which stays a separate approved action. Suggested reason: \"Cancellation accepted at the customer's request.\" Draft answer to send yourself: \"Hello, regarding your request to cancel order #1040: we have cancelled it.\"",
+                  "ar": "سيُلغى الطلب #1040. الطلب مدفوع: يُرفض القبول حتى يُسترد المبلغ، وهذا إجراء منفصل بموافقة. السبب المقترح: \"قُبل الإلغاء بناءً على طلب العميل.\" مسودة الجواب لترسلها بنفسك: \"مرحبًا، بخصوص طلبك إلغاء الطلب #1040: تم إلغاؤه.\""
+                },
+                "capability": "orders.customer_requests.decide",
+                "input": {
+                  "order_id": "ord_3",
+                  "request_id": "req_1",
+                  "decision": "accept",
+                  "reason": "Cancellation accepted at the customer's request."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for the decision",
+                      "ar": "سبب القرار"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_3"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "decline_cancellation",
+                "state": "prepared",
+                "label": {
+                  "en": "Decline the cancellation",
+                  "ar": "رفض الإلغاء"
+                },
+                "preview": {
+                  "en": "Order #1040 stays open. Suggested reason: \"The order is already being prepared and can no longer be cancelled.\" Draft answer to send yourself: \"Hello, regarding your request to cancel order #1040: unfortunately it can no longer be cancelled.\"",
+                  "ar": "يبقى الطلب #1040 مفتوحًا. السبب المقترح: \"الطلب قيد التجهيز ولم يعد قابلًا للإلغاء.\" مسودة الجواب لترسلها بنفسك: \"مرحبًا، بخصوص طلبك إلغاء الطلب #1040: للأسف لم يعد بالإمكان إلغاؤه.\""
+                },
+                "capability": "orders.customer_requests.decide",
+                "input": {
+                  "order_id": "ord_3",
+                  "request_id": "req_1",
+                  "decision": "decline",
+                  "reason": "The order is already being prepared and can no longer be cancelled."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for the decision",
+                      "ar": "سبب القرار"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_3"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "accept_cancellation",
+            "state": "prepared",
+            "label": {
+              "en": "Accept the cancellation",
+              "ar": "قبول الإلغاء"
+            },
+            "preview": {
+              "en": "Order #1040 will be cancelled. The order was paid: accepting is refused until the payment is refunded, which stays a separate approved action. Suggested reason: \"Cancellation accepted at the customer's request.\" Draft answer to send yourself: \"Hello, regarding your request to cancel order #1040: we have cancelled it.\"",
+              "ar": "سيُلغى الطلب #1040. الطلب مدفوع: يُرفض القبول حتى يُسترد المبلغ، وهذا إجراء منفصل بموافقة. السبب المقترح: \"قُبل الإلغاء بناءً على طلب العميل.\" مسودة الجواب لترسلها بنفسك: \"مرحبًا، بخصوص طلبك إلغاء الطلب #1040: تم إلغاؤه.\""
+            },
+            "capability": "orders.customer_requests.decide",
+            "input": {
+              "order_id": "ord_3",
+              "request_id": "req_1",
+              "decision": "accept",
+              "reason": "Cancellation accepted at the customer's request."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for the decision",
+                  "ar": "سبب القرار"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_3"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "decline_cancellation",
+            "state": "prepared",
+            "label": {
+              "en": "Decline the cancellation",
+              "ar": "رفض الإلغاء"
+            },
+            "preview": {
+              "en": "Order #1040 stays open. Suggested reason: \"The order is already being prepared and can no longer be cancelled.\" Draft answer to send yourself: \"Hello, regarding your request to cancel order #1040: unfortunately it can no longer be cancelled.\"",
+              "ar": "يبقى الطلب #1040 مفتوحًا. السبب المقترح: \"الطلب قيد التجهيز ولم يعد قابلًا للإلغاء.\" مسودة الجواب لترسلها بنفسك: \"مرحبًا، بخصوص طلبك إلغاء الطلب #1040: للأسف لم يعد بالإمكان إلغاؤه.\""
+            },
+            "capability": "orders.customer_requests.decide",
+            "input": {
+              "order_id": "ord_3",
+              "request_id": "req_1",
+              "decision": "decline",
+              "reason": "The order is already being prepared and can no longer be cancelled."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for the decision",
+                  "ar": "سبب القرار"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_3"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1040",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Preparation",
+              "ar": "التجهيز"
+            },
+            "value": "new",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Payment",
+              "ar": "الدفع"
+            },
+            "value": "paid",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Order total",
+              "ar": "إجمالي الطلب"
+            },
+            "value": "undefined ",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.detail",
+          "id": "ord_3"
+        }
+      }
+    },
+    {
+      "skill_key": "sales.quotation_followup",
+      "subject": "quotation:quo_1",
+      "severity": "warning",
+      "title": {
+        "en": "A quotation needs a follow-up",
+        "ar": "عرض سعر يحتاج متابعة"
+      },
+      "body": {
+        "en": "Quotation SQTN-0007 expires in 3 days and has not been accepted. Why it matters: Most quotations are won or lost in the first days; a short follow-up often decides it. Recommended: Follow up with the customer today, or extend the validity if they need time. Your Sales can help. You can: Open the quotation. Prepared for you: A follow-up task with a message draft",
+        "ar": "عرض السعر SQTN-0007 ينتهي خلال 3 أيام ولم يُقبل بعد. لماذا يهم: تُحسم معظم عروض الأسعار في الأيام الأولى، ومتابعة قصيرة تحسمها غالبًا. التوصية: تابع مع العميل اليوم، أو مدّد الصلاحية إن احتاج وقتًا. يمكن لـالمبيعات المساعدة. يمكنك: افتح عرض السعر. جهّزنا لك: مهمة متابعة مع مسودة رسالة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.quotation_followup",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Quotation SQTN-0007 expires in 3 days and has not been accepted.",
+              "ar": "عرض السعر SQTN-0007 ينتهي خلال 3 أيام ولم يُقبل بعد."
+            },
+            "why": {
+              "en": "Most quotations are won or lost in the first days; a short follow-up often decides it.",
+              "ar": "تُحسم معظم عروض الأسعار في الأيام الأولى، ومتابعة قصيرة تحسمها غالبًا."
+            },
+            "recommend": {
+              "en": "Follow up with the customer today, or extend the validity if they need time.",
+              "ar": "تابع مع العميل اليوم، أو مدّد الصلاحية إن احتاج وقتًا."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the quotation.",
+              "ar": "افتح عرض السعر."
+            },
+            "target": {
+              "screen": "quotations.detail",
+              "id": "quo_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Quotation",
+                  "ar": "عرض السعر"
+                },
+                "value": "SQTN-0007",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Total",
+                  "ar": "الإجمالي"
+                },
+                "value": "120.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Valid until",
+                  "ar": "صالح حتى"
+                },
+                "value": "2026-12-12",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "follow_up_quotation",
+                "state": "prepared",
+                "label": {
+                  "en": "A follow-up task with a message draft",
+                  "ar": "مهمة متابعة مع مسودة رسالة"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, we sent you quotation SQTN-0007 (valid until 2026-12-12). Do you have any questions, or would you like us to go ahead? We are glad to adjust it.\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، أرسلنا لك عرض السعر SQTN-0007 (صالح حتى 2026-12-12). هل لديك أي استفسار، أو تودّ أن نمضي في التنفيذ؟ يسعدنا تعديله.\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Follow up quotation SQTN-0007",
+                  "detail": "Quotation SQTN-0007 (120.000 BHD) expires in 3 days. Contact the customer.\n\nDraft message (English):\nHello, we sent you quotation SQTN-0007 (valid until 2026-12-12). Do you have any questions, or would you like us to go ahead? We are glad to adjust it.\n\nمسودة الرسالة (عربي):\nمرحبًا، أرسلنا لك عرض السعر SQTN-0007 (صالح حتى 2026-12-12). هل لديك أي استفسار، أو تودّ أن نمضي في التنفيذ؟ يسعدنا تعديله.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "quotations.detail",
+                  "id": "quo_1"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "follow_up_quotation",
+            "state": "prepared",
+            "label": {
+              "en": "A follow-up task with a message draft",
+              "ar": "مهمة متابعة مع مسودة رسالة"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, we sent you quotation SQTN-0007 (valid until 2026-12-12). Do you have any questions, or would you like us to go ahead? We are glad to adjust it.\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، أرسلنا لك عرض السعر SQTN-0007 (صالح حتى 2026-12-12). هل لديك أي استفسار، أو تودّ أن نمضي في التنفيذ؟ يسعدنا تعديله.\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Follow up quotation SQTN-0007",
+              "detail": "Quotation SQTN-0007 (120.000 BHD) expires in 3 days. Contact the customer.\n\nDraft message (English):\nHello, we sent you quotation SQTN-0007 (valid until 2026-12-12). Do you have any questions, or would you like us to go ahead? We are glad to adjust it.\n\nمسودة الرسالة (عربي):\nمرحبًا، أرسلنا لك عرض السعر SQTN-0007 (صالح حتى 2026-12-12). هل لديك أي استفسار، أو تودّ أن نمضي في التنفيذ؟ يسعدنا تعديله.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "quotations.detail",
+              "id": "quo_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Quotation",
+              "ar": "عرض السعر"
+            },
+            "value": "SQTN-0007",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Total",
+              "ar": "الإجمالي"
+            },
+            "value": "120.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Valid until",
+              "ar": "صالح حتى"
+            },
+            "value": "2026-12-12",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "quotations.detail",
+          "id": "quo_1"
+        }
+      }
+    },
+    {
+      "skill_key": "sales.receivables_followup",
+      "subject": "instalment_due:SINV-0031:2026-12-11",
+      "severity": "warning",
+      "title": {
+        "en": "A customer payment needs attention",
+        "ar": "دفعة من عميل تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "An instalment on SINV-0031 of 25.000 falls due on 2026-12-11. Why it matters: A friendly reminder before the date keeps payments on time. Recommended: Send the customer a reminder a day or two before. Your Sales can help. You can: Open the invoice. Prepared for you: A reminder task with a message draft",
+        "ar": "قسط على SINV-0031 بقيمة 25.000 يستحق في 2026-12-11. لماذا يهم: تذكير ودّي قبل الموعد يُبقي الدفعات في وقتها. التوصية: أرسل للعميل تذكيرًا قبل يوم أو يومين. يمكن لـالمبيعات المساعدة. يمكنك: افتح الفاتورة. جهّزنا لك: مهمة تذكير مع مسودة رسالة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.receivables_followup",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "An instalment on SINV-0031 of 25.000 falls due on 2026-12-11.",
+              "ar": "قسط على SINV-0031 بقيمة 25.000 يستحق في 2026-12-11."
+            },
+            "why": {
+              "en": "A friendly reminder before the date keeps payments on time.",
+              "ar": "تذكير ودّي قبل الموعد يُبقي الدفعات في وقتها."
+            },
+            "recommend": {
+              "en": "Send the customer a reminder a day or two before.",
+              "ar": "أرسل للعميل تذكيرًا قبل يوم أو يومين."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the invoice.",
+              "ar": "افتح الفاتورة."
+            },
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Invoice",
+                  "ar": "الفاتورة"
+                },
+                "value": "SINV-0031",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Remaining",
+                  "ar": "المتبقي"
+                },
+                "value": "25.000",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Due",
+                  "ar": "الاستحقاق"
+                },
+                "value": "2026-12-11",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "remind_instalment",
+                "state": "prepared",
+                "label": {
+                  "en": "A reminder task with a message draft",
+                  "ar": "مهمة تذكير مع مسودة رسالة"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that the instalment on SINV-0031 is due on 2026-12-11. Please let us know if you need anything from us to complete the payment.\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن the instalment on SINV-0031 مستحق في 2026-12-11. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Remind about instalment on SINV-0031",
+                  "detail": "Instalment of 25.000 on SINV-0031 is due 2026-12-11.\n\nDraft message (English):\nHello, a friendly reminder that the instalment on SINV-0031 is due on 2026-12-11. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن the instalment on SINV-0031 مستحق في 2026-12-11. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.invoices"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "remind_instalment",
+            "state": "prepared",
+            "label": {
+              "en": "A reminder task with a message draft",
+              "ar": "مهمة تذكير مع مسودة رسالة"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that the instalment on SINV-0031 is due on 2026-12-11. Please let us know if you need anything from us to complete the payment.\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن the instalment on SINV-0031 مستحق في 2026-12-11. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Remind about instalment on SINV-0031",
+              "detail": "Instalment of 25.000 on SINV-0031 is due 2026-12-11.\n\nDraft message (English):\nHello, a friendly reminder that the instalment on SINV-0031 is due on 2026-12-11. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن the instalment on SINV-0031 مستحق في 2026-12-11. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Invoice",
+              "ar": "الفاتورة"
+            },
+            "value": "SINV-0031",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Remaining",
+              "ar": "المتبقي"
+            },
+            "value": "25.000",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Due",
+              "ar": "الاستحقاق"
+            },
+            "value": "2026-12-11",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "finance.invoices"
+        }
+      }
+    },
+    {
+      "skill_key": "sales.receivables_followup",
+      "subject": "credit_exposure:cus_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "A customer payment needs attention",
+        "ar": "دفعة من عميل تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21). Why it matters: This customer usually pays about 12 days late, so a firm reminder now is likely needed. Recommended: Call the customer, agree a payment date and hold new credit until then. Your Sales can help. You can: Open the invoices. Prepared for you: Add a collection task for the call",
+        "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21). لماذا يهم: يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن. التوصية: اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين. يمكن لـالمبيعات المساعدة. يمكنك: افتح الفواتير. جهّزنا لك: أضف مهمة تحصيل للاتصال"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "sales",
+        "skill_key": "sales.receivables_followup",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Customer cus_example_1 owes 600.000, of which 600.000 is overdue (oldest due 2026-08-21).",
+              "ar": "Customer cus_example_1 مدين بمبلغ 600.000، منه 600.000 متأخر (أقدم استحقاق 2026-08-21)."
+            },
+            "why": {
+              "en": "This customer usually pays about 12 days late, so a firm reminder now is likely needed.",
+              "ar": "يدفع هذا العميل عادة متأخرًا نحو 12 يومًا لذا يلزم غالبًا تذكير حازم الآن."
+            },
+            "recommend": {
+              "en": "Call the customer, agree a payment date and hold new credit until then.",
+              "ar": "اتصل بالعميل، واتفق على موعد دفع، وأوقف ائتمانًا جديدًا حتى ذلك الحين."
+            },
+            "specialist": "sales",
+            "action": {
+              "en": "Open the invoices.",
+              "ar": "افتح الفواتير."
+            },
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Customer",
+                  "ar": "العميل"
+                },
+                "value": "Customer cus_example_1",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Open invoices",
+                  "ar": "الفواتير المفتوحة"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Overdue",
+                  "ar": "المتأخر"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Owed after payments and credit",
+                  "ar": "المستحق بعد الدفعات والرصيد"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Over 90 days",
+                  "ar": "أكثر من 90 يومًا"
+                },
+                "value": "180.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Average days to pay",
+                  "ar": "متوسط أيام الدفع"
+                },
+                "value": "41",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "collect_balance",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a collection task for the call",
+                  "ar": "أضف مهمة تحصيل للاتصال"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Follow up the balance of Customer cus_example_1",
+                  "detail": "Customer cus_example_1 owes 600.000 (600.000 overdue); usually pays about 12 days late. Agree a payment date.\n\nDraft message (English):\nHello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+                  "executor": "person",
+                  "priority": "urgent",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.invoices"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "collect_balance",
+            "state": "prepared",
+            "label": {
+              "en": "Add a collection task for the call",
+              "ar": "أضف مهمة تحصيل للاتصال"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Follow up the balance of Customer cus_example_1",
+              "detail": "Customer cus_example_1 owes 600.000 (600.000 overdue); usually pays about 12 days late. Agree a payment date.\n\nDraft message (English):\nHello, a friendly reminder that your open balance is due. Please let us know if you need anything from us to complete the payment.\n\nمسودة الرسالة (عربي):\nمرحبًا، تذكير ودّي بأن your open balance مستحق. يرجى إخبارنا إن كنت بحاجة لأي شيء لإتمام الدفع.",
+              "executor": "person",
+              "priority": "urgent",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.invoices"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Customer",
+              "ar": "العميل"
+            },
+            "value": "Customer cus_example_1",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open invoices",
+              "ar": "الفواتير المفتوحة"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Overdue",
+              "ar": "المتأخر"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Owed after payments and credit",
+              "ar": "المستحق بعد الدفعات والرصيد"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Over 90 days",
+              "ar": "أكثر من 90 يومًا"
+            },
+            "value": "180.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Average days to pay",
+              "ar": "متوسط أيام الدفع"
+            },
+            "value": "41",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "finance.invoices"
+        }
+      }
+    },
+    {
+      "skill_key": "manager.ledger_financial_insights",
+      "subject": "ledger:commitments_exceed_cash:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Your books need attention",
+        "ar": "دفاترك تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Money you owe and have ordered (1200.000 BHD) is more than the cash in your books (600.000 BHD). Why it matters: You may not be able to pay suppliers on time unless customers pay first. Recommended: Collect overdue customer balances first and agree payment dates with suppliers. Your Finance can help. You can: Open the cash flow report. Prepared for you: A task to plan payments against cash",
+        "ar": "المبالغ المستحقة عليك والمطلوبة (1200.000 BHD) تفوق النقد في دفاترك (600.000 BHD). لماذا يهم: قد لا تتمكن من الدفع للموردين في موعده ما لم يدفع العملاء أولًا. التوصية: حصّل أرصدة العملاء المتأخرة أولًا واتفق على مواعيد الدفع مع الموردين. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير التدفق النقدي. جهّزنا لك: مهمة لتخطيط الدفعات مقابل النقد"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "manager",
+        "skill_key": "manager.ledger_financial_insights",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Money you owe and have ordered (1200.000 BHD) is more than the cash in your books (600.000 BHD).",
+              "ar": "المبالغ المستحقة عليك والمطلوبة (1200.000 BHD) تفوق النقد في دفاترك (600.000 BHD)."
+            },
+            "why": {
+              "en": "You may not be able to pay suppliers on time unless customers pay first.",
+              "ar": "قد لا تتمكن من الدفع للموردين في موعده ما لم يدفع العملاء أولًا."
+            },
+            "recommend": {
+              "en": "Collect overdue customer balances first and agree payment dates with suppliers.",
+              "ar": "حصّل أرصدة العملاء المتأخرة أولًا واتفق على مواعيد الدفع مع الموردين."
+            },
+            "specialist": "finance",
+            "action": {
+              "en": "Open the cash flow report.",
+              "ar": "افتح تقرير التدفق النقدي."
+            },
+            "target": {
+              "screen": "finance.reports",
+              "id": "cash_flow"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Unpaid bills",
+                  "ar": "فواتير غير مدفوعة"
+                },
+                "value": "800.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Open purchase orders",
+                  "ar": "أوامر شراء مفتوحة"
+                },
+                "value": "400.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Total commitments",
+                  "ar": "إجمالي الالتزامات"
+                },
+                "value": "1200.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Cash and bank",
+                  "ar": "النقد والبنك"
+                },
+                "value": "600.000 BHD",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "plan_cash",
+                "state": "prepared",
+                "label": {
+                  "en": "A task to plan payments against cash",
+                  "ar": "مهمة لتخطيط الدفعات مقابل النقد"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in three days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "A task to plan payments against cash",
+                  "detail": "Commitments 1200.000 BHD exceed cash 600.000 BHD. Collect overdue customer balances and agree supplier payment dates.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "plan_cash",
+            "state": "prepared",
+            "label": {
+              "en": "A task to plan payments against cash",
+              "ar": "مهمة لتخطيط الدفعات مقابل النقد"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in three days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال ثلاثة أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "A task to plan payments against cash",
+              "detail": "Commitments 1200.000 BHD exceed cash 600.000 BHD. Collect overdue customer balances and agree supplier payment dates.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Unpaid bills",
+              "ar": "فواتير غير مدفوعة"
+            },
+            "value": "800.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open purchase orders",
+              "ar": "أوامر شراء مفتوحة"
+            },
+            "value": "400.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Total commitments",
+              "ar": "إجمالي الالتزامات"
+            },
+            "value": "1200.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Cash and bank",
+              "ar": "النقد والبنك"
+            },
+            "value": "600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports",
+          "id": "cash_flow"
+        }
+      }
+    }
+  ]
+}

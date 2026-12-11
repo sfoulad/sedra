@@ -23,7 +23,7 @@ import { assertCustomerTokenCurrent } from "../../../lib/foulad/customer-auth"
  * Every authenticated customer route declares one (phone-session-routes.unit.spec.ts walks them all).
  */
 type StepUp = PhoneGate | ((body: any, req: MedusaRequest, customerId: string) => PhoneGate | null | Promise<PhoneGate | null>)
-export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number; stepUp?: StepUp }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null) => Promise<any>) {
+export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; limit?: number; stepUp?: StepUp }, fn: (req: MedusaRequest, body: z.infer<T>, customerId: string | null, tenantId: string | null, res: MedusaResponse) => Promise<any>) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
     try {
       const ip = clientIp(req as any)
@@ -48,7 +48,9 @@ export function route<T extends z.ZodTypeAny>(opts: { auth?: boolean; body?: T; 
         if (gate) await requirePhoneGate(gateCtx, gate)
       }
       res.setHeader("Cache-Control", "no-store")
-      res.json(await fn(req, body, customerId, await storeTenantOf(req)))
+      const out = await fn(req, body, customerId, await storeTenantOf(req), res)
+      // A handler that sends its own response (a file download) has already responded.
+      if (!res.headersSent) res.json(out)
     } catch (e) {
       sendError(res, e)
     }

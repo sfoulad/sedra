@@ -1,7 +1,7 @@
 const eligible = jest.fn()
 const bizOf = jest.fn()
 const ents = jest.fn()
-jest.mock("../erp/outbox", () => ({ erpEligible: (...a: any[]) => eligible(...a) }))
+jest.mock("../erp/outbox", () => ({ erpEligible: (...a: any[]) => eligible(...a), reconcilingItems: async () => ({ items: [], totals: [], count: 0, has_more: false }) }))
 jest.mock("../erp/business", () => ({ erpBusinessOf: (...a: any[]) => bizOf(...a) }))
 jest.mock("../business-modules", () => ({ entitlementsOf: (...a: any[]) => ents(...a) }))
 
@@ -109,5 +109,20 @@ describe("runFinanceReport", () => {
     bizOf.mockResolvedValue({ state: "ready", erp_business_id: "sb9999zzzz" })
     await run({ report: "receivables", to: "2026-11-30" }, f)
     expect(seen.map((s) => s.init.headers["X-Sedra-Business"])).toEqual(["sb0123abcd", "sb9999zzzz"])
+  })
+})
+
+describe("finance intelligence reports (sedra-erp#58)", () => {
+  const { ERP_REPORTS, ERP_REPORTS_NEEDING_FROM, erpReportBody } = require("../erp/client")
+  const { FINANCE_REPORTS } = require("../erp/finance-reports")
+  const NEW = ["receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability"]
+  it("offers the six new reports; the three profitability and behaviour reports need from_date", () => {
+    for (const r of NEW) { expect(ERP_REPORTS).toContain(r); expect(FINANCE_REPORTS).toContain(r) }
+    for (const r of ["customer_payment_behaviour", "product_profitability", "customer_profitability"]) {
+      expect(ERP_REPORTS_NEEDING_FROM).toContain(r)
+      expect(erpReportBody({ report: r, to_date: "2026-12-10" })).toEqual({ invalid: "from_date" })
+      expect(Buffer.isBuffer(erpReportBody({ report: r, from_date: "2026-01-01", to_date: "2026-12-10" }))).toBe(true)
+    }
+    for (const r of ["receivables_ageing", "payables", "commitments"]) expect(Buffer.isBuffer(erpReportBody({ report: r, to_date: "2026-12-10" }))).toBe(true)
   })
 })

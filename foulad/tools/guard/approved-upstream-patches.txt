@@ -2,3 +2,4 @@
 # Each entry needs owner approval and a line in foulad/docs/upstream-sync.md.
 A .claude/settings.json  # Added (new) file only; any upstream change to this path still fails. Claude Code reads project hooks only from <repo>/.claude/settings.json; it registers foulad/tools/cloud/session-start.sh. Approved by the owner when PR #29 is merged.
 M .github/workflows/test-cli-with-database.yml  # Modified: a paths filter on its pull_request trigger (packages/**, yarn.lock, package.json, the file itself) so the upstream CLI Pipeline stops running on every Sedra PR (about 2650 runner minutes a week). Any other change to this path still fails. Owner approved (CI efficiency, PR chore/ci-efficiency).
+M CODEOWNERS  # Modified: the inherited upstream owners (teams that do not exist in this organisation) are replaced with real ownership. Any other change to this path still fails. Owner approved (security and compliance review, CODEOWNERS PR).

@@ -199,6 +199,12 @@ export async function updateProfile(c: C, tenantId: string, a: ProfileAuthor, p:
     }
     // provenance is a JSON object: the module merges it, so each write replaces only the keys it touches.
     const provenance = Object.fromEntries(keys.map((k) => [k, entry]))
+    // A changed phone or email is no longer the verified one (business-contact-otp.ts). Cleared BEFORE the contact is
+    // written and never swallowed: if clearing fails the change fails visibly and nothing was changed; if the write
+    // then fails, the contact is merely unverified (the safe direction).
+    if (rest.contact && (rest.contact.phone !== undefined || rest.contact.email !== undefined)) {
+      await require("./business-contact-otp").clearOnContactChange(c, tenantId, { phone: rest.contact.phone, email: rest.contact.email })
+    }
     await svc(c).updateBusinessProfiles({ id: row.id, ...cols, provenance })
     if (rest.social !== undefined) {
       // JSON merge would keep removed links: write the social column as a whole document.
@@ -318,7 +324,9 @@ export async function profileView(c: C, tenantId: string) {
   const r = await resolveProfile(c, tenantId)
   const missing = (["trading_name", "legal_name", "cr_number", "registered_address"] as const).filter((k) => r[k].status === "missing")
   if (r.contact.phone.status === "missing" && r.contact.whatsapp.status === "missing" && r.contact.email.status === "missing") missing.push("contact" as any)
-  return { ...r, completeness: { missing, blocks_selling: false } }
+  // Additive: verified state of the phone and email (business-contact-otp.ts). Not business verification; never gates anything.
+  const contact_verification = await require("./business-contact-otp").contactVerificationView(c, tenantId)
+  return { ...r, contact_verification, completeness: { missing, blocks_selling: false } }
 }
 
 /** Public subset (storefront, legal pages, receipts): plain values, no provenance, nothing private. */

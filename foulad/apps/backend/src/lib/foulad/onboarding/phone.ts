@@ -10,7 +10,7 @@ import { devSessionsRestricted } from "../test-accounts"
 import { QA_SESSION_PROVIDER, testCredential, testCredentialsEnabled } from "../qa-auth"
 import { maskPhone } from "../redact"
 import { notifyUsers } from "../push"
-import { kvClaimOnce, kvCount, kvGet, kvIncr } from "./kv"
+import { kvClaimOnce, kvCount, kvGet, kvIncr, kvIncrLocked } from "./kv"
 import { phoneMode, verifyMerchantPhoneCode } from "../shopper-phone/flow"
 import { phoneSmsSnapshot } from "../shopper-phone/settings"
 
@@ -124,12 +124,18 @@ export function phoneProviderStatus() {
   }
 }
 
+/** Abuse counters fail closed: with the shared cache (Redis) failing, verification is refused (503), never counted in memory. */
+const proofLimitsDown = (_e: unknown) =>
+  new FouladError("unavailable", "Phone verification is temporarily unavailable. Try again later.", { reason: "phone_unavailable" })
+
 /** Verifies a provider proof with abuse protection (failed attempts per account and per IP, one-time tokens). */
 export async function verifyProof(c: C, providerId: string, input: any, who: { userId?: string | null; ip?: string | null }) {
   const v = verifiers.get(providerId)
   if (!v || !v.enabled()) throw new FouladError("conflict", "Phone verification is not available yet", { reason: "provider_not_configured" })
   const failKey = `sedra:phone:fail:${who.userId ?? `ip:${sha(String(who.ip ?? ""))}`}`
-  if ((await kvCount(c, failKey)) >= MAX_FAILURES_15M) throw new FouladError("rate_limited", "Too many failed attempts. Try again in 15 minutes.", { reason: "too_many_attempts", retry_after_ms: 15 * 60_000 })
+  let failures: number
+  try { failures = await kvCount(c, failKey, true) } catch (e) { throw proofLimitsDown(e) }
+  if (failures >= MAX_FAILURES_15M) throw new FouladError("rate_limited", "Too many failed attempts. Try again in 15 minutes.", { reason: "too_many_attempts", retry_after_ms: 15 * 60_000 })
   // One marker per token, shared with shopper phone sign-in (customer-auth.ts phoneTokenUsedKey), claimed atomically.
   const tokenKey = `sedra:phone:used:${sha(String(input?.id_token ?? JSON.stringify(input ?? {})))}`
   try {
@@ -139,7 +145,9 @@ export async function verifyProof(c: C, providerId: string, input: any, who: { u
     if (devSessionsRestricted() && providerId === "dev" && !FICTIONAL_TEST_NUMBER.test(proof.phone_e164)) throw new FouladError("forbidden", "Test numbers only", { reason: "test_numbers_only" })
     return proof
   } catch (e) {
-    if (e instanceof FouladError && (e.code === "unauthenticated" || e.code === "forbidden")) await kvIncr(c, failKey, 15 * 60)
+    if (e instanceof FouladError && (e.code === "unauthenticated" || e.code === "forbidden")) {
+      try { await kvIncrLocked(c, failKey, 15 * 60, true) } catch (e2) { throw proofLimitsDown(e2) }
+    }
     throw e
   }
 }

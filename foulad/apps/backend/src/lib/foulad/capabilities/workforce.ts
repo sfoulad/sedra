@@ -10,6 +10,8 @@ import { specialistForCapability } from "../office"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { assertLeastPrivilege, dbNow, getSkill, listSkills, nextSlot, runNow, settingOf, tenantInfo } from "../workforce"
 import { paramsSchema, resolveParams } from "../workforce/params"
+import { emptyPerf, evaluateTargets, performanceBetween, targetsOf, trendOf, type PerfTargets } from "../workforce/performance"
+import { generateEntityId } from "@medusajs/framework/utils"
 
 /**
  * Living Workforce (lib/foulad/workforce): one set of capabilities for the Sedra app and MCP. Each specialist (role
@@ -235,5 +237,123 @@ defineCapability({
         }
       }),
     }
+  },
+})
+
+defineCapability({
+  name: "workforce.performance.get",
+  title: "How each specialist performed",
+  description: "Per specialist (role key, with the merchant's name for it): measures over the last period_days (1 to 365, default 30) and for the period before it of the same length, with the change between them. Runs (total, succeeded, failed, success rate, average duration), alerts (raised, resolved, resolution rate, escalated, median minutes to resolve), tasks (created, completed) and AI runs with cost. Real runs only (dry runs are excluded); a rate is null when there is nothing to divide by. Read-only, from the engine's own records.",
+  ...READ,
+  input: z.object({ specialist: Specialist.optional(), period_days: z.number().int().min(1).max(365).default(30) }).strict(),
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    const t = ctx.tenantId!
+    const keys = i.specialist ? [i.specialist] : (SPECIALIST_KEYS as string[])
+    const now = new Date()
+    const curFrom = new Date(now.getTime() - i.period_days * 864e5)
+    const prevFrom = new Date(curFrom.getTime() - i.period_days * 864e5)
+    const tasks = await c.resolve(BUSINESS_MEMORY_MODULE).listBusinessAssignments({ tenant_id: t, source_actor_id: keys.map((k) => `sedra_workforce:${t}:${k}`) }, { take: 5000, select: ["id", "source_actor_id", "completed_at", "created_at", "status"] }).catch(() => [])
+    const stats = (from: Date, to: Date) => {
+      const m = new Map<string, { created: number; completed: number }>()
+      for (const x of tasks as any[]) {
+        const k = String(x.source_actor_id).split(":").pop() as string
+        const e = m.get(k) ?? { created: 0, completed: 0 }
+        if (+new Date(x.created_at) >= +from && +new Date(x.created_at) < +to) e.created++
+        if (x.status === "done" && x.completed_at && +new Date(x.completed_at) >= +from && +new Date(x.completed_at) < +to) e.completed++
+        m.set(k, e)
+      }
+      return m
+    }
+    const [cur, prev, office] = await Promise.all([
+      performanceBetween(c, t, curFrom, now, stats(curFrom, now)),
+      performanceBetween(c, t, prevFrom, curFrom, stats(prevFrom, curFrom)),
+      officeSettingsOf(c, t).then((r) => r.office, () => null),
+    ])
+    return {
+      period_days: i.period_days, from: curFrom.toISOString(), to: now.toISOString(), previous_from: prevFrom.toISOString(),
+      specialists: SPECIALIST_DEFAULTS.filter((d) => keys.includes(d.key)).map((d) => {
+        const id = identityOf(t, d, office)
+        const a = cur.get(d.key) ?? emptyPerf(), b = prev.get(d.key) ?? emptyPerf()
+        const targets = targetsOf(office)[d.key] ?? null
+        return { key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, current: a, previous: b, change: trendOf(a, b), targets, vs_target: evaluateTargets(targets, a) }
+      }),
+    }
+  },
+})
+
+defineCapability({
+  name: "workforce.performance.targets.set",
+  title: "Set what you expect of a specialist",
+  description: "A manager or owner sets or clears performance targets for a specialist: success_rate_min and resolution_rate_min (0 to 1), tasks_completed_min (per period) and ai_cost_usd_max (decimal string). Pass null for a specialist or a target to clear it. workforce.performance.get then reports each target as met or not, or unknown while there is no data. Targets are guidance for the merchant; they never change what a specialist is allowed to do.",
+  ...R, action: "write", scope: "memory:write", minRole: "manager", humanOnly: true,
+  mcpExempt: "Targets are the merchant's own management decision in the Sedra app; assistants read them with workforce.performance.get.",
+  input: z.object({
+    specialists: z.partialRecord(Specialist, z.object({
+      success_rate_min: z.number().min(0).max(1).nullable().optional(),
+      resolution_rate_min: z.number().min(0).max(1).nullable().optional(),
+      tasks_completed_min: z.number().int().min(0).max(100000).nullable().optional(),
+      ai_cost_usd_max: z.string().regex(/^\d{1,7}(\.\d{1,4})?$/, "Use a decimal such as 25.00").nullable().optional(),
+    }).strict().nullable()),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will: "set_performance_targets", specialists: Object.keys(i.specialists) }),
+  handler: async (ctx, i) => {
+    const c = ctx.container
+    const t = ctx.tenantId!
+    const { row, office } = await officeSettingsOf(c, t)
+    const next: Record<string, PerfTargets> = { ...targetsOf(office) }
+    for (const [k, v] of Object.entries(i.specialists)) {
+      if (v === null) { delete next[k]; continue }
+      const cur: any = { ...(next[k] ?? {}) }
+      for (const [f, val] of Object.entries(v as Record<string, unknown>)) { if (val === null) delete cur[f]; else if (val !== undefined) cur[f] = val }
+      if (Object.keys(cur).length) next[k] = cur; else delete next[k]
+    }
+    const pgc = pg(c)
+    if (row) {
+      await pgc.raw(`update "foulad_business_workspace_settings" set office = jsonb_set(coalesce(office, '{}'::jsonb), '{performance_targets}', ?::jsonb, true), updated_by = ?, updated_at = now() where id = ? and tenant_id = ? and deleted_at is null`, [JSON.stringify(next), ctx.actor.id, row.id, t])
+    } else {
+      await pgc.raw(`insert into "foulad_business_workspace_settings" (id, tenant_id, office, updated_by) values (?, ?, ?::jsonb, ?) on conflict (tenant_id) where deleted_at is null do update set office = jsonb_set(coalesce("foulad_business_workspace_settings".office, '{}'::jsonb), '{performance_targets}', excluded.office->'performance_targets', true), updated_by = excluded.updated_by, updated_at = now()`, [generateEntityId(undefined, "bws"), t, JSON.stringify({ performance_targets: next }), ctx.actor.id])
+    }
+    try {
+      await c.resolve(BUSINESS_MEMORY_MODULE).createBusinessActivities({
+        tenant_id: t, entity_type: "settings", entity_id: row?.id ?? t, action: "workforce_targets_set", summary: "Specialist targets updated",
+        details: { specialists: Object.keys(i.specialists) }, actor_type: "person", actor_id: ctx.actor.id, actor_label: null, channel: ctx.channel, request_id: ctx.requestId,
+      })
+    } catch { /* the pipeline audit row is the authoritative record */ }
+    return { targets: next }
+  },
+})
+
+const ActionId = z.string().min(8).max(60)
+
+defineCapability({
+  name: "workforce.actions.get",
+  title: "State of prepared actions",
+  description: "The authoritative state of actions a specialist prepared (ids come with the notification): prepared, executing, awaiting_approval, executed, failed, declined or expired, with who ran it and when, the approval id when one is needed, the result or the failure reason and when it expires. Reconciles expiry and the outcome of an approval before answering. The apps call it when a notification opens, so a completed action stays completed on every device.",
+  ...READ,
+  input: z.object({ ids: z.array(ActionId).min(1).max(30) }).strict(),
+  handler: async (ctx, i) => {
+    const { reconcile, actionView } = require("../workforce/actions")
+    const rows = await reconcile(ctx.container, ctx.tenantId!, [...new Set(i.ids as string[])])
+    return { actions: rows.map(actionView), unknown_ids: (i.ids as string[]).filter((id) => !rows.some((r: any) => r.id === id)) }
+  },
+})
+
+defineCapability({
+  name: "workforce.actions.run",
+  title: "Run a prepared action",
+  description: "A person runs an action a specialist prepared, with one confirmation. Core runs the stored capability and input exactly as prepared, as that person, through the normal path: their role and scopes apply, and an action that needs approval becomes the usual approval request (status awaiting_approval with approval_id) decided in Approvals. Safe to repeat from any device: an action that already ran returns its original outcome (already_executed true) and one that is waiting returns its approval; a second run at the same moment answers 409 action_in_progress, an expired one 409 action_expired, a declined one 409 action_declined. A failure leaves it retryable until it expires. Actions that carry text for a customer or a task list that text as editable; pass edits {field: text} to send the person's own wording (only those fields, within their lengths: 400 invalid_input with reason edit_not_allowed, edit_too_long, edit_too_short or edit_invalid otherwise).",
+  ...R, action: "write", scope: "memory:write", minRole: "manager", humanOnly: true,
+  mcpExempt: "Running a prepared action is a person's decision in the Sedra app; assistants read the state with workforce.actions.get and can only propose the same capability themselves.",
+  input: z.object({ action_id: ActionId, edits: z.record(z.string().min(1).max(40), z.string().max(4000)).optional().describe("Optional rewritten text for the fields the action lists as editable (for example the message of a customer reminder). Other fields cannot be changed.") }).strict(),
+  preview: async (ctx, i) => {
+    const { reconcile, actionView } = require("../workforce/actions")
+    const [r] = await reconcile(ctx.container, ctx.tenantId!, [i.action_id])
+    return r ? { will_run: r.capability, preview: r.preview, requires_approval: !!r.requires_approval, state: actionView(r).state } : { will_run: null }
+  },
+  handler: async (ctx, i) => {
+    const { executeAction } = require("../workforce/actions")
+    const { invoke } = require("../pipeline")
+    return executeAction(ctx.container, ctx.actor, ctx.tenantId!, i.action_id, (req: any) => invoke(ctx.container, ctx.actor, req, { channel: ctx.channel }), new Date(), i.edits)
   },
 })

@@ -53,7 +53,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking |
 | bookings | `bookings.start` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
 | business | `business.modules.list` | yes (`GET modules`) | yes | yes | viewer | - | - | app |
-| business | `business.profile.get` | yes (`GET profile`) | yes | yes | viewer | - | - | - |
+| business | `business.profile.get` | yes (`GET profile`, `GET profile/contact-verification`) | yes | yes | viewer | - | - | - |
 | business | `business.profile.update` | yes (`POST profile`) | yes | yes | manager | AI: approval for changing the business's public contact details, brand, name or legal identity; dry_run + idempotency | - | - |
 | business | `business.sales_channels` | yes (`GET sales-channels`) | yes | yes | viewer | - | - | merchant-ai |
 | business | `business.setup.status` | yes (`GET setup`) | yes | yes | viewer | - | - | - |
@@ -93,7 +93,9 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai |
 | checkout | `checkout.settings.get` | yes (`GET checkout-settings`, `GET vat`) | yes | yes | viewer | - | - | - |
 | checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
+| customers | `customers.business.create` | yes (`POST customers`) | yes | yes | manager | dry_run + idempotency | - | core |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai |
+| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | core |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check |
 | customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |
@@ -115,6 +117,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | finance | `finance.expenses.summary` | yes (`GET finance/expenses/summary`) | yes | yes | manager | - | - | - |
 | finance | `finance.expenses.update` | yes (`PATCH finance/expenses/[id]`, `POST finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.erp_report` | yes (`GET finance/reports/[report]`) | yes | yes | manager | - | - | - |
+| finance | `finance.installments.outstanding` | yes (`GET finance/installments/outstanding`) | yes | yes | manager | - | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + expenses.record (default manager; PR256: purchasing.manage / banking.manage) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | erp-purchasing |
@@ -191,12 +194,20 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
 | operations | `operations.activity` | yes (`GET activity`, `GET /activity?tenant_id=`) | yes | yes | manager | - | - | business-activity |
-| support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | operator | - | AI assistants read (machine access). | helpdesk-h1, helpdesk-h2 |
 | support | `support.conversations.get` | yes (`GET helpdesk/conversations/{id}`, `.../messages`) | yes | yes | operator | - | - | helpdesk-h1 |
 | support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | yes | operator | - | - | helpdesk-h1 |
-| support | `support.messages.send` | yes (`POST helpdesk/conversations/{id}/messages`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.messages.send` | yes (`POST helpdesk/conversations/{id}/messages`) | yes | yes | operator | - | An AI assistant's call only creates a draft a person sends. | helpdesk-h1, helpdesk-h2 |
 | support | `support.messages.update` | yes (`POST helpdesk/messages/{id}`) | yes | yes | operator | - | - | helpdesk-h1 |
 | support | `support.conversations.update` | yes (`POST helpdesk/conversations/{id}`) | yes | yes | operator | - | - | helpdesk-h1 |
+| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/{id}/escalate`) | yes | yes | manager | - | - | helpdesk-h2 |
+| support | `support.drafts.send` | yes (`POST helpdesk/drafts/{id}/send`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/{id}/discard`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.ai.set` | yes (`POST helpdesk/conversations/{id}/ai`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/{id}/triage`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | yes | operator | - | - | helpdesk-h2 |
+| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | yes | manager | - | - | helpdesk-h2 |
+| tax | `tax.registration.get` | yes (`GET vat/history`) | yes | yes | manager | - | The registration number is a format check, not verified by the authority. | tax-country-aware |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |
@@ -281,11 +292,15 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, website-editing |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | app, website-editing |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
+| workforce | `workforce.actions.get` | yes (invoke) | yes | yes | viewer | - | - | - |
+| workforce | `workforce.actions.run` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Running a prepared action is a person's decision in the Sedra app; assistants read the state with workforce.actions.get and can only propose the same capability themselves. | - |
 | workforce | `workforce.runs.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 | workforce | `workforce.skills.configure` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Which specialist skills run, and how, is the merchant's decision in the Sedra app; assistants read them with workforce.skills.list. | workforce-acceptance-production |
+| workforce | `workforce.performance.targets.set` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Targets are the merchant's management decision in the Sedra app; assistants read them with `workforce.performance.get`. |
 | workforce | `workforce.skills.list` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 | workforce | `workforce.skills.run` | yes (invoke) | yes | no (exempt) | manager | dry_run + idempotency | Starting a specialist's run is a manager's or owner's act in the Sedra app; assistants read the results with workforce.runs.list. | workforce-acceptance-production |
 | workforce | `workforce.specialists.status` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
+| workforce | `workforce.performance.get` | yes (invoke) | yes | yes | viewer | - | - | workforce-acceptance-production |
 
 ## App routes without MCP equivalent (documented exemptions)
 
@@ -330,3 +345,5 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | `POST verification/documents` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |
 | `POST verification/documents/[id]/link` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |
 | `POST verification/submit` | Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status. |
+| `POST profile/contact-verification/[channel]/start` | Confirming a one-time code sent to the business phone or email proves the person controls it; done by an owner or manager in the Sedra app, never by AI (the code would reach the assistant). AI can read the verified state with business.profile.get. |
+| `POST profile/contact-verification/[channel]/confirm` | Confirming a one-time code sent to the business phone or email proves the person controls it; done by an owner or manager in the Sedra app, never by AI (the code would reach the assistant). AI can read the verified state with business.profile.get. |

@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { applyEvent, erpGatewayConfig, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
+import { ERP_NOT_READY, applyEvent, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
@@ -40,6 +40,8 @@ export const ERP_BACKOFF_BASE_MS = 30_000
 export const ERP_BACKOFF_MAX_MS = 60 * 60_000
 /** Retryable failures move to the dead letter after this many attempts (about a day at the maximum backoff). */
 export const ERP_MAX_ATTEMPTS = 30
+/** An expense row that ERP keeps answering "not ready" for this long is held (reads erp_unavailable) instead of retrying for ever. */
+export const ERP_NOT_READY_CAP_MS = 7 * 24 * 60 * 60_000
 export const ERP_DELIVERY_CAPABILITY = "accounting.erp_delivery"
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -154,6 +156,10 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
+  // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
+  // re-dated by Core) so a person decides, and counted in accounting.sync_status.
+  const late = input.event ? await filedPeriodOf(c, input.tenantId, input.type, input.event) : null
+  if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? erpContractViolation(input.event) : null
   const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.failure ?? "unbuildable"
@@ -203,10 +209,85 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
   return { status: "created", row }
 }
 
+/** Event types that carry a posting date and so can fall inside a filed period (the dateless master and period events cannot). */
+const NEVER_LATE = new Set(["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"])
+
+/** The live `vat.period_closed` period that contains the event's posting date, or null. Tenant-scoped. */
+export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>) {
+  const date = typeof event.date === "string" ? event.date.slice(0, 10) : ""
+  if (NEVER_LATE.has(type) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const { rows } = await pg(c).raw(
+    `select payload->>'period_start' as period_start, payload->>'period_end' as period_end from foulad_erp_outbox
+      where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'period_start' <= ? and payload->>'period_end' >= ? limit 1`, [tenantId, date, date])
+  return rows[0] ? { period_start: String(rows[0].period_start), period_end: String(rows[0].period_end), date } : null
+}
+
+/** Held, not failed: status `skipped`, reason `closed_period`. The payload keeps only ids; the source fact is untouched. */
+async function skipClosedPeriod(c: any, input: EnqueueInput, biz: any, late: { period_start: string; period_end: string; date: string }): Promise<EnqueueResult> {
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: "closed_period" },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: "closed_period", depends_on: [],
+      meta: { closed_period: late },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** Facts held because they are dated inside a filed VAT period. Tenant-scoped. */
+export async function closedPeriodHeldCount(c: any, tenantId: string): Promise<number> {
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'closed_period'`, [tenantId])
+  return rows[0]?.n ?? 0
+}
+
 /** Skipped rows that are money movements inside the books period (reason reconciliation_required). Tenant-scoped. */
 export async function reconciliationRequiredCount(c: any, tenantId: string): Promise<number> {
   const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required'`, [tenantId])
   return rows[0]?.n ?? 0
+}
+
+export type ReconcilingItem = { event_id: string; type: string; source_id: string; amount: string; currency: string; date: string | null; direction: "in" | "out" }
+export type ReconcilingTotal = { currency: string; count: number; in: string; out: string }
+export const RECONCILING_ITEMS_LIMIT = 200
+
+/**
+ * The unposted reconciling items of a business: money that moved after its books started for an order invoiced before
+ * them (refunds, chargebacks), kept as `reconciliation_required` with Core's figures because the ledger has no invoice
+ * to post them against. Bank reconciliation lists them so the statement and the ledger never differ unexplained.
+ * Items dated after `toDate` (YYYY-MM-DD, UTC) are left out. Totals cover every item; the list shows the oldest
+ * RECONCILING_ITEMS_LIMIT.
+ */
+export async function reconcilingItems(c: any, tenantId: string, toDate?: string): Promise<{ items: ReconcilingItem[]; totals: ReconcilingTotal[]; count: number; has_more: boolean }> {
+  const { MathBN } = require("@medusajs/framework/utils")
+  const { rows } = await pg(c).raw(
+    `select event_id, type, source_id, meta from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required' order by created_at asc, id asc`,
+    [tenantId],
+  )
+  const all: ReconcilingItem[] = rows
+    .map((r: any) => {
+      const meta = typeof r.meta === "string" ? JSON.parse(r.meta) : r.meta
+      const m = meta?.movement ?? {}
+      return { event_id: r.event_id, type: r.type, source_id: r.source_id, amount: String(m.amount ?? ""), currency: String(m.currency ?? ""), date: m.at ?? null, direction: m.direction === "in" ? "in" : "out" } as ReconcilingItem
+    })
+    .filter((i: ReconcilingItem) => !toDate || !i.date || i.date.slice(0, 10) <= toDate)
+  const byCurrency = new Map<string, { count: number; in: any; out: any }>()
+  for (const i of all) {
+    const t = byCurrency.get(i.currency) ?? { count: 0, in: MathBN.convert(0), out: MathBN.convert(0) }
+    t.count++
+    if (i.amount !== "") t[i.direction] = MathBN.add(t[i.direction], i.amount)
+    byCurrency.set(i.currency, t)
+  }
+  const totals = [...byCurrency].map(([currency, t]) => ({ currency, count: t.count, in: t.in.toString(), out: t.out.toString() }))
+  return { items: all.slice(0, RECONCILING_ITEMS_LIMIT), totals, count: all.length, has_more: all.length > RECONCILING_ITEMS_LIMIT }
 }
 
 /** Audit entry for a skipped (pre-ledger) fact: status success, so it is a record, not an entry of operations.failed. */
@@ -329,6 +410,12 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   } catch {
     outcome = { kind: "retryable", reason: "client_error", status: null }
   }
+  // The "not ready" clock runs only while ERP keeps answering not ready: any other answer clears it.
+  if (row.meta?.erp_not_ready_since && !(outcome.kind === "retryable" && outcome.reason === ERP_NOT_READY)) {
+    const meta = withoutNotReadySince(row.meta)
+    await svc(c).updateErpOutboxEvents({ id: row.id, meta })
+    row = { ...row, meta }
+  }
   if (outcome.kind === "applied") {
     await svc(c).updateErpOutboxEvents({
       id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status,
@@ -342,7 +429,17 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
     return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "waiting_provisioning")
   }
-  if (outcome.kind === "permanent") return deadLetter(c, row, outcome.reason, outcome.status)
+  // An expense refused for a filed period, a repeated supplier invoice or a second reversal is held with ERP's code as its reason
+  // (a person decides; never retried). Every other event type keeps its reason unchanged.
+  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(row.type, outcome), outcome.status)
+  // ERP not ready (its migration is running), expense.* only: not exhausted by the attempt cap, but bounded in time. The first
+  // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
+  if (outcome.reason === ERP_NOT_READY && String(row.type).startsWith("expense.")) {
+    const since = Date.parse(String(row.meta?.erp_not_ready_since ?? "")) || now.getTime()
+    if (now.getTime() - since >= ERP_NOT_READY_CAP_MS) return deadLetter(c, row, "retries_exhausted:erp_not_ready_7d", outcome.status)
+    if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })
+    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
+  }
   if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
   return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
 }
@@ -409,7 +506,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
     reconcile,
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
@@ -421,6 +518,9 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
  * letter that holds no ERP event (Core could not build it) is rebuilt from its source first; one that still cannot be
  * built stays a dead letter (it would only fail again as payload_mismatch) and is listed in `still_unbuildable`.
  */
+/** The row's meta with the "not ready" clock reset (set to null, not deleted: a JSON column update may merge keys, so a missing key would survive). */
+const withoutNotReadySince = (meta: any) => ({ ...(meta ?? {}), erp_not_ready_since: null })
+
 export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: string[], opts: { env?: NodeJS.ProcessEnv; rebuild?: (c: any, row: any, env: NodeJS.ProcessEnv) => Promise<void> } = {}) {
   const rows = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, status: "failed_permanent", ...(eventIds?.length ? { event_id: eventIds } : {}) }, { take: 500 })
   const requeue: any[] = []
@@ -438,7 +538,7 @@ export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: 
       if (fresh.status === "pending") healed.push(r.event_id)
     } else stillUnbuildable.push(r.event_id)
   }
-  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date() })))
+  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date(), ...(r.meta?.erp_not_ready_since ? { meta: withoutNotReadySince(r.meta) } : {}) })))
   return {
     requeued: requeue.length + healed.length, event_ids: [...requeue.map((r: any) => r.event_id), ...healed],
     ...(stillUnbuildable.length ? { still_unbuildable: stillUnbuildable } : {}),

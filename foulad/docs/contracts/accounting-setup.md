@@ -86,7 +86,7 @@ Facts of an order placed before the books started:
 | invoice, credit note (cancel, return) | any | `skipped`, `pre_ledger` (the document belongs to the earlier period) |
 | payment captured, refund, chargeback | before books start | `skipped`, `pre_ledger` |
 | payment captured | on or after books start | posted as `deposit.received` without an order: an unallocated customer receipt (event `pay_<payment>:advance:<capture>`). Bank or clearing and the customer's advance are right at once; it is allocated to the order's receivable when its opening balance is imported |
-| refund, chargeback | on or after books start | `skipped`, `reconciliation_required`, with Core's own figures in the row (`meta.movement`: amount, currency, date, direction). ERP has no document to post it against yet; it is counted as `outbox.reconciliation_required` in `accounting.sync_status` and `reconciliation_required` in the setup status, so bank reconciliation shows money that moved and is not yet in the ledger. ERP support for posting it (against the customer advance or an opening-balance clearing account) is requested from Sedra-ERP |
+| refund, chargeback | on or after books start | `skipped`, `reconciliation_required`, with Core's own figures in the row (`meta.movement`: amount, currency, date, direction). ERP has no document to post it against yet; it is counted as `outbox.reconciliation_required` in `accounting.sync_status` and `reconciliation_required` in the setup status, and each one is listed, with its total, as `unposted_reconciling_items` in the `bank_reconciliation` report, so bank reconciliation shows money that moved and is not yet in the ledger. ERP support for posting it (against the customer advance or an opening-balance clearing account) is requested from Sedra-ERP |
 
 Every skipped row is audited as a success (`accounting.erp_delivery`, `result_summary.skipped` = the reason), is not a
 dead letter, never blocks the queue and is never deleted: it is the auditable record of transactions excluded from the
@@ -155,3 +155,75 @@ One inbox item for the business's owners and managers when setup needs the merch
 - Idempotent: the sent state is stored on the ledger row and claimed with a conditional update, so there is one item
   per state transition, not per provisioning pass. When the state moves on (to setting_up, ready, not_eligible, or a
   different notice state) the previous item is resolved. Nothing is sent while setting_up, ready or not_eligible.
+
+## HQ control (platform admins, additive)
+
+For Sedra HQ. All routes are Platform Admin only (never merchant or AI), under `/sedra/app/admin/accounting` (also `/foulad/app/...`).
+
+- `GET /admin/accounting?state=&limit=&cursor=`: `platform` (`sync_enabled`, `real_merchant_activation`, `provisioning_paused`), `counts` by state
+  (`waiting`, `setting_up`, `ready`, `failed`, `suspended`) and `businesses[]` (`tenant_id`, `handle`, `name`, `state`, `state_changed_at`,
+  `requested_at`, `attempts`, `next_attempt_at`, `last_error_reason` (a code), `step`), newest change first; `next_cursor` when more.
+- `POST /admin/accounting/pause { paused, reason }`: pauses or resumes the START of new ledgers for real merchants platform-wide
+  (policy key `accounting_provisioning_paused`, with history). Ledgers already running, the outbox, reports and reconciliation are
+  not touched; a queued request waits and the merchant sees `reason: paused`. The environment gates
+  (`SEDRA_ERP_REAL_MERCHANT_ACTIVATION`, `SEDRA_DISABLE_ERP_AUTO_PROVISION`) still apply on top.
+- `POST /admin/accounting/{tenant}/suspend { reason }`: that business's setup state becomes `suspended` (from waiting, setting up,
+  ready or failed). Nothing is deleted. `POST /admin/accounting/{tenant}/resume { reason }`: a ledger that exists at ERP returns to
+  `ready`, one that never started returns to the queue (`waiting`). Both are audited (sensitive); 409 `conflict` with
+  `reason: invalid_transition` when the state does not allow it. Apps ask for Face ID and a reason.
+
+## Banking, departments and VAT close (additive, Beta)
+
+Four merchant writes over the ERP outbox, same shape as purchasing (`Idempotency-Key` required; 409 `erp_not_active`; 422 for input ERP would
+refuse; AI assistants only propose, a person approves). Each returns the outbox row (`event_id`, `state`, `waits_for`); status through
+`finance.purchases.status` (`GET finance/purchasing/status`, filter `type`).
+
+| Route (`/sedra/app/businesses/{tenant}/finance/...`) | Capability | Permission | Body |
+| --- | --- | --- | --- |
+| `POST departments` | `finance.departments.upsert` | `departments.manage` (manager) | `{ code, name_en, parent_code? }` |
+| `POST bank-accounts` | `finance.bank_accounts.upsert` | `banking.manage` | `{ code, account_name, bank_name, iban?, account_number?, is_default? }` |
+| `POST bank-statements` | `finance.bank_statements.import` | `banking.manage` | `{ bank_account_code, lines: 1..500 of { date, description?, reference?, deposit \| withdrawal } }` |
+| `POST vat/periods` | `finance.vat.close_period` | `vat.manage` | `{ period_start, period_end, return_reference }` |
+
+Rules: codes are immutable (an existing code is a no-op in ERP); a `parent_code` and a statement's `bank_account_code` must be recorded for the
+business first (404 `parent_not_found`, `bank_account_not_found`); a statement is not re-importable with the same lines (409 `duplicate_statement`);
+a period overlapping a filed one is 409 `period_overlap`. Matching a statement line to a ledger entry stays with `finance.bank.clear`.
+After a period is closed ERP refuses postings dated inside it: Core holds such facts instead of sending them (see the next section).
+
+## Opening receivables and pre-books refunds (additive, Beta)
+
+`POST /sedra/app/businesses/{tenant}/finance/opening-receivables { dry_run?, order_ids?, limit? }` (capability
+`finance.opening_receivables.import`, permission `banking.manage`; assistants propose, a person approves; `Idempotency-Key` required) sends
+`opening.receivable` for orders placed before the books started: amount = order total less what was paid (net of refunds) before `books_start_at`.
+Settled, cancelled and non-BHD orders send nothing. One event per order (`ord_<order id>:opening`), at most 200 orders a call (`has_more`).
+`dry_run: true` returns `{ would_send, total_amount, results[] }` and changes nothing. 409 `erp_not_active`, 409 `books_not_started`. Payments
+after the books start already arrive as unallocated deposits; ERP allocates them against the receivable.
+
+A refund or chargeback inside the books for an order placed before them is now sent (ERP posts it against Opening Balance Equity) instead of
+being kept as `reconciliation_required`. Rows recorded as `reconciliation_required` earlier keep that state and stay listed in bank reconciliation.
+
+## Facts dated inside a filed VAT period (additive, Beta)
+
+Once a `vat.period_closed` event is recorded for a business, any later fact whose posting date falls inside that period
+(an invoice, payment, refund, credit note, purchase or bank clearing) is no longer sent to ERP, where it would be refused.
+Core keeps it as a held row: status `skipped`, reason `closed_period`, `meta.closed_period` = `{ period_start, period_end, date }`.
+It is not a failure, is not dead-lettered and is never re-dated by Core: moving a fact into an open period or amending the
+filed return is a decision for the business's accountant. `accounting.sync_status` reports the count as
+`outbox.held_closed_period`; clients should show it next to the other reconciliation counts. Dateless events (customers,
+products, departments, bank accounts, statements, period closes) are never held. Facts that depend on a held fact wait for it.
+## Cost centers, fixed assets and budgets (additive, Beta)
+
+Over ERP's existing `cost_center.upserted`, `asset.acquired` and `budget.set` events (ERP creates the Cost Center, the Asset with its straight-line
+depreciation schedule, and the Budget). Same rules as the other write capabilities: `Idempotency-Key` required, 409 `erp_not_active`, 422
+`erp_contract_violation` for input ERP would refuse, assistants propose and a person approves, `dry_run` previews.
+
+| Route (`POST /sedra/app/businesses/{tenant}/finance/...`) | Capability | Permission (default role) | Body |
+|---|---|---|---|
+| `cost-centers` | `finance.cost_centers.upsert` | `departments.manage` (manager) | `{ code, name_en (max 100), parent_code? }` |
+| `assets` | `finance.assets.acquire` | `assets.manage` (manager) | `{ date, name, category, cost, salvage_value?, useful_life_months, paid_from?, cost_center? }` |
+| `budgets` | `finance.budgets.set` | `budgets.manage` (manager) | `{ category, year, amount, cost_center? }` |
+
+Asset `category`: `equipment`, `furniture`, `vehicle`, `it`, `other`. `useful_life_months` 3 to 600; `salvage_value` below `cost`; `paid_from` `bank` or
+`cash` (default `bank`). Budget `category`: `rent`, `utilities`, `salaries`, `marketing`, `supplies`, `bank_fees`, `other`; `year` 2000 to 2100. Money is a
+decimal string or number with at most 3 decimals (BHD). A `cost_center` or `parent_code` must be recorded first (404 `cost_center_not_found`); codes are
+immutable. An asset dated inside a filed VAT period is held (see the next section). Read-back of assets and budgets is through the existing ERP finance reports.

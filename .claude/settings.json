@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/foulad/tools/cloud/session-start.sh\"",
+            "command": "f=/opt/sedra-bootstrap/session-start.sh; if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then exec bash \"$f\"; fi; echo 'Sedra: before work, load sedra-quality-gates; check PR ownership and existing evidence (its scripts); routine gate decisions come from the scripts.'; echo 'Sedra session start: trusted bootstrap /opt/sedra-bootstrap is not installed; services were not started (repository scripts are not run).'; exit 0",
             "timeout": 900
           }
         ]
@@ -94,6 +94,56 @@
       "mcp__FouladPMO__pmo_cost_summary",
       "mcp__pmo__pmo_list_change_requests",
       "mcp__FouladPMO__pmo_list_change_requests"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(**/.env.production*)",
+      "Read(**/.env.staging*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.p8)",
+      "Read(**/*.p12)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.config/sedra/**)",
+      "Read(~/.railway/**)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.claude/.credentials.json)",
+      "Edit(**/.env)",
+      "Edit(**/.env.local)",
+      "Edit(**/.env.*.local)",
+      "Edit(**/.env.production*)",
+      "Edit(**/.env.staging*)",
+      "Edit(**/*.pem)",
+      "Edit(**/*.key)",
+      "Edit(**/*.p8)",
+      "Edit(**/*.p12)",
+      "Edit(~/.ssh/**)",
+      "Edit(~/.config/sedra/**)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/.github/workflows/**)",
+      "Edit(/.gitleaks.toml)",
+      "Edit(/CODEOWNERS)",
+      "Edit(/.github/CODEOWNERS)",
+      "Edit(/foulad/tools/cloud/**)",
+      "Bash(curl * | sh*)",
+      "Bash(curl * | bash*)",
+      "Bash(wget * | sh*)",
+      "Bash(wget * | bash*)",
+      "Bash(rm -rf /)",
+      "Bash(rm -rf / *)",
+      "Bash(rm -rf ~*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(railway variable*)",
+      "Bash(railway up*)",
+      "Bash(gh pr merge*)"
     ]
   }
 }

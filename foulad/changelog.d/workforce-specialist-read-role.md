@@ -1,0 +1,3 @@
+# Workforce: specialists can use the manager-level reads their skills declare
+
+A specialist's system actor was always an operator, so reads that need the manager role (overdue instalments and ledger sync for the financial health watch, the subscription for the continuity watch, accounting setup for the setup readiness watch) were refused and silently reported as unavailable. The actor now holds the highest role required by the READ capabilities its skill declares, nothing more: it still calls only the capabilities the skill lists, never a sensitive one, with scopes derived from them. A test asserts every declared capability is callable by its skill's actor. No endpoint or payload change.

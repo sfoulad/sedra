@@ -5,6 +5,7 @@ import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant,
 import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
+import { getPolicy } from "../onboarding/policy"
 import { erpAutoProvisionEnabled, erpEligible, erpSyncEnabled, isErpTestBusiness } from "./outbox"
 import { ledgerEntitlement, type ErpEntitlement } from "./entitlement"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -129,10 +130,6 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
   const cfg = opts.config === undefined ? erpGatewayConfig(env) : opts.config
   if (!cfg) return { ...out, skipped: "not_configured" }
   const now = opts.now ?? new Date()
-  // Only rows that are due: a row waiting for a profile detail or a backoff must not crowd out the others.
-  const rows = await svc(c).listErpBusinesses(
-    { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
-    { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
   if (capacityBlock && capacityBlock.until <= now.getTime()) capacityBlock = null
   const lim = provisionLimits(env)
   const cap = lim.maxLedgers
@@ -140,6 +137,11 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
   return pg(c).transaction(async (trx: any) => {
     const { rows: [lock] } = await trx.raw(`select pg_try_advisory_xact_lock(?) as ok`, [PROVISION_LOCK_KEY])
     if (!lock?.ok) return { ...out, skipped: "locked" }
+    // Read inside the lock, so a worker that waited never acts on a row the previous pass already moved on.
+    // Only rows that are due: a row waiting for a profile detail or a backoff must not crowd out the others.
+    const rows = await svc(c).listErpBusinesses(
+      { state: ["requested", "provisioning"], $or: [{ provision_next_at: null }, { provision_next_at: { $lte: now } }] },
+      { take: opts.limit ?? 25, order: { requested_at: "ASC" } })
     return runPass(c, rows, out, now, env, cfg, opts, lim, cap)
   })
 }
@@ -186,7 +188,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
   // Emergency switch (SEDRA_DISABLE_ERP_AUTO_PROVISION): no ledger of a real merchant is STARTED at ERP (a queued request
   // waits as it is, the merchant sees "paused"). It never touches a ledger already running: polling a start in progress,
   // delivery of the outbox, reports and reconciliation all go on. Test businesses that opted in are not affected.
-  const startsPaused = !erpAutoProvisionEnabled(env) && !isErpTestBusiness(gate.tenant)
+  const startsPaused = (!erpAutoProvisionEnabled(env) || (await getPolicy(c)).accounting_provisioning_paused) && !isErpTestBusiness(gate.tenant)
 
   const input = await profileInputOf(c, biz.tenant_id, gate.tenant)
   const built = buildProfile(input, 1)
@@ -290,7 +292,7 @@ async function failure(c: any, biz: any, now: Date, reason: string, step: string
  * Never throws: the callers are hooks of unrelated flows (business creation, plan change).
  */
 export type LedgerRequestResult = { status: "requested" | "exists" | "skipped"; reason?: string }
-export async function requestLedger(c: any, tenantId: string, trigger: "business_created" | "plan_changed" | "backfill" | "profile_updated", env: NodeJS.ProcessEnv = process.env): Promise<LedgerRequestResult> {
+export async function requestLedger(c: any, tenantId: string, trigger: "business_created" | "plan_changed" | "backfill" | "profile_updated" | "validation", env: NodeJS.ProcessEnv = process.env): Promise<LedgerRequestResult> {
   try {
     if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
     if (await erpBusinessOf(c, tenantId)) return { status: "exists" }

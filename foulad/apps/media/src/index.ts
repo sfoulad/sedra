@@ -5,6 +5,11 @@
  * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext> (profile photos, at most 2 MB) and
  * /_ingest/media/<business>/uploads/<hash>.<ext> (merchant logos and product photos, at most 5 MB), only with
  * the backend's ingest token (UPLOAD_TOKEN secret), only image types (checked by magic bytes).
+ *
+ * Cost limits: no per-day request or byte ceiling here, on purpose. The Worker has no store of its own; a counter would
+ * need a new billable resource (KV, Durable Object) or an R2 write per request on the public read path. What bounds
+ * cost instead: long client cache lifetimes (cache-control below), the CPU limit
+ * (wrangler.jsonc), the per-file size caps above, token-only writes, and key allow-lists. Revisit with measured traffic.
  */
 export interface Env {
   MEDIA: R2Bucket

@@ -106,3 +106,47 @@ not shown as verified until the next approval.
 ## Not in this release
 
 Receipts and invoices showing the seller identity, and a VAT number token, are next-release backlog.
+
+## Contact verification (phone and email OTP)
+
+Additive (2026-12-11). Proves the business can be reached at its public phone and email. It is a signal only: it does
+not change commercial activation, business verification (`verification`, `status: "verified"`), checkout or any gate,
+and it is not part of the public subset (storefront).
+
+Both channels are off by default: `SEDRA_BUSINESS_EMAIL_OTP=1` and `SEDRA_BUSINESS_PHONE_OTP=1` (`details.reason`
+`contact_otp_disabled`, 503, while off). The target is always the business's own profile value (`contact.phone`,
+`contact.email`); the client never names it. Owners and managers only, people only (no MCP tool, no API client, no
+Act as Business: `people_only`, `act_as_not_allowed`).
+
+| Route | Min role | Body | Response |
+| --- | --- | --- | --- |
+| `GET /businesses/{t}/profile/contact-verification` | viewer | none | the state below plus `tenant_id` |
+| `POST /businesses/{t}/profile/contact-verification/{phone\|email}/start` | manager | email: `{ locale? }`; phone: `{ locale?, recaptcha: {token, assessment_token?, version?, client?} }` like `POST /auth/phone/start`, `X-Firebase-AppCheck` header | `{ channel, target_masked, expires_in: 600, resend_after_s: 60, code_length: 6, verification_id? }` (`verification_id` for phone only) |
+| `POST /businesses/{t}/profile/contact-verification/{phone\|email}/confirm` | manager | `{ code, verification_id? }` (phone needs the `verification_id`) | `{ channel, verified: true, verified_value, verified_at }` |
+
+State, also returned as `contact_verification` by `GET /businesses/{t}/profile` (`business.profile.get`; existing
+fields and `status` values are unchanged):
+
+```
+{ phone_verified_at, phone_verified_value, email_verified_at, email_verified_value,   // ISO / value, or null
+  phone: { verified, verified_at, verified_value, pending: { expires_at, attempts_remaining } | null, available },
+  email: { ...same } }
+```
+
+`available` is the channel flag. A channel is verified only while the profile still holds the verified value:
+changing `contact.phone` or `contact.email` clears it (a different case or spacing of the same value does not), and
+changing back does not revive it.
+
+Rules: a code lives 10 minutes, allows 5 attempts (counted before comparing), and works once. Resend cooldown 60 s;
+per business and channel 5 an hour and 10 a day; per number or address across all businesses 3 an hour and 5 a day;
+15 wrong codes per business and channel a day. Email codes are HMAC-hashed at rest and compared in constant time; the
+code is never logged or audited. Audit actions: `business.contact_otp.start`, `business.contact_otp.confirm`.
+Phone SMS goes through the Core phone flow (ADR 0018, purpose merchant): real SMS stays off until the owner activates
+it, so until then only configured fictional test numbers work and a real number answers `phone_test_only`. Phone
+numbers must be mobile numbers in the supported countries. Email goes through the existing email provider (a
+default-off flag; production without a provider answers `email_not_configured`).
+
+Error reasons (`details.reason`): `contact_value_missing`, `already_verified`, `resend_cooldown` and `too_many_codes`
+(`retry_after_ms`), `code_invalid` (`attempts_remaining`), `code_expired`, `too_many_attempts`, `invalid_code_format`,
+`contact_changed`, `phone_mismatch`, `recaptcha_required`, `invalid_phone`, `not_a_mobile_number`, `phone_test_only`,
+`unknown_channel`.

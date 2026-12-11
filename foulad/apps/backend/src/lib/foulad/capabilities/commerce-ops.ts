@@ -33,7 +33,7 @@ defineCapability({
     const ids = await TenantScope.promotionIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return []
     const rows = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: ids }, { relations: ["application_method"], take: 200 })
-    return rows.map((p: any) => ({ id: p.id, code: p.code, status: p.status, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type }))
+    return rows.map((p: any) => ({ id: p.id, code: p.code, status: p.status, created_at: p.created_at ? new Date(p.created_at).toISOString() : null, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type }))
   },
 })
 

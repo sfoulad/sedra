@@ -1,10 +1,44 @@
-# All files not owned by other teams must be reviewed by the core team
-*                                               @medusajs/core 
-package.json                                    @medusajs/core
-yarn.lock                                       @medusajs/os
-/.changeset/                                    @medusajs/os
-/packages/                                      @medusajs/os
-/integration-tests/                             @medusajs/os
-/docs-util/                                     @medusajs/docs
-/www/                                           @medusajs/docs
-/packages/design-system/                        @medusajs/ui
+# Sedra review ownership. It replaces the inherited upstream file, whose owners are teams that do not exist here.
+# It takes effect as a requirement only where branch protection or a ruleset requires code-owner review; otherwise
+# it only requests reviews. The author of a pull request cannot approve it, so a single-owner repository needs a
+# bypass or a second reviewer to enforce it. Every entry below must name a path that exists (checked in the PR).
+*                                           @sfoulad
+
+# Agent instructions, agent configuration and automation
+/.claude/                                   @sfoulad
+/.claude/skills/                            @sfoulad
+/.claude/agents/                            @sfoulad
+/CLAUDE.md                                  @sfoulad
+/AGENTS.md                                  @sfoulad
+/thoughts/                                  @sfoulad
+/memory/                                    @sfoulad
+/.github/                                   @sfoulad
+/CODEOWNERS                                 @sfoulad
+
+# Secret scanning, cloud session set-up, the upstream boundary guard, backups and operations tooling
+/foulad/.gitleaks.toml                      @sfoulad
+/foulad/tools/cloud/                        @sfoulad
+/foulad/tools/guard/                        @sfoulad
+/foulad/tools/backup/                       @sfoulad
+/foulad/tools/migration/                    @sfoulad
+/foulad/tools/ops/                          @sfoulad
+
+# Deploy and runtime configuration
+/foulad/infra/                              @sfoulad
+/foulad/apps/backend/Dockerfile             @sfoulad
+/foulad/apps/backend/medusa-config.ts       @sfoulad
+/foulad/apps/*/wrangler.jsonc               @sfoulad
+/foulad/apps/backup-ingest/                 @sfoulad
+/foulad/apps/mcp-gateway/                   @sfoulad
+
+# Database migrations and money-critical modules (billing, payments, tax, accounting, marketplace payouts)
+/foulad/apps/backend/src/modules/*/migrations/ @sfoulad
+/foulad/apps/backend/src/migration-scripts/ @sfoulad
+/foulad/apps/backend/src/modules/billing/   @sfoulad
+/foulad/apps/backend/src/modules/merchant-payments/ @sfoulad
+/foulad/apps/backend/src/modules/payment-gateways/ @sfoulad
+/foulad/apps/backend/src/modules/payment-sedra/ @sfoulad
+/foulad/apps/backend/src/modules/payment-sandbox/ @sfoulad
+/foulad/apps/backend/src/modules/tax-sedra/ @sfoulad
+/foulad/apps/backend/src/modules/erp/       @sfoulad
+/foulad/apps/backend/src/modules/marketplace/ @sfoulad

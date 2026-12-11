@@ -43,4 +43,11 @@ describe("ledger entitlement (lazy provisioning, shared-database ERP contract)",
     expect(long!.reference).toHaveLength(120)
     expect(long!.reference).not.toMatch(/[\u0000-\u001f]/)
   })
+  it("an approved dedicated database is an enterprise entitlement and wins over every other basis", async () => {
+    const e = await ledgerEntitlement(container({ account: { id: "bacc_1", status: "active", plan_code: "pro", currency_code: "bhd" } }), tenant({ erp_profile: { auto_provision: true, dedicated_database_ref: "ent-1" } }))
+    expect(e).toEqual({ basis: "enterprise", reference: "ent-1" })
+  })
+  it("an opt-in without a dedicated database reference never claims enterprise", async () => {
+    expect(await ledgerEntitlement(container({}), tenant({ erp_profile: { auto_provision: true } }))).toMatchObject({ basis: "opt_in" })
+  })
 })

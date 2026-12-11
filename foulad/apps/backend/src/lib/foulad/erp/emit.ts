@@ -68,9 +68,6 @@ const dateOf = (v: unknown): Date | null => {
 }
 /** A money movement dated on or after the start of the books (it happened inside the books period). */
 const inBooks = (biz: any, at: unknown) => !!biz?.books_start_at && !!dateOf(at) && !placedBeforeBooks(biz, at as any)
-const movementOf = (amount: unknown, currency: unknown, at: unknown, direction: "in" | "out"): PreLedgerMovement => ({
-  amount: String(amount ?? ""), currency: String(currency ?? "").toLowerCase(), at: dateOf(at)?.toISOString() ?? null, direction,
-})
 const ORDER_CUSTOMER_FIELDS = ["id", "sales_channel_id", "created_at", "customer_id", "customer.first_name", "customer.last_name"]
 
 /**
@@ -243,10 +240,11 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   const out: EnqueueResult[] = []
   for (const r of rows) {
     const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone })
-    // Money paid back after the books started for an order placed before: ERP has no document to post it against yet (no
-    // invoice or credit note in the ledger). It is kept, not dropped: reconciliation_required with its amount and date.
+    // Money paid back after the books started for an order placed before: the ledger has no invoice for it. ERP posts it as a
+    // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
+    // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).
     if (pre && inBooks(biz, r.created_at)) {
-      out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { preLedger: true, movement: movementOf(r.amount, payment.currency_code, r.created_at, "out") }))
+      out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env))
       continue
     }
     out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre }))
@@ -276,8 +274,10 @@ export async function emitChargebackOpened(c: any, tenantId: string, d: { id: st
   const biz = await ensureErpBusiness(c, tenantId, { booksStartAt: booksStartFor(rows[0]?.created_at) })
   const pre = placedBeforeBooks(biz, rows[0]?.created_at)
   const built = buildChargebackEvent(d, { timeZone: gate.tenant.timezone })
-  const movement = pre && inBooks(biz, d.opened_at) ? movementOf(Number(d.amount) + Number(d.fee ?? 0), "bhd", d.opened_at, "out") : undefined
-  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)], preLedger: pre, movement })
+  // An order placed before the books has no invoice in the ledger: ERP posts a chargeback inside the books against Opening Balance
+  // Equity (sedra-erp#51), so it is sent without waiting for an invoice. Before the books it is still skipped (pre_ledger).
+  if (pre && inBooks(biz, d.opened_at)) return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env)
+  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "chargeback.opened", d.id, actor, env, { dependsOn: [invoicedEventId(d.order_id)], preLedger: pre })
 }
 
 /**

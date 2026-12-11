@@ -11,6 +11,23 @@ export interface Env {
 
 const NAME = /^foulad-os-\d{8}T\d{6}Z\.dump\.enc$/
 const MAX_BYTES = 200 * 1024 * 1024
+// Daily ceiling (UTC day, by the time R2 stored the object) on what this Worker accepts. A normal day is one dump; the
+// ceiling stops a leaked token or a retry loop from filling R2. Measured from the bucket itself (one list per PUT, only
+// after authentication), so no new store and no per-request write. Monitor 429 "Daily limit reached" (Workers Logs): the
+// nightly job fails loudly on it, but a leaked token can also fill the slots with valid-named objects.
+const MAX_OBJECTS_PER_DAY = 12
+const MAX_BYTES_PER_DAY = 1024 * 1024 * 1024
+
+async function usedToday(env: Env) {
+  const midnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+  let objects = 0, bytes = 0, cursor: string | undefined
+  do {
+    const page = await env.BACKUPS.list({ prefix: "db/", cursor })
+    for (const o of page.objects) if (o.uploaded.getTime() >= midnight) { objects++; bytes += o.size }
+    cursor = page.truncated ? page.cursor : undefined
+  } while (cursor)
+  return { objects, bytes }
+}
 
 async function sha256Hex(buf: ArrayBuffer) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join("")
@@ -32,11 +49,14 @@ export default {
     const name = m[1]
     if (!NAME.test(name)) return new Response("Invalid name", { status: 400 })
     if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return new Response("Too large", { status: 413 })
+    const used = await usedToday(env)
+    if (used.objects >= MAX_OBJECTS_PER_DAY || used.bytes + Number(req.headers.get("content-length") ?? 0) > MAX_BYTES_PER_DAY) return new Response("Daily limit reached", { status: 429, headers: { "retry-after": "3600" } })
     const body = await req.arrayBuffer()
     if (body.byteLength > MAX_BYTES || body.byteLength < 32) return new Response("Bad size", { status: 400 })
     const expected = req.headers.get("x-content-sha256")
     const actual = await sha256Hex(body)
     if (expected && expected !== actual) return new Response("Checksum mismatch", { status: 400 })
+    if (used.bytes + body.byteLength > MAX_BYTES_PER_DAY) return new Response("Daily limit reached", { status: 429, headers: { "retry-after": "3600" } })
     if (await env.BACKUPS.head(`db/${name}`)) return new Response("Exists", { status: 409 })
     await env.BACKUPS.put(`db/${name}`, body, { customMetadata: { sha256: actual }, httpMetadata: { contentType: "application/octet-stream" } })
     return Response.json({ stored: `db/${name}`, bytes: body.byteLength, sha256: actual }, { status: 201 })

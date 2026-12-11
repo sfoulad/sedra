@@ -844,8 +844,14 @@ medusaIntegrationTestRunner({
           expect(await refundLedger(inv.id)).toHaveLength(2)
         })
 
-        /** The ledger of one invoice as [kind, amount, reference] triples, oldest first. */
-        const book = async (invId: string) => (await ledger()).filter((e: any) => e.invoice_id === invId).sort((a: any, b: any) => +new Date(a.occurred_at) - +new Date(b.occurred_at) || (a.kind === "overpayment" ? -1 : 1)).map((e: any) => [e.kind, e.amount, e.reference])
+        /**
+         * The ledger of one invoice as [kind, amount, reference] triples, in booking order: payment, overpayment, refund.
+         * Ordered by kind, not by occurred_at: the original payment is stamped with the real clock (billing.ts
+         * recordProviderPayment) while these tests drive the duplicate and refund on the fake clock (T0 + days), so a
+         * time sort flipped as soon as the real date passed T0 + 1 day (first red 2026-12-11T09:00Z).
+         */
+        const BOOKING_ORDER = ["invoice_paid", "overpayment", "refund"]
+        const book = async (invId: string) => (await ledger()).filter((e: any) => e.invoice_id === invId).sort((a: any, b: any) => BOOKING_ORDER.indexOf(a.kind) - BOOKING_ORDER.indexOf(b.kind) || +new Date(a.occurred_at) - +new Date(b.occurred_at)).map((e: any) => [e.kind, e.amount, e.reference])
         const reportCollected = async () => ((await subscriptionsReport(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).revenue.collected.find((x: any) => x.currency_code === "bhd")?.amount
         const overviewRefunds = async () => ((await platformOverview(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).by_currency.find((x: any) => x.currency_code === "bhd")
         /** A second successful charge for an invoice that is already paid, whose automatic refund Tap declines (so it is still unreturned). */

@@ -14,11 +14,15 @@ export const PERMISSIONS = {
   "expenses.record": { default_min_role: "manager", label: { en: "Record business expenses", ar: "تسجيل مصروفات النشاط" }, description: "Record, correct and delete business expenses (rent, salaries, purchases and other costs). Every change is kept in the expense history." },
   "invoices.issue": { default_min_role: "manager", label: { en: "Issue invoices and credit notes", ar: "إصدار الفواتير وإشعارات الدائن" }, description: "Issue tax invoices and credit notes through the accounting ledger and download issued documents. Issued documents are never edited; a mistake is corrected by a credit note." },
   "quotations.manage": { default_min_role: "operator", label: { en: "Manage quotations", ar: "إدارة عروض الأسعار" }, description: "Prepare, send, record the answer to and convert quotations." },
+  "departments.manage": { default_min_role: "manager", label: { en: "Manage departments", ar: "إدارة الأقسام" }, description: "Create departments in the accounting ledger." },
+  "assets.manage": { default_min_role: "manager", label: { en: "Manage fixed assets", ar: "إدارة الأصول الثابتة" }, description: "Record fixed assets (equipment, furniture, vehicles) in the accounting ledger." },
+  "budgets.manage": { default_min_role: "manager", label: { en: "Manage budgets", ar: "إدارة الميزانيات" }, description: "Set yearly expense budgets in the accounting ledger." },
   "banking.manage": { default_min_role: "manager", label: { en: "Manage bank accounts and reconciliation", ar: "إدارة الحسابات البنكية والمطابقة" }, description: "Mark bank items cleared in the accounting ledger and check them against a bank statement balance." },
   "purchasing.manage": { default_min_role: "manager", label: { en: "Manage purchasing", ar: "إدارة المشتريات" }, description: "Record supplier bills and supplier payments in the accounting ledger." },
   "support.view": { default_min_role: "operator", label: { en: "View support conversations", ar: "عرض محادثات الدعم" }, description: "Read support conversations and internal notes (Helpdesk)." },
   "support.reply": { default_min_role: "operator", label: { en: "Reply to support conversations", ar: "الرد على محادثات الدعم" }, description: "Reply, add internal notes, take a conversation and send attachments (Helpdesk)." },
   "support.manage": { default_min_role: "manager", label: { en: "Manage support conversations", ar: "إدارة محادثات الدعم" }, description: "Assign conversations and change their status, priority and category, close and reopen them (Helpdesk)." },
+  "customers.manage": { default_min_role: "manager", label: { en: "Manage customer records", ar: "إدارة سجلات العملاء" }, description: "Edit private customer notes, withdraw marketing consent and block or unblock a customer for this business." },
   "vat.manage": { default_min_role: "manager", label: { en: "Manage VAT returns", ar: "إدارة إقرارات ضريبة القيمة المضافة" }, description: "Prepare VAT returns from the accounting ledger when available. Reading the VAT report needs only the reports role." },
 } as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
 

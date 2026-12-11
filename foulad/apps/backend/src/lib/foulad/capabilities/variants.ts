@@ -7,6 +7,7 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertChangedCurrencyPrecision, assertCurrencyPrecision } from "../money-precision"
 import { assertPriceUnchangedSinceRequest } from "../price-approval"
+import { assertIdentifiersUnique, identifierShape, identifierShapeNullable, splitIdentifiers, withIdentifierLock } from "../variant-identifiers"
 
 /**
  * Product variations (size, colour, …) for merchants. Options are { "Size": "M", "Color": "Red" }: every
@@ -22,7 +23,7 @@ async function productWithOptions(c: any, productId: string) {
 }
 
 async function variantOfTenant(ctx: any, variantId: string) {
-  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "product_id", "title", "manage_inventory"], filters: { id: variantId } })
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "product_id", "title", "manage_inventory", "metadata"], filters: { id: variantId } })
   const v = data[0] as any
   if (!v) throw new FouladError("not_found", "Variant not found in this business")
   await assertScopedProduct(ctx, v.product_id)
@@ -83,17 +84,21 @@ defineCapability({
     price: money,
     manage_inventory: z.boolean().default(true),
     initial_stock: z.number().int().min(0).max(1_000_000).default(0),
+    ...identifierShape,
   }).strict(),
   // A new variant of a published product is a new price customers see at once (create-then-swap, MCP-S-02 review).
   apiClientApproval: { reason: "new variants of a published product", when: (ctx, i) => productIsPublished(ctx, i.product_id) },
   preview: async (ctx, i) => {
     await assertScopedProduct(ctx, i.product_id)
     assertCurrencyPrecision(i.price, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code, "price")
+    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i, undefined, !!ctx.vendorId)
     return { will_create: { product_id: i.product_id, title: i.title, options: i.options ?? "from title", price: i.price, sku: i.sku ?? null } }
   },
-  handler: async (ctx, i) => {
+  handler: (ctx, i) => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
     const c = ctx.container
     await assertScopedProduct(ctx, i.product_id)
+    await assertIdentifiersUnique(c, ctx.tenantId!, i, undefined, !!ctx.vendorId)
+    const { native, metadata } = splitIdentifiers(i)
     const product = await productWithOptions(c, i.product_id)
     if ((product.variants ?? []).length >= 100) throw new FouladError("invalid_input", "A product can have at most 100 variants")
     const options = await resolveOptions(c, product, i.options, i.title)
@@ -101,7 +106,7 @@ defineCapability({
     assertCurrencyPrecision(i.price, currency, "price")
     let created: any
     try {
-      const { result } = await createProductVariantsWorkflow(c).run({ input: { product_variants: [{ product_id: i.product_id, title: i.title, sku: i.sku, manage_inventory: i.manage_inventory, ...(options ? { options } : {}), prices: [{ amount: i.price, currency_code: currency }] }] } as any })
+      const { result } = await createProductVariantsWorkflow(c).run({ input: { product_variants: [{ product_id: i.product_id, title: i.title, sku: i.sku, manage_inventory: i.manage_inventory, ...native, ...(metadata ? { metadata } : {}), ...(options ? { options } : {}), prices: [{ amount: i.price, currency_code: currency }] }] } as any })
       created = (result as any[])[0]
     } catch (e: any) {
       throw new FouladError(/already exists/i.test(e?.message ?? "") ? "conflict" : "invalid_input", e?.message ?? "The variant could not be created")
@@ -112,24 +117,26 @@ defineCapability({
       const locs = await TenantScope.stockLocationIds(c, ctx.tenantId!)
       if (item && locs.length) await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: locs.map((loc, n) => ({ inventory_item_id: item, location_id: loc, stocked_quantity: n === 0 ? i.initial_stock : 0 })) } })
     }
-    return { id: created.id, product_id: i.product_id, title: created.title, sku: created.sku ?? null, options: options ?? {}, price: i.price, currency_code: currency }
-  },
+    const ids = { barcode: i.barcode ?? null, ean: i.ean ?? null, upc: i.upc ?? null, weight: i.weight ?? null, length: i.length ?? null, width: i.width ?? null, height: i.height ?? null, hs_code: i.hs_code ?? null, origin_country: i.origin_country ?? null }
+    return { id: created.id, product_id: i.product_id, title: created.title, sku: created.sku ?? null, options: options ?? {}, price: i.price, currency_code: currency, ...ids }
+  }),
 })
 
 defineCapability({
   name: "catalog.variants.update",
   vendorAware: true,
   title: "Update a product variation",
-  description: "Changes a variant's title, SKU, price (business currency) or whether stock is tracked. Stock levels are changed with inventory.levels.set. A price change by an AI assistant or integration only creates an approval request: nothing changes until a manager or owner approves it in the Sedra app. Other changes apply directly. Supports dry_run.",
+  description: "Changes a variant's title, SKU, barcode/EAN/UPC (unique within the business; null clears), weight in grams, length/width/height in centimetres, HS code, origin country, price (business currency) or whether stock is tracked. Stock levels are changed with inventory.levels.set. A price change by an AI assistant or integration only creates an approval request: nothing changes until a manager or owner approves it in the Sedra app. Other changes apply directly. Supports dry_run.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
   tenantScoped: true,
-  input: z.object({ id: z.string(), title: z.string().min(1).max(100).optional(), sku: z.string().max(64).nullable().optional(), price: money.optional(), manage_inventory: z.boolean().optional() }).strict(),
+  input: z.object({ id: z.string(), title: z.string().min(1).max(100).optional(), sku: z.string().max(64).nullable().optional(), price: money.optional(), manage_inventory: z.boolean().optional(), ...identifierShapeNullable }).strict(),
   // The consent screen promises "price changes need your approval" (ai-authorization.ts SCOPE_INFO catalog:write).
   apiClientApproval: { reason: "price changes", when: (_ctx, i) => i.price !== undefined },
   preview: async (ctx, i) => {
     const v = await variantOfTenant(ctx, i.id)
+    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i, i.id, !!ctx.vendorId)
     if (i.price === undefined) return { will_update: i }
     // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
     const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
@@ -137,9 +144,10 @@ defineCapability({
     assertChangedCurrencyPrecision(i.price, old, currency, "price") // an unchanged legacy price passes
     return { will_update: i, changes: [{ variant_id: v.id, variant: v.title, currency_code: currency, old_amount: old, new_amount: i.price }], price_check: { currency_code: currency, amount: old } }
   },
-  handler: async (ctx, i) => {
+  handler: (ctx, i) => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
     const c = ctx.container
-    await variantOfTenant(ctx, i.id)
+    const existing = await variantOfTenant(ctx, i.id)
+    await assertIdentifiersUnique(c, ctx.tenantId!, i, i.id, !!ctx.vendorId)
     const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
     const stored = i.price !== undefined ? await currentPrice(ctx, i.id, currency) : null
     assertChangedCurrencyPrecision(i.price, stored, currency, "price") // only a changed price is checked; an unchanged legacy price never fails
@@ -147,6 +155,9 @@ defineCapability({
     if (i.title !== undefined) update.title = i.title
     if (i.sku !== undefined) update.sku = i.sku
     if (i.manage_inventory !== undefined) update.manage_inventory = i.manage_inventory
+    const { native, metadata } = splitIdentifiers(i, existing.metadata ?? null)
+    Object.assign(update, native)
+    if (metadata) update.metadata = metadata
     if (i.price !== undefined) {
       await assertPriceUnchangedSinceRequest(ctx, "catalog.variants.update", { currency_code: currency, amount: stored })
       update.prices = [{ amount: i.price, currency_code: currency }]
@@ -157,7 +168,7 @@ defineCapability({
       throw new FouladError("invalid_input", e?.message ?? "The variant could not be updated")
     }
     return { id: i.id, updated: Object.keys(update) }
-  },
+  }),
 })
 
 defineCapability({

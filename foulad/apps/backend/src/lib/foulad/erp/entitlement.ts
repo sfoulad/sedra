@@ -8,11 +8,13 @@ import { ERP_MODULE } from "../../../modules/erp"
  *
  *   paid_plan      the business pays for a plan that includes accounting (reference: its billing account id)
  *   opt_in         the business asked for accounting (`settings.erp_profile.auto_provision`, QA opt-in included)
+ *   enterprise     an approved dedicated database (`settings.erp_profile.dedicated_database_ref`, set by a platform admin); ERP then never
+ *                  places the business in a shared pool, and a business without this reference never gets it
  *   first_activity the first financial fact that created the ledger (reference: that fact's source id, e.g. an order id)
  *
  * Ids only: no names, amounts or customer data.
  */
-export type ErpEntitlement = { basis: "paid_plan" | "opt_in" | "first_activity"; reference: string }
+export type ErpEntitlement = { basis: "paid_plan" | "opt_in" | "first_activity" | "enterprise"; reference: string }
 
 /** Billing account states in which the business holds a paid plan (trialing included: the plan is granted until the trial ends). */
 const PAID_STATES = new Set(["active", "trialing", "past_due"])
@@ -30,6 +32,8 @@ const ref = (v: unknown): string | null => {
 
 /** Entitlement for a business's ledger, or null when Core can name none (then nothing is sent to ERP). Read-only. */
 export async function ledgerEntitlement(c: any, tenant: any): Promise<ErpEntitlement | null> {
+  const dedicated = ref(settingsOf(tenant)?.erp_profile?.dedicated_database_ref)
+  if (dedicated) return { basis: "enterprise", reference: dedicated }
   const [account] = await c.resolve(BILLING_MODULE).listBillingAccounts({ tenant_id: tenant.id }, { take: 1 })
   if (account && PAID_STATES.has(String(account.status)) && account.plan_code && account.plan_code !== "none") {
     const { priceOf } = require("../billing")

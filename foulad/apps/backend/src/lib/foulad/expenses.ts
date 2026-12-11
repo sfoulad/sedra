@@ -9,6 +9,7 @@ import { parseMoney } from "./finance/money"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
 import { hasRole, vendorScopeIn, type Actor } from "./authz"
+import { attachErpSync, erpCorrections, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated } from "./erp/expense-emit"
 
 /**
  * Merchant expenses: what a business spends (inventory purchases, rent, salaries, utilities, ...), so finance reports
@@ -276,6 +277,9 @@ async function event(ctx: any, r: any, kind: string, extra: { changes?: any; rea
 
 /* ---------------------------------------------------------------- writes */
 
+/** Who and which business an ERP expense event is for (erp/expense-emit.ts; the emitter is off by default). */
+const erpCtx = (ctx: any) => ({ tenantId: ctx.tenantId, actor: ctx.actor, correlationId: ctx.requestId ?? null })
+
 export type ExpenseInput = {
   /** A JSON number or a decimal string ("12.345"); either way at most the currency's decimals. */
   date: string; amount: number | string; currency_code?: string; category: ExpenseCategory; description?: string | null; supplier?: string | null
@@ -306,7 +310,10 @@ export async function createExpense(ctx: any, i: ExpenseInput) {
   const key = ctx.idempotencyKey ?? null
   if (key) {
     const [prev] = await svc(c).listExpenses({ tenant_id: ctx.tenantId, created_by: ctx.actor.id, idempotency_key: key }, { take: 1, withDeleted: true })
-    if (prev) return { expense: expenseView(prev), replayed: true }
+    if (prev) {
+      await afterExpenseCreated(c, erpCtx(ctx), prev) // heals an enqueue that failed after the first commit; the event id is deterministic. A no-op while the emitter is off.
+      return { expense: expenseView(prev), replayed: true }
+    }
   }
   const t = await tenantOf(c, ctx.tenantId)
   const cur = businessCurrency(t)
@@ -327,6 +334,7 @@ export async function createExpense(ctx: any, i: ExpenseInput) {
     vat_amount: vat, vat_recoverable: vat === null ? true : i.vat_recoverable !== false, supplier_vat_number: supplierVat, document_number: docNo, source: "manual", source_id: null,
   })
   await event(ctx, row, "created", { revision: 1, name, changes: { date: row.expense_date, amount, category: row.category, payment_method: row.payment_method, supplier: row.supplier, description: row.description, attachment: !!att, ...(vat ? { vat_amount: vat, vat_recoverable: i.vat_recoverable !== false } : {}), ...(supplierVat ? { supplier_vat_number: supplierVat } : {}), ...(docNo ? { document_number: docNo } : {}) } })
+  await afterExpenseCreated(c, erpCtx(ctx), row)
   return { expense: expenseView(row) }
 }
 
@@ -407,6 +415,8 @@ export async function updateExpense(ctx: any, id: string, patch: UpdatePatch) {
     changes.attachment = { from: !!cur0.attachment_id, to: true }
   }
   if (!Object.keys(data).length) return { expense: expenseView(cur0), unchanged: true }
+  // An already-synced expense dated in a filed period is refused (409 period_closed) before anything is written. A no-op while the emitter is off.
+  await beforeExpenseUpdated(c, ctx.tenantId, cur0, { ...cur0, ...data, ...("amount" in data ? { raw_amount: null } : {}), ...("vat_amount" in data ? { raw_vat_amount: null } : {}) })
   const name = await actorName(c, ctx.actor)
   // One transaction: revision check and bump, field update and history row. A concurrent or stale edit is refused
   // (revision_conflict) instead of silently overwriting, and no edit exists without its history row.
@@ -430,6 +440,7 @@ export async function updateExpense(ctx: any, id: string, patch: UpdatePatch) {
     return rev
   })
   const [row] = await svc(c).listExpenses({ id: cur0.id }, { take: 1 })
+  await afterExpenseUpdated(c, erpCtx(ctx), cur0, { ...row, revision })
   return { expense: expenseView({ ...row, revision }) }
 }
 
@@ -438,6 +449,7 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
   const r = await scoped(ctx, id, { withDeleted: true })
   if (r.deleted_at) return { expense: expenseView(r), already_deleted: true }
   assertManual(r)
+  await beforeExpenseDeleted(c, ctx.tenantId, r) // 409 period_closed for an already-synced expense in a filed period. A no-op while the emitter is off.
   const name = await actorName(c, ctx.actor)
   // One transaction: soft delete and its history row.
   const done = await pg(c).transaction(async (trx: any) => {
@@ -449,6 +461,7 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
     return true
   })
   const [after] = await svc(c).listExpenses({ id: r.id }, { take: 1, withDeleted: true })
+  if (done) await afterExpenseDeleted(c, erpCtx(ctx), r)
   return done ? { expense: expenseView(after ?? r), deleted: true } : { expense: expenseView(after ?? r), already_deleted: true }
 }
 
@@ -457,7 +470,8 @@ export async function deleteExpense(ctx: any, id: string, reason?: string | null
 export async function getExpense(ctx: any, id: string) {
   const r = await scoped(ctx, id, { withDeleted: true })
   const events = await svc(ctx.container).listExpenseEvents({ expense_id: r.id, tenant_id: ctx.tenantId }, { take: 200, order: { created_at: "ASC" } })
-  return { expense: expenseView(r), history: events.map(eventView) }
+  const [view] = await attachErpSync(ctx.container, ctx.tenantId, [r], [expenseView(r)]) // additive erp_sync, only while the emitter is on
+  return { expense: view, history: events.map(eventView) }
 }
 
 export async function expenseAttachment(ctx: { container: C; tenantId: string; vendorId?: string | null }, id: string) {
@@ -468,7 +482,7 @@ export async function expenseAttachment(ctx: { container: C; tenantId: string; v
   return { content_type: a.content_type, filename: a.filename, body: Buffer.from(a.data_base64, "base64") }
 }
 
-export type ExpenseListFilters = { from_date?: string; to_date?: string; category?: ExpenseCategory; payment_method?: ExpensePaymentMethod; limit?: number; cursor?: string }
+export type ExpenseListFilters = { from_date?: string; to_date?: string; category?: ExpenseCategory; payment_method?: ExpensePaymentMethod; limit?: number; cursor?: string; erp_corrections_cursor?: string }
 
 function decodeCursor(cursor?: string) {
   if (!cursor) return 0
@@ -492,8 +506,20 @@ export async function listExpenses(ctx: any, f: ExpenseListFilters) {
     filters: Object.fromEntries(Object.entries({ from_date: f.from_date, to_date: f.to_date, category: f.category, payment_method: f.payment_method }).filter(([, v]) => v !== undefined)),
     count, next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
     totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, ...totalsWithVat(x.total, x.recoverable_vat, x.non_recoverable_vat, x.currency_code) })) },
-    expenses: rows.map(expenseView),
+    expenses: await attachErpSync(ctx.container, ctx.tenantId, rows, rows.map(expenseView)),
+    // Additive, only while the emitter is on: deleted expenses whose ledger reversal ERP has not accepted stay discoverable here.
+    ...(await withCorrections(ctx, f.erp_corrections_cursor)),
   }
+}
+
+async function withCorrections(ctx: any, cursor?: string) {
+  if (ctx.vendorId) return {}
+  const found = await erpCorrections(ctx.container, ctx.tenantId, process.env, { cursor })
+  if (!found) return {}
+  // An error is explicit: the array is omitted (a client that ignores the error key must not read an empty list as clean).
+  // next_cursor pages through the rest with `erp_corrections_cursor`.
+  if (found.status === "error") return { erp_corrections_error: found.reason }
+  return { erp_corrections: found.items.map((x) => ({ ...expenseView(x.row), erp_sync: x.erp_sync })), erp_corrections_next_cursor: found.next_cursor }
 }
 
 type SqlWhere = { first?: string; last?: string; category?: string; payment_method?: string; currency?: string }

@@ -1,7 +1,7 @@
 # Act as Business: contract for Sedra Apple
 
-Status: **Beta. Implemented on branch `feat/act-as-business`, not deployed.** Build against it once Core announces the
-deployed commit. Additive only: no existing field, route or MCP tool is removed or renamed.
+Status: **Beta. Deployed (sfoulad/sedra PR 281, production version bd759a6), disabled by default.** Every act-as route
+answers 404 until the owner sets `SEDRA_ACT_AS_ENABLED=1`; build against this contract and do not ship the screens as live until Core announces it is enabled. Additive only: no existing field, route or MCP tool is removed or renamed.
 
 A platform administrator can work inside one business (mainly to edit its website) **without becoming a member**. The
 access is an explicit, audited, time-limited grant. Administrators are never added to the business's team, and the

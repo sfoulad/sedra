@@ -315,6 +315,168 @@ medusaIntegrationTestRunner({
         expect((await execute("manager.approvals_watch")).data.run.outcome).toMatchObject({ resolved: 1 })
       })
 
+      it("Khalid reads of manager-level accounting data are allowed for the specialist and reported as not active, not as refused", async () => {
+        await configure("manager.financial_health_watch")
+        const run = (await execute("manager.financial_health_watch")).data.run
+        expect(run.status).toBe("succeeded")
+        const d = run.decision ?? run.outcome?.decision ?? {}
+        expect(JSON.stringify(d)).not.toContain("unavailable")
+        expect(d.books).toMatchObject({ available: false, state: "none" })
+      })
+
+      it("Khalid round 1: a behind objective and a blocked task open once with advice metadata, a recommendation and an audit trail; tenant isolated", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const src = { source_type: "person", source_actor_id: ctx.ownerId, source_channel: "app" } as any
+        const start = new Date(Date.now() - 20 * 864e5), end = new Date(Date.now() + 10 * 864e5)
+        const obj = await mem.createBusinessObjectives({ tenant_id: ctx.shop.id, title: "Reach 1000 net sales", kpi: "net_sales", status: "active", target_value: 1000, period_start: start, period_end: end, ...src })
+        await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Chase supplier", status: "blocked", blocker: "Supplier closed", executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        await configure("manager.objective_pace_watch")
+        await configure("manager.team_watch")
+        const dry = await call(person(ctx.ownerId, "owner"), "workforce.skills.run", { skill_key: "manager.objective_pace_watch", mode: "dry_run" })
+        expect(dry.ok).toBe(true)
+        expect(await episodes("manager.objective_pace_watch")).toHaveLength(0)
+        const obs = (await execute("manager.objective_pace_watch")).data.run
+        expect(obs.status).toBe("succeeded")
+        expect(obs.outcome).toMatchObject({ opened: 1, notifications: 1, recommendations: 1 })
+        expect((await episodes("manager.objective_pace_watch"))[0]).toMatchObject({ subject_key: `objective_behind:${obj.id}`, state: "open" })
+        const note = (await inbox(ctx.ownerId)).filter((x: any) => x.data.skill_key === "manager.objective_pace_watch")
+        expect(note).toHaveLength(1)
+        expect(note[0].data.advice[0]).toMatchObject({ specialist: "sales", target: { screen: "objectives.detail", id: obj.id } })
+        expect(note[0].data.advice[0].recommend.en).toBeTruthy()
+        expect(note[0].data.route).toBe("business.workforce.specialist")
+        expect((await inbox(ctx.managerId)).filter((x: any) => x.data.skill_key === "manager.objective_pace_watch")).toHaveLength(0) // owners only
+        const recs: any = await call(person(ctx.ownerId, "owner"), "memory.recommendations.list", {})
+        expect(recs.data.recommendations.filter((r: any) => r.status === "proposed" && r.title.includes("Reach 1000"))).toHaveLength(1)
+        // Exactly once: a second run neither notifies nor records another recommendation.
+        expect((await execute("manager.objective_pace_watch")).data.run.outcome).toMatchObject({ opened: 0, notifications: 0, recommendations: 0 })
+        const team = (await execute("manager.team_watch")).data.run
+        expect(team.outcome).toMatchObject({ opened: 1, notifications: 1 })
+        expect((await episodes("manager.team_watch"))[0].subject_key).toMatch(/^team_blocked:/)
+        const feed = await q(`select action from foulad_business_activity where tenant_id = ? and action in ('workforce_alert_opened') and summary like ?`, [ctx.shop.id, "%Team performance%"])
+        expect(feed.length).toBeGreaterThan(0)
+        expect(await q(`select 1 from foulad_workforce_episode where tenant_id = ? and skill_key in ('manager.objective_pace_watch','manager.team_watch')`, [ctx.other.id])).toHaveLength(0)
+        // The business's own actor wrote only through the declared capabilities (audit rows carry the specialist actor).
+        const actors = await q(`select distinct capability from foulad_audit_log where tenant_id = ? and actor_id = ?`, [ctx.shop.id, `sedra_workforce:${ctx.shop.id}:manager`])
+        expect(actors.map((a) => a.capability)).toEqual(expect.arrayContaining(["memory.objectives.list", "memory.recommendations.propose"]))
+      })
+
+      it("prepared actions: bound to server records, run once across devices, replay returns the outcome, approval and expiry handled", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const owner = person(ctx.ownerId, "owner")
+        const src = { source_type: "person", source_actor_id: ctx.ownerId, source_channel: "app" } as any
+        const blocked = await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Chase supplier", status: "blocked", blocker: "Supplier closed", executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        const late = await mem.createBusinessAssignments({ tenant_id: ctx.shop.id, title: "Call customer", status: "todo", due_at: new Date(Date.now() - 5 * 864e5), executor: "person", assignee_type: "role", assignee_id: "manager", priority: "normal", ...src })
+        await configure("manager.team_watch")
+        expect((await execute("manager.team_watch")).data.run.outcome).toMatchObject({ opened: 2 })
+        const note = (await inbox(ctx.ownerId)).filter((x: any) => x.data.skill_key === "manager.team_watch")[0]
+        const pa = note.data.prepared_actions.find((p: any) => p.kind === "raise_priority")
+        const ext = note.data.prepared_actions.find((p: any) => p.kind === "extend_due")
+        expect(pa.input.id).toBe(blocked.id)
+        expect(pa).toMatchObject({ kind: "raise_priority", state: "prepared", capability: "memory.assignments.save", requires_approval: false })
+        expect(pa.id).toMatch(/^wfact_/)
+        expect(note.data.advice[0].prepared[0].id).toBe(pa.id)
+        const a0 = (await call(owner, "workforce.actions.get", { ids: [pa.id] })).data
+        expect(a0.actions[0]).toMatchObject({ id: pa.id, state: "prepared", executed_at: null })
+        // Two devices at once: exactly one runs it; the other gets the outcome or "in progress", never a second execution.
+        const [x, y] = await Promise.all([call(owner, "workforce.actions.run", { action_id: pa.id }), call(owner, "workforce.actions.run", { action_id: pa.id })])
+        const results = [x, y]
+        expect(results.filter((r) => r.ok && r.data.action.state === "executed" && !r.data.already_executed)).toHaveLength(1)
+        for (const r of results) if (!r.ok) expect(r.error.details.reason).toBe("action_in_progress")
+        const target = (await mem.listBusinessAssignments({ id: pa.input.id }, { take: 1 }))[0]
+        expect(target.priority).toBe("urgent")
+        const again = await call(owner, "workforce.actions.run", { action_id: pa.id })
+        expect(again.data).toMatchObject({ already_executed: true, action: { state: "executed", executed_by: `user:${ctx.ownerId}` } })
+        expect((await mem.listBusinessAssignments({ id: pa.input.id }, { take: 1 }))[0].version).toBe(target.version)
+        expect((await call(owner, "workforce.actions.get", { ids: [pa.id] })).data.actions[0]).toMatchObject({ state: "executed", result: { status: "success" } })
+        // Only people run actions; another business cannot see or run it.
+        expect((await call({ type: "api_client", id: "ac_1", scopes: "*", platformAdmin: false, memberships: { [ctx.shop.id]: "owner" } } as any, "workforce.actions.run", { action_id: pa.id })).ok).toBe(false)
+        expect((await call(person(ctx.ownerId, "owner", ctx.other.id), "workforce.actions.run", { action_id: pa.id }, ctx.other.id)).ok).toBe(false)
+        // A sensitive action becomes the usual approval request; its outcome comes back through get.
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const sens = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.financial_health_watch", specialist: "manager", kind: "retry_failed", dedupe_key: `it:${Date.now()}`, capability: "accounting.retry_failed", input: {}, label: { en: "Retry", ar: "إعادة" }, preview: { en: "p", ar: "p" }, requires_approval: true, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const pend = await call(owner, "workforce.actions.run", { action_id: sens.id })
+        expect(pend.ok).toBe(true)
+        expect(pend.data.action).toMatchObject({ state: "awaiting_approval" })
+        expect(pend.data.approval_id).toMatch(/^apr_/)
+        expect((await call(owner, "workforce.actions.run", { action_id: sens.id })).data.already_requested).toBe(true)
+        await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).updateApprovalRequests({ id: pend.data.approval_id, status: "rejected" })
+        expect((await call(owner, "workforce.actions.get", { ids: [sens.id] })).data.actions[0]).toMatchObject({ state: "declined" })
+        // The condition clears before anyone acts: the unrun action expires and is refused.
+        await mem.updateBusinessAssignments({ id: late.id, status: "done" })
+        await execute("manager.team_watch")
+        const closed = (await call(owner, "workforce.actions.get", { ids: [ext.id] })).data.actions[0]
+        expect(closed).toMatchObject({ state: "expired", closed_reason: "condition_cleared" })
+        expect((await call(owner, "workforce.actions.run", { action_id: ext.id })).error.details.reason).toBe("action_expired")
+        // Expiry: an unrun action past its time is expired and refused; so is one whose condition cleared.
+        const old = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.team_watch", specialist: "manager", kind: "k", dedupe_key: `it-old:${Date.now()}`, capability: "memory.assignments.save", input: { title: "x" }, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, status: "prepared", expires_at: new Date(Date.now() - 1000) })
+        const exp = await call(owner, "workforce.actions.run", { action_id: old.id })
+        expect(exp.ok).toBe(false)
+        expect(exp.error.details.reason).toBe("action_expired")
+        expect(await q(`select count(*)::int as n from foulad_workforce_action where tenant_id = ? and id = ?`, [ctx.other.id, pa.id])).toEqual([{ n: 0 }])
+      })
+
+      it("prepared actions: a person's edits reach only declared text fields and run once", async () => {
+        const mem: any = getContainer().resolve(BUSINESS_MEMORY_MODULE)
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const owner = person(ctx.ownerId, "owner")
+        const row = await wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "manager.team_watch", specialist: "manager", kind: "edit_k", dedupe_key: `it-edit:${Date.now()}`, capability: "memory.assignments.save", input: { title: "Original title", detail: "Original detail", executor: "person", priority: "normal" }, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const view = (await call(owner, "workforce.actions.get", { ids: [row.id] })).data.actions[0]
+        expect(view.editable.map((e: any) => e.field)).toEqual(["title", "detail"])
+        // Refused edits never use up an attempt or run anything.
+        for (const [edits, reason] of [[{ priority: "urgent" }, "edit_not_allowed"], [{ title: "   " }, "edit_too_short"], [{ title: "x".repeat(161) }, "edit_too_long"]] as const) {
+          const r = await call(owner, "workforce.actions.run", { action_id: row.id, edits })
+          expect(r.ok).toBe(false)
+          expect(r.error.details.reason).toBe(reason)
+        }
+        expect((await call(owner, "workforce.actions.run", { action_id: row.id, edits: { executor: "x" } })).ok).toBe(false)
+        expect((await call(owner, "workforce.actions.get", { ids: [row.id] })).data.actions[0]).toMatchObject({ state: "prepared", attempts: 0 })
+        const ok = await call(owner, "workforce.actions.run", { action_id: row.id, edits: { title: "My own wording" } })
+        expect(ok.data.action).toMatchObject({ state: "executed" })
+        const saved = (await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "My own wording" }, { take: 5 }))
+        expect(saved).toHaveLength(1)
+        expect(saved[0].detail).toBe("Original detail")
+        expect((await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "Original title" }, { take: 5 }))).toHaveLength(0)
+        // A repeat (even with other edits) returns the original outcome and does not run again.
+        const again = await call(owner, "workforce.actions.run", { action_id: row.id, edits: { title: "Another" } })
+        expect(again.data.already_executed).toBe(true)
+        expect(await mem.listBusinessAssignments({ tenant_id: ctx.shop.id, title: "Another" }, { take: 5 })).toHaveLength(0)
+      })
+
+      it("prepared actions: a required field starts empty, is checked by type, and what the person types is what the approval request shows", async () => {
+        const wf: any = getContainer().resolve("foulad_workforce")
+        const gov: any = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
+        const owner = person(ctx.ownerId, "owner")
+        const mk = (capability: string, input: any) => wf.createWorkforceActions({ tenant_id: ctx.shop.id, skill_key: "finance.unpaid_followup", specialist: "finance", kind: `req_${capability}`, dedupe_key: `it-req:${capability}:${Date.now()}`, capability, input, label: { en: "x", ar: "x" }, preview: { en: "x", ar: "x" }, requires_approval: true, status: "prepared", expires_at: new Date(Date.now() + 864e5) })
+        const bank = await mk("finance.bank.clear", { date: "", items: ["pay_x:captured"] })
+        const view = (await call(owner, "workforce.actions.get", { ids: [bank.id] })).data.actions[0]
+        expect(view.editable).toEqual([expect.objectContaining({ field: "date", required: true, empty: true, format: "date_not_future" })])
+        // Without the value, with a future date and with a wrong format: refused, and no attempt is used.
+        const future = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)
+        for (const [edits, reason] of [[undefined, "edit_required"], [{ date: future }, "edit_invalid"], [{ date: "10/12/2026" }, "edit_invalid"], [{ date: "2026-02-30" }, "edit_invalid"], [{ date: "   " }, "edit_too_short"]] as const) {
+          const r = await call(owner, "workforce.actions.run", edits ? { action_id: bank.id, edits } : { action_id: bank.id })
+          expect([reason, r.ok, r.error?.details?.reason]).toEqual([reason, false, reason])
+        }
+        expect((await call(owner, "workforce.actions.get", { ids: [bank.id] })).data.actions[0]).toMatchObject({ state: "prepared", attempts: 0 })
+        // Items and every other field stay as prepared: an edit cannot reach them.
+        expect((await call(owner, "workforce.actions.run", { action_id: bank.id, edits: { items: "x" } })).error.details.reason).toBe("edit_not_allowed")
+        // The VAT closing needs the filing reference typed by the person; Sedra never fills it.
+        const vat = await mk("finance.vat.close_period", { period_start: "2026-07-01", period_end: "2026-09-30", return_reference: "" })
+        expect((await call(owner, "workforce.actions.get", { ids: [vat.id] })).data.actions[0].editable[0]).toMatchObject({ field: "return_reference", required: true, empty: true, format: "reference" })
+        const noRef = await call(owner, "workforce.actions.run", { action_id: vat.id })
+        expect(noRef.error.details).toMatchObject({ reason: "edit_required", field: "return_reference" })
+        const badRef = await call(owner, "workforce.actions.run", { action_id: vat.id, edits: { return_reference: "<script>" } })
+        expect(badRef.error.details.reason).toBe("edit_invalid")
+        // A valid value is stored on the action and is what reaches the capability (and so the approval request).
+        const ran = await call(owner, "workforce.actions.run", { action_id: vat.id, edits: { return_reference: "NBR-2026-Q3-0001" } })
+        expect(ran.data.action.state).toMatch(/executed|awaiting_approval/)
+        const [row] = await wf.listWorkforceActions({ id: vat.id }, { take: 1 })
+        expect(row.input).toMatchObject({ period_start: "2026-07-01", period_end: "2026-09-30", return_reference: "NBR-2026-Q3-0001" })
+        // What ran (or what the approval request shows) carries the person's value: it is in the audit trail of the capability call.
+        const [aud] = (await q(`select input_redacted::text as i from foulad_audit_log where tenant_id = ? and capability = 'finance.vat.close_period' order by created_at desc limit 1`, [ctx.shop.id]).catch(() => [])) as any[]
+        const approvals = await gov.listApprovalRequests({ tenant_id: ctx.shop.id, capability: "finance.vat.close_period" }, { take: 5 })
+        expect(JSON.stringify([aud?.i ?? null, ...approvals.map((a: any) => a.input)])).toContain("NBR-2026-Q3-0001")
+      })
+
       it("every notification goes through the QA filter of a test business and the 40-per-24h budget", async () => {
         // A real (non-QA) owner and manager on a test business hear nothing: notifyUsers keeps only QA identities there.
         const realOwner = await user(`realowner${Date.now()}@wf.bh`, "en", false)
