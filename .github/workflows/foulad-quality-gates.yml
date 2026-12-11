@@ -2,6 +2,13 @@
 # suites it needs, in the job summary. It never fails and is not a required check (sedra-quality-gates skill,
 # section 10, says when it may become blocking). Policy and scripts live only in the private
 # sfoulad/sedra-agent-skills repository; nothing of them is copied here.
+# Evidence check (foulad/tools/guard/quality-enforce.mjs): for R3 it requires an Independent-Review line for the exact
+# head commit by a session other than the author's, negative tests for auth, authorization, tenant-isolation, payments and
+# mcp-oauth changes, and Dependency-Evidence when a manifest or lockfile changes. It FAILS (exit 1) only when the
+# repository variable SEDRA_QG_ENFORCE is "true"; otherwise it reports "would fail" and the job stays green. Making the
+# check required is a branch-protection setting for the owner, after the section 10 criteria are met. When the policy
+# token is unavailable (forks, Dependabot) the level is unknown: fail closed unless every changed file is plainly
+# documentation, brand or UI (neutral).
 # Needs the secret SEDRA_SKILLS_READ_TOKEN (read-only access to sfoulad/sedra-agent-skills contents). Without it the
 # summary says so and the job succeeds. Optional variable SEDRA_SKILLS_REF (default main).
 name: foulad-quality-gates
@@ -18,7 +25,11 @@ jobs:
     name: Risk level and required gates (advisory)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true
+    continue-on-error: ${{ vars.SEDRA_QG_ENFORCE != 'true' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     env:
       HAS_TOKEN: ${{ secrets.SEDRA_SKILLS_READ_TOKEN != '' }}
       SKILL: skills/collections/engineering/sedra-platform/skills/sedra-quality-gates
@@ -50,3 +61,33 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY" 2>&1
           cat "$GITHUB_STEP_SUMMARY"
+      - name: Evidence check (fails only when SEDRA_QG_ENFORCE is "true")
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          ENFORCE: ${{ vars.SEDRA_QG_ENFORCE }}
+        run: |
+          set +e
+          OUT="$RUNNER_TEMP/qg"; mkdir -p "$OUT"
+          if [ "$HAS_TOKEN" = "true" ] && [ -f "$SKILL/scripts/gate.py" ]; then
+            python3 "$SKILL/scripts/gate.py" classify --policy "$SKILL/policy.json" --project sedra-core \
+              --checkout sedra --base "$(git -C sedra merge-base "$BASE" "$HEAD")" --head "$HEAD" --format json > "$OUT/classify.json" \
+              || rm -f "$OUT/classify.json"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$OUT/pr.json"
+          # Only comments by the owner, members and collaborators count as evidence (a forked PR author cannot forge a review).
+          { gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments"; gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews"; } \
+            | jq -s '[.[][] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | .body // ""]' > "$OUT/comments.json"
+          node sedra/foulad/tools/guard/quality-enforce.mjs --checkout sedra --base "$(git -C sedra merge-base "$BASE" "$HEAD")" --head "$HEAD" \
+            --classify "$OUT/classify.json" --pr "$OUT/pr.json" --comments "$OUT/comments.json" > "$OUT/result.md"
+          RC=$?
+          { echo; cat "$OUT/result.md"; } >> "$GITHUB_STEP_SUMMARY"; cat "$OUT/result.md"
+          if [ "$RC" != "0" ]; then
+            if [ "$ENFORCE" = "true" ]; then echo "Evidence check failed (enforced)."; exit 1; fi
+            echo "ADVISORY: this check would fail if SEDRA_QG_ENFORCE were true." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Fixture tests of the evidence check
+        if: always()
+        run: node --test sedra/foulad/tools/guard/quality-enforce.test.mjs

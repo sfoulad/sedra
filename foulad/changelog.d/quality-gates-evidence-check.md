@@ -1,0 +1,4 @@
+quality gates: evidence check for R3 pull requests (advisory until the owner enables it)
+
+- `foulad-quality-gates` now also runs `tools/guard/quality-enforce.mjs`: for an R3 change it requires an `Independent-Review:` line for the exact head commit by a session other than the author's, negative tests for auth, authorization, tenant-isolation, payments and mcp-oauth changes, and `Dependency-Evidence:` when a manifest or lockfile changes. When the policy token is unavailable it fails closed unless every changed file is documentation, brand or UI.
+- It fails only when the repository variable `SEDRA_QG_ENFORCE` is `true`; otherwise it reports that it would fail. It is not a required check; making it required is a branch-protection decision for the owner. Fixture tests: `tools/guard/quality-enforce.test.mjs`.
