@@ -3,6 +3,43 @@ import { fact } from "../advice"
 import { acct, erpReport, money, monthOf, num, zadvice, zbreach, znotice, ztask } from "../finance-kit"
 import type { Breach } from "../types"
 
+/** The Sedra customer id of an accounting party id: the company party "<id>:biz" belongs to the same customer as the personal party "<id>". */
+export const coreCustomerId = (id: unknown) => String(id ?? "").replace(/:biz$/, "")
+
+/**
+ * One row per Sedra customer. When business parties are on, the ledger can return the personal party and the company ("<id>:biz")
+ * party of the same customer, in either order. Their amounts are added (the customer owes both), the display name is the party
+ * owing more (ties by party id), and the result never depends on the order of the rows. Rows without a party id are kept as they are.
+ */
+export function mergeParties(rows: any[]): any[] {
+  const out: any[] = [], by = new Map<string, any[]>()
+  for (const r of rows) {
+    if (!r.customer_id) { out.push(r); continue }
+    const k = coreCustomerId(r.customer_id)
+    by.set(k, [...(by.get(k) ?? []), r])
+  }
+  for (const [k, g] of by) {
+    if (g.length === 1) { out.push({ ...g[0], customer_id: k, party_ids: [String(g[0].customer_id)] }); continue }
+    const sorted = [...g].sort((a, b) => num(b.total) - num(a.total) || String(a.customer_id).localeCompare(String(b.customer_id)))
+    const sum = (f: string) => g.reduce((t, r) => t + (Number.isFinite(num(r[f])) ? num(r[f]) : 0), 0)
+    const ledger = g.some((r) => Number.isFinite(num(r.ledger_balance))) ? g.reduce((t, r) => t + (Number.isFinite(num(r.ledger_balance)) ? num(r.ledger_balance) : num(r.total)), 0) : undefined
+    out.push({ ...sorted[0], customer_id: k, party_ids: g.map((r) => String(r.customer_id)).sort(), total: sum("total"), not_due: sum("not_due"), d90_plus: sum("d90_plus"), ...(ledger === undefined ? {} : { ledger_balance: ledger }) })
+  }
+  return out
+}
+
+/** Payment behaviour per Sedra customer: the worse (later) of the personal and company party, whatever order they arrive in. */
+export function mergeBehaviour(rows: any[]): Map<string, any> {
+  const m = new Map<string, any>()
+  for (const x of rows) {
+    if (!x.customer_id) continue
+    const k = coreCustomerId(x.customer_id), cur = m.get(k)
+    const n = (v: any) => (Number.isFinite(num(v)) ? num(v) : 0)
+    if (!cur || n(x.avg_days_late) > n(cur.avg_days_late) || (n(x.avg_days_late) === n(cur.avg_days_late) && (n(x.late_payments) > n(cur.late_payments) || (n(x.late_payments) === n(cur.late_payments) && String(x.customer_id) < String(cur.customer_id))))) m.set(k, x)
+  }
+  return m
+}
+
 /**
  * Zain: customer credit risk and concentration, from the ledger: who owes a lot, how old it is, how they have paid before, and
  * whether one customer is too large a share of what is owed. The risk tier and its reasons are deterministic and stated. Zain
@@ -36,16 +73,15 @@ export default defineSkill({
     const ag = await erpReport(ctx, "receivables_ageing", { period: "today" })
     if (!ag) return { breaches: [], decision: { ledger_available: false } }
     const cur = ag.currency
-    const custs = (ag.data.customers ?? []).map((c: any) => ({ ...c, total: num(c.total), overdue: num(c.total) - num(c.not_due), exposure: Number.isFinite(num(c.ledger_balance)) ? num(c.ledger_balance) : num(c.total) })).filter((c: any) => c.total > 0)
+    const custs = mergeParties(ag.data.customers ?? []).map((c: any) => ({ ...c, total: num(c.total), overdue: num(c.total) - num(c.not_due), exposure: Number.isFinite(num(c.ledger_balance)) ? num(c.ledger_balance) : num(c.total) })).filter((c: any) => c.total > 0)
     const grand = custs.reduce((s: number, c: any) => s + c.total, 0)
     const bh = await erpReport(ctx, "customer_payment_behaviour", { from: new Date(ctx.now.getTime() - 364 * 864e5).toISOString().slice(0, 10), to: today })
-    const behaviour = new Map<string, any>()
-    for (const x of bh?.data.customers ?? []) if (x.customer_id) behaviour.set(String(x.customer_id), x)
+    const behaviour = mergeBehaviour(bh?.data.customers ?? [])
     // Classification (Retail, Business, Both) per customer; read failures degrade to "not classified", never to a guess.
     const kinds = new Map<string, any>()
     const ks: any = await ctx.tryCall("customers.search", { kind: "business", limit: 100 })
     if (ks.ok) for (const k of ks.data?.customers ?? []) kinds.set(String(k.id), k)
-    const coreId = (id: unknown) => String(id ?? "").replace(/:biz$/, "")
+    const coreId = coreCustomerId
     const breaches: Breach[] = []
     const tiers = custs.filter((c: any) => c.total >= Number(ctx.params.min_balance)).map((c: any) => {
       const b = c.customer_id ? behaviour.get(String(c.customer_id)) : undefined

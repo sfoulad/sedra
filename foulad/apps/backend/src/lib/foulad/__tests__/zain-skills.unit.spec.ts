@@ -1,6 +1,7 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import "../capabilities"
 import { assertLeastPrivilege, getSkill, specialistActor } from "../workforce"
+import { mergeBehaviour, mergeParties } from "../workforce/skills/finance-customer-credit-risk"
 import { resolveParams } from "../workforce/params"
 import { defaultFor } from "../workforce/defaults"
 import { isKnownTarget } from "../workforce/targets"
@@ -241,6 +242,26 @@ describe("finance.customer_credit_risk", () => {
     const b: any = ev.breaches[0]
     expect(b.data.customer_kind).toBeNull()
     expect(ev.breaches.every((x: any) => !x.subject_key.startsWith("credit_exposure") && x.subject_key.startsWith("finance."))).toBe(true)
+  })
+  it("is the same whichever order the ledger returns the personal and company (:biz) party, and one customer is one breach", async () => {
+    const rows = [
+      { customer: "Acme Trading", customer_id: "cus_a", total: "500", not_due: "100", d90_plus: "0" },
+      { customer: "Acme Trading WLL", customer_id: "cus_a:biz", total: "700", not_due: "0", d90_plus: "300" },
+      { customer: "Small Co", customer_id: "cus_b", total: "300", not_due: "300", d90_plus: "0" },
+    ]
+    const beh = [{ customer_id: "cus_a", late_payments: 3, avg_days_late: 10 }, { customer_id: "cus_a:biz", late_payments: 4, avg_days_late: 40 }]
+    const run = async (r: any[], b: any[]) => {
+      const f = fake("finance.customer_credit_risk", { reports: { receivables_ageing: { customers: r }, customer_payment_behaviour: { customers: b } }, caps: { "customers.search": { customers: [{ id: "cus_a", kind: "both" }] } } })
+      return (await f.skill.evaluate!(f.ctx)).breaches
+    }
+    const one = await run(rows, beh), two = await run([...rows].reverse(), [...beh].reverse())
+    expect(JSON.stringify(one)).toBe(JSON.stringify(two))
+    const risky = one.filter((x: any) => x.subject_key === "finance.credit_risk:cus_a")
+    expect(risky).toHaveLength(1)
+    expect((risky[0] as any).data).toMatchObject({ risk_tier: "high", customer_kind: "both" })
+    expect(JSON.stringify(adviceOf(risky[0]))).toContain("1200.000 BHD")
+    expect(mergeParties(rows)[0]).toMatchObject({ customer_id: "cus_a", total: 1200, d90_plus: 300, customer: "Acme Trading WLL", party_ids: ["cus_a", "cus_a:biz"] })
+    expect(mergeBehaviour(beh).get("cus_a")).toMatchObject({ avg_days_late: 40 })
   })
   it("is silent without a ledger", async () => {
     const f = fake("finance.customer_credit_risk", {})
