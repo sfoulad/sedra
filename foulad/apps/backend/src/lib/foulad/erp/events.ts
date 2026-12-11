@@ -447,7 +447,7 @@ export function buildProfile(input: ProfileInput, version: number): { ok: true; 
       cr_number: cr,
       vat: { registered: input.vat.registered, number: input.vat.registered ? input.vat.number : null, rate: 10 },
       country: "Bahrain", currency: "BHD",
-      fiscal_year_start: /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(String(o.fiscal_year_start ?? "")) ? String(o.fiscal_year_start) : "01-01",
+      fiscal_year_start: /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(String(o.fiscal_year_start ?? input.tenant.settings?.accounting_setup?.fiscal_year_start ?? "")) ? String(o.fiscal_year_start ?? input.tenant.settings?.accounting_setup?.fiscal_year_start) : "01-01",
       address: { line1, line2: null, city, po_box: clean(o.po_box ?? input.address.po_box, 140) || null },
       phone: /^\+?[0-9 ()-]{6,24}$/.test(phone) ? phone : null,
       email: /^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/.test(email) ? email : null,
