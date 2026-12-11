@@ -146,3 +146,12 @@ export async function setAccountingSetup(c: any, tenantId: string, change: Setup
   if (!changed) applied = !!row && !!next.books_start_date && !!row.books_start_at && localDate(row.books_start_at, tenant.timezone || undefined) === next.books_start_date
   return { ...next, changed, dry_run: !!opts.dry_run, applied_to_ledger: applied, lock }
 }
+
+/** The business-time date the books start: the ledger row's when a ledger exists, else the requested date, else null. */
+export function booksStartDateOf(tenant: any, row?: any | null): string | null {
+  if (row?.books_start_at) return localDate(row.books_start_at, tenant?.timezone || undefined)
+  return setupSettingsOf(tenant).books_start_date
+}
+
+/** The date an opening position is stated as of: the day before the books start (the closing position of the previous day). */
+export const openingAsOfFor = (booksStart: string | null): string | null => (booksStart ? addDays(booksStart, -1) : null)

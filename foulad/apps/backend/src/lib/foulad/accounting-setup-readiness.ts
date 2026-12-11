@@ -1,9 +1,9 @@
 import { TENANT_MODULE } from "../../modules/tenant"
-import { accountingSetupWritesEnabled, financialYearOn, setupLockOf, setupSettingsOf, validFiscalYearStart, type SetupLock } from "./accounting-setup"
-import { listOpeningLines, summariseOpening, type OpeningSummary } from "./accounting-setup-opening"
+import { accountingSetupWritesEnabled, booksStartDateOf, financialYearOn, openingAsOfFor, setupLockOf, setupSettingsOf, validFiscalYearStart, type SetupLock } from "./accounting-setup"
+import { listOpeningPage, openingLockOf, summariseOpening, syncOpeningFromOutbox, type OpeningLock, type OpeningSummary } from "./accounting-setup-opening"
 import { erpBusinessOf } from "./erp/business"
 import { localDate } from "./erp/events"
-import { vatRegistrationOf, VAT_NUMBER_RE } from "./vat"
+import { vatRegistrationOf, vatWindowOf, VAT_NUMBER_RE } from "./vat"
 import type { SetupStatus } from "./erp/setup"
 
 /**
@@ -25,10 +25,16 @@ export const READINESS_BLOCKERS = {
   financial_year_not_set: { en: "The financial year start is not set", ar: "بداية السنة المالية غير محددة" },
   ledger_failed: { en: "Setting up the ledger did not finish", ar: "لم يكتمل إعداد دفتر الأستاذ" },
   ledger_suspended: { en: "The ledger is paused", ar: "دفتر الأستاذ متوقف مؤقتًا" },
+  vat_effective_from_missing: { en: "The VAT registration start date is missing", ar: "تاريخ بدء التسجيل في ضريبة القيمة المضافة غير موجود" },
+  opening_balances_not_in_ledger: { en: "Some opening balances are recorded in Sedra but not yet in the ledger", ar: "بعض الأرصدة الافتتاحية مسجلة في سيدرا لكنها ليست في دفتر الأستاذ بعد" },
+  erp_migration_not_ready: { en: "The accounting system has not confirmed it is ready for setup", ar: "لم يؤكد نظام المحاسبة جاهزيته للإعداد" },
   opening_balances_unbalanced: { en: "The captured opening balances do not balance", ar: "الأرصدة الافتتاحية المسجلة غير متوازنة" },
 } as const satisfies Record<string, Localized>
 export type ReadinessBlocker = keyof typeof READINESS_BLOCKERS
 export const READINESS_BLOCKER_CODES = Object.keys(READINESS_BLOCKERS) as ReadinessBlocker[]
+
+import { erpMigrationOf, type ErpMigration } from "./accounting-setup-erp-migration"
+export type { ErpMigration, ErpMigrationState } from "./accounting-setup-erp-migration"
 
 export type ReadinessFacts = {
   tenant: { timezone?: string | null; default_currency_code?: string | null; settings?: any }
@@ -36,6 +42,8 @@ export type ReadinessFacts = {
   ledger: { state: string | null; books_start_at: string | Date | null }
   lock: SetupLock
   opening: OpeningSummary
+  openingLock?: OpeningLock
+  erpMigration?: ErpMigration
   writesEnabled: boolean
   today?: string
 }
@@ -68,7 +76,12 @@ export function buildReadiness(f: ReadinessFacts) {
   const settable = f.writesEnabled && !f.lock.locked
   if (settable && !s.books_start_date && !ledgerStart) blocking.push("books_start_not_set")
   if (settable && !fyStart) blocking.push("financial_year_not_set")
+  if (vat.registered && !vatWindowOf(f.tenant).effective_from) blocking.push("vat_effective_from_missing")
   if (f.opening.total > 0 && !f.opening.balanced) blocking.push("opening_balances_unbalanced")
+  // Balanced in Core is a property of the Core record only: a line that is not `sent` is not in the ledger.
+  if (f.opening.total > 0 && f.opening.sent < f.opening.total) blocking.push("opening_balances_not_in_ledger")
+  const migration: ErpMigration = f.erpMigration ?? { state: "not_ready", source: "none", capabilities_not_ready: [] }
+  if (migration.state !== "ready") blocking.push("erp_migration_not_ready")
   return {
     books_start: {
       requested: s.books_start_date,
@@ -80,7 +93,8 @@ export function buildReadiness(f: ReadinessFacts) {
     base_currency: currency,
     timezone: tz,
     vat: { registered: vat.registered, number_captured: !!VAT_NUMBER_RE.test(vatNumber) },
-    opening_balances: { state: f.opening.state, total: f.opening.total, captured: f.opening.captured, held: f.opening.held, sent: f.opening.sent, balanced: f.opening.total === 0 ? null : f.opening.balanced, by_kind: f.opening.by_kind, held_reasons: f.opening.held_reasons },
+    opening_balances: { state: f.opening.state, total: f.opening.total, captured: f.opening.captured, held: f.opening.held, sent: f.opening.sent, balanced: f.opening.total === 0 ? null : f.opening.balanced, by_kind: f.opening.by_kind, held_reasons: f.opening.held_reasons, truncated: f.opening.truncated, expected_as_of: openingAsOfFor(booksStartDateOf(f.tenant, f.ledger.books_start_at ? { books_start_at: f.ledger.books_start_at } : null)), lock: f.openingLock ?? { locked: false, reason: null } },
+    erp_migration: { state: migration.state, source: migration.source, capabilities_not_ready: migration.capabilities_not_ready },
     erp_provisioning: { state: f.ledger.state ?? "none" },
     settings_lock: { locked: f.lock.locked, reason: f.lock.reason },
     writes_enabled: f.writesEnabled,
@@ -94,6 +108,7 @@ export function buildReadiness(f: ReadinessFacts) {
 export async function accountingReadiness(c: any, tenantId: string, status: Pick<SetupStatus, "state" | "missing">, env: NodeJS.ProcessEnv = process.env): Promise<Readiness> {
   const [tenant] = await c.resolve(TENANT_MODULE).listTenants({ id: tenantId }, { take: 1 })
   const row = await erpBusinessOf(c, tenantId)
-  const [lock, lines] = await Promise.all([setupLockOf(c, tenantId, row), listOpeningLines(c, tenantId)])
-  return buildReadiness({ tenant: tenant ?? {}, setup: status, ledger: { state: row?.state ?? null, books_start_at: row?.books_start_at ?? null }, lock, opening: summariseOpening(lines), writesEnabled: accountingSetupWritesEnabled(env) })
+  const [lock, page, openingLock] = await Promise.all([setupLockOf(c, tenantId, row), listOpeningPage(c, tenantId), openingLockOf(c, tenantId, row)])
+  const lines = await syncOpeningFromOutbox(c, tenantId, page.rows)
+  return buildReadiness({ tenant: tenant ?? {}, setup: status, ledger: { state: row?.state ?? null, books_start_at: row?.books_start_at ?? null }, lock, opening: summariseOpening(lines, page.truncated), openingLock, erpMigration: await erpMigrationOf(c, tenantId, row, env), writesEnabled: accountingSetupWritesEnabled(env) })
 }
