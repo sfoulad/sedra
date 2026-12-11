@@ -4,8 +4,8 @@ import path from "node:path"
 import { buildProfile } from "../erp/events"
 import { accountingSetupWritesEnabled, financialYearOn, setAccountingSetup, setupSettingsOf, startOfLocalDay, validFiscalYearStart } from "../accounting-setup"
 import { importOpeningReceivables } from "../erp/opening"
-import { captureOpeningBalances, sendOpeningReceivables, fromFils, openingLineId, prepareOpeningSet, summariseOpening, toFils, OPENING_REASONS } from "../accounting-setup-opening"
-import { buildReadiness, READINESS_BLOCKER_CODES } from "../accounting-setup-readiness"
+import { captureOpeningBalances, openingHoldReasonOf, sendOpeningReceivables, syncOpeningFromOutbox, fromFils, openingLineId, prepareOpeningSet, summariseOpening, toFils, OPENING_REASONS } from "../accounting-setup-opening"
+import { buildReadiness, erpMigrationStateOf, READINESS_BLOCKER_CODES } from "../accounting-setup-readiness"
 import { MigrationPlan, planDigest, runAccountingSetupMigration } from "../accounting-setup-migration"
 
 const ON = { SEDRA_ACCOUNTING_SETUP_WRITES: "1" } as NodeJS.ProcessEnv
@@ -21,7 +21,7 @@ const BALANCED = [
 /** In-memory container: tenant, ERP row, outbox count and the opening balance model. */
 function fake(opts: { outbox?: number; row?: any; tenant?: any } = {}) {
   const lines: any[] = []
-  const tenant = { id: T, timezone: "Asia/Bahrain", default_currency_code: "bhd", settings: {}, ...(opts.tenant ?? {}) }
+  const tenant = { id: T, timezone: "Asia/Bahrain", default_currency_code: "bhd", settings: { accounting_setup: { books_start_date: "2026-01-02" } }, ...(opts.tenant ?? {}) }
   const writes: any[] = []
   const updates: any[] = []
   const container: any = {
@@ -32,6 +32,7 @@ function fake(opts: { outbox?: number; row?: any; tenant?: any } = {}) {
           listErpBusinesses: async () => (opts.row ? [opts.row] : []),
           updateErpBusinesses: async (u: any) => { updates.push(u) },
           listErpOpeningBalances: async (f: any) => lines.filter((l) => l.tenant_id === f.tenant_id && (f.line_id === undefined || ([] as any[]).concat(f.line_id).includes(l.line_id)) && (f.kind === undefined || l.kind === f.kind) && (f.status === undefined || l.status === f.status)),
+          deleteErpOpeningBalances: async (ids: string[]) => { for (const id of ids) { const i = lines.findIndex((l) => l.id === id); if (i >= 0) lines.splice(i, 1) } },
           createErpOpeningBalances: async (rs: any[]) => {
             // All or nothing, like the service's one transaction.
             if (rs.some((r) => lines.some((l) => l.tenant_id === r.tenant_id && l.line_id === r.line_id))) throw new Error("unique")
@@ -133,6 +134,49 @@ describe("capture is idempotent and conflict-safe", () => {
   })
 })
 
+describe("one opening set, locked and dated", () => {
+  const actor: any = { type: "user", id: "usr_1" }
+  it("allows one set per business: a repeat is fine; another date, reference or an extra line is refused and writes nothing", async () => {
+    const f = fake()
+    await captureOpeningBalances(f.container, T, set(BALANCED), actor, {}, ON)
+    expect(await captureOpeningBalances(f.container, T, set(BALANCED), actor, {}, ON)).toMatchObject({ created: 0, existing: 3 })
+    const other = [{ kind: "bank", reference: "BBK second", amount: "1.000" }, { kind: "payable", reference: "S", amount: "1.000" }]
+    for (const s2 of [set(other), set(BALANCED, "2025-12-31"), set([...BALANCED, { kind: "cash", reference: "till", amount: "5.000" }, { kind: "customer_advance", reference: "adv", amount: "5.000" }]), set(BALANCED.slice(0, 2).concat([{ kind: "opening_equity", reference: "Owner equity", amount: "749.500", side: "credit" }]).slice(0, 2).concat([{ kind: "opening_equity", reference: "Other", amount: "749.500", side: "credit" }]))]) {
+      await expect(captureOpeningBalances(f.container, T, s2, actor, {}, ON)).rejects.toMatchObject({ status: 409, details: { reason: "opening_set_already_captured" } })
+    }
+    expect(f.lines).toHaveLength(3)
+  })
+  it("is refused once real postings exist or the ledger is active, but not by pre-ledger skipped rows alone", async () => {
+    await expect(captureOpeningBalances(fake({ outbox: 2 }).container, T, set(BALANCED), actor, {}, ON)).rejects.toMatchObject({ details: { reason: "opening_balances_locked", lock_reason: "postings_exist" } })
+    await expect(captureOpeningBalances(fake({ row: { id: "erpb_1", state: "ready", books_start_at: new Date("2026-01-02T10:00:00Z") } }).container, T, set(BALANCED), actor, {}, ON)).rejects.toMatchObject({ details: { reason: "opening_balances_locked", lock_reason: "ledger_active" } })
+    const waiting = fake({ row: { id: "erpb_1", state: "requested", books_start_at: new Date("2026-01-01T21:00:00Z") } })
+    expect(await captureOpeningBalances(waiting.container, T, set(BALANCED), actor, {}, ON)).toMatchObject({ created: 3 })
+  })
+  it("ties as_of to the books start: the day before it; no books start is refused", async () => {
+    const none = fake({ tenant: { settings: {} } })
+    await expect(captureOpeningBalances(none.container, T, set(BALANCED), actor, {}, ON)).rejects.toMatchObject({ details: { reason: "books_start_required" } })
+    await expect(captureOpeningBalances(fake().container, T, set(BALANCED, "2026-01-02"), actor, {}, ON)).rejects.toMatchObject({ status: 422, details: { reason: "as_of_not_books_start", expected_as_of: "2026-01-01" } })
+    // The ledger's own start wins over the request (21:00 UTC is the next Bahrain day).
+    const led = fake({ row: { id: "erpb_1", state: "requested", books_start_at: new Date("2026-02-09T21:00:00Z") } })
+    await expect(captureOpeningBalances(led.container, T, set(BALANCED), actor, {}, ON)).rejects.toMatchObject({ details: { expected_as_of: "2026-02-09" } })
+    expect(await captureOpeningBalances(fake().container, T, set(BALANCED, "2026-01-01"), actor, { dry_run: true }, ON)).toMatchObject({ would_create: 3 })
+  })
+  it("shows the ledger's answer to a sent line as held with a visible reason, and clears it when the event is applied", async () => {
+    expect(openingHoldReasonOf("http_422:rejected:tax_registration_unknown")).toBe("tax_registration_unknown")
+    expect(openingHoldReasonOf("tax_registration_required")).toBe("tax_registration_required")
+    expect(openingHoldReasonOf("closed_period")).toBe("period_closed")
+    expect(openingHoldReasonOf("http_422:rejected:something_new")).toBe("erp_rejected")
+    const updates: any[] = []
+    const outbox = [{ event_id: "ord_A:opening", status: "held", last_error_reason: "http_422:rejected:tax_registration_unknown" }]
+    const c: any = { resolve: (k: string) => (k === "__pg_connection__" ? { raw: async () => ({ rows: outbox }) } : { updateErpOpeningBalances: async (u: any) => { updates.push(u) } }) }
+    const out = await syncOpeningFromOutbox(c, T, [{ id: "erpob_1", status: "sent", event_id: "ord_A:opening", held_reason: null }])
+    expect(out[0]).toMatchObject({ status: "held", held_reason: "tax_registration_unknown" })
+    outbox[0] = { event_id: "ord_A:opening", status: "applied", last_error_reason: null } as any
+    expect((await syncOpeningFromOutbox(c, T, out))[0]).toMatchObject({ status: "sent", held_reason: null })
+    expect(updates).toHaveLength(2)
+  })
+})
+
 describe("financial year and books start", () => {
   it("validates the financial year start", () => {
     for (const ok of ["01-01", "07-01", "04-06", "12-31", "02-28"]) expect(validFiscalYearStart(ok)).toBe(true)
@@ -154,6 +198,8 @@ describe("financial year and books start", () => {
     expect(fy({ accounting_setup: { fiscal_year_start: "07-01" } })).toBe("07-01")
     expect(fy({ accounting_setup: { fiscal_year_start: "07-01" }, erp_profile: { fiscal_year_start: "04-01" } })).toBe("04-01")
     expect(fy({ accounting_setup: { fiscal_year_start: "13-45" } })).toBe("01-01")
+    // An invalid override must not discard a valid stored year.
+    expect(fy({ accounting_setup: { fiscal_year_start: "07-01" }, erp_profile: { fiscal_year_start: "nope" } })).toBe("07-01")
   })
   it("writes are off by default", async () => {
     await expect(setAccountingSetup(fake().container, T, { fiscal_year_start: "07-01" }, {}, {} as any)).rejects.toMatchObject({ status: 409, details: { reason: "accounting_setup_writes_disabled" } })
@@ -203,6 +249,7 @@ describe("readiness", () => {
     lock: { locked: false, reason: null, postings: 0 },
     opening: summariseOpening([]),
     writesEnabled: true,
+    erpMigration: "ready" as const,
     today: "2026-12-11",
     ...over,
   })
@@ -217,12 +264,12 @@ describe("readiness", () => {
       tenant: { timezone: null, default_currency_code: "usd", settings: { vat: { registered: true, number: "123" } } },
       setup: { state: "waiting_for_details", missing: [{ field: "cr_number" }] },
     }))
-    expect(codes(r)).toEqual(["profile_incomplete", "vat_number_missing", "base_currency_unsupported", "timezone_missing", "books_start_not_set", "financial_year_not_set"])
+    expect(codes(r)).toEqual(["profile_incomplete", "vat_number_missing", "base_currency_unsupported", "timezone_missing", "books_start_not_set", "financial_year_not_set", "vat_effective_from_missing"])
     for (const b of r.blocking_reasons) { expect(b.label.en.length).toBeGreaterThan(5); expect(b.label.ar.length).toBeGreaterThan(5) }
     expect(codes(buildReadiness(base({ setup: { state: "not_eligible", missing: [] } })))).toEqual(["ledger_not_eligible"])
     expect(codes(buildReadiness(base({ setup: { state: "failed", missing: [] } })))).toEqual(["ledger_failed"])
     expect(codes(buildReadiness(base({ setup: { state: "suspended", missing: [] } })))).toEqual(["ledger_suspended"])
-    expect(codes(buildReadiness(base({ opening: summariseOpening([{ kind: "bank", side: "debit", amount: "1.000", status: "held" }]) })))).toEqual(["opening_balances_unbalanced"])
+    expect(codes(buildReadiness(base({ opening: summariseOpening([{ kind: "bank", side: "debit", amount: "1.000", status: "held" }]) })))).toEqual(["opening_balances_unbalanced", "opening_balances_not_in_ledger"])
   })
   it("lists the date blockers only while the merchant can clear them; the test override year counts", () => {
     const noDates = { tenant: { timezone: "Asia/Bahrain", default_currency_code: "bhd", settings: {} } }
@@ -244,6 +291,21 @@ describe("readiness", () => {
     expect(r.erp_provisioning).toEqual({ state: "ready" })
     expect(r.financial_year).toMatchObject({ start: "07-01", current_start: "2026-07-01", current_end: "2027-06-30" })
   })
+  it("does not read complete while any opening line is not in the ledger, or while ERP has not confirmed its migration (absent or failed is not ready)", () => {
+    const balancedHeld = summariseOpening([{ kind: "bank", side: "debit", amount: "5.000", status: "held" }, { kind: "payable", side: "credit", amount: "5.000", status: "held" }])
+    const r = buildReadiness(base({ opening: balancedHeld }))
+    expect(r.opening_balances).toMatchObject({ balanced: true, held: 2, sent: 0 })
+    expect(r.complete).toBe(false)
+    expect(codes(r)).toEqual(["opening_balances_not_in_ledger"])
+    expect(buildReadiness(base({ opening: summariseOpening([{ kind: "receivable", side: "debit", amount: "5.000", status: "sent" }, { kind: "opening_equity", side: "credit", amount: "5.000", status: "sent" }]) })).complete).toBe(true)
+    expect(codes(buildReadiness(base({ erpMigration: undefined })))).toEqual(["erp_migration_not_ready"])
+    expect(codes(buildReadiness(base({ erpMigration: "failed" })))).toEqual(["erp_migration_not_ready"])
+    expect(buildReadiness(base({ erpMigration: "failed" })).erp_migration).toEqual({ state: "failed" })
+    expect(erpMigrationStateOf({} as any)).toBe("not_ready")
+    expect(erpMigrationStateOf({ SEDRA_ERP_MIGRATION_CONFIRMED: "1" } as any)).toBe("ready")
+    expect(erpMigrationStateOf({ SEDRA_ERP_MIGRATION_CONFIRMED: "failed" } as any)).toBe("failed")
+    expect(erpMigrationStateOf({ SEDRA_ERP_MIGRATION_CONFIRMED: "maybe" } as any)).toBe("not_ready")
+  })
   it("the closed list is pinned to the contract document", () => {
     const doc = fs.readFileSync(path.resolve(__dirname, "../../../../../../docs/contracts/accounting-setup-readiness.md"), "utf8")
     const listed = [...doc.matchAll(/^\| `([a-z_]+)` \| blocker \|/gm)].map((m) => m[1]).sort()
@@ -255,7 +317,7 @@ describe("readiness", () => {
 
 describe("migration workflow", () => {
   const actor: any = { type: "system", id: "script" }
-  const plan = { fiscal_year_start: "07-01", books_start_date: "2026-01-01", opening: set(BALANCED) }
+  const plan = { fiscal_year_start: "07-01", books_start_date: "2026-01-02", opening: set(BALANCED) }
   const testBiz = { settings: { test_business: true } }
   it("is refused for a real merchant while the activation gate is closed, even as a dry run", async () => {
     const f = fake()

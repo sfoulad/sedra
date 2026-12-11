@@ -2,7 +2,9 @@ import crypto from "node:crypto"
 import { z } from "zod"
 import { ERP_MODULE } from "../../modules/erp"
 import { FouladError } from "./errors"
-import { accountingSetupWritesEnabled, validDate } from "./accounting-setup"
+import { accountingSetupWritesEnabled, booksStartDateOf, openingAsOfFor, validDate } from "./accounting-setup"
+import { erpBusinessOf } from "./erp/business"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { localDate } from "./erp/events"
 import { importOpeningReceivables } from "./erp/opening"
 import type { ErpActor } from "./erp/outbox"
@@ -24,7 +26,7 @@ export type Side = "debit" | "credit"
 const KIND_SIDE: Record<Exclude<OpeningKind, "opening_equity">, Side> = { receivable: "debit", bank: "debit", cash: "debit", inventory: "debit", fixed_asset: "debit", supplier_advance: "debit", payable: "credit", customer_advance: "credit" }
 
 /** Closed list of refusal and hold reasons (details.reason / held_reason). */
-export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started"] as const
+export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected"] as const
 export type OpeningReason = (typeof OPENING_REASONS)[number]
 const refuse = (code: "conflict" | "invalid_input" | "unprocessable", message: string, reason: OpeningReason, extra: Record<string, unknown> = {}) => new FouladError(code, message, { reason, ...extra })
 
@@ -94,8 +96,53 @@ const publicLine = (r: any) => ({ id: r.line_id, kind: r.kind, side: r.side, ref
 export type OpeningLineView = ReturnType<typeof publicLine>
 
 /** Every captured line of the business (tenant-scoped query), oldest first. */
-export async function listOpeningLines(c: any, tenantId: string): Promise<any[]> {
-  return svc(c).listErpOpeningBalances({ tenant_id: tenantId }, { take: 1000, order: { created_at: "ASC", id: "ASC" } })
+export const OPENING_LIST_LIMIT = 1000
+export async function listOpeningPage(c: any, tenantId: string): Promise<{ rows: any[]; truncated: boolean }> {
+  const rows = await svc(c).listErpOpeningBalances({ tenant_id: tenantId }, { take: OPENING_LIST_LIMIT + 1, order: { created_at: "ASC", id: "ASC" } })
+  return { rows: rows.slice(0, OPENING_LIST_LIMIT), truncated: rows.length > OPENING_LIST_LIMIT }
+}
+export const listOpeningLines = async (c: any, tenantId: string): Promise<any[]> => (await listOpeningPage(c, tenantId)).rows
+
+/**
+ * The ERP's answer to a sent line, in the merchant's terms. A line whose event the ledger holds or refused (for example
+ * tax_registration_unknown or tax_registration_required, the tax registration answers of the ledger, or a closed period) is shown
+ * `held` with that reason; when the event is applied or pending again it is `sent`. Reasons are a closed list; anything else is
+ * `erp_rejected`. Reads the business's own outbox rows; persists the change.
+ */
+export function openingHoldReasonOf(raw: unknown): OpeningReason {
+  const last = String(raw ?? "").split(":").pop() ?? ""
+  if (last === "closed_period" || last === "period_closed") return "period_closed"
+  if (last === "tax_registration_unknown" || last === "tax_registration_required") return last
+  return "erp_rejected"
+}
+export async function syncOpeningFromOutbox(c: any, tenantId: string, rows: any[]): Promise<any[]> {
+  const withEvent = rows.filter((r) => r.event_id && (r.status === "sent" || (r.status === "held" && r.event_id)))
+  if (!withEvent.length) return rows
+  const { rows: ob } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select event_id, status, last_error_reason from foulad_erp_outbox where tenant_id = ? and deleted_at is null and event_id = any(?)`, [tenantId, withEvent.map((r) => r.event_id)])
+  const by = new Map<string, any>(ob.map((x: any) => [x.event_id, x]))
+  const out: any[] = []
+  for (const r of rows) {
+    const x = r.event_id ? by.get(r.event_id) : null
+    if (!x) { out.push(r); continue }
+    let next: any = null
+    if ((x.status === "held" || x.status === "failed_permanent") && !(r.status === "held" && r.held_reason === openingHoldReasonOf(x.last_error_reason))) next = { status: "held", held_reason: openingHoldReasonOf(x.last_error_reason) }
+    else if ((x.status === "pending" || x.status === "sent" || x.status === "applied") && r.status === "held" && r.event_id) next = { status: "sent", held_reason: null }
+    if (next) {
+      try { await svc(c).updateErpOpeningBalances({ id: r.id, ...next }) } catch { /* a read never fails on the sync */ }
+      out.push({ ...r, ...next })
+    } else out.push(r)
+  }
+  return out
+}
+
+/** Opening balances may be captured only before the books carry real postings or the ledger is active (pre-ledger skipped rows are the receivables' input and do not count). */
+export type OpeningLock = { locked: boolean; reason: "postings_exist" | "ledger_active" | null }
+export async function openingLockOf(c: any, tenantId: string, row?: any | null): Promise<OpeningLock> {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status <> 'skipped'`, [tenantId])
+  if ((rows[0]?.n ?? 0) > 0) return { locked: true, reason: "postings_exist" }
+  const r = row === undefined ? await erpBusinessOf(c, tenantId) : row
+  if (r?.state === "ready") return { locked: true, reason: "ledger_active" }
+  return { locked: false, reason: null }
 }
 
 export type OpeningSummary = {
@@ -104,9 +151,11 @@ export type OpeningSummary = {
   debits: string; credits: string; balanced: boolean
   by_kind: Record<string, number>
   held_reasons: Record<string, number>
+  /** True when more lines exist than were read (never with the one-set rule, which caps a business at 200 lines). */
+  truncated: boolean
 }
 /** Pure summary of stored rows. */
-export function summariseOpening(rows: any[]): OpeningSummary {
+export function summariseOpening(rows: any[], truncated = false): OpeningSummary {
   let d = 0n
   let c = 0n
   const by_kind: Record<string, number> = {}
@@ -120,7 +169,7 @@ export function summariseOpening(rows: any[]): OpeningSummary {
     if (r.status in n) n[r.status as keyof typeof n] += 1
     if (r.status === "held" && r.held_reason) held_reasons[r.held_reason] = (held_reasons[r.held_reason] ?? 0) + 1
   }
-  return { total: rows.length, ...n, state: rows.length === 0 ? "not_started" : n.captured === 0 && n.held === 0 ? "sent" : "captured", debits: fromFils(d), credits: fromFils(c), balanced: d === c, by_kind, held_reasons }
+  return { total: rows.length, ...n, state: rows.length === 0 ? "not_started" : n.captured === 0 && n.held === 0 ? "sent" : "captured", debits: fromFils(d), credits: fromFils(c), balanced: d === c, by_kind, held_reasons, truncated }
 }
 
 export type CaptureLineResult = OpeningLineView & { result: "created" | "exists" | "would_create" }
@@ -131,12 +180,25 @@ export type CaptureLineResult = OpeningLineView & { result: "created" | "exists"
  * is written. With `send_receivables` the lines that can be sent (a receivable with an order_id of a pre-ledger order, an active
  * ledger and started books) are enqueued as opening.receivable (same event id as the order import, so it is never sent twice).
  */
-export async function captureOpeningBalances(c: any, tenantId: string, set: OpeningSet, actor: ErpActor & { id?: string | null }, opts: { dry_run?: boolean } = {}, env: NodeJS.ProcessEnv = process.env) {
+export async function captureOpeningBalances(c: any, tenantId: string, set: OpeningSet, actor: ErpActor & { id?: string | null }, opts: { dry_run?: boolean; books_start_date?: string | null } = {}, env: NodeJS.ProcessEnv = process.env) {
   if (!accountingSetupWritesEnabled(env)) throw refuse("conflict", "Capturing opening balances is not enabled", "accounting_setup_writes_disabled")
   const tenant = (await c.resolve(require("../../modules/tenant").TENANT_MODULE).listTenants({ id: tenantId }, { take: 1 }))[0]
   if (!tenant) throw new FouladError("not_found", "Business not found")
   const { lines, balance } = prepareOpeningSet(tenantId, set, localDate(new Date(), tenant.timezone || undefined))
-  const existing = new Map<string, any>((await svc(c).listErpOpeningBalances({ tenant_id: tenantId, line_id: lines.map((l) => l.line_id) }, { take: lines.length })).map((r: any) => [r.line_id, r]))
+  const all = (await listOpeningPage(c, tenantId)).rows
+  const existing = new Map<string, any>(all.filter((r: any) => lines.some((l) => l.line_id === r.line_id)).map((r: any) => [r.line_id, r]))
+  // One opening set per business: once lines exist, only the very same set (a repeat) is accepted. A second set, another date or
+  // an extra line would make Core record more than the ledger holds.
+  if (all.length) {
+    if (all.length !== lines.length || all.some((r: any) => !lines.some((l) => l.line_id === r.line_id))) throw refuse("conflict", "This business already has its opening balances; only the same set can be repeated", "opening_set_already_captured", { as_of: all[0].as_of })
+  } else {
+    const row = await erpBusinessOf(c, tenantId)
+    const lock = await openingLockOf(c, tenantId, row)
+    if (lock.locked) throw refuse("conflict", "Opening balances can no longer be captured: the books have started posting", "opening_balances_locked", { lock_reason: lock.reason })
+    const expected = openingAsOfFor(opts.books_start_date ?? booksStartDateOf(tenant, row))
+    if (!expected) throw refuse("unprocessable", "Set the books start date first: opening balances are stated as of the day before it", "books_start_required")
+    if (set.as_of !== expected) throw refuse("unprocessable", `as_of must be ${expected}, the day before the books start`, "as_of_not_books_start", { expected_as_of: expected })
+  }
   for (const l of lines) {
     const e = existing.get(l.line_id)
     if (e && (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id)) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
@@ -158,6 +220,11 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
         if (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
         existing.set(l.line_id, e)
       }
+    }
+    // Two first captures of different sets can both pass the check above: if lines outside this set now exist, take ours back.
+    if (created.size && (await listOpeningPage(c, tenantId)).rows.some((r: any) => !lines.some((l) => l.line_id === r.line_id))) {
+      await svc(c).deleteErpOpeningBalances([...created.values()].map((r: any) => r.id))
+      throw refuse("conflict", "This business already has its opening balances; only the same set can be repeated", "opening_set_already_captured")
     }
   }
   for (const l of lines) {
@@ -181,11 +248,12 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
  */
 export async function sendOpeningReceivables(c: any, tenantId: string, actor: ErpActor, opts: { dry_run?: boolean } = {}, env: NodeJS.ProcessEnv = process.env) {
   type R = { id: string; status: "sent" | "would_send" | "exists" | "skipped"; reason?: OpeningReason }
+  let lines: any[] = []
   const done = (results: R[], blocked: OpeningReason | null = null) => {
     const n = (x: string) => results.filter((r) => r.status === x).length
-    return { dry_run: !!opts.dry_run, sent: n("sent"), would_send: n("would_send"), skipped: n("skipped"), results, blocked }
+    return { dry_run: !!opts.dry_run, sent: n("sent"), would_send: n("would_send"), skipped: n("skipped"), results, blocked, has_more: lines.length >= 200 }
   }
-  const lines = (await svc(c).listErpOpeningBalances({ tenant_id: tenantId, kind: "receivable", status: "captured" }, { take: 200, order: { created_at: "ASC", id: "ASC" } })).filter((r: any) => r.order_id)
+  lines = (await svc(c).listErpOpeningBalances({ tenant_id: tenantId, kind: "receivable", status: "captured" }, { take: 200, order: { created_at: "ASC", id: "ASC" } })).filter((r: any) => r.order_id)
   if (!lines.length) return done([])
   const orderIds = [...new Set<string>(lines.map((r: any) => String(r.order_id)))]
   const call = async (dry: boolean, ids: string[]) => {
@@ -230,6 +298,7 @@ export async function sendOpeningReceivables(c: any, tenantId: string, actor: Er
 
 /** The summary and the lines of the business (read-only; lines are the merchant's own entries). */
 export async function openingBalancesOf(c: any, tenantId: string) {
-  const rows = await listOpeningLines(c, tenantId)
-  return { summary: summariseOpening(rows), lines: rows.map(publicLine), beta: true }
+  const page = await listOpeningPage(c, tenantId)
+  const rows = await syncOpeningFromOutbox(c, tenantId, page.rows)
+  return { summary: summariseOpening(rows, page.truncated), lines: rows.map(publicLine), beta: true }
 }

@@ -35,6 +35,7 @@ medusaIntegrationTestRunner({
         { kind: "payable", reference: "Supplier A", amount: "250.500" },
         { kind: "opening_equity", reference: "Owner", amount: "749.500", side: "credit" },
       ]
+      const books = async (tenant: any) => { await run(tenant, tenant.handle, "accounting.setup_configure", { books_start_date: "2026-01-02" }) }
       const on = () => { process.env.SEDRA_ACCOUNTING_SETUP_WRITES = "1" }
       afterEach(() => { delete process.env.SEDRA_ACCOUNTING_SETUP_WRITES; delete process.env.SEDRA_ERP_REAL_MERCHANT_ACTIVATION })
 
@@ -102,6 +103,12 @@ medusaIntegrationTestRunner({
 
       it("captures a balanced set once, holds kinds without an ERP event, conflicts on another amount, isolates tenants", async () => {
         on()
+        await books(t.A)
+        await books(t.B)
+        const noDate: any = await run(t.REAL, t.REAL.handle, "accounting.opening_balances.capture", set(LINES))
+        expect(noDate.error).toBeTruthy()
+        const wrong: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set(LINES, "2026-01-02"))
+        expect(wrong.error).toMatchObject({ details: { reason: "as_of_not_books_start", expected_as_of: "2026-01-01" } })
         const unbalanced: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set([LINES[0]]))
         expect(unbalanced.error).toMatchObject({ code: "unprocessable", details: { reason: "opening_balances_unbalanced", difference: "1000.000", suggested_equity: { side: "credit", amount: "1000.000" } } })
         const float: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set([{ ...LINES[0], amount: "1000.5" }]))
@@ -125,10 +132,27 @@ medusaIntegrationTestRunner({
         expect(s.data.readiness.opening_balances).toMatchObject({ state: "captured", total: 3, held: 3, balanced: true })
         const viewer: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set(LINES), { role: "viewer" })
         expect(viewer.error?.code).toBe("forbidden")
+        // One set per business: another date or an extra line is refused and writes nothing.
+        const second: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set(LINES, "2025-12-31"))
+        expect(second.error).toMatchObject({ code: "conflict", details: { reason: "opening_set_already_captured" } })
+        const extra: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", set([...LINES, { kind: "cash", reference: "till", amount: "5.000" }, { kind: "customer_advance", reference: "adv", amount: "5.000" }]))
+        expect(extra.error).toMatchObject({ details: { reason: "opening_set_already_captured" } })
+        expect(await erp().listErpOpeningBalances({ tenant_id: t.A.id }, { take: 10 })).toHaveLength(3)
+        // Held lines and an unconfirmed ERP migration keep readiness incomplete; the readiness key is always present.
+        const ready: any = await run(t.A, t.A.handle, "accounting.setup_status", {})
+        expect(ready.data.readiness).toMatchObject({ complete: false, erp_migration: { state: "not_ready" }, opening_balances: { expected_as_of: "2026-01-01", lock: { locked: false } } })
+        expect(ready.data.readiness.blocking_reasons.map((b: any) => b.code)).toEqual(expect.arrayContaining(["opening_balances_not_in_ledger", "erp_migration_not_ready"]))
+        // The pipeline audits the write (and the refusals) for this business.
+        const audits = await (c().resolve("foulad_agent_governance") as any).listAuditLogs({ tenant_id: t.A.id, capability: "accounting.opening_balances.capture" }, { take: 50 })
+        expect(audits.filter((a: any) => a.status === "success")).toHaveLength(2)
+        expect(audits.filter((a: any) => a.status === "failed").length).toBeGreaterThanOrEqual(6)
+        expect(audits.some((a: any) => a.status === "denied")).toBe(true)
+        expect(JSON.stringify(audits.map((a: any) => a.input_redacted))).not.toContain("undefined")
       })
 
       it("a receivable with an order reference is held until the order is a pre-ledger order of the business (never sends a foreign order)", async () => {
         on()
+        await books(t.A)
         const lines = [{ kind: "receivable", reference: "inv 1", amount: "10.000", order_id: "order_01FOREIGN0001" }, { kind: "opening_equity", reference: "eq", amount: "10.000", side: "credit" }]
         const r: any = await run(t.A, t.A.handle, "accounting.opening_balances.capture", { ...set(lines), send_receivables: true })
         expect(r.data.lines[0]).toMatchObject({ status: "captured", held_reason: null })
@@ -143,7 +167,7 @@ medusaIntegrationTestRunner({
       it("the migration workflow: dry run, digest confirm, idempotent rerun, activation gate for real merchants", async () => {
         on()
         const actor: any = { type: "system", id: "it" }
-        const plan = { fiscal_year_start: "07-01", opening: set(LINES) }
+        const plan = { fiscal_year_start: "07-01", books_start_date: "2026-01-02", opening: set(LINES) }
         await expect(runAccountingSetupMigration(c(), { tenantId: t.REAL.id, plan, actor })).rejects.toMatchObject({ details: { reason: "activation_gate_closed" } })
         const dry = await runAccountingSetupMigration(c(), { tenantId: t.A.id, plan, actor })
         expect(dry).toMatchObject({ dry_run: true, counts: { settings_changed: 1, lines_created: 3, lines_held: 3 } })

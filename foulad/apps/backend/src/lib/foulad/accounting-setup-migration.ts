@@ -61,7 +61,7 @@ export async function runAccountingSetupMigration(c: any, input: { tenantId: str
     if (r?.changed) counts.settings_changed = 1
   }
   if (plan.opening) {
-    const r = await needWrites(() => captureOpeningBalances(c, input.tenantId, { ...plan.opening!, send_receivables: false }, input.actor, { dry_run: dry }, env))
+    const r = await needWrites(() => captureOpeningBalances(c, input.tenantId, { ...plan.opening!, send_receivables: false }, input.actor, { dry_run: dry, books_start_date: plan.books_start_date ?? null }, env))
     steps.opening_balances = r ?? { skipped: "accounting_setup_writes_disabled" }
     if (r) {
       counts.lines_created = dry ? r.would_create : r.created
