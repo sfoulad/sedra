@@ -21,6 +21,7 @@ const EX = {
   uiOnly: "Sedra app screen configuration; not a business operation.",
   vat: "Recording a VAT registration is a tax declaration made by the business owner in the Sedra app; AI can read it with checkout.settings.get.",
   actAs: "Platform administration oversight: owners see who worked in their business as a platform administrator (Act as Business). Owner-only, a people-facing audit view, not an AI operation.",
+  contactOtp: "Confirming a one-time code sent to the business phone or email proves the person controls it; done by an owner or manager in the Sedra app, never by AI (the code would reach the assistant). AI can read the verified state with business.profile.get.",
   verification: "Business verification (licence details, authority, legal declaration, private documents, submission) is completed by the business owner in the Sedra app; AI can read the status with business.verification.status.",
 } as const
 
@@ -72,6 +73,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET payments/reconciliation": { capability: "finance.reconciliation" }, "GET payments/records/[id]/attachment": { exempt: EX.receipt },
   "GET payments/summary": { capability: "payments.summary" }, "GET payments/transactions": { capability: "finance.transactions" },
   "GET profile": { capability: "business.profile.get" }, "POST profile": { capability: "business.profile.update" },
+  "GET profile/contact-verification": { capability: "business.profile.get" }, "POST profile/contact-verification/[channel]/start": { exempt: EX.contactOtp }, "POST profile/contact-verification/[channel]/confirm": { exempt: EX.contactOtp },
   "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
   "GET vat": { capability: "checkout.settings.get" }, "GET vat/history": { capability: "tax.registration.get" }, "POST vat": { exempt: EX.vat },
   "GET finance/expenses": { capability: "finance.expenses.list" }, "POST finance/expenses": { capability: "finance.expenses.create" },

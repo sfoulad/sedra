@@ -9,7 +9,7 @@ import { parseMoney } from "./finance/money"
 import { bucketOf, type Interval } from "./reporting"
 import { isTestBusiness } from "./test-business"
 import { hasRole, vendorScopeIn, type Actor } from "./authz"
-import { attachErpSync, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated } from "./erp/expense-emit"
+import { attachErpSync, erpCorrections, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated } from "./erp/expense-emit"
 
 /**
  * Merchant expenses: what a business spends (inventory purchases, rent, salaries, utilities, ...), so finance reports
@@ -507,7 +507,15 @@ export async function listExpenses(ctx: any, f: ExpenseListFilters) {
     count, next_cursor: offset + rows.length < count ? Buffer.from(String(offset + rows.length)).toString("base64url") : null,
     totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, ...totalsWithVat(x.total, x.recoverable_vat, x.non_recoverable_vat, x.currency_code) })) },
     expenses: await attachErpSync(ctx.container, ctx.tenantId, rows, rows.map(expenseView)),
+    // Additive, only while the emitter is on: deleted expenses whose ledger reversal ERP has not accepted stay discoverable here.
+    ...(await withCorrections(ctx)),
   }
+}
+
+async function withCorrections(ctx: any) {
+  if (ctx.vendorId) return {}
+  const found = await erpCorrections(ctx.container, ctx.tenantId)
+  return found ? { erp_corrections: found.map((x) => ({ ...expenseView(x.row), erp_sync: x.erp_sync })) } : {}
 }
 
 type SqlWhere = { first?: string; last?: string; category?: string; payment_method?: string; currency?: string }
