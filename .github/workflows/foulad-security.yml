@@ -18,17 +18,29 @@ jobs:
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      # gitleaks v8.24.0, pinned by digest (the same image sedra-erp pins).
+      GITLEAKS_IMAGE: zricethezav/gitleaks@sha256:2bcceac45179b3a91bff11a824d0fb952585b429e54fc928728b1d4d5c3e5176
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Scan Foulad code and workflows for committed secrets
+      - name: Scan Foulad code, workflows and agent configuration in the working tree
         # Upstream Medusa sources (packages/, www/, integration-tests/) contain test fixtures and are out of scope.
+        # Agent configuration and instructions are scanned when tracked (a path that is absent is skipped).
         run: |
-          for dir in foulad .github; do
-            docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.0 detect --source "/repo/$dir" --no-git --redact -v \
+          for path in foulad .github .claude CLAUDE.md AGENTS.md .mcp.json thoughts memory; do
+            [ -e "$path" ] || continue
+            docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" detect --source "/repo/$path" --no-git --redact -v \
               --config /repo/foulad/.gitleaks.toml
           done
+      - name: Scan git history of the same paths for committed secrets
+        # Same scope as above, over every commit reachable from the checked-out ref. Reviewed historical test fixtures are
+        # listed by commit in foulad/.gitleaks.toml; any other finding fails the job.
+        run: |
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" detect --source /repo --redact -v \
+            --config /repo/foulad/.gitleaks.toml \
+            --log-opts="-- foulad .github .claude CLAUDE.md AGENTS.md .mcp.json thoughts memory"
   dependencies:
     name: Dependency audit
     runs-on: ubuntu-latest
