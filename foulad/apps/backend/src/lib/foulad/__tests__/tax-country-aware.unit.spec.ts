@@ -145,9 +145,4 @@ describe("capabilities and coverage", () => {
     expect(cap.input.safeParse({ date: "2024-02-01", other: 1 }).success).toBe(false)
     await expect(cap.handler(ctx(tenant(undefined)), { date: "nope" })).rejects.toMatchObject({ code: "invalid_input" })
   })
-  it("tax.jurisdictions.list is a read", async () => {
-    const cap = getCapability("tax.jurisdictions.list")!
-    expect(cap.action).toBe("read")
-    expect(((await cap.handler({} as any, {})) as any).jurisdictions.map((j: any) => j.code)).toEqual(["bh"])
-  })
 })

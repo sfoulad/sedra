@@ -1,7 +1,6 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { listJurisdictions } from "../tax-jurisdictions"
 import { parseDateParam, registrationHistoryOf, taxRegistrationView } from "../tax-registration"
 import { vatRegistrationOf, vatWindowOf } from "../vat"
 
@@ -20,13 +19,4 @@ defineCapability({
     const date = parseDateParam(i.date)
     return { registration: { ...vatRegistrationOf(t), ...vatWindowOf(t), ...taxRegistrationView(t, { date }) }, history: registrationHistoryOf(t) }
   },
-})
-
-defineCapability({
-  name: "tax.jurisdictions.list",
-  title: "Supported tax jurisdictions",
-  description: "The tax jurisdictions Sedra supports, each with its tax authority, tax system, currency and registration-number rule. Only validated jurisdictions accept a registration; Bahrain is the only one today.",
-  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({}).strict(),
-  handler: async () => ({ jurisdictions: listJurisdictions() }),
 })

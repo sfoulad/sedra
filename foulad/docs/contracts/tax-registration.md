@@ -19,7 +19,7 @@ Status: 2026-12-11. Core only; Apple may adopt each field when present (decode-t
 
 `GET /sedra/app/tax/jurisdictions` (public): `{jurisdictions: [jurisdiction_info]}`; Bahrain only.
 
-MCP: `tax.registration.get {date?}` (manager read), `tax.jurisdictions.list`.
+MCP: `tax.registration.get {date?}` (manager read, tenant-scoped; the public jurisdictions route has no capability).
 
 ## Write
 
