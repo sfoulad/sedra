@@ -1,0 +1,2616 @@
+{
+  "note": "Real output of Ali's skills on synthetic data with placeholder action ids (wfact_example_N). Stock quantities are Core records; accounting figures come from the ledger; projection is computed forward from stated assumptions; commerce_estimate comes from orders. Production ids are wfact_<ulid>.",
+  "generated_for": "Apple integration, docs/contracts/workforce-operations-ali.md",
+  "examples": [
+    {
+      "skill_key": "inventory.stockout_risk",
+      "subject": "ops.cover:var_coffee",
+      "severity": "warning",
+      "title": {
+        "en": "An item is about to run out",
+        "ar": "منتج على وشك النفاد"
+      },
+      "body": {
+        "en": "Arabic coffee 500g will run out in about 7 days at the pace it sells (14 left). Why it matters: A new order takes about 7 days to arrive, so it can run out before then and sales are lost. Recommended: Reorder about 60 units (a projection from recent sales; nothing already on order is counted). Your Operations & Inventory can help. You can: Check what is already on order, then order from your supplier. Prepared for you: Add a task to reorder this item",
+        "ar": "سينفد Arabic coffee 500g خلال نحو 7 أيام بحسب سرعة بيعه (المتبقي 14). لماذا يهم: يستغرق وصول طلب جديد نحو 7 أيام، لذا قد ينفد قبل ذلك وتضيع المبيعات. التوصية: أعد طلب نحو 60 وحدة (توقع من المبيعات الأخيرة؛ لا تُحتسب الكميات المطلوبة مسبقًا). يمكن لـالعمليات والمخزون المساعدة. يمكنك: تحقق مما هو مطلوب مسبقًا ثم اطلب من المورد. جهّزنا لك: أضف مهمة لإعادة طلب هذا المنتج"
+      },
+      "episode_data": {
+        "days_of_cover": 7,
+        "suggested_qty": 60
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.stockout_risk",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "Arabic coffee 500g will run out in about 7 days at the pace it sells (14 left).",
+              "ar": "سينفد Arabic coffee 500g خلال نحو 7 أيام بحسب سرعة بيعه (المتبقي 14)."
+            },
+            "why": {
+              "en": "A new order takes about 7 days to arrive, so it can run out before then and sales are lost.",
+              "ar": "يستغرق وصول طلب جديد نحو 7 أيام، لذا قد ينفد قبل ذلك وتضيع المبيعات."
+            },
+            "recommend": {
+              "en": "Reorder about 60 units (a projection from recent sales; nothing already on order is counted).",
+              "ar": "أعد طلب نحو 60 وحدة (توقع من المبيعات الأخيرة؛ لا تُحتسب الكميات المطلوبة مسبقًا)."
+            },
+            "action": {
+              "en": "Check what is already on order, then order from your supplier.",
+              "ar": "تحقق مما هو مطلوب مسبقًا ثم اطلب من المورد."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Available now",
+                  "ar": "المتاح الآن"
+                },
+                "value": "14"
+              },
+              {
+                "label": {
+                  "en": "Sold per day (recent average)",
+                  "ar": "المباع يوميًا (المتوسط الأخير)"
+                },
+                "value": "2",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Days of cover",
+                  "ar": "أيام التغطية"
+                },
+                "value": "7",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Suggested reorder",
+                  "ar": "الكمية المقترحة"
+                },
+                "value": "60",
+                "source": "projection"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "reorder_item",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to reorder this item",
+                  "ar": "أضف مهمة لإعادة طلب هذا المنتج"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 1 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Reorder Arabic coffee 500g",
+                  "detail": "Arabic coffee 500g: 14 left, about 2 sold per day, roughly 7 days of cover. Suggested reorder: 60 units (projection; stock already on order is not counted). Check with your supplier and place the order.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "reorder_item",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to reorder this item",
+              "ar": "أضف مهمة لإعادة طلب هذا المنتج"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 1 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Reorder Arabic coffee 500g",
+              "detail": "Arabic coffee 500g: 14 left, about 2 sold per day, roughly 7 days of cover. Suggested reorder: 60 units (projection; stock already on order is not counted). Check with your supplier and place the order.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Available now",
+              "ar": "المتاح الآن"
+            },
+            "value": "14",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Sold per day (recent average)",
+              "ar": "المباع يوميًا (المتوسط الأخير)"
+            },
+            "value": "2",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days of cover",
+              "ar": "أيام التغطية"
+            },
+            "value": "7",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Suggested reorder",
+              "ar": "الكمية المقترحة"
+            },
+            "value": "60",
+            "source": "projection",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.reorder_points",
+      "subject": "ops.reorder_points:2026-W50",
+      "severity": "info",
+      "title": {
+        "en": "Some reorder levels are too low",
+        "ar": "بعض مستويات إعادة الطلب منخفضة جدًا"
+      },
+      "body": {
+        "en": "For 1 items, your low-stock alert level (5 units) would warn too late: Arabic coffee 500g. Why it matters: These sell fast enough that stock reaches zero before a new order can arrive. Recommended: Reorder when stock reaches the level below (a projection from recent sales). Your Operations & Inventory can help. You can: Review the levels and note them in your purchasing routine. Prepared for you: Add a task to review reorder levels",
+        "ar": "لـ 1 منتجات، حد التنبيه لديك (5 وحدات) سيحذّر متأخرًا: Arabic coffee 500g. لماذا يهم: تُباع بسرعة تجعل المخزون ينفد قبل وصول طلب جديد. التوصية: أعد الطلب عندما يصل المخزون إلى الحد أدناه (توقع من المبيعات الأخيرة). يمكن لـالعمليات والمخزون المساعدة. يمكنك: راجع المستويات وأدرجها في روتين المشتريات. جهّزنا لك: أضف مهمة لمراجعة مستويات إعادة الطلب"
+      },
+      "episode_data": {
+        "reorder_levels": [
+          {
+            "variant_id": "var_coffee",
+            "name": "Arabic coffee 500g",
+            "rate": 2,
+            "reorder_point": 14,
+            "safety_stock": 0,
+            "alert_threshold": 5
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.reorder_points",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "For 1 items, your low-stock alert level (5 units) would warn too late: Arabic coffee 500g.",
+              "ar": "لـ 1 منتجات، حد التنبيه لديك (5 وحدات) سيحذّر متأخرًا: Arabic coffee 500g."
+            },
+            "why": {
+              "en": "These sell fast enough that stock reaches zero before a new order can arrive.",
+              "ar": "تُباع بسرعة تجعل المخزون ينفد قبل وصول طلب جديد."
+            },
+            "recommend": {
+              "en": "Reorder when stock reaches the level below (a projection from recent sales).",
+              "ar": "أعد الطلب عندما يصل المخزون إلى الحد أدناه (توقع من المبيعات الأخيرة)."
+            },
+            "action": {
+              "en": "Review the levels and note them in your purchasing routine.",
+              "ar": "راجع المستويات وأدرجها في روتين المشتريات."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Arabic coffee 500g: reorder level",
+                  "ar": "Arabic coffee 500g: حد إعادة الطلب"
+                },
+                "value": "14",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Arabic coffee 500g: sold per day",
+                  "ar": "Arabic coffee 500g: المباع يوميًا"
+                },
+                "value": "2",
+                "source": "commerce_estimate"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_reorder_levels",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review reorder levels",
+                  "ar": "أضف مهمة لمراجعة مستويات إعادة الطلب"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 5 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review reorder levels",
+                  "detail": "Arabic coffee 500g: reorder at 14 units (safety stock 0, sells 2 per day)",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-15T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_reorder_levels",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review reorder levels",
+              "ar": "أضف مهمة لمراجعة مستويات إعادة الطلب"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 5 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review reorder levels",
+              "detail": "Arabic coffee 500g: reorder at 14 units (safety stock 0, sells 2 per day)",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-15T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Arabic coffee 500g: reorder level",
+              "ar": "Arabic coffee 500g: حد إعادة الطلب"
+            },
+            "value": "14",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Arabic coffee 500g: sold per day",
+              "ar": "Arabic coffee 500g: المباع يوميًا"
+            },
+            "value": "2",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.replenishment_plan",
+      "subject": "ops.replenishment:2026-W50",
+      "severity": "warning",
+      "title": {
+        "en": "Your weekly buying list is ready",
+        "ar": "قائمة المشتريات الأسبوعية جاهزة"
+      },
+      "body": {
+        "en": "2 items need reordering this week. Why it matters: They are at or below their reorder level at the pace they sell, so they can run out before a new order arrives. Recommended: Review the draft purchase list, adjust quantities, and order from your suppliers. Your Operations & Inventory can help. You can: Open the draft and add the task. Prepared for you: Add a task with the draft purchase list",
+        "ar": "2 منتجات تحتاج إلى إعادة طلب هذا الأسبوع. لماذا يهم: هي عند حد إعادة الطلب أو دونه بحسب سرعة بيعها، فقد تنفد قبل وصول طلب جديد. التوصية: راجع مسودة قائمة المشتريات وعدّل الكميات واطلب من مورديك. يمكن لـالعمليات والمخزون المساعدة. يمكنك: افتح المسودة وأضف المهمة. جهّزنا لك: أضف مهمة بمسودة قائمة المشتريات"
+      },
+      "episode_data": {
+        "purchase_draft": {
+          "kind": "draft_purchase_list",
+          "status": "draft",
+          "po_supported": false,
+          "not_a_purchase_order": true,
+          "supplier": null,
+          "currency": "BHD",
+          "lines": [
+            {
+              "variant_id": "var_tea",
+              "sku": "TEA-250",
+              "name": "Black tea 250g",
+              "available": 0,
+              "sold_per_day": 1,
+              "days_of_cover": 0,
+              "reorder_point": 7,
+              "suggested_qty": 37,
+              "unit_cost": null,
+              "line_cost": null,
+              "cost_source": null
+            },
+            {
+              "variant_id": "var_coffee",
+              "sku": "COF-500",
+              "name": "Arabic coffee 500g",
+              "available": 14,
+              "sold_per_day": 2,
+              "days_of_cover": 7,
+              "reorder_point": 14,
+              "suggested_qty": 60,
+              "unit_cost": 2.5,
+              "line_cost": 150,
+              "cost_source": "accounting"
+            }
+          ],
+          "totals": {
+            "cost": 150,
+            "cost_source": "accounting",
+            "costed_lines": 1,
+            "uncosted_lines": 1
+          },
+          "assumptions": [
+            {
+              "en": "Recent average sales continue; no seasonality or promotion is assumed.",
+              "ar": "تستمر المبيعات الأخيرة بمتوسطها؛ لا يُفترض موسم أو عرض."
+            },
+            {
+              "en": "A new order takes 7 days to arrive; safety stock covers a 95% service level.",
+              "ar": "يستغرق وصول الطلب 7 أيام؛ ويغطي مخزون الأمان مستوى خدمة 95%."
+            },
+            {
+              "en": "Stock already on order is not counted: Core does not hold item quantities of open orders. Check them before ordering.",
+              "ar": "لا تُحتسب الكميات المطلوبة مسبقًا: لا يحتفظ النظام بكميات أصناف الطلبات المفتوحة. تحقق منها قبل الطلب."
+            },
+            {
+              "en": "Unit cost is the cost your books recorded per SKU over the last 90 days; lines without it show no cost.",
+              "ar": "تكلفة الوحدة هي التي سجّلتها دفاترك لكل رمز صنف خلال آخر 90 يومًا؛ البنود بدونها لا تعرض تكلفة."
+            }
+          ],
+          "missing": [
+            {
+              "code": "purchase_order_capability",
+              "label": {
+                "en": "Creating a purchase order is not available yet",
+                "ar": "إنشاء أمر شراء غير متاح بعد"
+              }
+            },
+            {
+              "code": "supplier_per_item",
+              "label": {
+                "en": "Which supplier sells each item is not recorded",
+                "ar": "المورد الذي يبيع كل صنف غير مسجّل"
+              }
+            }
+          ]
+        },
+        "missing": [
+          {
+            "code": "purchase_order_capability",
+            "label": {
+              "en": "Creating a purchase order is not available yet",
+              "ar": "إنشاء أمر شراء غير متاح بعد"
+            }
+          },
+          {
+            "code": "supplier_per_item",
+            "label": {
+              "en": "Which supplier sells each item is not recorded",
+              "ar": "المورد الذي يبيع كل صنف غير مسجّل"
+            }
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.replenishment_plan",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "2 items need reordering this week.",
+              "ar": "2 منتجات تحتاج إلى إعادة طلب هذا الأسبوع."
+            },
+            "why": {
+              "en": "They are at or below their reorder level at the pace they sell, so they can run out before a new order arrives.",
+              "ar": "هي عند حد إعادة الطلب أو دونه بحسب سرعة بيعها، فقد تنفد قبل وصول طلب جديد."
+            },
+            "recommend": {
+              "en": "Review the draft purchase list, adjust quantities, and order from your suppliers.",
+              "ar": "راجع مسودة قائمة المشتريات وعدّل الكميات واطلب من مورديك."
+            },
+            "action": {
+              "en": "Open the draft and add the task.",
+              "ar": "افتح المسودة وأضف المهمة."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Items to reorder",
+                  "ar": "منتجات لإعادة الطلب"
+                },
+                "value": "2",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Estimated cost (1 costed lines)",
+                  "ar": "التكلفة التقديرية (1 بنود لها تكلفة)"
+                },
+                "value": "150.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Sales history used (days)",
+                  "ar": "سجل المبيعات المستخدم (أيام)"
+                },
+                "value": "30",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Open purchase orders in your books",
+                  "ar": "أوامر شراء مفتوحة في دفاترك"
+                },
+                "value": "0",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "prepare_purchase_order",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task with the draft purchase list",
+                  "ar": "أضف مهمة بمسودة قائمة المشتريات"
+                },
+                "preview": {
+                  "en": "Draft purchase list (not an order): Black tea 250g x 37; Arabic coffee 500g x 60. A task with the full list is added; you edit it and order from your supplier yourself.",
+                  "ar": "مسودة قائمة مشتريات (ليست طلبًا): Black tea 250g × 37؛ Arabic coffee 500g × 60. تُضاف مهمة بالقائمة الكاملة؛ تعدّلها وتطلب من المورد بنفسك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Prepare purchase order (2 items)",
+                  "detail": "Draft purchase list (projection from recent sales; stock already on order is not counted):\n- Black tea 250g (TEA-250): 37 units\n- Arabic coffee 500g (COF-500): 60 units, about 150.000 BHD\n\nقائمة مشتريات مسودة:\n- Black tea 250g (TEA-250): 37 وحدة\n- Arabic coffee 500g (COF-500): 60 وحدة، نحو 150.000 BHD",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "prepare_purchase_order",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task with the draft purchase list",
+              "ar": "أضف مهمة بمسودة قائمة المشتريات"
+            },
+            "preview": {
+              "en": "Draft purchase list (not an order): Black tea 250g x 37; Arabic coffee 500g x 60. A task with the full list is added; you edit it and order from your supplier yourself.",
+              "ar": "مسودة قائمة مشتريات (ليست طلبًا): Black tea 250g × 37؛ Arabic coffee 500g × 60. تُضاف مهمة بالقائمة الكاملة؛ تعدّلها وتطلب من المورد بنفسك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Prepare purchase order (2 items)",
+              "detail": "Draft purchase list (projection from recent sales; stock already on order is not counted):\n- Black tea 250g (TEA-250): 37 units\n- Arabic coffee 500g (COF-500): 60 units, about 150.000 BHD\n\nقائمة مشتريات مسودة:\n- Black tea 250g (TEA-250): 37 وحدة\n- Arabic coffee 500g (COF-500): 60 وحدة، نحو 150.000 BHD",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Items to reorder",
+              "ar": "منتجات لإعادة الطلب"
+            },
+            "value": "2",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Estimated cost (1 costed lines)",
+              "ar": "التكلفة التقديرية (1 بنود لها تكلفة)"
+            },
+            "value": "150.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Sales history used (days)",
+              "ar": "سجل المبيعات المستخدم (أيام)"
+            },
+            "value": "30",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open purchase orders in your books",
+              "ar": "أوامر شراء مفتوحة في دفاترك"
+            },
+            "value": "0",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.oversell_guard",
+      "subject": "ops.oversold:var_mug:loc_main",
+      "severity": "warning",
+      "title": {
+        "en": "An item is oversold",
+        "ar": "منتج مباع بأكثر من المتاح"
+      },
+      "body": {
+        "en": "Ceramic mug is oversold by 3 units: more is reserved than you have. Why it matters: Some of those orders cannot be fulfilled from stock; customers are waiting for goods you do not have. Recommended: Count the stock, restock quickly if you can, and tell the affected customers early. Your Sales can help. You can: Resolve the shortage; your sales assistant can help word the message. Prepared for you: Add a task to resolve the shortage",
+        "ar": "Ceramic mug مباع بأكثر من المتاح بـ 3 وحدات: المحجوز أكثر مما لديك. لماذا يهم: بعض هذه الطلبات لا يمكن تلبيتها من المخزون؛ عملاء ينتظرون بضاعة غير متوفرة. التوصية: عُدّ المخزون وزوّده سريعًا إن أمكن، وأبلغ العملاء المتأثرين مبكرًا. يمكن لـالمبيعات المساعدة. يمكنك: عالج النقص؛ يمكن لمساعد المبيعات المساعدة في صياغة الرسالة. جهّزنا لك: أضف مهمة لمعالجة النقص"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.oversell_guard",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "sales",
+            "what": {
+              "en": "Ceramic mug is oversold by 3 units: more is reserved than you have.",
+              "ar": "Ceramic mug مباع بأكثر من المتاح بـ 3 وحدات: المحجوز أكثر مما لديك."
+            },
+            "why": {
+              "en": "Some of those orders cannot be fulfilled from stock; customers are waiting for goods you do not have.",
+              "ar": "بعض هذه الطلبات لا يمكن تلبيتها من المخزون؛ عملاء ينتظرون بضاعة غير متوفرة."
+            },
+            "recommend": {
+              "en": "Count the stock, restock quickly if you can, and tell the affected customers early.",
+              "ar": "عُدّ المخزون وزوّده سريعًا إن أمكن، وأبلغ العملاء المتأثرين مبكرًا."
+            },
+            "action": {
+              "en": "Resolve the shortage; your sales assistant can help word the message.",
+              "ar": "عالج النقص؛ يمكن لمساعد المبيعات المساعدة في صياغة الرسالة."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Short by (units)",
+                  "ar": "الناقص (وحدات)"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "In stock",
+                  "ar": "في المخزون"
+                },
+                "value": "2"
+              },
+              {
+                "label": {
+                  "en": "Reserved",
+                  "ar": "المحجوز"
+                },
+                "value": "5"
+              },
+              {
+                "label": {
+                  "en": "Open orders with it",
+                  "ar": "طلبات مفتوحة تحتوي عليه"
+                },
+                "value": "#1042"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "resolve_oversold",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to resolve the shortage",
+                  "ar": "أضف مهمة لمعالجة النقص"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 1 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Resolve oversold Ceramic mug",
+                  "detail": "Ceramic mug is oversold by 3 units (in stock 2, reserved 5). Open orders holding it: #1042. Recount, restock, or contact the affected customers yourself.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "resolve_oversold",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to resolve the shortage",
+              "ar": "أضف مهمة لمعالجة النقص"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 1 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Resolve oversold Ceramic mug",
+              "detail": "Ceramic mug is oversold by 3 units (in stock 2, reserved 5). Open orders holding it: #1042. Recount, restock, or contact the affected customers yourself.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Short by (units)",
+              "ar": "الناقص (وحدات)"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "In stock",
+              "ar": "في المخزون"
+            },
+            "value": "2",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Reserved",
+              "ar": "المحجوز"
+            },
+            "value": "5",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open orders with it",
+              "ar": "طلبات مفتوحة تحتوي عليه"
+            },
+            "value": "#1042",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.stale_reservations",
+      "subject": "ops.stale_reservation:var_pan",
+      "severity": "info",
+      "title": {
+        "en": "Stock may be held without an order",
+        "ar": "قد يكون مخزون محجوزًا بلا طلب"
+      },
+      "body": {
+        "en": "Frying pan: 7 units are reserved but open orders need only 2. Why it matters: Reserved stock cannot be sold. A reservation left behind by a cancelled or changed order hides stock you actually have. Recommended: Check the recent cancelled and changed orders for this item. Sedra cannot release a reservation for you. Your Operations & Inventory can help. You can: Check the orders and correct the stock if needed. Prepared for you: Add a task to check these reservations",
+        "ar": "Frying pan: 7 وحدات محجوزة لكن الطلبات المفتوحة تحتاج 2 فقط. لماذا يهم: المخزون المحجوز لا يمكن بيعه. الحجز المتبقي من طلب ملغى أو معدّل يخفي مخزونًا متوفرًا فعلًا. التوصية: افحص الطلبات الملغاة والمعدّلة مؤخرًا لهذا المنتج. لا يستطيع النظام تحرير الحجز نيابةً عنك. يمكن لـالعمليات والمخزون المساعدة. يمكنك: افحص الطلبات وصحّح المخزون عند اللزوم. جهّزنا لك: أضف مهمة لفحص هذه الحجوزات"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.stale_reservations",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "Frying pan: 7 units are reserved but open orders need only 2.",
+              "ar": "Frying pan: 7 وحدات محجوزة لكن الطلبات المفتوحة تحتاج 2 فقط."
+            },
+            "why": {
+              "en": "Reserved stock cannot be sold. A reservation left behind by a cancelled or changed order hides stock you actually have.",
+              "ar": "المخزون المحجوز لا يمكن بيعه. الحجز المتبقي من طلب ملغى أو معدّل يخفي مخزونًا متوفرًا فعلًا."
+            },
+            "recommend": {
+              "en": "Check the recent cancelled and changed orders for this item. Sedra cannot release a reservation for you.",
+              "ar": "افحص الطلبات الملغاة والمعدّلة مؤخرًا لهذا المنتج. لا يستطيع النظام تحرير الحجز نيابةً عنك."
+            },
+            "action": {
+              "en": "Check the orders and correct the stock if needed.",
+              "ar": "افحص الطلبات وصحّح المخزون عند اللزوم."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Reserved",
+                  "ar": "المحجوز"
+                },
+                "value": "7"
+              },
+              {
+                "label": {
+                  "en": "Needed by open orders",
+                  "ar": "المطلوب للطلبات المفتوحة"
+                },
+                "value": "2"
+              },
+              {
+                "label": {
+                  "en": "Possibly stale (units)",
+                  "ar": "محتمل أنه قديم (وحدات)"
+                },
+                "value": "5"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "check_reservations",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to check these reservations",
+                  "ar": "أضف مهمة لفحص هذه الحجوزات"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 5 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Check reserved stock of Frying pan",
+                  "detail": "7 units are reserved but open orders need 2. Look for cancelled or changed orders of this item and correct the stock if a reservation was left behind.",
+                  "executor": "person",
+                  "priority": "low",
+                  "due_at": "2026-12-15T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "check_reservations",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to check these reservations",
+              "ar": "أضف مهمة لفحص هذه الحجوزات"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 5 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Check reserved stock of Frying pan",
+              "detail": "7 units are reserved but open orders need 2. Look for cancelled or changed orders of this item and correct the stock if a reservation was left behind.",
+              "executor": "person",
+              "priority": "low",
+              "due_at": "2026-12-15T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Reserved",
+              "ar": "المحجوز"
+            },
+            "value": "7",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Needed by open orders",
+              "ar": "المطلوب للطلبات المفتوحة"
+            },
+            "value": "2",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Possibly stale (units)",
+              "ar": "محتمل أنه قديم (وحدات)"
+            },
+            "value": "5",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.dead_stock",
+      "subject": "ops.dead_stock:2026-12",
+      "severity": "info",
+      "title": {
+        "en": "Some stock is not selling",
+        "ar": "بعض المخزون لا يُباع"
+      },
+      "body": {
+        "en": "1 items are selling slowly or not at all (1 with no sale in 90 days): Old model mug. Why it matters: Stock that does not sell ties up money and space, and may go out of date. Recommended: Decide for each: discount or bundle it, return it to the supplier, or stop reordering. Your Marketing can help. You can: Review the list; your marketing assistant can help with a promotion. Prepared for you: Add a task to review slow stock",
+        "ar": "1 منتجات تُباع ببطء أو لا تُباع (1 دون أي بيع خلال 90 يومًا): Old model mug. لماذا يهم: المخزون الذي لا يُباع يجمّد المال والمساحة وقد يتقادم. التوصية: قرّر لكل منها: خصم أو حزمة، أو إرجاعه للمورد، أو التوقف عن إعادة طلبه. يمكن لـالتسويق المساعدة. يمكنك: راجع القائمة؛ يمكن لمساعد التسويق المساعدة في عرض ترويجي. جهّزنا لك: أضف مهمة لمراجعة المخزون البطيء"
+      },
+      "episode_data": {
+        "items": [
+          {
+            "product_id": "prod_old",
+            "name": "Old model mug",
+            "state": "dead",
+            "units": 40,
+            "sold_in_period": 0,
+            "days_to_sell": null,
+            "value": 80,
+            "value_source": "accounting"
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.dead_stock",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "marketing",
+            "what": {
+              "en": "1 items are selling slowly or not at all (1 with no sale in 90 days): Old model mug.",
+              "ar": "1 منتجات تُباع ببطء أو لا تُباع (1 دون أي بيع خلال 90 يومًا): Old model mug."
+            },
+            "why": {
+              "en": "Stock that does not sell ties up money and space, and may go out of date.",
+              "ar": "المخزون الذي لا يُباع يجمّد المال والمساحة وقد يتقادم."
+            },
+            "recommend": {
+              "en": "Decide for each: discount or bundle it, return it to the supplier, or stop reordering.",
+              "ar": "قرّر لكل منها: خصم أو حزمة، أو إرجاعه للمورد، أو التوقف عن إعادة طلبه."
+            },
+            "action": {
+              "en": "Review the list; your marketing assistant can help with a promotion.",
+              "ar": "راجع القائمة؛ يمكن لمساعد التسويق المساعدة في عرض ترويجي."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Items slow or dead",
+                  "ar": "منتجات بطيئة أو راكدة"
+                },
+                "value": "1",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "With no sale in the period",
+                  "ar": "دون بيع في المدة"
+                },
+                "value": "1",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Money tied up (1 costed items)",
+                  "ar": "المبلغ المجمّد (1 منتجات لها تكلفة)"
+                },
+                "value": "80.000 BHD",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_slow_stock",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review slow stock",
+                  "ar": "أضف مهمة لمراجعة المخزون البطيء"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review slow and dead stock",
+                  "detail": "Old model mug: 40 units, no sale in 90 days, cost 80.000 BHD",
+                  "executor": "person",
+                  "priority": "low",
+                  "due_at": "2026-12-17T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_slow_stock",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review slow stock",
+              "ar": "أضف مهمة لمراجعة المخزون البطيء"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review slow and dead stock",
+              "detail": "Old model mug: 40 units, no sale in 90 days, cost 80.000 BHD",
+              "executor": "person",
+              "priority": "low",
+              "due_at": "2026-12-17T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Items slow or dead",
+              "ar": "منتجات بطيئة أو راكدة"
+            },
+            "value": "1",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "With no sale in the period",
+              "ar": "دون بيع في المدة"
+            },
+            "value": "1",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Money tied up (1 costed items)",
+              "ar": "المبلغ المجمّد (1 منتجات لها تكلفة)"
+            },
+            "value": "80.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.overstock_watch",
+      "subject": "ops.overstock:2026-12",
+      "severity": "info",
+      "title": {
+        "en": "Some items are overstocked",
+        "ar": "بعض المنتجات مخزونها زائد"
+      },
+      "body": {
+        "en": "1 items have far more stock than you need: Paper cups (about 600 days). Why it matters: Extra stock ties up money and storage without selling faster. Recommended: Pause reordering these items and sell the excess before buying more. Your Operations & Inventory can help. You can: Review the list. Prepared for you: Add a task to review overstock",
+        "ar": "1 منتجات لديها مخزون أكبر بكثير من حاجتك: Paper cups (نحو 600 يومًا). لماذا يهم: المخزون الزائد يجمّد المال والتخزين دون أن يُباع أسرع. التوصية: أوقف إعادة طلب هذه المنتجات وبِع الفائض قبل شراء المزيد. يمكن لـالعمليات والمخزون المساعدة. يمكنك: راجع القائمة. جهّزنا لك: أضف مهمة لمراجعة الفائض"
+      },
+      "episode_data": {
+        "items": [
+          {
+            "name": "Paper cups",
+            "units": 600,
+            "rate": 1,
+            "cover": 600
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.overstock_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "1 items have far more stock than you need: Paper cups (about 600 days).",
+              "ar": "1 منتجات لديها مخزون أكبر بكثير من حاجتك: Paper cups (نحو 600 يومًا)."
+            },
+            "why": {
+              "en": "Extra stock ties up money and storage without selling faster.",
+              "ar": "المخزون الزائد يجمّد المال والتخزين دون أن يُباع أسرع."
+            },
+            "recommend": {
+              "en": "Pause reordering these items and sell the excess before buying more.",
+              "ar": "أوقف إعادة طلب هذه المنتجات وبِع الفائض قبل شراء المزيد."
+            },
+            "action": {
+              "en": "Review the list.",
+              "ar": "راجع القائمة."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Paper cups: days of cover",
+                  "ar": "Paper cups: أيام التغطية"
+                },
+                "value": "600",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Paper cups: sold per day",
+                  "ar": "Paper cups: المباع يوميًا"
+                },
+                "value": "1",
+                "source": "commerce_estimate"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_overstock",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review overstock",
+                  "ar": "أضف مهمة لمراجعة الفائض"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review overstocked items",
+                  "detail": "Paper cups: 600 units, sells 1 per day, about 600 days of stock (projection)",
+                  "executor": "person",
+                  "priority": "low",
+                  "due_at": "2026-12-17T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_overstock",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review overstock",
+              "ar": "أضف مهمة لمراجعة الفائض"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review overstocked items",
+              "detail": "Paper cups: 600 units, sells 1 per day, about 600 days of stock (projection)",
+              "executor": "person",
+              "priority": "low",
+              "due_at": "2026-12-17T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Paper cups: days of cover",
+              "ar": "Paper cups: أيام التغطية"
+            },
+            "value": "600",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Paper cups: sold per day",
+              "ar": "Paper cups: المباع يوميًا"
+            },
+            "value": "1",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.location_balancing",
+      "subject": "ops.balance:var_coffee",
+      "severity": "info",
+      "title": {
+        "en": "Stock can be moved between locations",
+        "ar": "يمكن نقل المخزون بين المواقع"
+      },
+      "body": {
+        "en": "Product is short at Shop (1 left) while Warehouse has 20. Why it matters: Moving stock between your own locations avoids a stock-out without buying more. Recommended: Move about 8 units from Warehouse to Shop. Your Operations & Inventory can help. You can: Do the transfer and update both stock levels. Prepared for you: Add a task to move this stock",
+        "ar": "Product ناقص في Shop (المتبقي 1) بينما لدى Warehouse 20. لماذا يهم: نقل المخزون بين مواقعك يتجنب النفاد دون شراء المزيد. التوصية: انقل نحو 8 وحدات من Warehouse إلى Shop. يمكن لـالعمليات والمخزون المساعدة. يمكنك: نفّذ النقل وحدّث مستويي المخزون. جهّزنا لك: أضف مهمة لنقل هذا المخزون"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.location_balancing",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "Product is short at Shop (1 left) while Warehouse has 20.",
+              "ar": "Product ناقص في Shop (المتبقي 1) بينما لدى Warehouse 20."
+            },
+            "why": {
+              "en": "Moving stock between your own locations avoids a stock-out without buying more.",
+              "ar": "نقل المخزون بين مواقعك يتجنب النفاد دون شراء المزيد."
+            },
+            "recommend": {
+              "en": "Move about 8 units from Warehouse to Shop.",
+              "ar": "انقل نحو 8 وحدات من Warehouse إلى Shop."
+            },
+            "action": {
+              "en": "Do the transfer and update both stock levels.",
+              "ar": "نفّذ النقل وحدّث مستويي المخزون."
+            },
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "At Shop",
+                  "ar": "في Shop"
+                },
+                "value": "1"
+              },
+              {
+                "label": {
+                  "en": "At Warehouse",
+                  "ar": "في Warehouse"
+                },
+                "value": "20"
+              },
+              {
+                "label": {
+                  "en": "Suggested transfer",
+                  "ar": "النقل المقترح"
+                },
+                "value": "8"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "transfer_stock",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to move this stock",
+                  "ar": "أضف مهمة لنقل هذا المخزون"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Move 8 x Product",
+                  "detail": "Move about 8 units of Product from Warehouse (20) to Shop (1). Update both stock levels after the move.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "reports.inventory"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "transfer_stock",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to move this stock",
+              "ar": "أضف مهمة لنقل هذا المخزون"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Move 8 x Product",
+              "detail": "Move about 8 units of Product from Warehouse (20) to Shop (1). Update both stock levels after the move.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "reports.inventory"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "At Shop",
+              "ar": "في Shop"
+            },
+            "value": "1",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "At Warehouse",
+              "ar": "في Warehouse"
+            },
+            "value": "20",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Suggested transfer",
+              "ar": "النقل المقترح"
+            },
+            "value": "8",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "reports.inventory"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.hide_out_of_stock",
+      "subject": "ops.hide_oos:prod_tea",
+      "severity": "warning",
+      "title": {
+        "en": "A sold-out product is still on sale",
+        "ar": "منتج نافد ما زال معروضًا"
+      },
+      "body": {
+        "en": "Black tea 250g is completely out of stock but still on sale in your store. Why it matters: Customers can still find it and may order what you cannot ship. Recommended: Hide it until it is back, then publish it again. Your Operations & Inventory can help. You can: Review and hide the product. Prepared for you: Hide this product from the store; Add a task to publish it again",
+        "ar": "Black tea 250g نافد تمامًا لكنه ما زال معروضًا للبيع في متجرك. لماذا يهم: ما زال العملاء يجدونه وقد يطلبون ما لا يمكنك شحنه. التوصية: أخفِه حتى يعود ثم انشره مجددًا. يمكن لـالعمليات والمخزون المساعدة. يمكنك: راجع المنتج وأخفِه. جهّزنا لك: أخفِ هذا المنتج من المتجر؛ أضف مهمة لنشره مجددًا"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.hide_out_of_stock",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "Black tea 250g is completely out of stock but still on sale in your store.",
+              "ar": "Black tea 250g نافد تمامًا لكنه ما زال معروضًا للبيع في متجرك."
+            },
+            "why": {
+              "en": "Customers can still find it and may order what you cannot ship.",
+              "ar": "ما زال العملاء يجدونه وقد يطلبون ما لا يمكنك شحنه."
+            },
+            "recommend": {
+              "en": "Hide it until it is back, then publish it again.",
+              "ar": "أخفِه حتى يعود ثم انشره مجددًا."
+            },
+            "action": {
+              "en": "Review and hide the product.",
+              "ar": "راجع المنتج وأخفِه."
+            },
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_tea"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Units in stock",
+                  "ar": "الوحدات في المخزون"
+                },
+                "value": "0"
+              },
+              {
+                "label": {
+                  "en": "Sold in the period",
+                  "ar": "المباع في المدة"
+                },
+                "value": "30"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "hide_product",
+                "state": "prepared",
+                "label": {
+                  "en": "Hide this product from the store",
+                  "ar": "أخفِ هذا المنتج من المتجر"
+                },
+                "preview": {
+                  "en": "Black tea 250g is set to draft: it disappears from the store until you publish it again. Nothing else changes.",
+                  "ar": "يُعيَّن Black tea 250g كمسودة: يختفي من المتجر حتى تنشره مجددًا. لا يتغير شيء آخر."
+                },
+                "capability": "catalog.products.update",
+                "input": {
+                  "id": "prod_tea",
+                  "status": "draft"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_tea"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "republish_when_back",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to publish it again",
+                  "ar": "أضف مهمة لنشره مجددًا"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Publish Black tea 250g again when restocked",
+                  "detail": "Black tea 250g was out of stock. Once it is restocked, set the product back to published so customers can order it.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-17T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_tea"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "hide_product",
+            "state": "prepared",
+            "label": {
+              "en": "Hide this product from the store",
+              "ar": "أخفِ هذا المنتج من المتجر"
+            },
+            "preview": {
+              "en": "Black tea 250g is set to draft: it disappears from the store until you publish it again. Nothing else changes.",
+              "ar": "يُعيَّن Black tea 250g كمسودة: يختفي من المتجر حتى تنشره مجددًا. لا يتغير شيء آخر."
+            },
+            "capability": "catalog.products.update",
+            "input": {
+              "id": "prod_tea",
+              "status": "draft"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_tea"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "republish_when_back",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to publish it again",
+              "ar": "أضف مهمة لنشره مجددًا"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Publish Black tea 250g again when restocked",
+              "detail": "Black tea 250g was out of stock. Once it is restocked, set the product back to published so customers can order it.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-17T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_tea"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Units in stock",
+              "ar": "الوحدات في المخزون"
+            },
+            "value": "0",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Sold in the period",
+              "ar": "المباع في المدة"
+            },
+            "value": "30",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "catalog.products",
+          "id": "prod_tea"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.supplier_lateness",
+      "subject": "ops.po_late:PO-0007",
+      "severity": "warning",
+      "title": {
+        "en": "A supplier order is late",
+        "ar": "أمر شراء متأخر عند مورد"
+      },
+      "body": {
+        "en": "Purchase order PO-0007 from Gulf Paper Co is 20 days late. Why it matters: Late deliveries cause stock-outs and lost sales; a supplier that is often late may need replacing. Recommended: Ask the supplier for a delivery date and plan stock for the gap. Your Operations & Inventory can help. You can: Contact the supplier yourself using the draft. Prepared for you: Add a task with a draft message to the supplier",
+        "ar": "أمر الشراء PO-0007 من Gulf Paper Co متأخر 20 أيام. لماذا يهم: التأخر في التسليم يسبب نفاد المخزون وضياع المبيعات؛ وقد يلزم استبدال مورد يتأخر كثيرًا. التوصية: اطلب من المورد موعد تسليم وخطّط للمخزون خلال الفجوة. يمكن لـالعمليات والمخزون المساعدة. يمكنك: تواصل مع المورد بنفسك باستخدام المسودة. جهّزنا لك: أضف مهمة بمسودة رسالة للمورد"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.supplier_lateness",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "inventory",
+            "what": {
+              "en": "Purchase order PO-0007 from Gulf Paper Co is 20 days late.",
+              "ar": "أمر الشراء PO-0007 من Gulf Paper Co متأخر 20 أيام."
+            },
+            "why": {
+              "en": "Late deliveries cause stock-outs and lost sales; a supplier that is often late may need replacing.",
+              "ar": "التأخر في التسليم يسبب نفاد المخزون وضياع المبيعات؛ وقد يلزم استبدال مورد يتأخر كثيرًا."
+            },
+            "recommend": {
+              "en": "Ask the supplier for a delivery date and plan stock for the gap.",
+              "ar": "اطلب من المورد موعد تسليم وخطّط للمخزون خلال الفجوة."
+            },
+            "action": {
+              "en": "Contact the supplier yourself using the draft.",
+              "ar": "تواصل مع المورد بنفسك باستخدام المسودة."
+            },
+            "target": {
+              "screen": "finance.reports",
+              "id": "commitments"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Open balance",
+                  "ar": "الرصيد المفتوح"
+                },
+                "value": "300.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Required by",
+                  "ar": "مطلوب بتاريخ"
+                },
+                "value": "2026-11-20"
+              },
+              {
+                "label": {
+                  "en": "Late orders from this supplier now",
+                  "ar": "طلبات متأخرة من هذا المورد الآن"
+                },
+                "value": "1"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "chase_supplier",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task with a draft message to the supplier",
+                  "ar": "أضف مهمة بمسودة رسالة للمورد"
+                },
+                "preview": {
+                  "en": "A task is added to your list with this draft to send yourself: \"Hello, our purchase order PO-0007 was due on 2026-11-20 and we have not received it. Could you confirm when it will be delivered?\"",
+                  "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، كان أمر الشراء PO-0007 مستحقًا بتاريخ 2026-11-20 ولم نستلمه. هل يمكنكم تأكيد موعد التسليم؟\""
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Ask Gulf Paper Co about order PO-0007",
+                  "detail": "Order PO-0007 was required by 2026-11-20 and is 20 days late. Send the draft yourself.\n\nDraft message (English):\nHello, our purchase order PO-0007 was due on 2026-11-20 and we have not received it. Could you confirm when it will be delivered?\n\nمسودة الرسالة (عربي):\nمرحبًا، كان أمر الشراء PO-0007 مستحقًا بتاريخ 2026-11-20 ولم نستلمه. هل يمكنكم تأكيد موعد التسليم؟",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports",
+                  "id": "commitments"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "chase_supplier",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task with a draft message to the supplier",
+              "ar": "أضف مهمة بمسودة رسالة للمورد"
+            },
+            "preview": {
+              "en": "A task is added to your list with this draft to send yourself: \"Hello, our purchase order PO-0007 was due on 2026-11-20 and we have not received it. Could you confirm when it will be delivered?\"",
+              "ar": "تُضاف مهمة إلى قائمتك مع هذه المسودة لترسلها بنفسك: \"مرحبًا، كان أمر الشراء PO-0007 مستحقًا بتاريخ 2026-11-20 ولم نستلمه. هل يمكنكم تأكيد موعد التسليم؟\""
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Ask Gulf Paper Co about order PO-0007",
+              "detail": "Order PO-0007 was required by 2026-11-20 and is 20 days late. Send the draft yourself.\n\nDraft message (English):\nHello, our purchase order PO-0007 was due on 2026-11-20 and we have not received it. Could you confirm when it will be delivered?\n\nمسودة الرسالة (عربي):\nمرحبًا، كان أمر الشراء PO-0007 مستحقًا بتاريخ 2026-11-20 ولم نستلمه. هل يمكنكم تأكيد موعد التسليم؟",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports",
+              "id": "commitments"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Open balance",
+              "ar": "الرصيد المفتوح"
+            },
+            "value": "300.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Required by",
+              "ar": "مطلوب بتاريخ"
+            },
+            "value": "2026-11-20",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Late orders from this supplier now",
+              "ar": "طلبات متأخرة من هذا المورد الآن"
+            },
+            "value": "1",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "inventory",
+        "target": {
+          "screen": "finance.reports",
+          "id": "commitments"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.supplier_cost_trend",
+      "subject": "ops.cost_trend:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Your purchase costs are rising",
+        "ar": "تكاليف الشراء لديك ترتفع"
+      },
+      "body": {
+        "en": "Your cost per unit rose on 1 items, most on Arabic coffee 500g (+50%). Why it matters: A higher cost shrinks your margin unless you change the price or the supplier. Recommended: Ask the supplier about the increase, compare other suppliers, or review the selling price. Your Sales can help. You can: Review the items. Prepared for you: Add a task to review these costs",
+        "ar": "ارتفعت تكلفة الوحدة في 1 منتجات، وأكثرها في Arabic coffee 500g (+50%). لماذا يهم: ارتفاع التكلفة يقلّص هامشك ما لم تغيّر السعر أو المورد. التوصية: اسأل المورد عن الزيادة، وقارن موردين آخرين، أو راجع سعر البيع. يمكن لـالمبيعات المساعدة. يمكنك: راجع المنتجات. جهّزنا لك: أضف مهمة لمراجعة هذه التكاليف"
+      },
+      "episode_data": {
+        "items": [
+          {
+            "sku": "COF-500",
+            "name": "Arabic coffee 500g",
+            "unit_cost_before": 2,
+            "unit_cost_now": 3,
+            "change_pct": 50,
+            "margin_now_pct": 40
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.supplier_cost_trend",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "sales",
+            "what": {
+              "en": "Your cost per unit rose on 1 items, most on Arabic coffee 500g (+50%).",
+              "ar": "ارتفعت تكلفة الوحدة في 1 منتجات، وأكثرها في Arabic coffee 500g (+50%)."
+            },
+            "why": {
+              "en": "A higher cost shrinks your margin unless you change the price or the supplier.",
+              "ar": "ارتفاع التكلفة يقلّص هامشك ما لم تغيّر السعر أو المورد."
+            },
+            "recommend": {
+              "en": "Ask the supplier about the increase, compare other suppliers, or review the selling price.",
+              "ar": "اسأل المورد عن الزيادة، وقارن موردين آخرين، أو راجع سعر البيع."
+            },
+            "action": {
+              "en": "Review the items.",
+              "ar": "راجع المنتجات."
+            },
+            "target": {
+              "screen": "finance.reports",
+              "id": "product_profitability"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Arabic coffee 500g: cost per unit now",
+                  "ar": "Arabic coffee 500g: تكلفة الوحدة الآن"
+                },
+                "value": "3.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Arabic coffee 500g: before",
+                  "ar": "Arabic coffee 500g: سابقًا"
+                },
+                "value": "2.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Arabic coffee 500g: margin now (%)",
+                  "ar": "Arabic coffee 500g: الهامش الآن (%)"
+                },
+                "value": "40"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_costs",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review these costs",
+                  "ar": "أضف مهمة لمراجعة هذه التكاليف"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review rising purchase costs",
+                  "detail": "Arabic coffee 500g (COF-500): 2.000 BHD to 3.000 BHD per unit (+50%)",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-17T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports",
+                  "id": "product_profitability"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_costs",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review these costs",
+              "ar": "أضف مهمة لمراجعة هذه التكاليف"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 7 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review rising purchase costs",
+              "detail": "Arabic coffee 500g (COF-500): 2.000 BHD to 3.000 BHD per unit (+50%)",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-17T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports",
+              "id": "product_profitability"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Arabic coffee 500g: cost per unit now",
+              "ar": "Arabic coffee 500g: تكلفة الوحدة الآن"
+            },
+            "value": "3.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Arabic coffee 500g: before",
+              "ar": "Arabic coffee 500g: سابقًا"
+            },
+            "value": "2.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Arabic coffee 500g: margin now (%)",
+              "ar": "Arabic coffee 500g: الهامش الآن (%)"
+            },
+            "value": "40",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "finance.reports",
+          "id": "product_profitability"
+        }
+      }
+    },
+    {
+      "skill_key": "inventory.fulfilment_backlog",
+      "subject": "ops.fulfilment_backlog:2026-W50",
+      "severity": "warning",
+      "title": {
+        "en": "Your order backlog is getting old",
+        "ar": "تراكم طلباتك يتقادم"
+      },
+      "body": {
+        "en": "4 open orders are older than 3 days (2 older than 7, 1 older than 14), and 0 shipped orders are not delivered after 7 days. Why it matters: An ageing backlog means late deliveries, cancellations and complaints, and often a shortage of stock or hands. Recommended: Clear the oldest orders first, and check whether stock or staffing is the cause. Per-order reminders come from your sales assistant. Your Sales can help. You can: Open the orders list. Prepared for you: Add a task to clear the backlog",
+        "ar": "4 طلبات مفتوحة أقدم من 3 أيام (2 أقدم من 7 و1 أقدم من 14)، و0 طلبات مشحونة لم تُسلَّم بعد 7 أيام. لماذا يهم: تراكم الطلبات القديمة يعني تأخر التسليم وإلغاءات وشكاوى، وغالبًا نقصًا في المخزون أو الأيدي العاملة. التوصية: عالج الطلبات الأقدم أولًا وتحقق إن كان السبب المخزون أو الطاقم. التذكيرات لكل طلب تأتي من مساعد المبيعات. يمكن لـالمبيعات المساعدة. يمكنك: افتح قائمة الطلبات. جهّزنا لك: أضف مهمة لتصفية التراكم"
+      },
+      "episode_data": {
+        "buckets": {
+          "over_3d": 4,
+          "over_7d": 2,
+          "over_14d": 1,
+          "shipped_undelivered": 0
+        }
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "inventory",
+        "skill_key": "inventory.fulfilment_backlog",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "specialist": "sales",
+            "what": {
+              "en": "4 open orders are older than 3 days (2 older than 7, 1 older than 14), and 0 shipped orders are not delivered after 7 days.",
+              "ar": "4 طلبات مفتوحة أقدم من 3 أيام (2 أقدم من 7 و1 أقدم من 14)، و0 طلبات مشحونة لم تُسلَّم بعد 7 أيام."
+            },
+            "why": {
+              "en": "An ageing backlog means late deliveries, cancellations and complaints, and often a shortage of stock or hands.",
+              "ar": "تراكم الطلبات القديمة يعني تأخر التسليم وإلغاءات وشكاوى، وغالبًا نقصًا في المخزون أو الأيدي العاملة."
+            },
+            "recommend": {
+              "en": "Clear the oldest orders first, and check whether stock or staffing is the cause. Per-order reminders come from your sales assistant.",
+              "ar": "عالج الطلبات الأقدم أولًا وتحقق إن كان السبب المخزون أو الطاقم. التذكيرات لكل طلب تأتي من مساعد المبيعات."
+            },
+            "action": {
+              "en": "Open the orders list.",
+              "ar": "افتح قائمة الطلبات."
+            },
+            "target": {
+              "screen": "orders.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Open, older than 3 days",
+                  "ar": "مفتوحة، أقدم من 3 أيام"
+                },
+                "value": "4",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Open, older than 7 days",
+                  "ar": "مفتوحة، أقدم من 7 أيام"
+                },
+                "value": "2",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Open, older than 14 days",
+                  "ar": "مفتوحة، أقدم من 14 يومًا"
+                },
+                "value": "1",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Shipped, not delivered",
+                  "ar": "مشحونة وغير مسلَّمة"
+                },
+                "value": "0",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Oldest",
+                  "ar": "الأقدم"
+                },
+                "value": "#3160, #3090, #3040, #3041"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "clear_backlog",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to clear the backlog",
+                  "ar": "أضف مهمة لتصفية التراكم"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days. You can edit its title and details first.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Clear the order backlog",
+                  "detail": "Oldest open orders: #3160 (16 days), #3090 (9 days), #3040 (4 days), #3041 (4 days). Shipped and not delivered after 7 days: 0.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.list"
+                }
+              }
+            ]
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "clear_backlog",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to clear the backlog",
+              "ar": "أضف مهمة لتصفية التراكم"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days. You can edit its title and details first.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام. يمكنك تعديل عنوانها وتفاصيلها أولًا."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Clear the order backlog",
+              "detail": "Oldest open orders: #3160 (16 days), #3090 (9 days), #3040 (4 days), #3041 (4 days). Shipped and not delivered after 7 days: 0.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "orders.list"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Open, older than 3 days",
+              "ar": "مفتوحة، أقدم من 3 أيام"
+            },
+            "value": "4",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open, older than 7 days",
+              "ar": "مفتوحة، أقدم من 7 أيام"
+            },
+            "value": "2",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Open, older than 14 days",
+              "ar": "مفتوحة، أقدم من 14 يومًا"
+            },
+            "value": "1",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Shipped, not delivered",
+              "ar": "مشحونة وغير مسلَّمة"
+            },
+            "value": "0",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Oldest",
+              "ar": "الأقدم"
+            },
+            "value": "#3160, #3090, #3040, #3041",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "sales",
+        "target": {
+          "screen": "orders.list"
+        }
+      }
+    }
+  ]
+}
