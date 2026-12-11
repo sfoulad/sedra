@@ -3,6 +3,8 @@
   "name": "foulad-os-backup-ingest",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // CPU time per request (cost control).
+  "limits": { "cpu_ms": 200 },
   "observability": { "enabled": true },
   // Secret INGEST_TOKEN is set with `wrangler secret put INGEST_TOKEN` (never committed).
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "foulad-os-backups" }]

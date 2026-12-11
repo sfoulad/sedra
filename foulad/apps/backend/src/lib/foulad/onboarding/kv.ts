@@ -75,6 +75,16 @@ export async function withLock<T>(c: C, key: string, job: () => Promise<T>, time
 /** Atomic fixed-window increment (under a lock on the counter's key). */
 export const kvIncrLocked = (c: C, key: string, ttlS: number, strict = false) => withLock(c, `kv:${key}`, () => kvIncr(c, key, ttlS, strict))
 
+/** Atomic release of one unit from a fixed-window counter (never below zero; keeps the window's expiry). */
+export const kvDecrLocked = (c: C, key: string, strict = false) =>
+  withLock(c, `kv:${key}`, async () => {
+    const cur = (await kvGet(c, key, strict)) as { n: number; exp: number } | null
+    if (!cur || cur.exp <= Date.now() || cur.n <= 0) return 0
+    const n = cur.n - 1
+    await kvSet(c, key, { n, exp: cur.exp }, Math.max(1, Math.ceil((cur.exp - Date.now()) / 1000)), strict)
+    return n
+  })
+
 /** Atomic set-if-absent: true for the first caller only, until the marker expires. */
 export const kvClaimOnce = (c: C, key: string, ttlS: number) =>
   withLock(c, `kv:${key}`, async () => {

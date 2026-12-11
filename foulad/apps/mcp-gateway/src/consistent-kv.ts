@@ -34,27 +34,27 @@ function decode(value: string, o: any) {
 
 export function consistentKv(kv: KVNamespace, nsRaw: DurableObjectNamespace): KVNamespace {
   // Every call to a connection's object is counted toward the daily usage alerts (monitor.ts).
-  const ns = { idFromName: (n: string) => nsRaw.idFromName(n), get: (id: any) => { countDo(); return nsRaw.get(id) } } as unknown as DurableObjectNamespace
+  const ns = { idFromName: (n: string) => nsRaw.idFromName(n), get: (id: any) => { countDo(1, true); return nsRaw.get(id) } } as unknown as DurableObjectNamespace
   const wrapped = {
     async get(key: string, o?: any) {
       const owner = ownerOf(key)
-      if (!owner) { countKvRead(); return kv.get(key, o) }
+      if (!owner) { countKvRead(); return kv.get(key, o) } // anonymous-reachable keys: alerts only
       const r = await grantStore(ns, owner, { op: "get", key })
       if (r.state === "live") return decode(r.value, o)
       if (r.state === "gone") return null
-      countKvRead()
+      countKvRead(1, true)
       return kv.get(key, o)
     },
     async put(key: string, value: any, o?: any) {
       const owner = ownerOf(key)
       if (owner) await grantStore(ns, owner, { op: "put", key, value: String(value), exp: expiryOf(o) })
-      countKvWrite()
+      countKvWrite(1, !!owner) // anonymous writes (/register, authorization state) never feed the hard stop
       return kv.put(key, value, o)
     },
     async delete(key: string) {
       const owner = ownerOf(key)
       if (owner) await grantStore(ns, owner, { op: "delete", key })
-      countKvWrite() // deletes have the same free allowance (1,000 a day)
+      countKvWrite(1, !!owner) // deletes have the same free allowance (1,000 a day)
       return kv.delete(key)
     },
     async list(o?: any) {

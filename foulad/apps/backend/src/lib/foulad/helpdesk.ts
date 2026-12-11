@@ -1121,6 +1121,7 @@ async function notifyCustomer(c: C, conv: any) {
     await svc(c).updateHelpdeskConversations({ id: conv.id, customer_notified_at: now() })
     await sendEmail(c, {
       to: cu.email,
+      tenantId: conv.tenant_id ?? undefined,
       subject: `New reply from ${bn}`,
       text: `${bn} replied to your message "${String(conv.subject).slice(0, 80)}".\n\nRead it in your Sedra account: https://sedra.one/account/conversations/${conv.id}\n\n${bn} رد على رسالتك. اقرأ الرد في حسابك على سيدرا.`,
     })
