@@ -1,6 +1,7 @@
 # AI administration and MCP (bring your own AI)
 
-Sedra does not embed an AI assistant and needs no AI vendor account or API key.
+Connecting an assistant needs no AI vendor account or API key with Sedra. (Sedra's own product intelligence uses
+only the Claude credits included in the existing subscription; see [ADR 0012](adr/0012-ai-inference-zero-additional-spend.md).)
 External assistants operate it through **MCP** (Model Context Protocol) or the
 equivalent **REST Agent API**. Both call the same governed capabilities.
 

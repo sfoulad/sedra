@@ -75,7 +75,7 @@ sequenceDiagram
 
 - **Headless and API-first:** storefronts, devices and AI use public APIs only.
 - **MCP-first, MCP-independent:** capabilities are defined once in a neutral registry, and MCP, REST/OpenAPI and future protocols are adapters.
-- **Bring your own AI:** no model provider, API key or inference service is required by the platform.
+- **Bring your own AI, zero additional spending:** merchants can operate Sedra with their own assistant, and no paid model service is added. Sedra product intelligence may use only the Claude API credits included in the existing subscription, behind a provider interface, with usage accounting, ceilings and automatic suspension before the credits run out ([ADR 0012](adr/0012-ai-inference-zero-additional-spend.md), [ADR 0013](adr/0013-native-ai-execution-and-living-office.md)).
 - **Human-governed automation:** sensitive capabilities only create approval requests.
 - **Upstream compatible:** no files under `packages/` are modified; see [upstream-sync.md](upstream-sync.md).
 - **Cloudflare-first where it fits:** edge frontends, MCP, media, backups. PostgreSQL and Medusa stay on Railway.
