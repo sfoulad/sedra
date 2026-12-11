@@ -47,7 +47,7 @@ describe("Noor: registration, defaults and least privilege", () => {
       expect(() => assertLeastPrivilege(s)).not.toThrow()
       expect(defaultFor(k)).toMatchObject({ classification: "safe", default: "on" })
       expect(defaultFor(k)!.reason).toMatch(/no AI spend/)
-      for (const t of [s.title, s.description, s.triggers_text]) { expect(t.en.trim()).toBeTruthy(); expect(t.ar).toMatch(AR); expect(t.ar).not.toContain("سدرة") }
+      for (const t of [s.title, s.description, s.triggers_text]) { expect(t.en.trim()).toBeTruthy(); expect(t.ar).toMatch(AR); expect(t.ar).not.toMatch(/\u0633\u062F\u0631\u0629/) }
       expect(specialistActor("ten_1", s).platformAdmin).toBe(false)
       for (const c of s.capabilities) expect(NEVER).not.toContain(c)
     }
