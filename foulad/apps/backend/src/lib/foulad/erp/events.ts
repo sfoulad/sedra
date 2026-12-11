@@ -52,6 +52,11 @@ export const advanceEventId = (paymentId: string, captureId: string) => {
 }
 export const settledEventId = (provider: string, reference: string) => `psp_${provider}_${reference}:settled`
 export const chargebackEventId = (disputeId: string) => `cb_${disputeId}:opened`
+/** Expense events (docs/contracts/merchant-expenses.md): the first record, then per edit n (the expense revision after it) a reversal and a new record; a delete has its own reversal id. */
+export const expenseRecordedEventId = (expenseId: string) => `exp_${expenseId}:recorded`
+export const expenseReversedEventId = (expenseId: string, revision: number) => `exp_${expenseId}:rev${revision}`
+export const expenseReRecordedEventId = (expenseId: string, revision: number) => `exp_${expenseId}:rec${revision}`
+export const expenseDeletedEventId = (expenseId: string) => `exp_${expenseId}:deleted`
 export const productEventId = (variantId: string, version: number) => `prd_${variantId}:v${version}`
 export const customerEventId = (customerId: string, version: number) => `cus_${customerId}:v${version}`
 export const profileEventId = (erpBusinessId: string, version: number) => `prof_${erpBusinessId}:v${version}`
@@ -469,7 +474,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -496,11 +501,16 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "cost_center.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "asset.acquired": ["type", "event_id", "date", "name", "category", "cost", "salvage_value", "useful_life_months", "paid_from", "cost_center"],
   "budget.set": ["type", "event_id", "category", "year", "amount", "cost_center"],
+  // Legacy-compatible shape only (docs/core-contracts/erp-expenses.md in sedra-erp): the extended fields are not sent by Core, and a rate never is.
+  "expense.recorded": ["type", "event_id", "date", "category", "description", "amount", "vat_amount", "paid_from"],
+  "expense.reversed": ["type", "event_id", "date", "original_event_id", "reason"],
 }
 
 /** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
 export const ASSET_CATEGORIES = ["equipment", "furniture", "vehicle", "it", "other"] as const
 export const BUDGET_CATEGORIES = ["rent", "utilities", "salaries", "marketing", "supplies", "bank_fees", "other"] as const
+/** ERP's closed set of `expense.recorded` categories (the same seven as budgets). */
+export const ERP_EXPENSE_CATEGORIES = BUDGET_CATEGORIES
 
 /**
  * A Core-side mirror of ERP's event validation (events.py): the first violated rule as `field: reason`, or null. An event
@@ -619,6 +629,17 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.salvage_value !== undefined && !money(ev.salvage_value, true)) return "salvage_value: invalid"
       return (ev.salvage_value ?? 0) < ev.cost ? null : "salvage_value: must be below the cost"
     }
+    case "expense.recorded":
+      if (!(ERP_EXPENSE_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!money(ev.amount)) return "amount: invalid"
+      if (ev.vat_amount !== undefined && (!money(ev.vat_amount) || ev.vat_amount >= ev.amount)) return "vat_amount: invalid"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (ev.description !== undefined && (typeof ev.description !== "string" || ev.description.length > 140 || /[\u0000-\u001f]/.test(ev.description))) return "description: invalid"
+      return null
+    case "expense.reversed":
+      if (typeof ev.original_event_id !== "string" || !ID_RE.test(ev.original_event_id)) return "original_event_id: invalid"
+      if (ev.reason !== undefined && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
+      return null
     case "budget.set":
       if (!(BUDGET_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
       if (!Number.isInteger(ev.year) || ev.year < 2000 || ev.year > 2100) return "year: 2000 to 2100"

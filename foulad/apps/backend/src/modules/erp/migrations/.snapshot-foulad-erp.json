@@ -1188,6 +1188,8 @@
             "cost_center.upserted",
             "asset.acquired",
             "budget.set",
+            "expense.recorded",
+            "expense.reversed",
             "quotation.upserted",
             "quotation.sent",
             "quotation.lost",

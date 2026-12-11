@@ -269,3 +269,19 @@ Branch on `details.reason`.
 
 Receipts: PNG, JPEG or PDF, at most 2 MB, checked by content. Otherwise `400 invalid_input`, with reason
 `attachment_size` or `attachment_type`.
+
+## ERP expense emitter (off by default)
+
+Core can send a merchant expense to the ERP ledger: `expense.recorded` on create, and on edit or delete `expense.reversed`
+(then, for an edit, a new `expense.recorded`). It is controlled by `SEDRA_ERP_EXPENSE_EMITTER` (default off) and also needs the
+existing ERP gates (erp_sync on, and the real-merchant ledger gates unchanged). With the flag off nothing changes: no ERP call,
+no extra query, same responses. The flag is not a commercial gate and does not touch the real-merchant activation switch.
+
+**Do not enable it** until Guardian has posted deployed evidence for ERP's `expense_integrity` migration, its unique indexes,
+the backfill and a concurrency run (issue 39).
+
+- Event ids: `exp_<expenseId>:recorded`; edit to revision n: `exp_<expenseId>:rev<n>` then `exp_<expenseId>:rec<n>` (waits for the reversal); delete: `exp_<expenseId>:deleted`.
+- Payload: legacy fields only (date, category, description, amount, vat_amount, paid_from). No tax rate, tax object, supplier id, reference or attachment is sent; ERP derives tax. A non-recoverable VAT is not sent as `vat_amount` (the gross is the cost).
+- Categories: rent, utilities, salaries, marketing, other map as is; delivery and fees map to `other`; equipment and inventory_purchase have no ERP category and stay a dead letter (`unmapped_category`) because they belong to fixed assets and supplier bills.
+- Edit or delete of an already-synced expense never changes ERP in place. If a date involved (the original, or the new one) is inside a filed VAT period the request is refused with 409 `details.reason: period_closed` and nothing is changed. ERP refusals `period_closed`, `duplicate_reference` and `already_reversed` dead-letter the row with that code in its reason and are never retried.
+- Not covered, open before enabling: no backfill (an expense with no `expense.recorded` row is not sent by a later edit or delete); a failed enqueue after the commit is logged and not recovered by the catch-up sweep; expenses dated before the books start are skipped `pre_ledger`; Core has no supplier id, expense account or tax treatment to send.
