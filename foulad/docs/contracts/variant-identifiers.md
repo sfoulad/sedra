@@ -61,6 +61,8 @@ meaning. `catalog.products.update` now accepts `thumbnail: null` to remove it.
   (`sedra:variant-identifiers:<tenant>`). With `REDIS_URL` set on production Core this is the Redis lock; without it the lock
   is in-memory per process, and with no locking module the code runs unserialised (fails open). Two parallel writes
   can then both pass. Production Core must have `REDIS_URL`.
+  Cross-process protection depends on that Redis lock in production and is not exercised by CI (the concurrent-write spec
+  covers the in-process lock only); Guardian should confirm `REDIS_URL` on production Core.
 - **Lookup scan.** `variantsHoldingCode` queries `product_variant` by metadata and native columns with no supporting index
   (a sequential scan per write that sets a code and per `barcode` search). Alert on its latency; add an expression index in a
   migration if it grows (no migration is part of this change).
