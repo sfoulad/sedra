@@ -3,8 +3,8 @@
   "name": "foulad-os-store",
   "main": "src/index.tsx",
   "compatibility_date": "2026-11-01",
-  // CPU time per request (cost control). Inherited by the foulad, market, sites and midad envs.
-  "limits": { "cpu_ms": 50 },
+  // CPU time per request (cost control; measured median ~30 ms on 2026-12-11, so 50 would exceed at p99). Inherited by the foulad, market, sites and midad envs.
+  "limits": { "cpu_ms": 150 },
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   // Smart placement keeps the Worker near the Amsterdam API while the CDN edge stays near GCC shoppers.
