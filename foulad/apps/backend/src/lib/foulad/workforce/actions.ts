@@ -4,6 +4,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
 import { stableHash } from "../keys"
 import { redactDeep } from "../redact"
+import { NOOR_EDITABLE } from "./marketing-editables"
 
 /**
  * The shared prepared-action lifecycle (every specialist, every round). A skill puts `prepared` actions on its advice; when the
@@ -30,8 +31,9 @@ export type ActionState = "prepared" | "executing" | "awaiting_approval" | "exec
  * capability here, in code, so a stored action can never be edited into something else: only these top-level string fields of the
  * stored input, within these lengths. Nothing else in the input (order, amounts, prices, ids) can be changed by an edit.
  */
-type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
+type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** With `required`: only enforced when the stored input carries the field (one capability serves several prepared actions). */ when_present?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
 export const EDITABLE_FIELDS: Record<string, Record<string, EditableDef>> = {
+  ...NOOR_EDITABLE,
   "support.conversations.create": {
     subject: { min: 3, max: 140, label: { en: "Subject", ar: "الموضوع" } },
     text: { min: 1, max: 4000, label: { en: "Message", ar: "الرسالة" } },
@@ -106,7 +108,7 @@ export function applyEdits(capability: string, input: Record<string, any>, edits
   }
   for (const [field, d] of Object.entries(allowed)) {
     // A required field that is missing from the stored input altogether is refused the same way as an empty one (the capability's own schema would refuse it too).
-    if (d.required && String(typeof merged[field] === "string" ? merged[field] : "").trim() === "") throw new FouladError("invalid_input", `Fill in "${field}" before running this action`, { reason: "edit_required", field })
+    if (d.required && !(d.when_present && typeof input[field] !== "string") && String(typeof merged[field] === "string" ? merged[field] : "").trim() === "") throw new FouladError("invalid_input", `Fill in "${field}" before running this action`, { reason: "edit_required", field })
   }
   return merged
 }

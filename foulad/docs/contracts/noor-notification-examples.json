@@ -1,0 +1,2325 @@
+{
+  "note": "Real output of Noor's skills with synthetic data and placeholder action ids (wfact_example_N). Dates come from the Commerce Calendar; Hijri dates are marked approximate. Production ids are wfact_<uuid>. Publishing and scheduling are prepared as approvals (requires_approval true); Noor never publishes.",
+  "generated_for": "2026-12-11",
+  "examples": [
+    {
+      "skill_key": "marketing.product_content_check",
+      "example": "several products (target lists the exact ids; each product has its own target and prepared actions)",
+      "subjects": [
+        "marketing.product_content:prod_example_2",
+        "marketing.product_content:prod_example_1"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "2 products need content",
+        "ar": "2 منتجات تحتاج إلى محتوى"
+      },
+      "body": {
+        "en": "Product prod_example_2, Product prod_example_1. Without a photo: 1. Without a description: 1. Without Arabic text: 1. Open the notification to review and save the prepared text for each.",
+        "ar": "Product prod_example_2، Product prod_example_1. بلا صورة: 1. بلا وصف: 1. بلا نص عربي: 1. افتح الإشعار لمراجعة النص المجهّز لكل منتج وحفظه."
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.product_content_check",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Product prod_example_2 is published without a description, Arabic text.",
+              "ar": "Product prod_example_2 منشور بلا وصف، نص عربي."
+            },
+            "why": {
+              "en": "Shoppers decide from the photo and the text, in their own language; a bare product page sells less.",
+              "ar": "يقرر المتسوق من الصورة والنص بلغته؛ وصفحة المنتج الناقصة تبيع أقل."
+            },
+            "recommend": {
+              "en": "Review the suggested text, edit it if needed, and save it. Add a photo from the product page.",
+              "ar": "راجع النص المقترح وعدّله إن لزم ثم احفظه. وأضف صورة من صفحة المنتج."
+            },
+            "action": {
+              "en": "Open the product.",
+              "ar": "افتح المنتج."
+            },
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_2"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Photos",
+                  "ar": "الصور"
+                },
+                "value": "1"
+              },
+              {
+                "label": {
+                  "en": "Description length",
+                  "ar": "طول الوصف"
+                },
+                "value": "5"
+              },
+              {
+                "label": {
+                  "en": "Arabic name",
+                  "ar": "الاسم بالعربية"
+                },
+                "value": "no / لا"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "improve_product_text",
+                "state": "prepared",
+                "label": {
+                  "en": "Save the suggested description",
+                  "ar": "احفظ الوصف المقترح"
+                },
+                "preview": {
+                  "en": "Saves the English and Arabic descriptions shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
+                  "ar": "يحفظ الوصفين الإنجليزي والعربي المعروضين، المبنيين على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
+                },
+                "capability": "catalog.products.update",
+                "input": {
+                  "id": "prod_example_2",
+                  "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
+                  "description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "description",
+                    "label": {
+                      "en": "Description (English)",
+                      "ar": "الوصف (الإنجليزية)"
+                    },
+                    "min": 10,
+                    "max": 5000
+                  },
+                  {
+                    "field": "description_ar",
+                    "label": {
+                      "en": "Description (Arabic)",
+                      "ar": "الوصف (العربية)"
+                    },
+                    "min": 10,
+                    "max": 5000
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_example_2"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "add_arabic_name",
+                "state": "prepared",
+                "label": {
+                  "en": "Write the Arabic name",
+                  "ar": "اكتب الاسم بالعربية"
+                },
+                "preview": {
+                  "en": "Opens a field for the Arabic product name. Sedra does not translate it for you: write it, then save.",
+                  "ar": "يفتح حقلًا لاسم المنتج بالعربية. لا تترجمه سيدرا عنك: اكتبه ثم احفظ."
+                },
+                "capability": "catalog.products.update",
+                "input": {
+                  "id": "prod_example_2",
+                  "title_ar": ""
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title_ar",
+                    "label": {
+                      "en": "Arabic product name",
+                      "ar": "اسم المنتج بالعربية"
+                    },
+                    "min": 1,
+                    "max": 200,
+                    "required": true,
+                    "empty": true
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_example_2"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          },
+          {
+            "what": {
+              "en": "Product prod_example_1 is published without a photo.",
+              "ar": "Product prod_example_1 منشور بلا صورة."
+            },
+            "why": {
+              "en": "Shoppers decide from the photo and the text, in their own language; a bare product page sells less.",
+              "ar": "يقرر المتسوق من الصورة والنص بلغته؛ وصفحة المنتج الناقصة تبيع أقل."
+            },
+            "recommend": {
+              "en": "Review the suggested text, edit it if needed, and save it. Add a photo from the product page.",
+              "ar": "راجع النص المقترح وعدّله إن لزم ثم احفظه. وأضف صورة من صفحة المنتج."
+            },
+            "action": {
+              "en": "Open the product.",
+              "ar": "افتح المنتج."
+            },
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Photos",
+                  "ar": "الصور"
+                },
+                "value": "0"
+              },
+              {
+                "label": {
+                  "en": "Description length",
+                  "ar": "طول الوصف"
+                },
+                "value": "55"
+              },
+              {
+                "label": {
+                  "en": "Arabic name",
+                  "ar": "الاسم بالعربية"
+                },
+                "value": "yes / نعم"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_3",
+                "kind": "complete_product_content",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to complete this product",
+                  "ar": "أضف مهمة لإكمال هذا المنتج"
+                },
+                "preview": {
+                  "en": "A task is added to your work list.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Complete the content of Product prod_example_1",
+                  "detail": "Missing: image.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-14T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_example_1"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "improve_product_text",
+            "state": "prepared",
+            "label": {
+              "en": "Save the suggested description",
+              "ar": "احفظ الوصف المقترح"
+            },
+            "preview": {
+              "en": "Saves the English and Arabic descriptions shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
+              "ar": "يحفظ الوصفين الإنجليزي والعربي المعروضين، المبنيين على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
+            },
+            "capability": "catalog.products.update",
+            "input": {
+              "id": "prod_example_2",
+              "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
+              "description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "description",
+                "label": {
+                  "en": "Description (English)",
+                  "ar": "الوصف (الإنجليزية)"
+                },
+                "min": 10,
+                "max": 5000
+              },
+              {
+                "field": "description_ar",
+                "label": {
+                  "en": "Description (Arabic)",
+                  "ar": "الوصف (العربية)"
+                },
+                "min": 10,
+                "max": 5000
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_2"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "add_arabic_name",
+            "state": "prepared",
+            "label": {
+              "en": "Write the Arabic name",
+              "ar": "اكتب الاسم بالعربية"
+            },
+            "preview": {
+              "en": "Opens a field for the Arabic product name. Sedra does not translate it for you: write it, then save.",
+              "ar": "يفتح حقلًا لاسم المنتج بالعربية. لا تترجمه سيدرا عنك: اكتبه ثم احفظ."
+            },
+            "capability": "catalog.products.update",
+            "input": {
+              "id": "prod_example_2",
+              "title_ar": ""
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title_ar",
+                "label": {
+                  "en": "Arabic product name",
+                  "ar": "اسم المنتج بالعربية"
+                },
+                "min": 1,
+                "max": 200,
+                "required": true,
+                "empty": true
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_2"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_3",
+            "kind": "complete_product_content",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to complete this product",
+              "ar": "أضف مهمة لإكمال هذا المنتج"
+            },
+            "preview": {
+              "en": "A task is added to your work list.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Complete the content of Product prod_example_1",
+              "detail": "Missing: image.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-14T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_1"
+            },
+            "advice_index": 1
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Photos",
+              "ar": "الصور"
+            },
+            "value": "1",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Description length",
+              "ar": "طول الوصف"
+            },
+            "value": "5",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Arabic name",
+              "ar": "الاسم بالعربية"
+            },
+            "value": "no / لا",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Photos",
+              "ar": "الصور"
+            },
+            "value": "0",
+            "advice_index": 1
+          },
+          {
+            "label": {
+              "en": "Description length",
+              "ar": "طول الوصف"
+            },
+            "value": "55",
+            "advice_index": 1
+          },
+          {
+            "label": {
+              "en": "Arabic name",
+              "ar": "الاسم بالعربية"
+            },
+            "value": "yes / نعم",
+            "advice_index": 1
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "catalog.products",
+          "id": null,
+          "ids": [
+            "prod_example_2",
+            "prod_example_1"
+          ]
+        },
+        "affected_products": [
+          {
+            "id": "prod_example_2",
+            "label": "Product prod_example_2",
+            "missing": [
+              "description",
+              "arabic"
+            ]
+          },
+          {
+            "id": "prod_example_1",
+            "label": "Product prod_example_1",
+            "missing": [
+              "image"
+            ]
+          }
+        ],
+        "batch_preview": {
+          "total": 2,
+          "products": [
+            {
+              "id": "prod_example_2",
+              "label": "Product prod_example_2",
+              "missing": [
+                "description",
+                "arabic"
+              ],
+              "suggested_description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
+              "suggested_description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+            },
+            {
+              "id": "prod_example_1",
+              "label": "Product prod_example_1",
+              "missing": [
+                "image"
+              ],
+              "suggested_description": null,
+              "suggested_description_ar": null
+            }
+          ],
+          "how": {
+            "en": "Each product has its own prepared action: review and save them one by one, or run them one after the other. Nothing is saved until you run it.",
+            "ar": "لكل منتج إجراء مجهّز خاص به: راجعها واحفظها واحدًا واحدًا أو نفّذها تباعًا. لا يُحفظ شيء حتى تنفذه."
+          }
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.product_content_check",
+      "example": "one product, photo only (per-product target, task)",
+      "subjects": [
+        "marketing.product_content:prod_example_4"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "A product needs content",
+        "ar": "منتج يحتاج إلى محتوى"
+      },
+      "body": {
+        "en": "Product prod_example_4 is published without a photo. Why it matters: Shoppers decide from the photo and the text, in their own language; a bare product page sells less. Recommended: Review the suggested text, edit it if needed, and save it. Add a photo from the product page. Your Marketing can help. You can: Open the product. Prepared for you: Add a task to complete this product",
+        "ar": "Product prod_example_4 منشور بلا صورة. لماذا يهم: يقرر المتسوق من الصورة والنص بلغته؛ وصفحة المنتج الناقصة تبيع أقل. التوصية: راجع النص المقترح وعدّله إن لزم ثم احفظه. وأضف صورة من صفحة المنتج. يمكن لـالتسويق المساعدة. يمكنك: افتح المنتج. جهّزنا لك: أضف مهمة لإكمال هذا المنتج"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.product_content_check",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Product prod_example_4 is published without a photo.",
+              "ar": "Product prod_example_4 منشور بلا صورة."
+            },
+            "why": {
+              "en": "Shoppers decide from the photo and the text, in their own language; a bare product page sells less.",
+              "ar": "يقرر المتسوق من الصورة والنص بلغته؛ وصفحة المنتج الناقصة تبيع أقل."
+            },
+            "recommend": {
+              "en": "Review the suggested text, edit it if needed, and save it. Add a photo from the product page.",
+              "ar": "راجع النص المقترح وعدّله إن لزم ثم احفظه. وأضف صورة من صفحة المنتج."
+            },
+            "action": {
+              "en": "Open the product.",
+              "ar": "افتح المنتج."
+            },
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_4"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Photos",
+                  "ar": "الصور"
+                },
+                "value": "0"
+              },
+              {
+                "label": {
+                  "en": "Description length",
+                  "ar": "طول الوصف"
+                },
+                "value": "55"
+              },
+              {
+                "label": {
+                  "en": "Arabic name",
+                  "ar": "الاسم بالعربية"
+                },
+                "value": "yes / نعم"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "complete_product_content",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to complete this product",
+                  "ar": "أضف مهمة لإكمال هذا المنتج"
+                },
+                "preview": {
+                  "en": "A task is added to your work list.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Complete the content of Product prod_example_4",
+                  "detail": "Missing: image.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-14T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_example_4"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "complete_product_content",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to complete this product",
+              "ar": "أضف مهمة لإكمال هذا المنتج"
+            },
+            "preview": {
+              "en": "A task is added to your work list.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Complete the content of Product prod_example_4",
+              "detail": "Missing: image.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-14T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_4"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Photos",
+              "ar": "الصور"
+            },
+            "value": "0",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Description length",
+              "ar": "طول الوصف"
+            },
+            "value": "55",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Arabic name",
+              "ar": "الاسم بالعربية"
+            },
+            "value": "yes / نعم",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "catalog.products",
+          "id": "prod_example_4"
+        },
+        "affected_products": [
+          {
+            "id": "prod_example_4",
+            "label": "Product prod_example_4",
+            "missing": [
+              "image"
+            ]
+          }
+        ],
+        "batch_preview": {
+          "total": 1,
+          "products": [
+            {
+              "id": "prod_example_4",
+              "label": "Product prod_example_4",
+              "missing": [
+                "image"
+              ],
+              "suggested_description": null,
+              "suggested_description_ar": null
+            }
+          ],
+          "how": {
+            "en": "Each product has its own prepared action: review and save them one by one, or run them one after the other. Nothing is saved until you run it.",
+            "ar": "لكل منتج إجراء مجهّز خاص به: راجعها واحفظها واحدًا واحدًا أو نفّذها تباعًا. لا يُحفظ شيء حتى تنفذه."
+          }
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.seasonal_campaign_preview",
+      "example": "Bahrain National Day, 5 days ahead",
+      "subjects": [
+        "marketing.seasonal:bh_national_day:2026-12-16"
+      ],
+      "severity": "warning",
+      "title": {
+        "en": "A seasonal moment is close",
+        "ar": "مناسبة موسمية قريبة"
+      },
+      "body": {
+        "en": "Bahrain National Day starts in 5 days (2026-12-16 - 2026-12-17). Why it matters: A prepared campaign and announcement let customers find your products in time. Recommended: Create the draft campaign, review its preview link, then approve scheduling yourself. Your Marketing can help. You can: Open the Commerce Calendar. Prepared for you: Create the draft campaign; Draft the storefront announcement",
+        "ar": "العيد الوطني البحريني بعد 5 أيام (2026-12-16 - 2026-12-17). لماذا يهم: الحملة والإعلان المجهّزان يتيحان للعملاء الوصول إلى منتجاتك في الوقت المناسب. التوصية: أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة. يمكن لـالتسويق المساعدة. يمكنك: افتح تقويم التجارة. جهّزنا لك: أنشئ الحملة المسودة؛ جهّز إعلان المتجر كمسودة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.seasonal_campaign_preview",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Bahrain National Day starts in 5 days (2026-12-16 - 2026-12-17).",
+              "ar": "العيد الوطني البحريني بعد 5 أيام (2026-12-16 - 2026-12-17)."
+            },
+            "why": {
+              "en": "A prepared campaign and announcement let customers find your products in time.",
+              "ar": "الحملة والإعلان المجهّزان يتيحان للعملاء الوصول إلى منتجاتك في الوقت المناسب."
+            },
+            "recommend": {
+              "en": "Create the draft campaign, review its preview link, then approve scheduling yourself.",
+              "ar": "أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة."
+            },
+            "action": {
+              "en": "Open the Commerce Calendar.",
+              "ar": "افتح تقويم التجارة."
+            },
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Dates",
+                  "ar": "التواريخ"
+                },
+                "value": "2026-12-16 - 2026-12-17"
+              },
+              {
+                "label": {
+                  "en": "Days left",
+                  "ar": "الأيام المتبقية"
+                },
+                "value": "5"
+              },
+              {
+                "label": {
+                  "en": "Website",
+                  "ar": "الموقع"
+                },
+                "value": "live / منشور"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "create_draft_campaign",
+                "state": "prepared",
+                "label": {
+                  "en": "Create the draft campaign",
+                  "ar": "أنشئ الحملة المسودة"
+                },
+                "preview": {
+                  "en": "Creates a DRAFT campaign for this moment with a short announcement. It is not scheduled and nothing changes on your store. You can rename it first.",
+                  "ar": "ينشئ حملة مسودة لهذه المناسبة بإعلان قصير. لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا."
+                },
+                "capability": "campaigns.create",
+                "input": {
+                  "title": "Bahrain National Day",
+                  "occurrence_id": "occ_example_bh_national_day",
+                  "pack_id": "bh-national-day",
+                  "pack_version": 1
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Campaign name",
+                      "ar": "اسم الحملة"
+                    },
+                    "min": 1,
+                    "max": 120
+                  }
+                ],
+                "target": {
+                  "screen": "campaigns.list"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "draft_website_announcement",
+                "state": "prepared",
+                "label": {
+                  "en": "Draft the storefront announcement",
+                  "ar": "جهّز إعلان المتجر كمسودة"
+                },
+                "preview": {
+                  "en": "Puts this announcement in your website DRAFT only: \"Celebrating Bahrain National Day with you\". Customers see nothing until you review the preview and approve publishing. Edit the wording in the draft.",
+                  "ar": "يضع هذا الإعلان في مسودة موقعك فقط: «نحتفل معكم بالعيد الوطني البحريني». لا يرى العملاء شيئًا حتى تراجع المعاينة وتوافق على النشر. عدّل الصياغة في المسودة."
+                },
+                "capability": "website.update_draft",
+                "input": {
+                  "patch": {
+                    "announcement": {
+                      "en": "Celebrating Bahrain National Day with you",
+                      "ar": "نحتفل معكم بالعيد الوطني البحريني"
+                    }
+                  },
+                  "assisted_by": "template"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "business.setup"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "create_draft_campaign",
+            "state": "prepared",
+            "label": {
+              "en": "Create the draft campaign",
+              "ar": "أنشئ الحملة المسودة"
+            },
+            "preview": {
+              "en": "Creates a DRAFT campaign for this moment with a short announcement. It is not scheduled and nothing changes on your store. You can rename it first.",
+              "ar": "ينشئ حملة مسودة لهذه المناسبة بإعلان قصير. لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا."
+            },
+            "capability": "campaigns.create",
+            "input": {
+              "title": "Bahrain National Day",
+              "occurrence_id": "occ_example_bh_national_day",
+              "pack_id": "bh-national-day",
+              "pack_version": 1
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Campaign name",
+                  "ar": "اسم الحملة"
+                },
+                "min": 1,
+                "max": 120
+              }
+            ],
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "draft_website_announcement",
+            "state": "prepared",
+            "label": {
+              "en": "Draft the storefront announcement",
+              "ar": "جهّز إعلان المتجر كمسودة"
+            },
+            "preview": {
+              "en": "Puts this announcement in your website DRAFT only: \"Celebrating Bahrain National Day with you\". Customers see nothing until you review the preview and approve publishing. Edit the wording in the draft.",
+              "ar": "يضع هذا الإعلان في مسودة موقعك فقط: «نحتفل معكم بالعيد الوطني البحريني». لا يرى العملاء شيئًا حتى تراجع المعاينة وتوافق على النشر. عدّل الصياغة في المسودة."
+            },
+            "capability": "website.update_draft",
+            "input": {
+              "patch": {
+                "announcement": {
+                  "en": "Celebrating Bahrain National Day with you",
+                  "ar": "نحتفل معكم بالعيد الوطني البحريني"
+                }
+              },
+              "assisted_by": "template"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "business.setup"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Dates",
+              "ar": "التواريخ"
+            },
+            "value": "2026-12-16 - 2026-12-17",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days left",
+              "ar": "الأيام المتبقية"
+            },
+            "value": "5",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Website",
+              "ar": "الموقع"
+            },
+            "value": "live / منشور",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "campaigns.list"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.seasonal_campaign_preview",
+      "example": "Ramadan (approximate date)",
+      "subjects": [
+        "marketing.seasonal:ramadan:2027-02-08"
+      ],
+      "severity": "warning",
+      "title": {
+        "en": "A seasonal moment is close",
+        "ar": "مناسبة موسمية قريبة"
+      },
+      "body": {
+        "en": "Ramadan starts in 12 days (2027-02-08 - 2027-03-08). Why it matters: A prepared campaign and announcement let customers find your products in time. Approximate: the date depends on the moon sighting or is not yet confirmed. Check it before you announce it. Recommended: Create the draft campaign, review its preview link, then approve scheduling yourself. Your Marketing can help. You can: Open the Commerce Calendar. Prepared for you: Create the draft campaign; Draft the storefront announcement",
+        "ar": "رمضان بعد 12 أيام (2027-02-08 - 2027-03-08). لماذا يهم: الحملة والإعلان المجهّزان يتيحان للعملاء الوصول إلى منتجاتك في الوقت المناسب. تقريبي: يعتمد التاريخ على رؤية الهلال أو لم يُؤكَّد بعد. تحقق منه قبل الإعلان. التوصية: أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة. يمكن لـالتسويق المساعدة. يمكنك: افتح تقويم التجارة. جهّزنا لك: أنشئ الحملة المسودة؛ جهّز إعلان المتجر كمسودة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.seasonal_campaign_preview",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Ramadan starts in 12 days (2027-02-08 - 2027-03-08).",
+              "ar": "رمضان بعد 12 أيام (2027-02-08 - 2027-03-08)."
+            },
+            "why": {
+              "en": "A prepared campaign and announcement let customers find your products in time. Approximate: the date depends on the moon sighting or is not yet confirmed. Check it before you announce it.",
+              "ar": "الحملة والإعلان المجهّزان يتيحان للعملاء الوصول إلى منتجاتك في الوقت المناسب. تقريبي: يعتمد التاريخ على رؤية الهلال أو لم يُؤكَّد بعد. تحقق منه قبل الإعلان."
+            },
+            "recommend": {
+              "en": "Create the draft campaign, review its preview link, then approve scheduling yourself.",
+              "ar": "أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة."
+            },
+            "action": {
+              "en": "Open the Commerce Calendar.",
+              "ar": "افتح تقويم التجارة."
+            },
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Dates",
+                  "ar": "التواريخ"
+                },
+                "value": "2027-02-08 - 2027-03-08 (approximate / تقريبي)"
+              },
+              {
+                "label": {
+                  "en": "Days left",
+                  "ar": "الأيام المتبقية"
+                },
+                "value": "12"
+              },
+              {
+                "label": {
+                  "en": "Website",
+                  "ar": "الموقع"
+                },
+                "value": "live / منشور"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "create_draft_campaign",
+                "state": "prepared",
+                "label": {
+                  "en": "Create the draft campaign",
+                  "ar": "أنشئ الحملة المسودة"
+                },
+                "preview": {
+                  "en": "Creates a DRAFT campaign for this moment with a short announcement. It is not scheduled and nothing changes on your store. You can rename it first.",
+                  "ar": "ينشئ حملة مسودة لهذه المناسبة بإعلان قصير. لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا."
+                },
+                "capability": "campaigns.create",
+                "input": {
+                  "title": "Ramadan",
+                  "occurrence_id": "occ_example_ramadan",
+                  "overlay": {
+                    "announcement": {
+                      "en": "Ramadan Kareem",
+                      "ar": "رمضان كريم"
+                    }
+                  }
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Campaign name",
+                      "ar": "اسم الحملة"
+                    },
+                    "min": 1,
+                    "max": 120
+                  }
+                ],
+                "target": {
+                  "screen": "campaigns.list"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "draft_website_announcement",
+                "state": "prepared",
+                "label": {
+                  "en": "Draft the storefront announcement",
+                  "ar": "جهّز إعلان المتجر كمسودة"
+                },
+                "preview": {
+                  "en": "Puts this announcement in your website DRAFT only: \"Ramadan Kareem\". Customers see nothing until you review the preview and approve publishing. Edit the wording in the draft.",
+                  "ar": "يضع هذا الإعلان في مسودة موقعك فقط: «رمضان كريم». لا يرى العملاء شيئًا حتى تراجع المعاينة وتوافق على النشر. عدّل الصياغة في المسودة."
+                },
+                "capability": "website.update_draft",
+                "input": {
+                  "patch": {
+                    "announcement": {
+                      "en": "Ramadan Kareem",
+                      "ar": "رمضان كريم"
+                    }
+                  },
+                  "assisted_by": "template"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "business.setup"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "create_draft_campaign",
+            "state": "prepared",
+            "label": {
+              "en": "Create the draft campaign",
+              "ar": "أنشئ الحملة المسودة"
+            },
+            "preview": {
+              "en": "Creates a DRAFT campaign for this moment with a short announcement. It is not scheduled and nothing changes on your store. You can rename it first.",
+              "ar": "ينشئ حملة مسودة لهذه المناسبة بإعلان قصير. لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا."
+            },
+            "capability": "campaigns.create",
+            "input": {
+              "title": "Ramadan",
+              "occurrence_id": "occ_example_ramadan",
+              "overlay": {
+                "announcement": {
+                  "en": "Ramadan Kareem",
+                  "ar": "رمضان كريم"
+                }
+              }
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Campaign name",
+                  "ar": "اسم الحملة"
+                },
+                "min": 1,
+                "max": 120
+              }
+            ],
+            "target": {
+              "screen": "campaigns.list"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "draft_website_announcement",
+            "state": "prepared",
+            "label": {
+              "en": "Draft the storefront announcement",
+              "ar": "جهّز إعلان المتجر كمسودة"
+            },
+            "preview": {
+              "en": "Puts this announcement in your website DRAFT only: \"Ramadan Kareem\". Customers see nothing until you review the preview and approve publishing. Edit the wording in the draft.",
+              "ar": "يضع هذا الإعلان في مسودة موقعك فقط: «رمضان كريم». لا يرى العملاء شيئًا حتى تراجع المعاينة وتوافق على النشر. عدّل الصياغة في المسودة."
+            },
+            "capability": "website.update_draft",
+            "input": {
+              "patch": {
+                "announcement": {
+                  "en": "Ramadan Kareem",
+                  "ar": "رمضان كريم"
+                }
+              },
+              "assisted_by": "template"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "business.setup"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Dates",
+              "ar": "التواريخ"
+            },
+            "value": "2027-02-08 - 2027-03-08 (approximate / تقريبي)",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days left",
+              "ar": "الأيام المتبقية"
+            },
+            "value": "12",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Website",
+              "ar": "الموقع"
+            },
+            "value": "live / منشور",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "campaigns.list"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.campaign_review",
+      "example": "draft campaign waiting",
+      "subjects": [
+        "marketing.campaign_review:cmp_example_1:2"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "A campaign is ready to review",
+        "ar": "حملة جاهزة للمراجعة"
+      },
+      "body": {
+        "en": "The campaign \"Bahrain National Day\" is a draft (2026-12-16 to 2026-12-18). Why it matters: A draft shows nothing to customers; it only runs once you approve it. Recommended: Open the preview link, check it in English and Arabic on your phone, then approve scheduling. Your Marketing can help. You can: Open the campaign. Prepared for you: Create a private preview link; Approve and schedule this campaign",
+        "ar": "الحملة «Bahrain National Day» مسودة (2026-12-16 إلى 2026-12-18). لماذا يهم: المسودة لا تظهر للعملاء؛ ولا تعمل إلا بعد موافقتك. التوصية: افتح رابط المعاينة وافحصها بالعربية والإنجليزية على هاتفك ثم وافق على الجدولة. يمكن لـالتسويق المساعدة. يمكنك: افتح الحملة. جهّزنا لك: أنشئ رابط معاينة خاصًا؛ وافق على الحملة وجدولها"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.campaign_review",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The campaign \"Bahrain National Day\" is a draft (2026-12-16 to 2026-12-18).",
+              "ar": "الحملة «Bahrain National Day» مسودة (2026-12-16 إلى 2026-12-18)."
+            },
+            "why": {
+              "en": "A draft shows nothing to customers; it only runs once you approve it.",
+              "ar": "المسودة لا تظهر للعملاء؛ ولا تعمل إلا بعد موافقتك."
+            },
+            "recommend": {
+              "en": "Open the preview link, check it in English and Arabic on your phone, then approve scheduling.",
+              "ar": "افتح رابط المعاينة وافحصها بالعربية والإنجليزية على هاتفك ثم وافق على الجدولة."
+            },
+            "action": {
+              "en": "Open the campaign.",
+              "ar": "افتح الحملة."
+            },
+            "target": {
+              "screen": "campaigns.list",
+              "id": "cmp_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Starts",
+                  "ar": "تبدأ"
+                },
+                "value": "2026-12-16"
+              },
+              {
+                "label": {
+                  "en": "Ends",
+                  "ar": "تنتهي"
+                },
+                "value": "2026-12-18"
+              },
+              {
+                "label": {
+                  "en": "Revision",
+                  "ar": "النسخة"
+                },
+                "value": "2"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "campaign_preview_link",
+                "state": "prepared",
+                "label": {
+                  "en": "Create a private preview link",
+                  "ar": "أنشئ رابط معاينة خاصًا"
+                },
+                "preview": {
+                  "en": "Creates a private link, valid for 24 hours, that shows your published website with this campaign. Nothing is scheduled or changed.",
+                  "ar": "ينشئ رابطًا خاصًا صالحًا 24 ساعة يعرض موقعك المنشور مع هذه الحملة. لا يُجدول ولا يتغير شيء."
+                },
+                "capability": "campaigns.preview_link",
+                "input": {
+                  "id": "cmp_example_1"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "campaigns.list",
+                  "id": "cmp_example_1"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "schedule_campaign",
+                "state": "prepared",
+                "label": {
+                  "en": "Approve and schedule this campaign",
+                  "ar": "وافق على الحملة وجدولها"
+                },
+                "preview": {
+                  "en": "Approves exactly this version of the campaign and schedules it for its dates. It is refused if the campaign changes first.",
+                  "ar": "يوافق على هذه النسخة بالضبط من الحملة ويجدولها في موعدها. يُرفض إن تغيّرت الحملة قبل ذلك."
+                },
+                "capability": "campaigns.schedule",
+                "input": {
+                  "id": "cmp_example_1",
+                  "if_revision": 2
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "campaigns.list",
+                  "id": "cmp_example_1"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "campaign_preview_link",
+            "state": "prepared",
+            "label": {
+              "en": "Create a private preview link",
+              "ar": "أنشئ رابط معاينة خاصًا"
+            },
+            "preview": {
+              "en": "Creates a private link, valid for 24 hours, that shows your published website with this campaign. Nothing is scheduled or changed.",
+              "ar": "ينشئ رابطًا خاصًا صالحًا 24 ساعة يعرض موقعك المنشور مع هذه الحملة. لا يُجدول ولا يتغير شيء."
+            },
+            "capability": "campaigns.preview_link",
+            "input": {
+              "id": "cmp_example_1"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "campaigns.list",
+              "id": "cmp_example_1"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "schedule_campaign",
+            "state": "prepared",
+            "label": {
+              "en": "Approve and schedule this campaign",
+              "ar": "وافق على الحملة وجدولها"
+            },
+            "preview": {
+              "en": "Approves exactly this version of the campaign and schedules it for its dates. It is refused if the campaign changes first.",
+              "ar": "يوافق على هذه النسخة بالضبط من الحملة ويجدولها في موعدها. يُرفض إن تغيّرت الحملة قبل ذلك."
+            },
+            "capability": "campaigns.schedule",
+            "input": {
+              "id": "cmp_example_1",
+              "if_revision": 2
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "campaigns.list",
+              "id": "cmp_example_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Starts",
+              "ar": "تبدأ"
+            },
+            "value": "2026-12-16",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Ends",
+              "ar": "تنتهي"
+            },
+            "value": "2026-12-18",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Revision",
+              "ar": "النسخة"
+            },
+            "value": "2",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "campaigns.list",
+          "id": "cmp_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.website_draft_review",
+      "example": "website draft with unpublished changes",
+      "subjects": [
+        "marketing.website_draft:rev_example"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "Website changes are waiting",
+        "ar": "تغييرات الموقع بانتظارك"
+      },
+      "body": {
+        "en": "Your website draft has changes that are not live (made in the app: announcement). Why it matters: Customers still see the old version until you approve publishing. Recommended: Open the preview link, check it on your phone in both languages, then approve publishing or discard the changes. Your Marketing can help. You can: Open the website. Prepared for you: Create a private preview link; Approve publishing",
+        "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق). لماذا يهم: ما زال العملاء يرون النسخة القديمة حتى توافق على النشر. التوصية: افتح رابط المعاينة وافحصه على هاتفك باللغتين ثم وافق على النشر أو تجاهل التغييرات. يمكن لـالتسويق المساعدة. يمكنك: افتح الموقع. جهّزنا لك: أنشئ رابط معاينة خاصًا؛ وافق على النشر"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.website_draft_review",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Your website draft has changes that are not live (made in the app: announcement).",
+              "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق)."
+            },
+            "why": {
+              "en": "Customers still see the old version until you approve publishing.",
+              "ar": "ما زال العملاء يرون النسخة القديمة حتى توافق على النشر."
+            },
+            "recommend": {
+              "en": "Open the preview link, check it on your phone in both languages, then approve publishing or discard the changes.",
+              "ar": "افتح رابط المعاينة وافحصه على هاتفك باللغتين ثم وافق على النشر أو تجاهل التغييرات."
+            },
+            "action": {
+              "en": "Open the website.",
+              "ar": "افتح الموقع."
+            },
+            "target": {
+              "screen": "business.setup"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Live version",
+                  "ar": "النسخة المنشورة"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "Changed",
+                  "ar": "ما تغيّر"
+                },
+                "value": "announcement"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "website_preview_link",
+                "state": "prepared",
+                "label": {
+                  "en": "Create a private preview link",
+                  "ar": "أنشئ رابط معاينة خاصًا"
+                },
+                "preview": {
+                  "en": "Creates a private link, valid for 24 hours, that shows the draft exactly as customers would see it. Nothing is published.",
+                  "ar": "ينشئ رابطًا خاصًا صالحًا 24 ساعة يعرض المسودة كما سيراها العملاء. لا يُنشر شيء."
+                },
+                "capability": "website.preview_link",
+                "input": {},
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "business.setup"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "publish_website",
+                "state": "prepared",
+                "label": {
+                  "en": "Approve publishing",
+                  "ar": "وافق على النشر"
+                },
+                "preview": {
+                  "en": "Publishes the current draft as a new version visible to customers. Only approve after you have checked the preview.",
+                  "ar": "ينشر المسودة الحالية كنسخة جديدة يراها العملاء. لا توافق إلا بعد فحص المعاينة."
+                },
+                "capability": "website.publish",
+                "input": {
+                  "note": "Reviewed from Noor's notification"
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "business.setup"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "website_preview_link",
+            "state": "prepared",
+            "label": {
+              "en": "Create a private preview link",
+              "ar": "أنشئ رابط معاينة خاصًا"
+            },
+            "preview": {
+              "en": "Creates a private link, valid for 24 hours, that shows the draft exactly as customers would see it. Nothing is published.",
+              "ar": "ينشئ رابطًا خاصًا صالحًا 24 ساعة يعرض المسودة كما سيراها العملاء. لا يُنشر شيء."
+            },
+            "capability": "website.preview_link",
+            "input": {},
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "business.setup"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "publish_website",
+            "state": "prepared",
+            "label": {
+              "en": "Approve publishing",
+              "ar": "وافق على النشر"
+            },
+            "preview": {
+              "en": "Publishes the current draft as a new version visible to customers. Only approve after you have checked the preview.",
+              "ar": "ينشر المسودة الحالية كنسخة جديدة يراها العملاء. لا توافق إلا بعد فحص المعاينة."
+            },
+            "capability": "website.publish",
+            "input": {
+              "note": "Reviewed from Noor's notification"
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "business.setup"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Live version",
+              "ar": "النسخة المنشورة"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Changed",
+              "ar": "ما تغيّر"
+            },
+            "value": "announcement",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "business.setup"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.storefront_health",
+      "example": "published site not refreshed",
+      "subjects": [
+        "marketing.storefront:stale"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "Your storefront needs attention",
+        "ar": "واجهة متجرك تحتاج إلى اهتمام"
+      },
+      "body": {
+        "en": "Your website was last published 132 days ago. Why it matters: A storefront that never changes looks abandoned, and seasonal moments and new products are missing from it. Recommended: Refresh the announcement, the featured products and the photos, then publish. Your Marketing can help. You can: Open the website. Prepared for you: Add a task for this",
+        "ar": "آخر نشر لموقعك كان قبل 132 يومًا. لماذا يهم: المتجر الذي لا يتغير يبدو مهجورًا، وتغيب عنه المواسم والمنتجات الجديدة. التوصية: حدّث الإعلان والمنتجات المميزة والصور ثم انشر. يمكن لـالتسويق المساعدة. يمكنك: افتح الموقع. جهّزنا لك: أضف مهمة لهذا"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.storefront_health",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Your website was last published 132 days ago.",
+              "ar": "آخر نشر لموقعك كان قبل 132 يومًا."
+            },
+            "why": {
+              "en": "A storefront that never changes looks abandoned, and seasonal moments and new products are missing from it.",
+              "ar": "المتجر الذي لا يتغير يبدو مهجورًا، وتغيب عنه المواسم والمنتجات الجديدة."
+            },
+            "recommend": {
+              "en": "Refresh the announcement, the featured products and the photos, then publish.",
+              "ar": "حدّث الإعلان والمنتجات المميزة والصور ثم انشر."
+            },
+            "action": {
+              "en": "Open the website.",
+              "ar": "افتح الموقع."
+            },
+            "target": {
+              "screen": "business.setup"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Last published",
+                  "ar": "آخر نشر"
+                },
+                "value": "2026-08-01"
+              },
+              {
+                "label": {
+                  "en": "Days ago",
+                  "ar": "قبل (أيام)"
+                },
+                "value": "132"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "fix_stale",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task for this",
+                  "ar": "أضف مهمة لهذا"
+                },
+                "preview": {
+                  "en": "A task is added to your work list.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Refresh the website",
+                  "detail": "The website was last published 132 days ago.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-14T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "business.setup"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "fix_stale",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task for this",
+              "ar": "أضف مهمة لهذا"
+            },
+            "preview": {
+              "en": "A task is added to your work list.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Refresh the website",
+              "detail": "The website was last published 132 days ago.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-14T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "business.setup"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Last published",
+              "ar": "آخر نشر"
+            },
+            "value": "2026-08-01",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days ago",
+              "ar": "قبل (أيام)"
+            },
+            "value": "132",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "business.setup"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.seasonal_offer_draft",
+      "example": "draft offer where a maximum discount is set",
+      "subjects": [
+        "marketing.seasonal_offer:bh_national_day:2026-12-16"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "A seasonal offer can be prepared",
+        "ar": "يمكن تجهيز عرض موسمي"
+      },
+      "body": {
+        "en": "A draft discount code of 15% is ready to prepare for Bahrain National Day. Why it matters: You allowed offers up to this level. The margin is unknown because Sedra has no cost prices; check it before you activate the code. Recommended: Create the draft, then decide whether to activate it. Your Marketing can help. You can: Open promotions. Prepared for you: Create the draft discount code",
+        "ar": "رمز خصم مسودة بنسبة 15% جاهز للتجهيز لمناسبة العيد الوطني البحريني. لماذا يهم: سمحت بعروض حتى هذا المستوى. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز. التوصية: أنشئ المسودة ثم قرر هل تفعّلها. يمكن لـالتسويق المساعدة. يمكنك: افتح العروض. جهّزنا لك: أنشئ رمز الخصم كمسودة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.seasonal_offer_draft",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A draft discount code of 15% is ready to prepare for Bahrain National Day.",
+              "ar": "رمز خصم مسودة بنسبة 15% جاهز للتجهيز لمناسبة العيد الوطني البحريني."
+            },
+            "why": {
+              "en": "You allowed offers up to this level. The margin is unknown because Sedra has no cost prices; check it before you activate the code.",
+              "ar": "سمحت بعروض حتى هذا المستوى. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز."
+            },
+            "recommend": {
+              "en": "Create the draft, then decide whether to activate it.",
+              "ar": "أنشئ المسودة ثم قرر هل تفعّلها."
+            },
+            "action": {
+              "en": "Open promotions.",
+              "ar": "افتح العروض."
+            },
+            "target": {
+              "screen": "promotions.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Offer up to",
+                  "ar": "عرض حتى"
+                },
+                "value": "15%"
+              },
+              {
+                "label": {
+                  "en": "Code",
+                  "ar": "الرمز"
+                },
+                "value": "BH-NATIONAL-DAY-2026"
+              },
+              {
+                "label": {
+                  "en": "Margin",
+                  "ar": "الهامش"
+                },
+                "value": "unknown / غير معروف"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "create_draft_promotion",
+                "state": "prepared",
+                "label": {
+                  "en": "Create the draft discount code",
+                  "ar": "أنشئ رمز الخصم كمسودة"
+                },
+                "preview": {
+                  "en": "Creates the code BH-NATIONAL-DAY-2026 (15% off the order) as a DRAFT. It lowers no price until you activate it.",
+                  "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 15% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
+                },
+                "capability": "promotions.create",
+                "input": {
+                  "code": "BH-NATIONAL-DAY-2026",
+                  "type": "percentage",
+                  "value": 15,
+                  "activate": false
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "promotions.list"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "create_draft_promotion",
+            "state": "prepared",
+            "label": {
+              "en": "Create the draft discount code",
+              "ar": "أنشئ رمز الخصم كمسودة"
+            },
+            "preview": {
+              "en": "Creates the code BH-NATIONAL-DAY-2026 (15% off the order) as a DRAFT. It lowers no price until you activate it.",
+              "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 15% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
+            },
+            "capability": "promotions.create",
+            "input": {
+              "code": "BH-NATIONAL-DAY-2026",
+              "type": "percentage",
+              "value": 15,
+              "activate": false
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "promotions.list"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Offer up to",
+              "ar": "عرض حتى"
+            },
+            "value": "15%",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Code",
+              "ar": "الرمز"
+            },
+            "value": "BH-NATIONAL-DAY-2026",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Margin",
+              "ar": "الهامش"
+            },
+            "value": "unknown / غير معروف",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "promotions.list"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.promotion_performance",
+      "example": "active code nobody used",
+      "subjects": [
+        "marketing.promotion_unused:promo_example_1"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "A discount code is not being used",
+        "ar": "رمز خصم غير مستخدم"
+      },
+      "body": {
+        "en": "The discount code EXAMPLE-SPRING10 was not used in 30 days. Why it matters: An active code nobody uses adds nothing; if it leaks it can still lower prices. Recommended: Turn it off, or relaunch it with a campaign. Your Marketing can help. You can: Open promotions. Prepared for you: Turn this code off",
+        "ar": "رمز الخصم EXAMPLE-SPRING10 لم يُستخدم خلال 30 يومًا. لماذا يهم: الرمز الفعّال الذي لا يستخدمه أحد لا يضيف شيئًا؛ وإن تسرّب فقد يخفض الأسعار. التوصية: أوقفه أو أعد إطلاقه ضمن حملة. يمكن لـالتسويق المساعدة. يمكنك: افتح العروض. جهّزنا لك: أوقف هذا الرمز"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.promotion_performance",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The discount code EXAMPLE-SPRING10 was not used in 30 days.",
+              "ar": "رمز الخصم EXAMPLE-SPRING10 لم يُستخدم خلال 30 يومًا."
+            },
+            "why": {
+              "en": "An active code nobody uses adds nothing; if it leaks it can still lower prices.",
+              "ar": "الرمز الفعّال الذي لا يستخدمه أحد لا يضيف شيئًا؛ وإن تسرّب فقد يخفض الأسعار."
+            },
+            "recommend": {
+              "en": "Turn it off, or relaunch it with a campaign.",
+              "ar": "أوقفه أو أعد إطلاقه ضمن حملة."
+            },
+            "action": {
+              "en": "Open promotions.",
+              "ar": "افتح العروض."
+            },
+            "target": {
+              "screen": "promotions.list"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Code",
+                  "ar": "الرمز"
+                },
+                "value": "EXAMPLE-SPRING10"
+              },
+              {
+                "label": {
+                  "en": "Orders in the period",
+                  "ar": "الطلبات في الفترة"
+                },
+                "value": "0"
+              },
+              {
+                "label": {
+                  "en": "Created",
+                  "ar": "أُنشئ"
+                },
+                "value": "2026-08-01"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "deactivate_promotion",
+                "state": "prepared",
+                "label": {
+                  "en": "Turn this code off",
+                  "ar": "أوقف هذا الرمز"
+                },
+                "preview": {
+                  "en": "Sets EXAMPLE-SPRING10 to inactive. Customers can no longer use it; you can turn it on again.",
+                  "ar": "يجعل EXAMPLE-SPRING10 غير فعّال. لا يستطيع العملاء استخدامه، ويمكنك تفعيله من جديد."
+                },
+                "capability": "promotions.set_status",
+                "input": {
+                  "id": "promo_example_1",
+                  "status": "inactive"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "promotions.list"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "deactivate_promotion",
+            "state": "prepared",
+            "label": {
+              "en": "Turn this code off",
+              "ar": "أوقف هذا الرمز"
+            },
+            "preview": {
+              "en": "Sets EXAMPLE-SPRING10 to inactive. Customers can no longer use it; you can turn it on again.",
+              "ar": "يجعل EXAMPLE-SPRING10 غير فعّال. لا يستطيع العملاء استخدامه، ويمكنك تفعيله من جديد."
+            },
+            "capability": "promotions.set_status",
+            "input": {
+              "id": "promo_example_1",
+              "status": "inactive"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "promotions.list"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Code",
+              "ar": "الرمز"
+            },
+            "value": "EXAMPLE-SPRING10",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Orders in the period",
+              "ar": "الطلبات في الفترة"
+            },
+            "value": "0",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Created",
+              "ar": "أُنشئ"
+            },
+            "value": "2026-08-01",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "promotions.list"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.sales_opportunities",
+      "example": "product with rising sales",
+      "subjects": [
+        "marketing.rising_product:prod_example_5"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "A product is worth promoting",
+        "ar": "منتج يستحق الترويج"
+      },
+      "body": {
+        "en": "Rose box sold 12 units in 30 days, 200% more than before. Why it matters: Rising demand is the cheapest time to put a product in front of more customers. Recommended: Feature it in your next campaign or on the home page. Your Marketing can help. You can: Open the product. Prepared for you: Add a task to feature this product",
+        "ar": "Rose box بيعت منه 12 وحدة خلال 30 يومًا، بزيادة 200% عن قبل. لماذا يهم: ارتفاع الطلب هو أرخص وقت لعرض المنتج على مزيد من العملاء. التوصية: أبرزه في حملتك القادمة أو في الصفحة الرئيسية. يمكن لـالتسويق المساعدة. يمكنك: افتح المنتج. جهّزنا لك: أضف مهمة لإبراز هذا المنتج"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.sales_opportunities",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Rose box sold 12 units in 30 days, 200% more than before.",
+              "ar": "Rose box بيعت منه 12 وحدة خلال 30 يومًا، بزيادة 200% عن قبل."
+            },
+            "why": {
+              "en": "Rising demand is the cheapest time to put a product in front of more customers.",
+              "ar": "ارتفاع الطلب هو أرخص وقت لعرض المنتج على مزيد من العملاء."
+            },
+            "recommend": {
+              "en": "Feature it in your next campaign or on the home page.",
+              "ar": "أبرزه في حملتك القادمة أو في الصفحة الرئيسية."
+            },
+            "action": {
+              "en": "Open the product.",
+              "ar": "افتح المنتج."
+            },
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_5"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Units, last 30 days",
+                  "ar": "الوحدات، آخر 30 يومًا"
+                },
+                "value": "12",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Units, 30 days before",
+                  "ar": "الوحدات، الـ 30 يومًا قبلها"
+                },
+                "value": "4",
+                "source": "commerce_estimate"
+              },
+              {
+                "label": {
+                  "en": "Stock",
+                  "ar": "المخزون"
+                },
+                "value": "in_stock"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "feature_rising_product",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to feature this product",
+                  "ar": "أضف مهمة لإبراز هذا المنتج"
+                },
+                "preview": {
+                  "en": "A task is added to your work list.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Feature Rose box",
+                  "detail": "Rose box sold 12 units in 30 days against 4 before.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-14T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-18T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "catalog.products",
+                  "id": "prod_example_5"
+                }
+              }
+            ],
+            "specialist": "marketing"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "feature_rising_product",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to feature this product",
+              "ar": "أضف مهمة لإبراز هذا المنتج"
+            },
+            "preview": {
+              "en": "A task is added to your work list.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Feature Rose box",
+              "detail": "Rose box sold 12 units in 30 days against 4 before.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-14T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-18T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "catalog.products",
+              "id": "prod_example_5"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Units, last 30 days",
+              "ar": "الوحدات، آخر 30 يومًا"
+            },
+            "value": "12",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Units, 30 days before",
+              "ar": "الوحدات، الـ 30 يومًا قبلها"
+            },
+            "value": "4",
+            "source": "commerce_estimate",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Stock",
+              "ar": "المخزون"
+            },
+            "value": "in_stock",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "marketing",
+        "target": {
+          "screen": "catalog.products",
+          "id": "prod_example_5"
+        }
+      }
+    },
+    {
+      "skill_key": "marketing.seasonal_outlook",
+      "example": "monthly outlook",
+      "subjects": [
+        "scheduled"
+      ],
+      "severity": "info",
+      "title": {
+        "en": "Seasonal moments ahead",
+        "ar": "مناسبات موسمية قادمة"
+      },
+      "body": {
+        "en": "Bahrain National Day: 2026-12-16 - 2026-12-17, in 5 days. Ramadan: 2027-02-08 - 2027-03-08 (approximate), in 59 days. Approximate: the date depends on the moon sighting or is not yet confirmed. Check it before you announce it.",
+        "ar": "العيد الوطني البحريني: 2026-12-16 - 2026-12-17، بعد 5 يومًا. رمضان: 2027-02-08 - 2027-03-08 (تقريبي)، بعد 59 يومًا. تقريبي: يعتمد التاريخ على رؤية الهلال أو لم يُؤكَّد بعد. تحقق منه قبل الإعلان."
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "marketing",
+        "skill_key": "marketing.seasonal_outlook",
+        "route": "business.workforce.specialist",
+        "target": {
+          "screen": "campaigns.list"
+        },
+        "related_specialist": "marketing",
+        "moments": [
+          {
+            "key": "bh_national_day",
+            "name": {
+              "en": "Bahrain National Day",
+              "ar": "العيد الوطني البحريني"
+            },
+            "starts_on": "2026-12-16",
+            "ends_on": "2026-12-17",
+            "days_until": 5,
+            "approximate": false
+          },
+          {
+            "key": "ramadan",
+            "name": {
+              "en": "Ramadan",
+              "ar": "رمضان"
+            },
+            "starts_on": "2027-02-08",
+            "ends_on": "2027-03-08",
+            "days_until": 59,
+            "approximate": true
+          }
+        ]
+      }
+    }
+  ]
+}
