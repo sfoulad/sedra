@@ -14,7 +14,7 @@ and human approval.
 
 **Decision.**
 
-1. **Five layers, in this order of preference:** Core deterministic engines (L0), Apple on-device Foundation Models (L1), Apple
+1. **Six layers (L0 to L5), in this order of preference:** Core deterministic engines (L0), Apple on-device Foundation Models (L1), Apple
    on-device frameworks such as Vision, Speech and Natural Language (L2), one specialised downloadable model (L3, today Qwen3
    1.7B), Apple PCC (L4, by exception), external providers behind Core's provider interface (L5, Sedra-run product intelligence only).
 2. **The deterministic result always exists first** and is shown when any model path is absent, refuses, times out or is
@@ -28,8 +28,8 @@ and human approval.
    Arabic drafting for editable fields is owner decision D1.
 6. **Model admission.** Specialised Hugging Face models are rejected by default and admitted only through the gates in plan
    section 10 (need, margin, licence, size, runtime, pinned hashes, no remote code, red-team, zero cost).
-7. **Additive contracts.** No existing enum value is added or changed. New optional fields are proposed for Core (`engine` on
-   usage events, closed label lists per skill, extraction and proposal input schemas, `provider.describe()`), each marked
+7. **Additive contracts.** No existing enum value is added or changed. New optional fields are proposed for Core (`engine` as a closed enum on
+   usage events, `assisted_by` on prepared-action runs, closed label lists per skill, extraction and proposal input schemas, `provider.describe()`), each marked
    "proposed" until Core agrees.
 8. **Cost.** Zero additional spend: K0 and K1 only for the first phases; PCC only if the owner enrols and while Apple charges
    nothing; any fee, paid service or use of product credits for development or evaluation needs a new owner decision.

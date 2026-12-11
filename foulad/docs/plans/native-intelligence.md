@@ -25,7 +25,7 @@ Core code is merged on `origin/foulad/main`; the doc status lines in `apple-fm.m
 
 | Area | What exists | Where | Gap this plan addresses |
 | --- | --- | --- | --- |
-| Foundation Models wording | `TextGenerating` protocol, `FoundationModelsTextGenerator`, `WordingGuard` (rejects invented numbers, currencies, direction, links, markup), deterministic fallback, one session per request, lazy load | Apple `Office/Workforce/LocalIntelligence.swift` | Wording only for 6 tasks (`dailyBriefing`, `weeklyReview`, `monthEnd`, `productDescription`, `websiteChange`, `campaignBrief`, `spokenAnswer`) on 15 local skills; not mapped to Core's 76 |
+| Foundation Models wording | `TextGenerating` protocol, `FoundationModelsTextGenerator`, `WordingGuard` (rejects invented numbers, currencies, direction, links, markup), deterministic fallback, one session per request, lazy load | Apple `Office/Workforce/LocalIntelligence.swift` | Wording only for seven tasks (`dailyBriefing`, `weeklyReview`, `monthEnd`, `productDescription`, `websiteChange`, `campaignBrief`, `spokenAnswer`: seven wording tasks) on 15 local skills; not mapped to Core's 76 |
 | Structured generation | `@Generable` skill chooser (`ModelDecision`), guided generation for website instruction edits (`GeneratedInstructionEdit`, iOS 27) | Apple `FoundationModelsUnderstanding.swift`, `Merchant/Website/OnDeviceInstructionInterpreter.swift` | No general schema contract for prepared-action fields |
 | Local multilingual model | "Advanced Intelligence": Qwen3 1.7B 4-bit (MLX, Apache-2.0, 968 MB, pinned revision and SHA-256 manifest, download from Hugging Face, later models.sedra.one). Chooses a read-only skill only; 22/25 English, 18/25 Gulf Arabic on a Mac; not offered under about 6 GB RAM | Apple `LocalModel/*`, `docs/BACKLOG.md` | Not run on an iPhone before Build 17; no generation use |
 | Engine selection | `UnderstandingEngineSelection`: Apple model, then local model, then keywords; explicit choice never falls to another engine | Apple `LocalModelEngines.swift` | Same shape reused for routing (section 2) |
@@ -103,8 +103,15 @@ a cloud path (existing Core rule: "fallback says what to do if the chosen path f
 
 Selection and consent are recorded as counts through `ai.device_usage.record` (closed enums, no text). Because the existing
 enums (`path`, `assisted_by`, `provider`, `model`, `outcome`) cannot name PCC, Qwen or OCR, new values are not added to existing
-enums (a new enum value in a response is not safely additive for old clients). Proposed instead, optional and ignorable:
-`engine` (string, open vocabulary) on usage events, and `data_class` (section 2.3). Marked "proposed, open for Core".
+enums (a new enum value in a response is not safely additive for old clients). Proposed instead (all "proposed, open for
+Core"): an optional **closed enum** `engine` on usage events (`apple_on_device`, `local_model`, `pcc`, `deterministic`), because
+`ai/device-usage` refuses unknown fields with 400 and stores closed enums and numbers only, so an open string would break its
+no-text rule. Core must deploy this field before the app sends it; until then the app sends the existing fields only.
+Existing usage `task` values are a closed list (`calculation`, `pricing`, `stock`, `scheduling`, `policy`, `validation`,
+`recommendation_selection`, `site_draft`, `section_draft`, `campaign_overlay_draft`, `copy`, `seo`, `summary`,
+`layout_suggestion`, `translation`). Phase 1 records `ni.summarise` and `ni.explain` as `summary` and `ni.draft` as `copy` (both
+already routed on device for English). `classify`, `rank`, `extract` and `intent` have no value and are open for Core
+(`recommendation_selection` is routed always-deterministic, so ranking must not be recorded under it).
 
 ### 2.3 Data classification per layer
 
@@ -128,7 +135,7 @@ in `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` stay
 | Item | Rule |
 | --- | --- |
 | Consent | Device layers need none beyond OS permissions (camera, microphone, speech) and the person opening the feature. L4 needs a per-task-class, per-business, revocable consent by a person with the role that could run the task. L5 stays as in Core (allow-list, eligibility) |
-| Audit | Every proposal that reaches Core is an ordinary capability call and is audited with `assisted_by` (device value) and the person as actor. Model identity and engine are recorded as counters (`ai/device-usage`) and, when proposed by Core, on the prepared-action record (`proposed_by_engine`, proposed, open for Core) |
+| Audit | Every proposal that reaches Core is an ordinary capability call audited with the person as actor. `assisted_by` exists today only on website draft writes (`on_device`, `cloud`, `template`, `manual`); `workforce.actions.run` `edits` carry no such marker. Proposed, open for Core: optional closed enum `assisted_by` on `workforce.actions.run` and the capability calls a scan or voice proposal makes, recorded on the action row. Engine use is otherwise counted only through `ai/device-usage` |
 | Approvals | Unchanged. Model output never changes permissions. The person who approves sees the model-filled fields marked "suggested" and can edit them |
 | Deletion | On-device caches (embeddings, OCR text, transcripts) are deleted on sign-out, business switch, "delete device data" and app delete; they are never the system of record |
 
@@ -140,7 +147,7 @@ layer; a test proves L4 and L5 are unreachable when consent is absent; a test pr
 Sources: Apple developer documentation fetched 2026-12-11 (Foundation Models updates, `PrivateCloudComputeLanguageModel`,
 "Supporting languages and locales with Foundation Models", `OCRTool`, `NLContextualEmbedding`, `VNRecognizeTextRequest`) and
 Apple's Apple Intelligence support page (support.apple.com/en-us/121115). "Apple repo" means measurements in
-`sedra-ios` on the iOS 27.2 SDK. Anything not on a fetched page is marked UNVERIFIED.
+`sedra-ios` on the iOS 27.2 SDK. Anything not on a fetched page, including API names mentioned from general knowledge (for example `SpeechAnalyzer`, `DataScannerViewController`, `VNClassifyImageRequest`, `VNGenerateForegroundInstanceMaskRequest`, `NLLanguageRecognizer`, `contextualStrings`), is UNVERIFIED even where a row does not repeat the word.
 
 | Topic | Status | Fact | Plan consequence |
 | --- | --- | --- | --- |
@@ -192,116 +199,121 @@ exactly as `Wording.Source` does today. Arabic output is a template unless D1.
 ### 4.2 Mapping to the 76 deployed Core skills
 
 Legend: S summarise, E explain, D draft (editable fields only), C classify, R rank, "-" none (deterministic only, and why).
-"Core stays" lists what is unchanged. Every skill keeps its lifecycle (`prepared` to `executed`), approvals and navigation
-targets from `workforce-prepared-actions.md`; no skill gains a new capability call. Table is generated from `skills.json`
-(appendix A) and checked for completeness: 76 of 76.
+Every skill keeps its lifecycle (`prepared` to `executed`), approvals and navigation targets from
+`workforce-prepared-actions.md`; no skill gains a new capability call. Key, title, kind and read capabilities are generated
+from `skills.json` and checked for completeness (76 of 76, 76 distinct keys). The Enhance tags and editable fields are
+**hand-assigned** from the per-specialist contracts (`workforce-support-maryam.md`, `workforce-marketing-noor.md`,
+`workforce-sales-intelligence.md`, `workforce-finance-intelligence.md`, `workforce-operations-ali.md`) and must be
+reviewed by Core; a D row is only real where Core lists an `editable[]` field for it. "Read capabilities" are what the skill
+declares; prepared actions use other capabilities (see each contract). Khalid's legacy notices (`manager.daily_briefing`,
+`manager.approvals_watch`, `manager.large_order_review`) carry no `advice[]`: the device wording applies to the local skill
+result, not to the notice.
 
 **Khalid (manager, 12 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `manager.approvals_watch` | Approvals follow-up | monitor | R | reading order or one-line reason; scores unchanged | `approvals.list` capability calls, lifecycle and approvals |
-| `manager.daily_briefing` | Daily briefing | scheduled | S | shorter summary of the notice facts | `reports.daily_briefing` capability calls, lifecycle and approvals |
-| `manager.large_order_review` | Large order review | monitor | E | plain-language "why it matters" from the supporting facts | `orders.list` capability calls, lifecycle and approvals |
-| `manager.team_watch` | Team performance and hand-offs | monitor | S | shorter summary of the notice facts | `workforce.performance.get, memory.assignments.list` capability calls, lifecycle and approvals |
-| `manager.objective_pace_watch` | Objective progress | monitor | E | plain-language "why it matters" from the supporting facts | `memory.objectives.list, memory.objectives.progress, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `manager.sales_anomaly_watch` | Unusual sales days | monitor | E | plain-language "why it matters" from the supporting facts | `reports.sales_summary, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `manager.financial_health_watch` | Financial health | monitor | E | plain-language "why it matters" from the supporting facts | `finance.installments.outstanding, accounting.sync_status, reports.sales_summary, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `manager.setup_readiness` | Setup and accounting readiness | monitor | - | nothing: checklist state | `business.setup.status, accounting.setup_status` capability calls, lifecycle and approvals |
-| `manager.continuity_watch` | Subscription and business continuity | monitor | - | nothing: subscription and verification facts | `subscription.get, business.verification.status` capability calls, lifecycle and approvals |
-| `manager.policy_guard` | Policy check on requests | monitor | - | nothing: policy rule, must stay a rule | `memory.policies.check` capability calls, lifecycle and approvals |
-| `manager.strategic_insights` | Monthly insights | scheduled | S | shorter summary of the notice facts | `reports.sales_summary, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `manager.ledger_financial_insights` | Financial position | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, memory.assignments.save, memory.recommendations.propose` capability calls, lifecycle and approvals |
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `manager.approvals_watch` | Approvals follow-up | monitor | R | reading order or one-line reason; scores unchanged | n/a | `approvals.list` |
+| `manager.daily_briefing` | Daily briefing | scheduled | S | shorter summary of the notice facts | n/a | `reports.daily_briefing` |
+| `manager.large_order_review` | Large order review | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `orders.list` |
+| `manager.team_watch` | Team performance and hand-offs | monitor | S | shorter summary of the notice facts | n/a | `workforce.performance.get, memory.assignments.list` |
+| `manager.objective_pace_watch` | Objective progress | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `memory.objectives.list, memory.objectives.progress, memory.recommendations.propose` |
+| `manager.sales_anomaly_watch` | Unusual sales days | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `reports.sales_summary, memory.recommendations.propose` |
+| `manager.financial_health_watch` | Financial health | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.installments.outstanding, accounting.sync_status, reports.sales_summary, memory.recommendations.propose` |
+| `manager.setup_readiness` | Setup and accounting readiness | monitor | - | nothing: checklist state | n/a | `business.setup.status, accounting.setup_status` |
+| `manager.continuity_watch` | Subscription and business continuity | monitor | - | nothing: subscription and verification facts | n/a | `subscription.get, business.verification.status` |
+| `manager.policy_guard` | Policy check on requests | monitor | - | nothing: policy rule, must stay a rule | n/a | `memory.policies.check` |
+| `manager.strategic_insights` | Monthly insights | scheduled | S | shorter summary of the notice facts | n/a | `reports.sales_summary, memory.recommendations.propose` |
+| `manager.ledger_financial_insights` | Financial position | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, memory.assignments.save, memory.recommendations.propose` |
 
 **Sara (sales, 15 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `sales.preparation_watch` | Order preparation watch | monitor | - | nothing: deadline arithmetic | `orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.discount_impact` | Discount impact | monitor | E | plain-language "why it matters" from the supporting facts | `promotions.performance, reports.sales_summary, finance.erp_report, catalog.products.search, memory.assignments.save, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `sales.receivables_followup` | Payments owed by customers | monitor | D | wording for Core-listed editable text (editable fields only) | `finance.installments.outstanding, finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.customer_opportunities` | Customer opportunities | monitor | R | reading order or one-line reason; scores unchanged | `customers.search, orders.list, finance.erp_report, memory.assignments.save, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `sales.sales_trend` | Sales trend | monitor | S | shorter summary of the notice facts | `reports.sales_summary, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `sales.quotation_followup` | Quotation follow-up | monitor | D | wording for Core-listed editable text (editable fields only) | `finance.quotations.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.daily_demand_outlook` | Tomorrow's demand | scheduled | E | plain-language "why it matters" from the supporting facts | `reports.sales_summary, bookings.calendar, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.vendor_fulfilment_sla` | Vendor fulfilment time | monitor | S | shorter summary of the notice facts | `marketplace.vendor_orders.list, memory.assignments.save, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `sales.booking_reminders` | Appointments needing attention | monitor | D | wording for Core-listed editable text (editable fields only) | `bookings.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.booking_no_show` | Repeated no-shows | monitor | C | label from Core closed list (proposed) | `bookings.list, customers.get, memory.recommendations.propose` capability calls, lifecycle and approvals |
-| `sales.pickup_ready` | Orders ready for pickup | monitor | D | wording for Core-listed editable text (editable fields only) | `orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.cancellation_request` | Cancellation requests | monitor | C | label from Core closed list (proposed) | `orders.customer_requests.list, orders.list` capability calls, lifecycle and approvals |
-| `sales.order_exception_watch` | Order exceptions | monitor | C | label from Core closed list (proposed) | `orders.list, orders.customer_requests.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.delivery_confirmation` | Delivery confirmation | monitor | - | nothing: state check | `orders.list, orders.get, memory.assignments.save` capability calls, lifecycle and approvals |
-| `sales.new_order_check` | New order check | monitor | - | nothing: state and stock check | `orders.list, orders.get, inventory.levels.list, memory.assignments.save` capability calls, lifecycle and approvals |
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sales.preparation_watch` | Order preparation watch | monitor | - | nothing: deadline arithmetic | n/a | `orders.list, memory.assignments.save` |
+| `sales.discount_impact` | Discount impact | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `promotions.performance, reports.sales_summary, finance.erp_report, catalog.products.search, memory.assignments.save, memory.recommendations.propose` |
+| `sales.receivables_followup` | Payments owed by customers | monitor | D | wording for the editable field(s) listed | `support.conversations.create` `subject`, `text` (customer payment reminder) | `finance.installments.outstanding, finance.erp_report, memory.assignments.save` |
+| `sales.customer_opportunities` | Customer opportunities | monitor | R | reading order or one-line reason; scores unchanged | n/a | `customers.search, orders.list, finance.erp_report, memory.assignments.save, memory.recommendations.propose` |
+| `sales.sales_trend` | Sales trend | monitor | S | shorter summary of the notice facts | n/a | `reports.sales_summary, memory.recommendations.propose` |
+| `sales.quotation_followup` | Quotation follow-up | monitor | D | wording for the editable field(s) listed | task `title`, `detail` (to confirm in the Sara contract) | `finance.quotations.list, memory.assignments.save` |
+| `sales.daily_demand_outlook` | Tomorrow's demand | scheduled | E | plain-language "why it matters" from the supporting facts | n/a | `reports.sales_summary, bookings.calendar, memory.assignments.save` |
+| `sales.vendor_fulfilment_sla` | Vendor fulfilment time | monitor | S | shorter summary of the notice facts | n/a | `marketplace.vendor_orders.list, memory.assignments.save, memory.recommendations.propose` |
+| `sales.booking_reminders` | Appointments needing attention | monitor | D | wording for the editable field(s) listed | task `title`, `detail` (to confirm) | `bookings.list, memory.assignments.save` |
+| `sales.booking_no_show` | Repeated no-shows | monitor | C | label from a Core closed list (proposed) | n/a | `bookings.list, customers.get, memory.recommendations.propose` |
+| `sales.pickup_ready` | Orders ready for pickup | monitor | D | wording for the editable field(s) listed | task `title`, `detail` (to confirm) | `orders.list, memory.assignments.save` |
+| `sales.cancellation_request` | Cancellation requests | monitor | C | label from a Core closed list (proposed) | n/a | `orders.customer_requests.list, orders.list` |
+| `sales.order_exception_watch` | Order exceptions | monitor | C | label from a Core closed list (proposed) | n/a | `orders.list, orders.customer_requests.list, memory.assignments.save` |
+| `sales.delivery_confirmation` | Delivery confirmation | monitor | - | nothing: state check | n/a | `orders.list, orders.get, memory.assignments.save` |
+| `sales.new_order_check` | New order check | monitor | - | nothing: state and stock check | n/a | `orders.list, orders.get, inventory.levels.list, memory.assignments.save` |
 
 **Zain (finance, 17 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `finance.unpaid_followup` | Unpaid order follow-up | monitor | D | wording for Core-listed editable text (editable fields only) | `finance.transactions, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.vat_return_readiness` | VAT return preview | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, accounting.sync_status, checkout.settings.get, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.supplier_bills_due` | Supplier bills due | monitor | R | reading order or one-line reason; scores unchanged | `finance.erp_report, finance.purchases.status, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.payables_ageing` | Supplier payables ageing | monitor | S | shorter summary of the notice facts | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.bank_reconciliation_gap` | Bank reconciliation gap | monitor | C | label from Core closed list (proposed) | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.expense_anomalies` | Unusual expenses | monitor | E | plain-language "why it matters" from the supporting facts | `finance.expenses.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.cash_runway` | Cash runway | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.cost_centre_pl` | Profit by cost centre | monitor | S | shorter summary of the notice facts | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.fixed_assets_watch` | Fixed assets and depreciation | monitor | - | nothing: depreciation arithmetic | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.quotation_to_invoice` | Won quotations not yet invoiced | monitor | - | nothing: state list | `finance.quotations.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.month_end_close` | Month-end checklist | monitor | S | shorter summary of the notice facts | `finance.erp_report, accounting.sync_status, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.customer_credit_risk` | Customer credit risk | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, customers.search, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.cash_forecast` | Cash forecast: 30, 60 and 90 days | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, finance.expenses.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.financial_ratios` | Financial health indicators | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.recurring_expenses` | Recurring expenses | monitor | C | label from Core closed list (proposed) | `finance.expenses.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.data_integrity` | Books integrity check | monitor | - | nothing: integrity rule, must stay a rule | `finance.erp_report, accounting.sync_status, memory.assignments.save` capability calls, lifecycle and approvals |
-| `finance.monthly_briefing` | Monthly financial briefing | scheduled | S | shorter summary of the notice facts | `finance.erp_report` capability calls, lifecycle and approvals |
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `finance.unpaid_followup` | Unpaid order follow-up | monitor | D | wording for the editable field(s) listed | `support.conversations.create` `subject`, `text` | `finance.transactions, memory.assignments.save` |
+| `finance.vat_return_readiness` | VAT return preview | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, accounting.sync_status, checkout.settings.get, memory.assignments.save` |
+| `finance.supplier_bills_due` | Supplier bills due | monitor | R | reading order or one-line reason; scores unchanged | n/a | `finance.erp_report, finance.purchases.status, memory.assignments.save` |
+| `finance.payables_ageing` | Supplier payables ageing | monitor | S | shorter summary of the notice facts | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.bank_reconciliation_gap` | Bank reconciliation gap | monitor | C | label from a Core closed list (proposed) | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.expense_anomalies` | Unusual expenses | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.expenses.list, memory.assignments.save` |
+| `finance.cash_runway` | Cash runway | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.cost_centre_pl` | Profit by cost centre | monitor | S | shorter summary of the notice facts | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.fixed_assets_watch` | Fixed assets and depreciation | monitor | - | nothing: depreciation arithmetic | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.quotation_to_invoice` | Won quotations not yet invoiced | monitor | - | nothing: state list | n/a | `finance.quotations.list, memory.assignments.save` |
+| `finance.month_end_close` | Month-end checklist | monitor | S | shorter summary of the notice facts | n/a | `finance.erp_report, accounting.sync_status, memory.assignments.save` |
+| `finance.customer_credit_risk` | Customer credit risk | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, customers.search, memory.assignments.save` |
+| `finance.cash_forecast` | Cash forecast: 30, 60 and 90 days | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, finance.expenses.list, memory.assignments.save` |
+| `finance.financial_ratios` | Financial health indicators | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, memory.assignments.save` |
+| `finance.recurring_expenses` | Recurring expenses | monitor | C | label from a Core closed list (proposed) | n/a | `finance.expenses.list, memory.assignments.save` |
+| `finance.data_integrity` | Books integrity check | monitor | - | nothing: integrity rule, must stay a rule | n/a | `finance.erp_report, accounting.sync_status, memory.assignments.save` |
+| `finance.monthly_briefing` | Monthly financial briefing | scheduled | S | shorter summary of the notice facts | n/a | `finance.erp_report` |
 
 **Ali (inventory, 13 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `inventory.stock_watch` | Stock watch | monitor | S | shorter summary of the notice facts | `reports.inventory, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.stockout_risk` | Stock-out risk | monitor | E | plain-language "why it matters" from the supporting facts | `inventory.levels.list, orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.reorder_points` | Reorder levels | monitor | E | plain-language "why it matters" from the supporting facts | `inventory.levels.list, orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.replenishment_plan` | Replenishment plan | monitor | E | plain-language "why it matters" from the supporting facts | `inventory.levels.list, orders.list, finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.oversell_guard` | Oversold items | monitor | - | nothing: stock arithmetic | `inventory.levels.list, orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.stale_reservations` | Stock held without an order | monitor | - | nothing: stock arithmetic | `inventory.levels.list, orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.dead_stock` | Slow and dead stock | monitor | R | reading order or one-line reason; scores unchanged | `inventory.levels.list, reports.product_performance, finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.overstock_watch` | Overstock | monitor | E | plain-language "why it matters" from the supporting facts | `inventory.levels.list, orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.location_balancing` | Stock balancing between locations | monitor | E | plain-language "why it matters" from the supporting facts | `inventory.levels.list, inventory.stock_locations.list, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.hide_out_of_stock` | Hide sold-out products | monitor | - | nothing: state action | `inventory.levels.list, reports.product_performance, catalog.products.get, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.supplier_lateness` | Late supplier orders | monitor | D | wording for Core-listed editable text (editable fields only) | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.supplier_cost_trend` | Rising purchase costs | monitor | E | plain-language "why it matters" from the supporting facts | `finance.erp_report, memory.assignments.save` capability calls, lifecycle and approvals |
-| `inventory.fulfilment_backlog` | Order backlog ageing | monitor | S | shorter summary of the notice facts | `orders.list, memory.assignments.save` capability calls, lifecycle and approvals |
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `inventory.stock_watch` | Stock watch | monitor | S | shorter summary of the notice facts | n/a | `reports.inventory, memory.assignments.save` |
+| `inventory.stockout_risk` | Stock-out risk | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `inventory.levels.list, orders.list, memory.assignments.save` |
+| `inventory.reorder_points` | Reorder levels | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `inventory.levels.list, orders.list, memory.assignments.save` |
+| `inventory.replenishment_plan` | Replenishment plan | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `inventory.levels.list, orders.list, finance.erp_report, memory.assignments.save` |
+| `inventory.oversell_guard` | Oversold items | monitor | - | nothing: stock arithmetic | n/a | `inventory.levels.list, orders.list, memory.assignments.save` |
+| `inventory.stale_reservations` | Stock held without an order | monitor | - | nothing: stock arithmetic | n/a | `inventory.levels.list, orders.list, memory.assignments.save` |
+| `inventory.dead_stock` | Slow and dead stock | monitor | R | reading order or one-line reason; scores unchanged | n/a | `inventory.levels.list, reports.product_performance, finance.erp_report, memory.assignments.save` |
+| `inventory.overstock_watch` | Overstock | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `inventory.levels.list, orders.list, memory.assignments.save` |
+| `inventory.location_balancing` | Stock balancing between locations | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `inventory.levels.list, inventory.stock_locations.list, memory.assignments.save` |
+| `inventory.hide_out_of_stock` | Hide sold-out products | monitor | - | nothing: state action | n/a | `inventory.levels.list, reports.product_performance, catalog.products.get, memory.assignments.save` |
+| `inventory.supplier_lateness` | Late supplier orders | monitor | D | wording for the editable field(s) listed | task `detail` (editable supplier message) | `finance.erp_report, memory.assignments.save` |
+| `inventory.supplier_cost_trend` | Rising purchase costs | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `finance.erp_report, memory.assignments.save` |
+| `inventory.fulfilment_backlog` | Order backlog ageing | monitor | S | shorter summary of the notice facts | n/a | `orders.list, memory.assignments.save` |
 
 **Maryam (support, 10 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `support.unanswered_conversations` | Customers waiting for a reply | monitor | R+D | reading order or one-line reason; scores unchanged and wording for Core-listed editable text (rank order explained; reply text in `support.conversations.create` editable `subject`, `text`) | `support.conversations.list, orders.get` capability calls, lifecycle and approvals |
-| `support.unresolved_ageing` | Unresolved conversations | monitor | S | shorter summary of the notice facts | `support.conversations.list` capability calls, lifecycle and approvals |
-| `support.repeat_contact` | Customers contacting you again and again | monitor | C | label from Core closed list (proposed) | `support.conversations.list, orders.get` capability calls, lifecycle and approvals |
-| `support.complaint_patterns` | Complaint patterns | monitor | C | label from Core closed list (proposed) | `support.conversations.list, orders.get` capability calls, lifecycle and approvals |
-| `support.escalation_candidates` | Conversations to escalate | monitor | C | label from Core closed list (proposed) | `support.conversations.list` capability calls, lifecycle and approvals |
-| `support.escalation_followup` | Overdue escalations | monitor | D | wording for Core-listed editable text (editable fields only) | `support.conversations.list` capability calls, lifecycle and approvals |
-| `support.return_refund_backlog` | Returns and refunds waiting | monitor | R | reading order or one-line reason; scores unchanged | `orders.customer_requests.list, orders.get, support.conversations.list` capability calls, lifecycle and approvals |
-| `support.resolution_ready` | Conversations ready to close | monitor | C | label from Core closed list (proposed) | `support.conversations.list, orders.get, orders.customer_requests.list` capability calls, lifecycle and approvals |
-| `support.service_quality` | Service quality | monitor | S | shorter summary of the notice facts | `support.conversations.list, support.conversations.get` capability calls, lifecycle and approvals |
-| `support.weekly_briefing` | Weekly support briefing | scheduled | S | shorter summary of the notice facts | `support.conversations.list, support.conversations.get, orders.customer_requests.list` capability calls, lifecycle and approvals |
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `support.unanswered_conversations` | Customers waiting for a reply | monitor | R+D | reading order or one-line reason; scores unchanged and wording for the editable field(s) listed | `support.messages.send` `text` (R: reading order; D: reply text) | `support.conversations.list, orders.get` |
+| `support.unresolved_ageing` | Unresolved conversations | monitor | S | shorter summary of the notice facts | n/a | `support.conversations.list` |
+| `support.repeat_contact` | Customers contacting you again and again | monitor | C | label from a Core closed list (proposed) | n/a | `support.conversations.list, orders.get` |
+| `support.complaint_patterns` | Complaint patterns | monitor | C | label from a Core closed list (proposed) | n/a | `support.conversations.list, orders.get` |
+| `support.escalation_candidates` | Conversations to escalate | monitor | C | label from a Core closed list (proposed) | n/a | `support.conversations.list` |
+| `support.escalation_followup` | Overdue escalations | monitor | D | wording for the editable field(s) listed | `support.messages.send` `text` | `support.conversations.list` |
+| `support.return_refund_backlog` | Returns and refunds waiting | monitor | R | reading order or one-line reason; scores unchanged | n/a | `orders.customer_requests.list, orders.get, support.conversations.list` |
+| `support.resolution_ready` | Conversations ready to close | monitor | C | label from a Core closed list (proposed) | n/a | `support.conversations.list, orders.get, orders.customer_requests.list` |
+| `support.service_quality` | Service quality | monitor | S | shorter summary of the notice facts | n/a | `support.conversations.list, support.conversations.get` |
+| `support.weekly_briefing` | Weekly support briefing | scheduled | S | shorter summary of the notice facts | n/a | `support.conversations.list, support.conversations.get, orders.customer_requests.list` |
 
 **Noor (marketing, 9 skills)**
 
-| Skill key | Title | Kind | Enhance | What the device adds | Core stays |
-| --- | --- | --- | --- | --- | --- |
-| `marketing.product_content_check` | Product content check | monitor | D | wording for Core-listed editable text (editable fields only) | `catalog.products.search, catalog.products.validate_text` capability calls, lifecycle and approvals |
-| `marketing.seasonal_campaign_preview` | Seasonal campaign preview | monitor | D | wording for Core-listed editable text (editable fields only) | `calendar.upcoming, campaigns.opportunities.list, campaigns.list, website.status` capability calls, lifecycle and approvals |
-| `marketing.campaign_review` | Campaign ready for review | monitor | E | plain-language "why it matters" from the supporting facts | `campaigns.list` capability calls, lifecycle and approvals |
-| `marketing.website_draft_review` | Website changes waiting | monitor | S | shorter summary of the notice facts | `website.get, website.diff` capability calls, lifecycle and approvals |
-| `marketing.storefront_health` | Storefront health | monitor | E | plain-language "why it matters" from the supporting facts | `website.get` capability calls, lifecycle and approvals |
-| `marketing.seasonal_offer_draft` | Seasonal offer draft | monitor | D | wording for Core-listed editable text (editable fields only) | `campaigns.opportunities.list, promotions.list` capability calls, lifecycle and approvals |
-| `marketing.promotion_performance` | Promotion performance | monitor | E | plain-language "why it matters" from the supporting facts | `promotions.list, promotions.performance` capability calls, lifecycle and approvals |
-| `marketing.sales_opportunities` | Products worth promoting | monitor | R | reading order or one-line reason; scores unchanged | `reports.product_performance, catalog.products.get` capability calls, lifecycle and approvals |
-| `marketing.seasonal_outlook` | Seasonal outlook | scheduled | S | shorter summary of the notice facts | `calendar.upcoming` capability calls, lifecycle and approvals |
-
+| Skill key | Title | Kind | Enhance | What the device adds | Editable field (Core contract) | Read capabilities |
+| --- | --- | --- | --- | --- | --- | --- |
+| `marketing.product_content_check` | Product content check | monitor | D | wording for the editable field(s) listed | `catalog.products.update` `description` and `description_ar` (10 to 5000; `title_ar` stays a person-written required field); English by device, Arabic template or merchant unless D1; checked with `catalog.products.validate_text` | `catalog.products.search, catalog.products.validate_text` |
+| `marketing.seasonal_campaign_preview` | Seasonal campaign preview | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `calendar.upcoming, campaigns.opportunities.list, campaigns.list, website.status` |
+| `marketing.campaign_review` | Campaign ready for review | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `campaigns.list` |
+| `marketing.website_draft_review` | Website changes waiting | monitor | S | shorter summary of the notice facts | n/a | `website.get, website.diff` |
+| `marketing.storefront_health` | Storefront health | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `website.get` |
+| `marketing.seasonal_offer_draft` | Seasonal offer draft | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `campaigns.opportunities.list, promotions.list` |
+| `marketing.promotion_performance` | Promotion performance | monitor | E | plain-language "why it matters" from the supporting facts | n/a | `promotions.list, promotions.performance` |
+| `marketing.sales_opportunities` | Products worth promoting | monitor | R | reading order or one-line reason; scores unchanged | n/a | `reports.product_performance, catalog.products.get` |
+| `marketing.seasonal_outlook` | Seasonal outlook | scheduled | S | shorter summary of the notice facts | n/a | `calendar.upcoming` |
 
 ### 4.3 Guarantees across all skills
 
@@ -311,7 +323,7 @@ targets from `workforce-prepared-actions.md`; no skill gains a new capability ca
 | Money | Amounts in different currencies are never combined; the guard rejects a swapped currency or a flipped direction |
 | Customers | Customer names and message text are masked (C2) unless the task is drafting a reply the person will edit, in which case only that conversation's own text is used |
 | Policy skills | `manager.policy_guard`, `finance.data_integrity` and every row marked "-" never call a model: their value is that they are rules |
-| Beta label | New on-device surfaces ship visible with a Beta label until the golden set (section 14) passes on a real device |
+| Beta label | New on-device surfaces ship visible with a Beta label until the golden set (section 14) and the device budgets pass on a real device; it is not hidden behind a flag |
 
 Acceptance (section 4): for each skill row, a test with the fake engine proves (a) the deterministic text is shown when the
 engine is off, throws or returns a rejected text, (b) a model text that adds a number is rejected, (c) a `D` skill only
@@ -373,12 +385,12 @@ existing capability. Pixels never leave the device; the person confirms every fi
 | Stage | Component | Notes |
 | --- | --- | --- |
 | Capture | `VNDocumentCameraViewController` (exists in Apple repo for verification), `PhotosPicker` import | Edge detection and perspective correction by the system; multi-page |
-| Text recognition | `VNRecognizeTextRequest` (accurate level) or `RecognizeDocumentsRequest` and `DataScannerViewController` Live Text where available; `OCRTool` for image-in-prompt flows on iOS 27 (not in Simulator) | On-device. Arabic: the Vision documentation lists `supportedRecognitionLanguages()` per revision and level but the fetched page does not enumerate languages: **Arabic OCR support, quality on Gulf receipts and on mixed Arabic and English layouts is UNVERIFIED**. Probe at run time and benchmark (below) |
-| Barcode and QR | `BarcodeReaderTool` or `VNDetectBarcodesRequest`; Bahrain fiscal QR on invoices where present | Deterministic parse first |
+| Text recognition | `VNRecognizeTextRequest` (accurate level; documented), with VisionKit Live Text and `DataScannerViewController` as UNVERIFIED alternatives; `OCRTool` for image-in-prompt flows on iOS 27 (not in Simulator) | On-device. Arabic: the Vision documentation lists `supportedRecognitionLanguages()` per revision and level but the fetched page does not enumerate languages: **Arabic OCR support, quality on Gulf receipts and on mixed Arabic and English layouts is UNVERIFIED**. Probe at run time and benchmark (below) |
+| Barcode and QR | `BarcodeReaderTool` (iOS 27, fetched) or Vision barcode detection (name UNVERIFIED); any QR printed on a bill is read as a string and shown, not trusted | Deterministic parse first |
 | Field extraction | Layer 1: deterministic parsers (totals, dates, VAT number, currency, invoice number by pattern, Arabic-Indic digit normalisation). Layer 2: `ni.extract` guided generation (English documents on L1; Arabic documents only after D1 and evaluation) over the OCR text, never over the image | Model fills a typed struct with `confidence` and `source_span`; a field with no span in the OCR text is dropped |
 | Cross-check | Totals must reconcile: lines sum to subtotal, VAT to total (Core precision table, BHD 3 decimals); mismatch lowers confidence and highlights the field | Pure code |
-| Mapping | To existing capabilities as prepared proposals: expense `finance.expenses.create`; supplier bill `finance.purchases.invoice`; product from label `catalog.products.create` (draft, `catalog.products.validate_text`); supplier match through `finance.purchases.suppliers`; duplicate check through `finance.expenses.list` | No new capability. Required fields start empty if confidence is low (same pattern as Zain's `required` editable) |
-| Confirmation | A review screen: image beside fields, low-confidence fields marked, person edits and taps; run goes through the normal confirmation, Approvals and Face ID where the capability requires them | Money capabilities are approvals; scanning never records a payment |
+| Mapping | To existing capabilities, prefilled for the person (not run by the device): expense `finance.expenses.create` (decimal-string `amount` and `vat_amount` in business currency, `date` not in the future, fixed `category` and `payment_method` lists, permission `expenses.record`); supplier bill `finance.purchases.invoice` (`date`, `supplier_id`, `bill_no`, `vat`, lines of `sku`, `qty`, `price`, permission `purchasing.manage`); product from a label `catalog.products.create` (draft, `catalog.products.validate_text`); supplier match through `finance.purchases.suppliers`; duplicate check through `finance.expenses.list` | No new capability. Bill lines need a `sku` per line: line-to-SKU matching is manual in 4d, header fields only before that. Low-confidence required fields start empty |
+| Confirmation | A review screen: image beside fields, low-confidence fields marked, person edits and taps; the person's tap is the write, run as that person with their permission and a required `Idempotency-Key` derived from the scan id (a double tap replays, never double-posts). Approvals apply only to AI and API clients (their expense and purchase writes return `202 pending_approval`), so the device never calls these capabilities as an assistant | Scanning never records a payment (`finance.purchases.pay` and bank clearing are out of scope); a bill is not paid by scanning it |
 | Retention | Image and OCR text stay in the app sandbox, deleted on confirm or discard or after 24 hours; the image may be attached as the expense receipt only by the person's choice and through the existing media upload | C3 data; never in a prompt beyond OCR text of that document |
 
 Confidence model: per field `high | medium | low` from (a) deterministic parse agreement, (b) arithmetic reconciliation,
@@ -398,7 +410,7 @@ person can always complete the form by hand; no document image is ever uploaded 
 | Layer | Decision |
 | --- | --- |
 | Recognition | Keep `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true` (works today). Evaluate `SpeechAnalyzer` / `SpeechTranscriber` (iOS 26 and later, fully on device): forum reports on Arabic assets (listed as supported but not downloadable, unreliable across betas) make Arabic **UNVERIFIED**; evaluate on a real device before any switch. Never a server |
-| Arabic dialect | Gulf and Bahraini dialect words, code-switching with English, numerals in either digit set. Recogniser locale order stays ar-BH, ar-SA, other Gulf. Post-process with a Sedra lexicon (product names from the business's own catalogue as contextual strings, `customWords` or `contextualStrings`) to improve names; measure word error rate on a recorded set of Gulf Arabic merchant phrases (consented, no personal data) |
+| Arabic dialect | Gulf and Bahraini dialect words, code-switching with English, numerals in either digit set. Recogniser locale order stays ar-BH, ar-SA, other Gulf. Post-process with a Sedra lexicon (product names from the business's own catalogue as contextual strings: `SFSpeechRecognitionRequest.contextualStrings`, name UNVERIFIED; `customWords` is a Vision OCR property, not a speech one) to improve names; measure word error rate on a recorded set of Gulf Arabic merchant phrases (consented, no personal data) |
 | Intent | Existing `VoiceIntent` / `ConversationEngine`: transcript picks a read-only skill or opens an already-visible confirmation. New: a transcript may produce a **proposal** (capability name from a closed list plus fields) that opens the normal prepared-action review screen prefilled |
 | Closed intent list (phase 5) | Add a task or note (`memory.assignments.save`), draft a customer reply (`support.conversations.create` draft only), add an expense (`finance.expenses.create`), look up stock or order status (read). Not voice-proposable: payments, refunds, publishing, price changes, team or settings (consistent with `cannotDoByVoice`) |
 | Confirmation | Always a screen the person taps. A spoken "yes" confirms nothing and never replaces Face ID (existing unit test extended to proposals). Read-back of the parsed fields is spoken and shown; the person corrects by typing or speaking |
@@ -445,8 +457,7 @@ the document the person chose to scan. Any multimodal result is a suggestion wit
 ## 10. Specialised Hugging Face models: decision framework and candidates
 
 Rule: **reject by default**. Apple's frameworks (L1, L2) are the baseline. A model is admitted only when every gate passes.
-Nothing is downloaded or integrated by this plan; model facts below that are not already in Apple's repo are UNVERIFIED and
-must be re-read from the model card at the pinned revision before a benchmark starts (no network downloads happen in this task).
+Nothing is downloaded or integrated by this plan; section 10.3 states which model facts were read from a card and which were not.
 
 ### 10.1 Admission gates (all required)
 
@@ -475,20 +486,22 @@ must be re-read from the model card at the pinned revision before a benchmark st
 
 ### 10.3 Candidate list for evaluation (nothing admitted)
 
-All rows UNVERIFIED for licence, size and quantisation until re-read from the card at a pinned revision. Sizes are order of
-magnitude from general knowledge, not from a fetched card. "Apple baseline" is what the candidate must beat.
+Four model cards were fetched on 2026-12-11 (no weights downloaded): facts from a card are marked "card"; everything else is
+UNVERIFIED and must be re-read at a pinned revision before a benchmark starts. A card for an original model says nothing about
+a Core ML or MLX conversion: a converted repository has its own licence, size and quantisation and must be read separately.
+Quantisation is unknown for every row until a specific conversion is chosen.
 
-| Candidate (name) | Task | Why it might add value | Licence (to verify) | Approx size (to verify) | Arabic (to verify) | Runtime | Apple baseline | Benchmark plan |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Whisper family, small or base (OpenAI Whisper converted to Core ML) | Speech to text | Arabic recognition where `SFSpeechRecognizer` or `SpeechTranscriber` assets fail or Gulf dialect quality is poor | MIT (expected) | 150 to 500 MB | Arabic supported, dialect quality varies | Core ML | `SFSpeechRecognizer`, `SpeechAnalyzer` | WER and slot accuracy on the Gulf phrase set; latency and thermal on iPhone 15 Pro and 16 |
-| Multilingual MiniLM sentence embedding (`paraphrase-multilingual-MiniLM-L12-v2`) | Embeddings | Arabic semantic search if `NLContextualEmbedding` lacks Arabic | Apache-2.0 (expected) | about 120 M parameters | multilingual | Core ML conversion | `NLContextualEmbedding`, `NLEmbedding`, FTS5 | Recall at 5 on 50 Arabic and English queries |
-| multilingual-e5-small | Embeddings | Same, retrieval-tuned | MIT (expected) | about 120 M parameters | multilingual | Core ML conversion | same | same |
-| Qwen3 Embedding 0.6B | Embeddings | Higher quality retrieval | Apache-2.0 (expected) | about 600 M parameters | multilingual | MLX or Core ML | same | same, plus memory |
-| Qwen3 4B 4-bit | Extraction, drafting | Better Arabic generation than 1.7B | Apache-2.0 (expected) | about 2.3 GB | better than 1.7B | MLX | Qwen3 1.7B | Only 8 GB devices; field accuracy on Arabic extraction set; likely rejected on size (G4) |
-| Small vision-language model (SmolVLM2 class) | Product photo attributes, document layout | Image understanding without cloud | Apache-2.0 (expected) | 0.5 to 2 GB | weak Arabic | MLX or Core ML | iOS 27 image input, Vision | Attribute accuracy; likely rejected unless Apple image input is weak |
-| Arabic-focused open LLMs (for example Jais, ALLaM, Falcon-H1 Arabic class) | Arabic drafting | Native Gulf Arabic text | Mixed (some custom licences); to verify | 1 to 8 GB | strong | MLX | curated templates, Qwen3 | Almost certainly rejected on size or licence (G3, G4); listed so the decision is on record |
-| Arabic OCR specialist models | Arabic OCR | Only if Vision Arabic OCR fails the receipt set | to verify | to verify | to verify | Core ML | Vision | Character and field accuracy on 30 Arabic receipts |
-| Apple Translation framework | Translation en to ar and ar to en | Not a Hugging Face model: Apple system framework; Arabic listed among Apple Translate languages in iOS 27 beta press, UNVERIFIED on device | system | system assets | yes (to verify) | framework | n/a | Optional; any translated text is a suggestion, never stored as the merchant's Arabic copy without approval |
+| Candidate | Task | Why it might add value | Licence | Size | Quantisation | Arabic | Runtime | Apple baseline | Benchmark plan |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `openai/whisper-small` (and Core ML conversions) | Speech to text | Arabic recognition where on-device Apple assets fail or Gulf dialect quality is poor | Apache-2.0 (card) | 244 M parameters, F32 on the card; file size not stated | none on card (conversion to choose: fp16 or 8-bit) | card says 99 languages and does not name Arabic; Gulf dialect quality unknown | Core ML | `SFSpeechRecognizer`, `SpeechAnalyzer` | WER and slot accuracy on the Gulf phrase set; latency and thermal on iPhone 15 Pro and 16 |
+| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | Embeddings | Arabic semantic search if Apple embeddings lack Arabic | Apache-2.0 (card) | about 0.1 B parameters (card); file size not stated | none on card | "50 languages" tag, languages not named in what was read | Core ML conversion | `NLContextualEmbedding`, `NLEmbedding`, FTS5 | Recall at 5 on 50 Arabic and English queries. Card: 384 dimensions, max sequence length 128 tokens |
+| `intfloat/multilingual-e5-small` | Embeddings | Same, retrieval-tuned | not read (fetched page body was empty) | not read | not read | not read | Core ML conversion | same | same |
+| `Qwen/Qwen3-Embedding-0.6B` | Embeddings | Higher quality retrieval | Apache-2.0 (card) | 0.6 B parameters, BF16 (card); file size not stated | BF16 on the card; 291 quantised derivatives linked, formats not named | 100+ languages including programming languages (card) | MLX or Core ML | same | same, plus memory. Card: dimensions 32 to 1024, context 32K |
+| Qwen3 4B 4-bit | Extraction, drafting | Better Arabic generation than 1.7B | UNVERIFIED | UNVERIFIED (likely about 2 to 2.5 GB) | 4-bit | UNVERIFIED | MLX | Qwen3 1.7B | Only 8 GB devices; field accuracy on the Arabic extraction set; likely rejected on size (G4) |
+| Small vision-language model (SmolVLM class) | Product photo attributes, document layout | Image understanding without cloud | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | MLX or Core ML | iOS 27 image input, Vision | Attribute accuracy; likely rejected unless Apple image input is weak |
+| Arabic-focused open LLMs (Jais, ALLaM, Falcon-H1 Arabic class) | Arabic drafting | Native Gulf Arabic text | UNVERIFIED (some custom licences) | UNVERIFIED (1 to 8 GB likely) | UNVERIFIED | strong (UNVERIFIED) | MLX | curated templates, Qwen3 | Almost certainly rejected on size or licence (G3, G4); listed so the decision is on record |
+| Arabic OCR specialist models | Arabic OCR | Only if Vision Arabic OCR fails the receipt set | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | Core ML | Vision | Character and field accuracy on 30 Arabic receipts |
+| Apple Translation framework | Translation en to ar and ar to en | Not a Hugging Face model: Apple system framework; Arabic is listed among Apple Translate languages in an iOS 27 beta press report | system | system assets | n/a | UNVERIFIED on device | framework | n/a | Optional; any translated text is a suggestion, never stored as the merchant's Arabic copy without approval |
 
 ### 10.4 Supply-chain checks (per admitted model)
 
@@ -654,17 +667,18 @@ report records p50 and p95 per task before a feature loses its Beta label.
 ## 16. Delivery plan
 
 Rules: ordered by value then risk; each phase is independently shippable, ships visible with a Beta label until its device
-report passes, and has a deterministic path. Nothing starts before the consolidated TestFlight is released and the six
-Living Workforce rounds are handed over (owner rule, 2026-12-10); this document does not interrupt either. No new Core feature
-is requested by phase 1.
+report passes, and has a deterministic path. Owner rules: no intelligence build is archived or uploaded until all six Living
+Workforce rounds are handed over and the consolidated TestFlight has shipped (2026-12-10), so phase 1 is released after
+that; design, fixtures and development against published contracts may proceed in parallel and never wait on another team
+(2026-12-04). This document does not interrupt either. No new Core feature is requested by phase 1.
 
 | Phase | Scope | Value | Risk level | Core delivers | Apple delivers | ERP |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0 Prepare (docs only, now) | This plan, ADR 0022 proposed, owner decisions D1 to D8, questions to Apple | Alignment | R0 | Publish plan; fixture format agreed | Answer section 18 | none |
-| 1 Wording on prepared actions (first, small) | `ni.summarise` and `ni.explain` over the skills marked S or E in 4.2 in English; `ni.draft` for `editable[]` fields (`support.conversations.create` text and subject, `memory.assignments.save` title and detail) in English; Arabic uses Core's `{ar}` strings; adopt `ai.routing_policy` and `ai.device_usage.record`; Beta label | Faster, better-worded notices and replies; measures real device behaviour | R2 for wording; R3 review for the usage telemetry and consent copy only if copy changes | Golden-set fixtures (wording and reply drafting, en and ar), forbidden-content list, docs fix for stale status lines; no new endpoint | Extend `LocalIntelligence` tasks, `D` skills, guard tests, telemetry client, device report | none |
-| 2 Classify, rank and controlled tools | `ni.classify` and `ni.rank` for Maryam, Sara and Zain skills; adopt `ai.device_tools.list`; tool-call cap; proposals sheet | Triage and ordering quality | R3 (tool boundary, untrusted content) | Closed label lists per skill (additive field), optional `engine` on usage events (proposed) | Tool wrappers with allow-list, cap, red-team tests | none |
+| 1 Wording on prepared actions (first, small) | `ni.summarise` and `ni.explain` over the skills marked S or E in 4.2 in English; `ni.draft` only for `editable[]` text built from Core's own templates and facts (`support.conversations.create` `subject` and `text`, `support.messages.send` `text`, `memory.assignments.save` `title` and `detail`, `catalog.products.update` `description`) in English, never reading customer-authored text (Core's reply templates contain only the business name and order number); usage `task` recorded as existing `summary` or `copy`; Arabic uses Core's `{ar}` strings; adopt `ai.routing_policy` and `ai.device_usage.record`; Beta label | Faster, better-worded notices and replies; measures real device behaviour | R2, because inputs are Core facts and templates only; guard tests plus red-team items R4, R5, R7 and R9 are required. Drafting a reply from customer-authored text moves to phase 2 (R3). Usage telemetry or consent copy changes: R3 | Golden-set fixtures (wording and reply drafting, en and ar), forbidden-content list, docs fix for stale status lines; no new endpoint | Extend `LocalIntelligence` tasks, `D` skills, guard tests, telemetry client, device report | none |
+| 2 Classify, rank and controlled tools | `ni.classify` and `ni.rank` for Maryam, Sara and Zain skills; reply drafting that reads customer-authored text (untrusted, red-team R1 to R12 apply); adopt `ai.device_tools.list`; tool-call cap; proposals sheet | Triage and ordering quality | R3 (tool boundary, untrusted content) | Closed label lists per skill (additive field), optional `engine` on usage events (proposed) | Tool wrappers with allow-list, cap, red-team tests | none |
 | 3 Business memory | Lexical search first (FTS5), embeddings if Arabic coverage verified; indexing C0 and C1; deletion and isolation | "Find what we decided" and grounded answers | R3 (tenant isolation, privacy) | Incremental read cursors already exist; indexing fixtures | Local store, wipe rules, benchmarks | none |
-| 4 Document scanning | 4a deterministic parsers and review screen for expenses; 4b model assist (English); 4c Arabic after D1 and benchmark; 4d supplier bills and product labels | Removes typing of expenses and bills (finance priority) | R3 (C3 documents, money capabilities) | Extraction target schemas derived from capability inputs (additive), duplicate-check guidance, synthetic extraction set | Capture, OCR, parsers, confidence, review UI, retention | Confirm supplier and purchase-invoice posting is idempotent on the Core outbox event (ADR 0021) so a double confirm cannot double-post; BHD precision and VAT fields as in Core's precision table |
+| 4 Document scanning | 4a deterministic parsers and review screen for expenses; 4b model assist (English); 4c Arabic after D1 and benchmark; 4d supplier bills and product labels | Removes typing of expenses and bills (finance priority) | R3 (C3 documents, money capabilities) | Extraction target schemas derived from capability inputs (additive), duplicate-check guidance, synthetic extraction set | Capture, OCR, parsers, confidence, review UI, retention | Expenses are Core records (`contracts/merchant-expenses.md`). Supplier bills (`finance.purchases.invoice`, `contracts/erp-purchasing.md`, Beta) put a `purchase.invoiced` event in the same ERP outbox of ADR 0021; its event id is derived from business, actor and `Idempotency-Key`, so the app must send a stable key per scan. Confirm with ERP that a replay returns `duplicate: true` and that supplier ids and SKUs exist before 4d |
 | 5 Voice to proposals | Proposal types behind the closed intent list; Gulf phrase set; `SpeechAnalyzer` evaluation | Hands-busy use in shops | R3 (microphone, privacy, approvals) | Proposal input schemas for four capabilities (additive) | Intent to proposal, read-back, tests | none |
 | 6 Multimodal, PCC pilot, model benchmarks | Product photo attributes and alt text; PCC for named long tasks if eligible; Hugging Face benchmarks (benchmark only, no shipping) | Quality headroom | R3 (consent and egress) | Task class list for PCC, consent record contract (proposed) | PCC seam with fake, consent UI, benchmark reports | none |
 | 7 Arabic generation and provider negotiation | If D1 is yes and Arabic evaluation passes; provider capability description in Core | Arabic parity | R3 | `provider.describe()` (proposed), Arabic sets | Arabic drafting for editable fields only | none |
@@ -693,7 +707,7 @@ Evidence is reused per `sedra-quality-gates`; no suite is repeated without a mat
 A phase is done when: (1) acceptance tests of its sections pass in CI with fakes; (2) a real-device report (iPhone 15 Pro or
 later, one 6 GB device, English and Arabic where in scope) records latency, memory, thermal and outcome counts; (3) the
 deterministic path was tested with the model off; (4) the usage counters show no unexpected `rejected_by_validation` spike;
-(5) the Beta label is removed only after the owner reviews the device report.
+(5) the Beta label is removed when the device report meets the budgets and the golden sets; there is no separate owner activation cycle (enable-by-default), only the owner decisions listed in section 17.
 
 ## 17. Risks and open decisions needing the owner
 
@@ -726,6 +740,20 @@ deterministic path was tested with the model off; (4) the usage counters show no
 | Scope creep into "agent that acts" | Medium | Safety | P6; no write tools; proposals only |
 | Core docs out of date (status lines, ADR files) | Medium | Misdirected work | Section 16.1 |
 
+### 17.3 Consolidated list of items proposed to Sedra Core (none exist today; all additive and optional)
+
+| # | Item | Needed by |
+| --- | --- | --- |
+| C1 | Closed enum `engine` on `ai/device-usage` events (`apple_on_device`, `local_model`, `pcc`, `deterministic`); Core deploys before the app sends it | Phase 1 (optional) |
+| C2 | New closed usage `task` values (`classify`, `rank`, `extract`, `intent`) | Phase 2 |
+| C3 | Optional closed enum `assisted_by` on `workforce.actions.run` and on capability calls made from scan or voice proposals | Phase 2 |
+| C4 | Closed label lists per classifying skill (`labels[]` with `{key, en, ar}`) | Phase 2 |
+| C5 | Extraction target schemas for expense, supplier bill and product, derived from capability inputs; proposal input schemas for four voice capabilities | Phases 4 and 5 |
+| C6 | Per-task-class consent record and PCC task class list | Phase 6 |
+| C7 | `provider.describe()` capability negotiation for future providers | Phase 7 |
+| C8 | Golden-set fixtures (wording, drafting, extraction, classification; en and ar) and an `editable[]` review for the D rows of section 4.2 | Phase 1 |
+| C9 | Documentation fixes: stale "branch" status lines in `apple-fm.md` and `native-ai-execution.md`; publish ADR 0012 and 0013 | Phase 1 |
+
 ## 18. Open questions for Apple (for the coordinator to send)
 
 | # | Question |
@@ -751,9 +779,9 @@ deterministic path was tested with the model off; (4) the usage counters show no
 
 ## Appendix A. Skill mapping (76 of 76)
 
-See section 4.2. The table is generated from `skills.json` (key, specialist, kind, title, covers, caps) so the mapping cannot
-drift from the deployed skill set; a drift check is part of phase 1 (a test that fails when `skills.json` has a skill with no row
-or this table names a skill that does not exist).
+See section 4.2. Key, specialist, kind, title and read capabilities come from `skills.json` (76 distinct keys, all present). The
+Enhance tags and editable fields are hand-assigned and need Core review. A drift check is part of phase 1: a test that fails when
+`skills.json` has a skill with no row or a row names a skill that does not exist.
 
 ## Appendix B. Verification register
 
@@ -769,7 +797,7 @@ or this table names a skill that does not exist).
 | `SpeechAnalyzer` / `SpeechTranscriber` Arabic assets | Forum reports of problems; UNVERIFIED |
 | `NLContextualEmbedding` and `NLEmbedding` Arabic | UNVERIFIED |
 | Vision aesthetics score, document table recognition, image input quality for product photos | UNVERIFIED |
-| Hugging Face candidates (all licence, size, language facts in 10.3) | UNVERIFIED; only Qwen3 1.7B 4-bit and Supertonic 3 facts come from Apple's repository |
+| Hugging Face candidates | Cards read for whisper-small, paraphrase-multilingual-MiniLM-L12-v2 and Qwen3-Embedding-0.6B (as quoted in 10.3); multilingual-e5-small page body was empty; all other rows UNVERIFIED; Qwen3 1.7B 4-bit and Supertonic 3 facts come from Apple's repository |
 | ADR 0012 and ADR 0013 content | Not read (files not on main); cited through the Sedra skills |
 | Apple Translate Arabic in iOS 27 | Press report; UNVERIFIED on device |
 
