@@ -15,4 +15,6 @@ export default async function reconcileErpExpenses({ container }: ExecArgs) {
   if (!tenantId) throw new Error("RECONCILE_TENANT_ID is required")
   const r = await reconcileExpenses(container, { tenantId, dryRun: !/^(1|true|yes)$/i.test(process.env.RECONCILE_APPLY ?? "") })
   console.log(JSON.stringify(r))
+  // One greppable line for operators to alert on: expenses whose ledger state differs from Core's, and records ERP holds for a person.
+  if ("gaps" in r) console.log(`erp_expense_gap_count=${r.gaps} erp_expense_held_count=${r.held} scanned=${r.scanned} dry_run=${r.dry_run}`)
 }

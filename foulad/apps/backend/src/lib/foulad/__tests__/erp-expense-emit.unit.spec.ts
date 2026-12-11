@@ -11,7 +11,7 @@ import * as outbox from "../erp/outbox"
 import { classifyResponse, permanentReason } from "../erp/client"
 import { erpContractViolation } from "../erp/events"
 import {
-  EXPENSE_CATEGORY_MAP, accountingTimezone, attachErpSync, reconcileExpenses, syncStatusOf, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
+  EXPENSE_CATEGORY_MAP, accountingTimezone, attachErpSync, reconcileExpenses, syncStatusOf, syncReasonOf, ERP_SYNC_REASONS, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
 } from "../erp/expense-emit"
 import { createExpense, deleteExpense, updateExpense } from "../expenses"
 
@@ -28,7 +28,12 @@ let seq: number
 const pgFake = () => ({
   raw: async (sql: string, args: any[]) => {
     if (sql.includes("from foulad_erp_outbox")) return { rows: rows.filter((o) => args[1].includes(o.source_id)).sort((a, b) => a.seq - b.seq) }
-    if (sql.includes("from foulad_expense")) return { rows: expenses }
+    if (sql.includes("from foulad_expense")) {
+      const key = (e: any) => new Date(e.created_at).toISOString()
+      let list = expenses.map((e) => ({ ...e, created_at_key: key(e) })).sort((a, b) => (a.created_at_key < b.created_at_key ? -1 : a.created_at_key > b.created_at_key ? 1 : a.id < b.id ? -1 : 1))
+      if (sql.includes("(created_at, id) >")) list = list.filter((e) => e.created_at_key > args[2] || (e.created_at_key === args[2] && e.id > args[3]))
+      return { rows: list.slice(0, args[args.length - 1]) }
+    }
     return { rows: [] }
   },
   transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }),
@@ -352,5 +357,68 @@ describe("flag off is a no-op", () => {
     await deleteExpense(ctx, "exp_01ABC")
     expect(outbox.erpEligible).not.toHaveBeenCalled(); expect(outbox.enqueueErpEvent).not.toHaveBeenCalled(); expect(outbox.filedPeriodOf).not.toHaveBeenCalled()
     expect(resolved.filter((k) => /erp|logger/i.test(k))).toEqual([])
+  })
+})
+
+describe("reconcile covers every expense (keyset pages) and reports the aggregate gap", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => row({ id: `exp_${String(i).padStart(5, "0")}`, created_at: new Date(Date.UTC(2026, 5, 1) + i * 1000) }))
+  it("walks more rows than the 2000 page cap: the dry run counts them all and writes nothing, the apply records each exactly once", async () => {
+    expenses = many(2005)
+    const dry: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 5000 }, ON) // capped to a 2000 page
+    expect(dry).toMatchObject({ dry_run: true, scanned: 2005, pages: 2, gaps: 2005, held: 0, enqueued: 0, truncated: false, next_cursor: null, counts: { record_missing: 2005 } })
+    expect(dry.sample).toHaveLength(50); expect(rows).toHaveLength(0)
+    const run: any = await reconcileExpenses(container(), { tenantId: "ten_1", dryRun: false }, ON)
+    expect(run).toMatchObject({ scanned: 2005, pages: 5, gaps: 2005, enqueued: 2005, failed: 0 })
+    expect(new Set(rows.map((r) => r.event_id)).size).toBe(2005)
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1", limit: 700 }, ON)).toMatchObject({ scanned: 2005, gaps: 0 })
+  })
+  it("stops after maxPages with a cursor that resumes exactly where it stopped, with identical timestamps", async () => {
+    const same = new Date(Date.UTC(2026, 5, 1))
+    expenses = Array.from({ length: 7 }, (_, i) => row({ id: `exp_${i}`, created_at: same }))
+    const a: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 3, maxPages: 1 }, ON)
+    expect(a).toMatchObject({ scanned: 3, truncated: true }); expect(a.next_cursor).toBeTruthy()
+    const b: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 3, cursor: a.next_cursor }, ON)
+    expect(b).toMatchObject({ scanned: 4, truncated: false, next_cursor: null })
+  })
+  it("counts held records separately from gaps", async () => {
+    await afterExpenseCreated(container(), x, row({ id: "exp_H", category: "equipment" }), ON)
+    expenses = [row({ id: "exp_H", category: "equipment" })]
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1" }, ON)).toMatchObject({ gaps: 0, held: 1 })
+  })
+})
+
+describe("ERP refusal codes and readiness", () => {
+  const reject = (code: unknown) => classifyResponse(422, { ok: false, error: "rejected", detail: "x", code })
+  it("carries any plain 422 rejected code verbatim, known or not, and never free text", () => {
+    expect(reject("some_new_code")).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code: "some_new_code" })
+    expect(permanentReason("expense.recorded", reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
+    expect(permanentReason("order.invoiced", reject("some_new_code") as any)).toBe("http_422:rejected")
+    expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
+  })
+  it("migration_not_ready (422 code or 503) is retryable as erp_not_ready, a plain 503 stays http_503", () => {
+    expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" })).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 422 })
+    expect(classifyResponse(503, { message: { ok: false, code: "migration_not_ready" } })).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
+    expect(classifyResponse(503, { ok: false, error: "migration_not_ready" })).toMatchObject({ kind: "retryable", reason: "erp_not_ready" })
+    expect(classifyResponse(503, { ok: false, error: "busy, retry" })).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("maps raw reasons to the closed merchant vocabulary and never exposes raw text", () => {
+    const m = (r: unknown, env: any = {}) => syncReasonOf(r, env)
+    expect(m("http_422:rejected:registration_history_unknown")).toBe("registration_history_unknown") // placeholder code, ERP to confirm the name
+    expect(m("http_422:rejected:some_new_code")).toBe("rejected_other")
+    expect(m("http_422:rejected:some_new_code", { SEDRA_ERP_EXPENSE_HOLD_CODES: "some_new_code, Bad Code" })).toBe("some_new_code")
+    expect(m("http_422:ValidationError")).toBe("rejected_other"); expect(m("http_422:rejected")).toBe("rejected_other"); expect(m("http_422:invalid")).toBe("rejected_other"); expect(m("http_403")).toBe("rejected_other")
+    for (const r of ["http_503", "http_500", "http_429", "http_401", "client_error", "timeout", "retries_exhausted:http_503", "retries_exhausted:erp_not_ready_x", "erp_site_missing"]) expect(m(r)).toBe("erp_unavailable")
+    expect(m("erp_not_ready")).toBe("erp_not_ready")
+    for (const r of ["contract:amount", "payload_mismatch", "business_mismatch", "unbuildable", "", null, "Traceback (most recent call last)"]) expect(m(r)).toBe("held")
+    expect(m("closed_period")).toBe("period_closed")
+    for (const r of ["http_422:rejected:period_closed", "unmapped_category", "pre_ledger", "weird <raw> text", "http_422:rejected:x_y"]) expect(ERP_SYNC_REASONS as readonly string[]).toContain(m(r))
+  })
+  it("a pending row that is being retried reads erp_unavailable or erp_not_ready; a fresh one has no reason", () => {
+    const rec = (extra: any) => ({ type: "expense.recorded", event_id: "exp_exp_01ABC:recorded", status: "pending", payload: (buildExpenseRecordedEvent(row(), "x") as any).event, depends_on: [], ...extra })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "http_503" })])).toEqual({ status: "pending", reason: "erp_unavailable" })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "erp_not_ready" })])).toEqual({ status: "pending", reason: "erp_not_ready" })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "contract:x" })])).toEqual({ status: "pending", reason: null })
+    expect(syncStatusOf(row(), [rec({})])).toEqual({ status: "pending", reason: null })
   })
 })

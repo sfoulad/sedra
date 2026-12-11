@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { applyEvent, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
+import { ERP_NOT_READY, applyEvent, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
@@ -424,7 +424,8 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   // An expense refused for a filed period, a repeated supplier invoice or a second reversal is held with ERP's code as its reason
   // (a person decides; never retried). Every other event type keeps its reason unchanged.
   if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(row.type, outcome), outcome.status)
-  if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
+  // ERP not ready (its migration is running): never exhausted into the dead letter, the row stays pending and visible with its reason.
+  if (row.attempts >= ERP_MAX_ATTEMPTS && outcome.reason !== ERP_NOT_READY) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
   return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
 }
 
