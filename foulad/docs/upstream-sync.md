@@ -48,7 +48,9 @@ Full comparison on 2026-11-29 (foulad/main 9f81f008c5 vs v2.23.1): 878 files und
 
 ## Upstream files modified
 
-**One approved modification:** `.github/workflows/test-cli-with-database.yml` (upstream "CLI Pipeline") has a `paths` filter on its
+**Two approved modifications.** `CODEOWNERS` (status `M`, that path only) replaces the inherited upstream owners, which are
+teams that do not exist here, with real ownership; on the next upstream merge keep the Sedra file. The other:
+`.github/workflows/test-cli-with-database.yml` (upstream "CLI Pipeline") has a `paths` filter on its
 `pull_request` trigger (`packages/**`, `yarn.lock`, `package.json`, the file itself), so it runs for upstream syncs and
 dependency changes only, not for every Sedra PR. Listed in `foulad/tools/guard/approved-upstream-patches.txt` (status `M`, that
 path only), which is how the boundary guard passes it. It is not a required check and not part of `ci-required`. On the next upstream
