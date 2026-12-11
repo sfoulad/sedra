@@ -1,5 +1,4 @@
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { randomBytes } from "crypto"
+import { registrationIdOf } from "./tax-history"
 import { DEFAULT_JURISDICTION, TAX_JURISDICTIONS, jurisdictionInfo, rateOn, type JurisdictionInfo, type RateOn, type TaxJurisdictionT } from "./tax-jurisdictions"
 import { vatRegistrationOf, vatStatusOn, vatWindowOf, type VatStatusOn } from "./vat"
 import { FouladError } from "./errors"
@@ -11,7 +10,9 @@ import { FouladError } from "./errors"
  * expenses follow `vatStatusOn` by the expense date. This file adds, without changing either:
  *  - an append-only history in `settings.vat_history` (one entry per recorded change: who, when, number, dates);
  *  - a derived `status`, the jurisdiction, and the rate and registration status on a requested date.
- * Nothing here changes a posting input.
+ * Nothing here changes a posting input. The history is written by setVatRegistration (vat.ts) in the same statement as
+ * settings.vat, only when SEDRA_TAX_REGISTRATION_HISTORY is on (default off) and the record actually changed. The VAT
+ * rate in the catalog (tax-jurisdictions.ts) is descriptive: pooled posting must never read it.
  *
  * ERP: the deployed ERP accepts `profile.updated` with `vat {registered, number, rate}` only and refuses unknown
  * fields (sedra-erp endpoint/sedra_erp/profile.py), so dated registrations are NOT sent. The read says so
@@ -23,7 +24,13 @@ export const ERP_ACCEPTS_DATED_REGISTRATION = false
 export type RegistrationStatus = "not_registered" | "scheduled" | "registered" | "deregistered"
 
 export type HistoryEntry = {
+  /** `sedra_event_id` of a recorded entry; "current" for the synthesized one. */
   id: string
+  registration_id: string
+  /** 1, 2, ... per registration; null for the entry synthesized from the current record. */
+  version: number | null
+  /** `<registration_id>:v<version>`, deterministic; the key to use if the entry is ever sent to ERP. null when synthesized. */
+  sedra_event_id: string | null
   jurisdiction: string
   registered: boolean
   number: string | null
@@ -71,7 +78,7 @@ export type TaxRegistrationView = {
   /** Today's standard rate from the jurisdiction catalog (null when the catalog has none for today). */
   standard_rate: RateOn | null
   /** Present when a date was requested: the registration status and the rate on that date. */
-  as_of?: { date: string; registered: boolean; reason: VatStatusOn["reason"]; standard_rate: RateOn | null }
+  as_of?: { date: string; /** null = unknown (effective_from_unknown): never reported as unregistered. */ registered: boolean | null; status: "registered" | "not_registered" | "unknown"; reason: VatStatusOn["reason"]; standard_rate: RateOn | null }
   erp_sync: { state: "not_applicable" | "pending_erp_support" | "synced"; detail: string }
 }
 
@@ -96,7 +103,9 @@ export function taxRegistrationView(t: any, opts: { date?: string; now?: Date; c
   }
   if (opts.date) {
     const s = vatStatusOn(t, opts.date)
-    view.as_of = { date: opts.date, registered: s.registered, reason: s.reason, standard_rate: rateOn(DEFAULT_JURISDICTION, opts.date, "standard", catalog) }
+    // Owner tax decision: an unknown registration start is never silently "not registered" (matches ERP's tri-state).
+    const unknown = s.reason === "effective_from_unknown"
+    view.as_of = { date: opts.date, registered: unknown ? null : s.registered, status: unknown ? "unknown" : s.registered ? "registered" : "not_registered", reason: s.reason, standard_rate: rateOn(DEFAULT_JURISDICTION, opts.date, "standard", catalog) }
   }
   return view
 }
@@ -120,33 +129,7 @@ export function registrationHistoryOf(t: any): HistoryEntry[] {
   const w = vatWindowOf(t)
   if (!v || typeof v !== "object" || (!reg.registered && !reg.number && !w.effective_from && !w.effective_to)) return []
   return [{
-    id: "current", jurisdiction: DEFAULT_JURISDICTION, registered: reg.registered, number: reg.number, effective_from: w.effective_from, effective_to: w.effective_to,
+    id: "current", registration_id: registrationIdOf(String(t?.id ?? ""), DEFAULT_JURISDICTION), version: null, sedra_event_id: null, jurisdiction: DEFAULT_JURISDICTION, registered: reg.registered, number: reg.number, effective_from: w.effective_from, effective_to: w.effective_to,
     recorded_at: typeof v.updated_at === "string" ? v.updated_at : "", recorded_by: typeof v.updated_by === "string" ? v.updated_by : "", source: "current_record",
   }]
-}
-
-/**
- * Appends one history entry in a single statement (concurrent writers append, never overwrite). Called by the vat route
- * after setVatRegistration succeeded. Best effort: a failure is logged (code only) and the registration stays recorded;
- * the read then shows the current record as the one entry. The number is kept here (tenant-scoped, manager read) and
- * never in the audit log.
- */
-export async function appendRegistrationHistory(c: any, tenantId: string, e: { jurisdiction: string; registered: boolean; number: string | null; effective_from: string | null; effective_to: string | null }, actorId: string): Promise<boolean> {
-  const entry = { id: `txh_${randomBytes(8).toString("hex")}`, ...e, recorded_at: new Date().toISOString(), recorded_by: actorId }
-  try {
-    const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-      `update foulad_tenant
-          set settings = jsonb_set(case when jsonb_typeof(settings) = 'object' then settings else '{}'::jsonb end, '{vat_history}',
-                coalesce(case when jsonb_typeof(settings->'vat_history') = 'array' then settings->'vat_history' end, '[]'::jsonb) || ?::jsonb, true)
-        where id = ? and deleted_at is null
-    returning id`,
-      [JSON.stringify([entry]), tenantId]
-    )
-    return !!rows?.length
-  } catch (err: any) {
-    try {
-      c.resolve(ContainerRegistrationKeys.LOGGER)?.error?.(`[sedra] tax_registration_history_failed: ${String(err?.code ?? err?.name ?? "Error")}`)
-    } catch {}
-    return false
-  }
 }

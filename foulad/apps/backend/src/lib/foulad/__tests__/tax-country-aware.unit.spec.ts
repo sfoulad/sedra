@@ -1,12 +1,14 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+jest.mock("../erp/hooks", () => ({ afterMerchantDetailsChanged: jest.fn(async () => undefined) }))
 import { getCapability } from "../capabilities"
 import { BAHRAIN_VAT_RATE } from "../provision"
 import { buildProfile } from "../erp/events"
 import { ROUTE_COVERAGE } from "../mcp-coverage"
-import { VAT_NUMBER_RE, normalizeVatNumber } from "../vat"
+import { VAT_NUMBER_RE, normalizeVatNumber, setVatRegistration } from "../vat"
+import { TAX_HISTORY_ENV, registrationIdOf, taxHistoryEnabled, vatWithHistoryStatement } from "../tax-history"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { TAX_JURISDICTIONS, TaxJurisdiction, assertRegistrableJurisdiction, jurisdictionInfo, listJurisdictions, numberFitsRule, rateOn, type TaxJurisdictionT } from "../tax-jurisdictions"
-import { appendRegistrationHistory, businessToday, parseDateParam, registrationHistoryOf, registrationStatus, taxRegistrationView } from "../tax-registration"
+import { businessToday, parseDateParam, registrationHistoryOf, registrationStatus, taxRegistrationView } from "../tax-registration"
 
 /** Country-aware tax contracts: catalog as data, registration status and history, reads by date, ERP pending state. */
 const NOON = new Date("2026-12-11T09:00:00Z")
@@ -64,11 +66,11 @@ describe("registration status and reads by date", () => {
   it("answers registration and standard rate on a date with the same rule the expenses use (vatStatusOn)", () => {
     const t = tenant({ registered: true, number: "200000000000003", effective_from: "2024-03-01" })
     const v = taxRegistrationView(t, { date: "2024-02-29", now: NOON })
-    expect(v.as_of).toEqual({ date: "2024-02-29", registered: false, reason: "before_effective_from", standard_rate: expect.objectContaining({ rate: "10" }) })
+    expect(v.as_of).toEqual({ date: "2024-02-29", registered: false, status: "not_registered", reason: "before_effective_from", standard_rate: expect.objectContaining({ rate: "10" }) })
     expect(taxRegistrationView(t, { date: "2024-03-01", now: NOON }).as_of).toMatchObject({ registered: true, reason: null })
     expect(taxRegistrationView(t, { now: NOON }).as_of).toBeUndefined()
     // A registration without a recorded start date is never assumed for a past date, and the checkout flag is unchanged.
-    expect(taxRegistrationView(tenant({ registered: true, number: "200000000000003" }), { date: "2025-01-01", now: NOON }).as_of).toMatchObject({ registered: false, reason: "effective_from_unknown" })
+    expect(taxRegistrationView(tenant({ registered: true, number: "200000000000003" }), { date: "2025-01-01", now: NOON }).as_of).toEqual({ date: "2025-01-01", registered: null, status: "unknown", reason: "effective_from_unknown", standard_rate: expect.objectContaining({ rate: "10" }) })
     expect(taxRegistrationView(t, { date: "2021-06-01", now: NOON }).as_of!.standard_rate).toBeNull()
   })
 
@@ -109,26 +111,52 @@ describe("registration history", () => {
   })
 
   it("lists recorded entries oldest first", () => {
-    const e = (id: string) => ({ id, jurisdiction: "bh", registered: true, number: "200000000000003", effective_from: null, effective_to: null, recorded_at: "2026-12-01T00:00:00Z", recorded_by: "user:u1" })
+    const e = (id: string) => ({ id, registration_id: "txr_1", version: 1, sedra_event_id: id, jurisdiction: "bh", registered: true, number: "200000000000003", effective_from: null, effective_to: null, recorded_at: "2026-12-01T00:00:00Z", recorded_by: "user:u1" })
     const h = registrationHistoryOf(tenant({ registered: true }, { vat_history: [e("a"), e("b")] }))
     expect(h.map((x) => x.id)).toEqual(["a", "b"])
     expect(h.every((x) => x.source === "history")).toBe(true)
   })
 
-  it("appends in one statement that touches only vat_history, scoped to the business, and never fails the registration", async () => {
-    const raws: any[] = []
-    const pg = { raw: jest.fn(async (sql: string, b: any[]) => (raws.push({ sql, b }), { rows: [{ id: "ten_1" }] })) }
-    const logger = { error: jest.fn() }
-    const c = { resolve: (k: string) => (k === "__pg_connection__" ? pg : logger) }
-    const ok = await appendRegistrationHistory(c, "ten_1", { jurisdiction: "bh", registered: true, number: "200000000000003", effective_from: "2024-01-01", effective_to: null }, "user:u1")
-    expect(ok).toBe(true)
-    expect(raws[0].sql).toMatch(/jsonb_set\(.*'\{vat_history\}'/s)
-    expect(raws[0].sql).not.toMatch(/'\{vat\}'/)
-    expect(raws[0].b[1]).toBe("ten_1")
-    expect(JSON.parse(raws[0].b[0])[0]).toMatchObject({ jurisdiction: "bh", registered: true, recorded_by: "user:u1", id: expect.stringMatching(/^txh_/) })
-    pg.raw.mockRejectedValueOnce(Object.assign(new Error("db down"), { code: "ECONN" }))
-    await expect(appendRegistrationHistory(c, "ten_1", { jurisdiction: "bh", registered: false, number: null, effective_from: null, effective_to: null }, "user:u1")).resolves.toBe(false)
-    expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/200000000000003/)
+  it("the history flag is default off", () => {
+    expect(taxHistoryEnabled({} as any)).toBe(false)
+    for (const v of ["", "0", "false", "off"]) expect(taxHistoryEnabled({ [TAX_HISTORY_ENV]: v } as any)).toBe(false)
+    for (const v of ["1", "true", "ON", "yes"]) expect(taxHistoryEnabled({ [TAX_HISTORY_ENV]: v } as any)).toBe(true)
+  })
+
+  const container = (t: any, pg: any) => ({ resolve: (k: string) => (k === TENANT_MODULE ? { retrieveTenant: async () => t } : k === "__pg_connection__" ? pg : { error: jest.fn(), info: jest.fn() }) }) as any
+
+  it("flag off (no history requested): the original single statement, no history column touched", async () => {
+    const pg = { raw: jest.fn(async () => ({ rows: [{ id: "ten_1" }] })) }
+    await setVatRegistration(container({ id: "ten_1", settings: {} }, pg), "ten_1", { registered: true, number: "200000000000003" }, "user:u1")
+    expect(pg.raw).toHaveBeenCalledTimes(1)
+    expect((pg.raw.mock.calls[0] as any)[0]).not.toMatch(/vat_history/)
+  })
+
+  it("flag on: the registration and its history entry are written by ONE statement, with deterministic ids and a version", async () => {
+    const pg = { raw: jest.fn(async () => ({ rows: [{ id: "ten_1" }] })) }
+    await setVatRegistration(container({ id: "ten_1", settings: {} }, pg), "ten_1", { registered: true, number: "200000000000003", effective_from: "2024-01-01", history: { jurisdiction: "bh" } }, "user:u1")
+    expect(pg.raw).toHaveBeenCalledTimes(1)
+    const [sql, params] = pg.raw.mock.calls[0] as any
+    expect(sql).toMatch(/'\{vat\}'/)
+    expect(sql).toMatch(/'\{vat_history\}'/)
+    expect(sql).toMatch(/'version', \(jsonb_array_length/)
+    expect(sql).not.toMatch(/random|gen_random_uuid/)
+    expect(JSON.parse(params[0])).toMatchObject({ registered: true, number: "200000000000003" })
+    expect(JSON.parse(params[1])).toMatchObject({ registration_id: registrationIdOf("ten_1", "bh"), jurisdiction: "bh", registered: true, recorded_by: "user:u1", effective_from: "2024-01-01" })
+    expect(params[2]).toBe(registrationIdOf("ten_1", "bh"))
+    expect(params[4]).toBe("ten_1")
+    expect(registrationIdOf("ten_1", "BH")).toBe(registrationIdOf("ten_1", "bh"))
+    expect(registrationIdOf("ten_2", "bh")).not.toBe(registrationIdOf("ten_1", "bh"))
+  })
+
+  it("flag on: a POST that changes nothing appends no entry; a failing write surfaces the error", async () => {
+    const same = { id: "ten_1", settings: { vat: { registered: true, number: "200000000000003", effective_from: "2024-01-01", effective_to: null } } }
+    const pg = { raw: jest.fn(async () => ({ rows: [{ id: "ten_1" }] })) }
+    await setVatRegistration(container(same, pg), "ten_1", { registered: true, number: "200000000000003", effective_from: "2024-01-01", history: { jurisdiction: "bh" } }, "user:u1")
+    expect((pg.raw.mock.calls[0] as any)[0]).not.toMatch(/vat_history/)
+    const bad = { raw: jest.fn(async () => { throw new Error("db down") }) }
+    await expect(setVatRegistration(container({ id: "ten_1", settings: {} }, bad), "ten_1", { registered: true, number: "200000000000003", history: { jurisdiction: "bh" } }, "user:u1")).rejects.toThrow("db down")
+    expect(vatWithHistoryStatement("ten_1", "{}", { jurisdiction: "bh", registered: false, number: null, effective_from: null, effective_to: null, recorded_by: "u" }).params).toHaveLength(5)
   })
 })
 

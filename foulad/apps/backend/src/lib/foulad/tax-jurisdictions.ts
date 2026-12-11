@@ -11,6 +11,9 @@ import { FouladError } from "./errors"
  * accountant to confirm; nothing here is tax advice. The catalog describes; it changes no posting, checkout or ERP
  * input: the Bahrain region's 10% and the ERP profile's rate stay where they are (provision.ts, erp/events.ts) and a
  * test pins that they equal this data.
+ *
+ * RULE: pooled posting must never read this catalog. The rate is also a constant in provision.ts (BAHRAIN_VAT_RATE) and
+ * erp/events.ts (`rate: 10`); this file describes and answers reads only.
  */
 const Text = z.object({ en: z.string().max(120), ar: z.string().max(120) })
 const DateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
