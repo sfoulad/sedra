@@ -100,7 +100,7 @@ defineCapability({
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, vendorAware: true, returnsUntrustedContent: true,
   input: z.object({
     from_date: DateStr.optional(), to_date: DateStr.optional(), category: Category.optional(), payment_method: Method.optional(),
-    limit: z.number().int().min(1).max(200).optional(), cursor: z.string().max(40).optional(),
+    limit: z.number().int().min(1).max(200).optional(), cursor: z.string().max(40).optional(), erp_corrections_cursor: z.string().max(200).optional(),
   }).strict(),
   handler: async (ctx, i) => listExpenses(ctx, i as any),
 })
