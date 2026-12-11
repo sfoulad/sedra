@@ -1,0 +1,2201 @@
+{
+  "note": "Real output of Maryam's skills with synthetic conversations and placeholder action ids (wfact_example_N). Notices carry counts, ages, categories, order numbers and ids, never a customer name, contact detail, subject or message text. Production ids are wfact_<ulid>.",
+  "generated_for": "Apple integration of Maryam (Customer Support Intelligence)",
+  "examples": [
+    {
+      "skill_key": "support.unanswered_conversations",
+      "subject": "support.unanswered:cnv_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "A customer is waiting for a reply",
+        "ar": "عميل ينتظر الرد"
+      },
+      "body": {
+        "en": "A customer has been waiting 6 hours for a reply (Delivery). Why it matters: A slow answer costs trust and sales. After 48 hours of silence the customer can also bring Sedra support into the conversation. Recommended: Send a short reply now, even if the full answer needs more time. Your Customer Support can help. You can: Open the conversation and reply. Prepared for you: Reply to the customer (edit first); Take this conversation",
+        "ar": "عميل ينتظر ردًا منذ 6 ساعات (التوصيل). لماذا يهم: الرد البطيء يكلفك الثقة والمبيعات. وبعد 48 ساعة من الصمت يستطيع العميل إشراك دعم سيدرا في المحادثة. التوصية: أرسل ردًا قصيرًا الآن حتى لو احتاج الجواب الكامل وقتًا. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثة وأجب. جهّزنا لك: الرد على العميل (عدّل أولًا)؛ استلام هذه المحادثة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.unanswered_conversations",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A customer has been waiting 6 hours for a reply (Delivery).",
+              "ar": "عميل ينتظر ردًا منذ 6 ساعات (التوصيل)."
+            },
+            "why": {
+              "en": "A slow answer costs trust and sales. After 48 hours of silence the customer can also bring Sedra support into the conversation.",
+              "ar": "الرد البطيء يكلفك الثقة والمبيعات. وبعد 48 ساعة من الصمت يستطيع العميل إشراك دعم سيدرا في المحادثة."
+            },
+            "recommend": {
+              "en": "Send a short reply now, even if the full answer needs more time.",
+              "ar": "أرسل ردًا قصيرًا الآن حتى لو احتاج الجواب الكامل وقتًا."
+            },
+            "action": {
+              "en": "Open the conversation and reply.",
+              "ar": "افتح المحادثة وأجب."
+            },
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Waiting",
+                  "ar": "مدة الانتظار"
+                },
+                "value": "6 hours"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Delivery"
+              },
+              {
+                "label": {
+                  "en": "Priority",
+                  "ar": "الأولوية"
+                },
+                "value": "Normal"
+              },
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1042"
+              },
+              {
+                "label": {
+                  "en": "Fulfilment",
+                  "ar": "التنفيذ"
+                },
+                "value": "shipped"
+              },
+              {
+                "label": {
+                  "en": "Payment",
+                  "ar": "الدفع"
+                },
+                "value": "captured"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "reply_waiting",
+                "state": "prepared",
+                "label": {
+                  "en": "Reply to the customer (edit first)",
+                  "ar": "الرد على العميل (عدّل أولًا)"
+                },
+                "preview": {
+                  "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, thank you for contacting Example Shop. We have your message and are looking into it. We will get back to you as soon as we have an update.\"",
+                  "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، شكرًا لتواصلك مع Example Shop. وصلتنا رسالتك ونعمل على متابعتها، وسنعود إليك فور توفر تحديث.\""
+                },
+                "capability": "support.messages.send",
+                "input": {
+                  "conversation_id": "cnv_example_1",
+                  "text": "Hello, thank you for contacting Example Shop. We have your message and are looking into it. We will get back to you as soon as we have an update.\n\nمرحبًا، شكرًا لتواصلك مع Example Shop. وصلتنا رسالتك ونعمل على متابعتها، وسنعود إليك فور توفر تحديث.",
+                  "visibility": "public"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "text",
+                    "label": {
+                      "en": "Message to the customer",
+                      "ar": "الرسالة إلى العميل"
+                    },
+                    "min": 1,
+                    "max": 4000
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_1"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "take_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Take this conversation",
+                  "ar": "استلام هذه المحادثة"
+                },
+                "preview": {
+                  "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+                  "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+                },
+                "capability": "support.conversations.update",
+                "input": {
+                  "conversation_id": "cnv_example_1",
+                  "assignee": "me"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_1"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "reply_waiting",
+            "state": "prepared",
+            "label": {
+              "en": "Reply to the customer (edit first)",
+              "ar": "الرد على العميل (عدّل أولًا)"
+            },
+            "preview": {
+              "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, thank you for contacting Example Shop. We have your message and are looking into it. We will get back to you as soon as we have an update.\"",
+              "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، شكرًا لتواصلك مع Example Shop. وصلتنا رسالتك ونعمل على متابعتها، وسنعود إليك فور توفر تحديث.\""
+            },
+            "capability": "support.messages.send",
+            "input": {
+              "conversation_id": "cnv_example_1",
+              "text": "Hello, thank you for contacting Example Shop. We have your message and are looking into it. We will get back to you as soon as we have an update.\n\nمرحبًا، شكرًا لتواصلك مع Example Shop. وصلتنا رسالتك ونعمل على متابعتها، وسنعود إليك فور توفر تحديث.",
+              "visibility": "public"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "text",
+                "label": {
+                  "en": "Message to the customer",
+                  "ar": "الرسالة إلى العميل"
+                },
+                "min": 1,
+                "max": 4000
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_1"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "take_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Take this conversation",
+              "ar": "استلام هذه المحادثة"
+            },
+            "preview": {
+              "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+              "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+            },
+            "capability": "support.conversations.update",
+            "input": {
+              "conversation_id": "cnv_example_1",
+              "assignee": "me"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Waiting",
+              "ar": "مدة الانتظار"
+            },
+            "value": "6 hours",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Priority",
+              "ar": "الأولوية"
+            },
+            "value": "Normal",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1042",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Fulfilment",
+              "ar": "التنفيذ"
+            },
+            "value": "shipped",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Payment",
+              "ar": "الدفع"
+            },
+            "value": "captured",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversation",
+          "id": "cnv_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "support.unresolved_ageing",
+      "subject": "support.unresolved:cnv_example_2",
+      "severity": "info",
+      "title": {
+        "en": "A conversation is stuck open",
+        "ar": "محادثة عالقة مفتوحة"
+      },
+      "body": {
+        "en": "The customer has not answered for 8 days after your reply (Delivery). Why it matters: An open conversation nobody is working on hides the real workload and your response figures. Recommended: Send one friendly check-in; if there is still no answer, mark the conversation resolved. It reopens if the customer writes again. Your Customer Support can help. You can: Open the conversation. Prepared for you: Send a check-in (edit first); Mark as resolved",
+        "ar": "لم يرد العميل منذ 8 أيام بعد ردّك (التوصيل). لماذا يهم: المحادثة المفتوحة التي لا يعمل عليها أحد تُخفي حجم العمل الحقيقي وأرقام استجابتك. التوصية: أرسل رسالة متابعة ودية؛ وإن لم يصل رد فضع علامة تم الحل. تُعاد فتحها إن كتب العميل. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثة. جهّزنا لك: إرسال رسالة متابعة (عدّل أولًا)؛ وضع علامة تم الحل"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.unresolved_ageing",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "The customer has not answered for 8 days after your reply (Delivery).",
+              "ar": "لم يرد العميل منذ 8 أيام بعد ردّك (التوصيل)."
+            },
+            "why": {
+              "en": "An open conversation nobody is working on hides the real workload and your response figures.",
+              "ar": "المحادثة المفتوحة التي لا يعمل عليها أحد تُخفي حجم العمل الحقيقي وأرقام استجابتك."
+            },
+            "recommend": {
+              "en": "Send one friendly check-in; if there is still no answer, mark the conversation resolved. It reopens if the customer writes again.",
+              "ar": "أرسل رسالة متابعة ودية؛ وإن لم يصل رد فضع علامة تم الحل. تُعاد فتحها إن كتب العميل."
+            },
+            "action": {
+              "en": "Open the conversation.",
+              "ar": "افتح المحادثة."
+            },
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_2"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Customer silent",
+                  "ar": "صمت العميل"
+                },
+                "value": "8 days"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Delivery"
+              },
+              {
+                "label": {
+                  "en": "Status",
+                  "ar": "الحالة"
+                },
+                "value": "pending"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "check_in",
+                "state": "prepared",
+                "label": {
+                  "en": "Send a check-in (edit first)",
+                  "ar": "إرسال رسالة متابعة (عدّل أولًا)"
+                },
+                "preview": {
+                  "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we wanted to check whether your question is now sorted. If you still need help, just reply here and we will be glad to continue. Otherwise we will mark this conversation as resolved.\"",
+                  "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، أردنا التأكد من أن استفسارك قد حُل. إن كنت لا تزال بحاجة إلى مساعدة فرد هنا ويسعدنا المتابعة. وإلا سنعتبر المحادثة منتهية.\""
+                },
+                "capability": "support.messages.send",
+                "input": {
+                  "conversation_id": "cnv_example_2",
+                  "text": "Hello, we wanted to check whether your question is now sorted. If you still need help, just reply here and we will be glad to continue. Otherwise we will mark this conversation as resolved.\n\nمرحبًا، أردنا التأكد من أن استفسارك قد حُل. إن كنت لا تزال بحاجة إلى مساعدة فرد هنا ويسعدنا المتابعة. وإلا سنعتبر المحادثة منتهية.",
+                  "visibility": "public"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "text",
+                    "label": {
+                      "en": "Message to the customer",
+                      "ar": "الرسالة إلى العميل"
+                    },
+                    "min": 1,
+                    "max": 4000
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_2"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "resolve_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Mark as resolved",
+                  "ar": "وضع علامة تم الحل"
+                },
+                "preview": {
+                  "en": "Marks the conversation resolved. The customer is not messaged. If the customer writes again it reopens; a resolved conversation closes by itself after 7 days.",
+                  "ar": "تُوضع على المحادثة علامة تم الحل. لا يُرسل شيء إلى العميل. إن كتب العميل مجددًا تُعاد فتحها؛ وتُغلق المحادثة المحلولة تلقائيًا بعد 7 أيام."
+                },
+                "capability": "support.conversations.update",
+                "input": {
+                  "conversation_id": "cnv_example_2",
+                  "status": "resolved",
+                  "reason": "No reply from the customer after our follow-up."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason",
+                      "ar": "السبب"
+                    },
+                    "min": 3,
+                    "max": 300
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_2"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "check_in",
+            "state": "prepared",
+            "label": {
+              "en": "Send a check-in (edit first)",
+              "ar": "إرسال رسالة متابعة (عدّل أولًا)"
+            },
+            "preview": {
+              "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we wanted to check whether your question is now sorted. If you still need help, just reply here and we will be glad to continue. Otherwise we will mark this conversation as resolved.\"",
+              "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، أردنا التأكد من أن استفسارك قد حُل. إن كنت لا تزال بحاجة إلى مساعدة فرد هنا ويسعدنا المتابعة. وإلا سنعتبر المحادثة منتهية.\""
+            },
+            "capability": "support.messages.send",
+            "input": {
+              "conversation_id": "cnv_example_2",
+              "text": "Hello, we wanted to check whether your question is now sorted. If you still need help, just reply here and we will be glad to continue. Otherwise we will mark this conversation as resolved.\n\nمرحبًا، أردنا التأكد من أن استفسارك قد حُل. إن كنت لا تزال بحاجة إلى مساعدة فرد هنا ويسعدنا المتابعة. وإلا سنعتبر المحادثة منتهية.",
+              "visibility": "public"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "text",
+                "label": {
+                  "en": "Message to the customer",
+                  "ar": "الرسالة إلى العميل"
+                },
+                "min": 1,
+                "max": 4000
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_2"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "resolve_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Mark as resolved",
+              "ar": "وضع علامة تم الحل"
+            },
+            "preview": {
+              "en": "Marks the conversation resolved. The customer is not messaged. If the customer writes again it reopens; a resolved conversation closes by itself after 7 days.",
+              "ar": "تُوضع على المحادثة علامة تم الحل. لا يُرسل شيء إلى العميل. إن كتب العميل مجددًا تُعاد فتحها؛ وتُغلق المحادثة المحلولة تلقائيًا بعد 7 أيام."
+            },
+            "capability": "support.conversations.update",
+            "input": {
+              "conversation_id": "cnv_example_2",
+              "status": "resolved",
+              "reason": "No reply from the customer after our follow-up."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason",
+                  "ar": "السبب"
+                },
+                "min": 3,
+                "max": 300
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_2"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Customer silent",
+              "ar": "صمت العميل"
+            },
+            "value": "8 days",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Status",
+              "ar": "الحالة"
+            },
+            "value": "pending",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversation",
+          "id": "cnv_example_2"
+        }
+      }
+    },
+    {
+      "skill_key": "support.repeat_contact",
+      "subject": "support.repeat_contact:customer:cus_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "Repeated contact needs attention",
+        "ar": "تواصل متكرر يحتاج انتباهًا"
+      },
+      "body": {
+        "en": "A customer has started 3 conversations in 30 days. Why it matters: Repeated contact usually means the problem was not solved the first time, and these customers are the most likely to leave. Recommended: Read the history together, find the root cause and have one person own the customer until it is solved. Your Customer Support can help. You can: Open the customer. Prepared for you: Add a task to review this customer's history; Take this conversation",
+        "ar": "عميل بدأ 3 محادثات خلال 30 يومًا. لماذا يهم: التواصل المتكرر يعني عادة أن المشكلة لم تُحل من أول مرة، وهؤلاء العملاء هم الأكثر احتمالًا للمغادرة. التوصية: اقرأ السجل كاملًا، واعرف السبب الجذري، وليتولَّ شخص واحد العميل حتى الحل. يمكن لـدعم العملاء المساعدة. يمكنك: افتح العميل. جهّزنا لك: أضف مهمة لمراجعة سجل هذا العميل؛ استلام هذه المحادثة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.repeat_contact",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A customer has started 3 conversations in 30 days.",
+              "ar": "عميل بدأ 3 محادثات خلال 30 يومًا."
+            },
+            "why": {
+              "en": "Repeated contact usually means the problem was not solved the first time, and these customers are the most likely to leave.",
+              "ar": "التواصل المتكرر يعني عادة أن المشكلة لم تُحل من أول مرة، وهؤلاء العملاء هم الأكثر احتمالًا للمغادرة."
+            },
+            "recommend": {
+              "en": "Read the history together, find the root cause and have one person own the customer until it is solved.",
+              "ar": "اقرأ السجل كاملًا، واعرف السبب الجذري، وليتولَّ شخص واحد العميل حتى الحل."
+            },
+            "action": {
+              "en": "Open the customer.",
+              "ar": "افتح العميل."
+            },
+            "target": {
+              "screen": "customers.detail",
+              "id": "cus_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Conversations",
+                  "ar": "المحادثات"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "Still open",
+                  "ar": "ما زالت مفتوحة"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "Topics",
+                  "ar": "المواضيع"
+                },
+                "value": "Delivery"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_customer_history",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review this customer's history",
+                  "ar": "أضف مهمة لمراجعة سجل هذا العميل"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review a customer who keeps contacting support",
+                  "detail": "3 conversations in 30 days (Delivery). Read them together, find the cause and agree one owner.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "customers.detail",
+                  "id": "cus_example_1"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "take_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Take this conversation",
+                  "ar": "استلام هذه المحادثة"
+                },
+                "preview": {
+                  "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+                  "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+                },
+                "capability": "support.conversations.update",
+                "input": {
+                  "conversation_id": "cnv_example_a",
+                  "assignee": "me"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_a"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_customer_history",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review this customer's history",
+              "ar": "أضف مهمة لمراجعة سجل هذا العميل"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review a customer who keeps contacting support",
+              "detail": "3 conversations in 30 days (Delivery). Read them together, find the cause and agree one owner.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "customers.detail",
+              "id": "cus_example_1"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "take_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Take this conversation",
+              "ar": "استلام هذه المحادثة"
+            },
+            "preview": {
+              "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+              "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+            },
+            "capability": "support.conversations.update",
+            "input": {
+              "conversation_id": "cnv_example_a",
+              "assignee": "me"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_a"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Conversations",
+              "ar": "المحادثات"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Still open",
+              "ar": "ما زالت مفتوحة"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Topics",
+              "ar": "المواضيع"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "customers.detail",
+          "id": "cus_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "support.complaint_patterns",
+      "subject": "support.pattern:tag:damaged_item",
+      "severity": "warning",
+      "title": {
+        "en": "A complaint pattern is forming",
+        "ar": "نمط شكاوى يتشكل"
+      },
+      "body": {
+        "en": "3 conversations in 14 days are about the same thing: Damaged items. Why it matters: When the same complaint repeats, the cause is usually in the shop (a supplier, a carrier, a product page), not in the customers. Recommended: Find the common cause, fix it at the source and tell the affected customers once. Your Customer Support can help. You can: Open the conversations. Prepared for you: Add a task to find the common cause",
+        "ar": "3 محادثات خلال 14 يومًا حول الأمر نفسه: منتجات تالفة. لماذا يهم: عندما تتكرر الشكوى نفسها فالسبب غالبًا في المتجر (مورد أو شركة شحن أو صفحة منتج) وليس عند العملاء. التوصية: اعرف السبب المشترك وعالجه من المصدر وأبلغ العملاء المتأثرين مرة واحدة. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثات. جهّزنا لك: أضف مهمة لمعرفة السبب المشترك"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.complaint_patterns",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "3 conversations in 14 days are about the same thing: Damaged items.",
+              "ar": "3 محادثات خلال 14 يومًا حول الأمر نفسه: منتجات تالفة."
+            },
+            "why": {
+              "en": "When the same complaint repeats, the cause is usually in the shop (a supplier, a carrier, a product page), not in the customers.",
+              "ar": "عندما تتكرر الشكوى نفسها فالسبب غالبًا في المتجر (مورد أو شركة شحن أو صفحة منتج) وليس عند العملاء."
+            },
+            "recommend": {
+              "en": "Find the common cause, fix it at the source and tell the affected customers once.",
+              "ar": "اعرف السبب المشترك وعالجه من المصدر وأبلغ العملاء المتأثرين مرة واحدة."
+            },
+            "action": {
+              "en": "Open the conversations.",
+              "ar": "افتح المحادثات."
+            },
+            "target": {
+              "screen": "support.conversations"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Conversations",
+                  "ar": "المحادثات"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "Complaint",
+                  "ar": "الشكوى"
+                },
+                "value": "Damaged items"
+              },
+              {
+                "label": {
+                  "en": "Still open",
+                  "ar": "ما زالت مفتوحة"
+                },
+                "value": "3"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "find_common_cause",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to find the common cause",
+                  "ar": "أضف مهمة لمعرفة السبب المشترك"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Find the cause: damaged items (3 conversations)",
+                  "detail": "3 customer conversations in 14 days carry the tag \"Damaged items\". Look for a shared product, supplier, carrier or page.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversations"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "find_common_cause",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to find the common cause",
+              "ar": "أضف مهمة لمعرفة السبب المشترك"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Find the cause: damaged items (3 conversations)",
+              "detail": "3 customer conversations in 14 days carry the tag \"Damaged items\". Look for a shared product, supplier, carrier or page.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "support.conversations"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Conversations",
+              "ar": "المحادثات"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Complaint",
+              "ar": "الشكوى"
+            },
+            "value": "Damaged items",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Still open",
+              "ar": "ما زالت مفتوحة"
+            },
+            "value": "3",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversations"
+        }
+      }
+    },
+    {
+      "skill_key": "support.escalation_candidates",
+      "subject": "support.escalation_candidate:cnv_example_3",
+      "severity": "warning",
+      "title": {
+        "en": "A conversation may need escalating",
+        "ar": "محادثة قد تحتاج تصعيدًا"
+      },
+      "body": {
+        "en": "A conversation shows 3 warning signals: high priority, a complaint, a long wait for a reply. Why it matters: Cases like this can turn into a lost customer, a chargeback or a public complaint if they sit. Recommended: Reply first, then ask Sedra support to join if you cannot settle it today. Your Customer Support can help. You can: Open the conversation. Prepared for you: Reply to the customer (edit first); Ask Sedra support to join",
+        "ar": "محادثة تظهر عليها 3 إشارات تحذير: أولوية عالية، شكوى، انتظار طويل للرد. لماذا يهم: مثل هذه الحالات قد تتحول إلى خسارة عميل أو نزاع دفع أو شكوى علنية إن تُركت. التوصية: أجب أولًا، ثم اطلب انضمام دعم سيدرا إن لم تستطع حلها اليوم. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثة. جهّزنا لك: الرد على العميل (عدّل أولًا)؛ طلب انضمام دعم سيدرا"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.escalation_candidates",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A conversation shows 3 warning signals: high priority, a complaint, a long wait for a reply.",
+              "ar": "محادثة تظهر عليها 3 إشارات تحذير: أولوية عالية، شكوى، انتظار طويل للرد."
+            },
+            "why": {
+              "en": "Cases like this can turn into a lost customer, a chargeback or a public complaint if they sit.",
+              "ar": "مثل هذه الحالات قد تتحول إلى خسارة عميل أو نزاع دفع أو شكوى علنية إن تُركت."
+            },
+            "recommend": {
+              "en": "Reply first, then ask Sedra support to join if you cannot settle it today.",
+              "ar": "أجب أولًا، ثم اطلب انضمام دعم سيدرا إن لم تستطع حلها اليوم."
+            },
+            "action": {
+              "en": "Open the conversation.",
+              "ar": "افتح المحادثة."
+            },
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_3"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Signals",
+                  "ar": "الإشارات"
+                },
+                "value": "3"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Delivery"
+              },
+              {
+                "label": {
+                  "en": "Customer waiting",
+                  "ar": "العميل ينتظر"
+                },
+                "value": "40 hours"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "reply_before_escalating",
+                "state": "prepared",
+                "label": {
+                  "en": "Reply to the customer (edit first)",
+                  "ar": "الرد على العميل (عدّل أولًا)"
+                },
+                "preview": {
+                  "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we are sorry for the delay in replying. Your message matters to us and we are working on it now. We will update you shortly.\"",
+                  "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، نعتذر عن التأخر في الرد. رسالتك تهمنا ونعمل عليها الآن، وسنوافيك بالتحديث قريبًا.\""
+                },
+                "capability": "support.messages.send",
+                "input": {
+                  "conversation_id": "cnv_example_3",
+                  "text": "Hello, we are sorry for the delay in replying. Your message matters to us and we are working on it now. We will update you shortly.\n\nمرحبًا، نعتذر عن التأخر في الرد. رسالتك تهمنا ونعمل عليها الآن، وسنوافيك بالتحديث قريبًا.",
+                  "visibility": "public"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "text",
+                    "label": {
+                      "en": "Message to the customer",
+                      "ar": "الرسالة إلى العميل"
+                    },
+                    "min": 1,
+                    "max": 4000
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_3"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "escalate_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Ask Sedra support to join",
+                  "ar": "طلب انضمام دعم سيدرا"
+                },
+                "preview": {
+                  "en": "Brings Sedra support into this conversation. The customer sees that Sedra support joined, not your reason. You can edit the reason first.",
+                  "ar": "يُضاف دعم سيدرا إلى هذه المحادثة. يرى العميل أن دعم سيدرا انضم ولا يرى السبب. يمكنك تعديل السبب أولًا."
+                },
+                "capability": "support.conversations.escalate",
+                "input": {
+                  "conversation_id": "cnv_example_3",
+                  "reason": "Needs Sedra support: high priority, complaint, long wait for a reply."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for asking Sedra support",
+                      "ar": "سبب طلب دعم سيدرا"
+                    },
+                    "min": 3,
+                    "max": 300
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_3"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "reply_before_escalating",
+            "state": "prepared",
+            "label": {
+              "en": "Reply to the customer (edit first)",
+              "ar": "الرد على العميل (عدّل أولًا)"
+            },
+            "preview": {
+              "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we are sorry for the delay in replying. Your message matters to us and we are working on it now. We will update you shortly.\"",
+              "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، نعتذر عن التأخر في الرد. رسالتك تهمنا ونعمل عليها الآن، وسنوافيك بالتحديث قريبًا.\""
+            },
+            "capability": "support.messages.send",
+            "input": {
+              "conversation_id": "cnv_example_3",
+              "text": "Hello, we are sorry for the delay in replying. Your message matters to us and we are working on it now. We will update you shortly.\n\nمرحبًا، نعتذر عن التأخر في الرد. رسالتك تهمنا ونعمل عليها الآن، وسنوافيك بالتحديث قريبًا.",
+              "visibility": "public"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "text",
+                "label": {
+                  "en": "Message to the customer",
+                  "ar": "الرسالة إلى العميل"
+                },
+                "min": 1,
+                "max": 4000
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_3"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "escalate_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Ask Sedra support to join",
+              "ar": "طلب انضمام دعم سيدرا"
+            },
+            "preview": {
+              "en": "Brings Sedra support into this conversation. The customer sees that Sedra support joined, not your reason. You can edit the reason first.",
+              "ar": "يُضاف دعم سيدرا إلى هذه المحادثة. يرى العميل أن دعم سيدرا انضم ولا يرى السبب. يمكنك تعديل السبب أولًا."
+            },
+            "capability": "support.conversations.escalate",
+            "input": {
+              "conversation_id": "cnv_example_3",
+              "reason": "Needs Sedra support: high priority, complaint, long wait for a reply."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for asking Sedra support",
+                  "ar": "سبب طلب دعم سيدرا"
+                },
+                "min": 3,
+                "max": 300
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_3"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Signals",
+              "ar": "الإشارات"
+            },
+            "value": "3",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Customer waiting",
+              "ar": "العميل ينتظر"
+            },
+            "value": "40 hours",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversation",
+          "id": "cnv_example_3"
+        }
+      }
+    },
+    {
+      "skill_key": "support.escalation_followup",
+      "subject": "support.escalation_overdue:cnv_example_4",
+      "severity": "warning",
+      "title": {
+        "en": "An escalation is overdue",
+        "ar": "تصعيد متأخر"
+      },
+      "body": {
+        "en": "Escalated 30 hours ago and the customer has had no update from you (Delivery). Why it matters: Escalating does not stop the customer waiting. Without an update they assume nobody is working on it. Recommended: Tell the customer what is happening and when to expect the next step. Your Customer Support can help. You can: Open the conversation. Prepared for you: Update the customer (edit first); Take this conversation",
+        "ar": "صُعّدت قبل 30 ساعة ولم يصل العميل أي تحديث منك (التوصيل). لماذا يهم: التصعيد لا يوقف انتظار العميل. وبدون تحديث يظن أن لا أحد يعمل على الحل. التوصية: أخبر العميل بما يجري ومتى يتوقع الخطوة التالية. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثة. جهّزنا لك: تحديث العميل (عدّل أولًا)؛ استلام هذه المحادثة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.escalation_followup",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Escalated 30 hours ago and the customer has had no update from you (Delivery).",
+              "ar": "صُعّدت قبل 30 ساعة ولم يصل العميل أي تحديث منك (التوصيل)."
+            },
+            "why": {
+              "en": "Escalating does not stop the customer waiting. Without an update they assume nobody is working on it.",
+              "ar": "التصعيد لا يوقف انتظار العميل. وبدون تحديث يظن أن لا أحد يعمل على الحل."
+            },
+            "recommend": {
+              "en": "Tell the customer what is happening and when to expect the next step.",
+              "ar": "أخبر العميل بما يجري ومتى يتوقع الخطوة التالية."
+            },
+            "action": {
+              "en": "Open the conversation.",
+              "ar": "افتح المحادثة."
+            },
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_4"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Escalated",
+                  "ar": "منذ التصعيد"
+                },
+                "value": "30 hours"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Delivery"
+              },
+              {
+                "label": {
+                  "en": "Update sent since",
+                  "ar": "تحديث منذ التصعيد"
+                },
+                "value": "no"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "update_customer",
+                "state": "prepared",
+                "label": {
+                  "en": "Update the customer (edit first)",
+                  "ar": "تحديث العميل (عدّل أولًا)"
+                },
+                "preview": {
+                  "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we have asked Sedra support to join this conversation so that you get the help you need as quickly as possible. We will keep you updated here.\"",
+                  "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، طلبنا من دعم سيدرا الانضمام إلى هذه المحادثة لتحصل على المساعدة التي تحتاجها بأسرع وقت. سنوافيك بالمستجدات هنا.\""
+                },
+                "capability": "support.messages.send",
+                "input": {
+                  "conversation_id": "cnv_example_4",
+                  "text": "Hello, we have asked Sedra support to join this conversation so that you get the help you need as quickly as possible. We will keep you updated here.\n\nمرحبًا، طلبنا من دعم سيدرا الانضمام إلى هذه المحادثة لتحصل على المساعدة التي تحتاجها بأسرع وقت. سنوافيك بالمستجدات هنا.",
+                  "visibility": "public"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "text",
+                    "label": {
+                      "en": "Message to the customer",
+                      "ar": "الرسالة إلى العميل"
+                    },
+                    "min": 1,
+                    "max": 4000
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_4"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "take_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Take this conversation",
+                  "ar": "استلام هذه المحادثة"
+                },
+                "preview": {
+                  "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+                  "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+                },
+                "capability": "support.conversations.update",
+                "input": {
+                  "conversation_id": "cnv_example_4",
+                  "assignee": "me"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_4"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "update_customer",
+            "state": "prepared",
+            "label": {
+              "en": "Update the customer (edit first)",
+              "ar": "تحديث العميل (عدّل أولًا)"
+            },
+            "preview": {
+              "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we have asked Sedra support to join this conversation so that you get the help you need as quickly as possible. We will keep you updated here.\"",
+              "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، طلبنا من دعم سيدرا الانضمام إلى هذه المحادثة لتحصل على المساعدة التي تحتاجها بأسرع وقت. سنوافيك بالمستجدات هنا.\""
+            },
+            "capability": "support.messages.send",
+            "input": {
+              "conversation_id": "cnv_example_4",
+              "text": "Hello, we have asked Sedra support to join this conversation so that you get the help you need as quickly as possible. We will keep you updated here.\n\nمرحبًا، طلبنا من دعم سيدرا الانضمام إلى هذه المحادثة لتحصل على المساعدة التي تحتاجها بأسرع وقت. سنوافيك بالمستجدات هنا.",
+              "visibility": "public"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "text",
+                "label": {
+                  "en": "Message to the customer",
+                  "ar": "الرسالة إلى العميل"
+                },
+                "min": 1,
+                "max": 4000
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_4"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "take_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Take this conversation",
+              "ar": "استلام هذه المحادثة"
+            },
+            "preview": {
+              "en": "Assigns the conversation to you. Nothing is sent to the customer.",
+              "ar": "تُسند المحادثة إليك. لا يُرسل شيء إلى العميل."
+            },
+            "capability": "support.conversations.update",
+            "input": {
+              "conversation_id": "cnv_example_4",
+              "assignee": "me"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_4"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Escalated",
+              "ar": "منذ التصعيد"
+            },
+            "value": "30 hours",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Update sent since",
+              "ar": "تحديث منذ التصعيد"
+            },
+            "value": "no",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversation",
+          "id": "cnv_example_4"
+        }
+      }
+    },
+    {
+      "skill_key": "support.return_refund_backlog",
+      "subject": "support.return_backlog:rq_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "A return or refund is waiting",
+        "ar": "إرجاع أو استرداد بالانتظار"
+      },
+      "body": {
+        "en": "A return request on order #1042 has waited 5 days (Accepted). Why it matters: A return nobody answers is the most common reason a customer disputes the payment or leaves a bad review. Recommended: Refund what is due once the item is back, then close the request. Your Customer Support can help. You can: Open the order. Prepared for you: Prepare the refund for approval; Close the request as handled",
+        "ar": "طلب إرجاع على الطلب #1042 ينتظر منذ 5 أيام (مقبول). لماذا يهم: إرجاع بلا رد هو أكثر أسباب النزاع على الدفع أو التقييم السيئ شيوعًا. التوصية: استرد المبلغ المستحق عند وصول المنتج ثم أغلق الطلب. يمكن لـدعم العملاء المساعدة. يمكنك: افتح الطلب. جهّزنا لك: تجهيز الاسترداد للموافقة؛ إغلاق الطلب بعد المعالجة"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.return_refund_backlog",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A return request on order #1042 has waited 5 days (Accepted).",
+              "ar": "طلب إرجاع على الطلب #1042 ينتظر منذ 5 أيام (مقبول)."
+            },
+            "why": {
+              "en": "A return nobody answers is the most common reason a customer disputes the payment or leaves a bad review.",
+              "ar": "إرجاع بلا رد هو أكثر أسباب النزاع على الدفع أو التقييم السيئ شيوعًا."
+            },
+            "recommend": {
+              "en": "Refund what is due once the item is back, then close the request.",
+              "ar": "استرد المبلغ المستحق عند وصول المنتج ثم أغلق الطلب."
+            },
+            "action": {
+              "en": "Open the order.",
+              "ar": "افتح الطلب."
+            },
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1042"
+              },
+              {
+                "label": {
+                  "en": "Waiting",
+                  "ar": "مدة الانتظار"
+                },
+                "value": "5 days"
+              },
+              {
+                "label": {
+                  "en": "Fulfilment",
+                  "ar": "التنفيذ"
+                },
+                "value": "shipped"
+              },
+              {
+                "label": {
+                  "en": "Payment",
+                  "ar": "الدفع"
+                },
+                "value": "captured"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "refund_return",
+                "state": "prepared",
+                "label": {
+                  "en": "Prepare the refund for approval",
+                  "ar": "تجهيز الاسترداد للموافقة"
+                },
+                "preview": {
+                  "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.",
+                  "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا."
+                },
+                "capability": "orders.refund",
+                "input": {
+                  "order_id": "ord_example_1",
+                  "amount": "24.500",
+                  "note": "Refund for an accepted return."
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "note",
+                    "label": {
+                      "en": "Refund note",
+                      "ar": "ملاحظة الاسترداد"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_example_1"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "resolve_return",
+                "state": "prepared",
+                "label": {
+                  "en": "Close the request as handled",
+                  "ar": "إغلاق الطلب بعد المعالجة"
+                },
+                "preview": {
+                  "en": "Closes the accepted return request on order #1042 once it is handled. It moves no money. You can edit the reason first.",
+                  "ar": "يغلق طلب الإرجاع المقبول على الطلب #1042 بعد معالجته. لا ينقل أموالًا. يمكنك تعديل السبب أولًا."
+                },
+                "capability": "orders.customer_requests.decide",
+                "input": {
+                  "order_id": "ord_example_1",
+                  "request_id": "rq_example_1",
+                  "decision": "resolve",
+                  "reason": "Return handled and closed."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason for the decision",
+                      "ar": "سبب القرار"
+                    },
+                    "min": 3,
+                    "max": 500
+                  }
+                ],
+                "target": {
+                  "screen": "orders.detail",
+                  "id": "ord_example_1"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "refund_return",
+            "state": "prepared",
+            "label": {
+              "en": "Prepare the refund for approval",
+              "ar": "تجهيز الاسترداد للموافقة"
+            },
+            "preview": {
+              "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.",
+              "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا."
+            },
+            "capability": "orders.refund",
+            "input": {
+              "order_id": "ord_example_1",
+              "amount": "24.500",
+              "note": "Refund for an accepted return."
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "note",
+                "label": {
+                  "en": "Refund note",
+                  "ar": "ملاحظة الاسترداد"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_example_1"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "resolve_return",
+            "state": "prepared",
+            "label": {
+              "en": "Close the request as handled",
+              "ar": "إغلاق الطلب بعد المعالجة"
+            },
+            "preview": {
+              "en": "Closes the accepted return request on order #1042 once it is handled. It moves no money. You can edit the reason first.",
+              "ar": "يغلق طلب الإرجاع المقبول على الطلب #1042 بعد معالجته. لا ينقل أموالًا. يمكنك تعديل السبب أولًا."
+            },
+            "capability": "orders.customer_requests.decide",
+            "input": {
+              "order_id": "ord_example_1",
+              "request_id": "rq_example_1",
+              "decision": "resolve",
+              "reason": "Return handled and closed."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason for the decision",
+                  "ar": "سبب القرار"
+                },
+                "min": 3,
+                "max": 500
+              }
+            ],
+            "target": {
+              "screen": "orders.detail",
+              "id": "ord_example_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1042",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Waiting",
+              "ar": "مدة الانتظار"
+            },
+            "value": "5 days",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Fulfilment",
+              "ar": "التنفيذ"
+            },
+            "value": "shipped",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Payment",
+              "ar": "الدفع"
+            },
+            "value": "captured",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "orders.detail",
+          "id": "ord_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "support.resolution_ready",
+      "subject": "support.resolution_ready:cnv_example_5",
+      "severity": "info",
+      "title": {
+        "en": "A conversation is ready to close",
+        "ar": "محادثة جاهزة للإغلاق"
+      },
+      "body": {
+        "en": "A conversation can probably be closed: the order was delivered (Delivery). Why it matters: Closing finished conversations keeps your open list honest and shows customers the matter was settled. Recommended: Confirm with the customer, then mark it resolved. It reopens if they write again. Your Customer Support can help. You can: Open the conversation. Prepared for you: Confirm with the customer (edit first); Mark as resolved",
+        "ar": "يمكن غالبًا إغلاق محادثة: وصل الطلب (التوصيل). لماذا يهم: إغلاق المحادثات المنتهية يُبقي قائمتك المفتوحة صادقة ويُظهر للعميل أن الأمر انتهى. التوصية: أكّد مع العميل ثم ضع علامة تم الحل. تُعاد فتحها إن كتب مجددًا. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثة. جهّزنا لك: التأكيد مع العميل (عدّل أولًا)؛ وضع علامة تم الحل"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.resolution_ready",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "A conversation can probably be closed: the order was delivered (Delivery).",
+              "ar": "يمكن غالبًا إغلاق محادثة: وصل الطلب (التوصيل)."
+            },
+            "why": {
+              "en": "Closing finished conversations keeps your open list honest and shows customers the matter was settled.",
+              "ar": "إغلاق المحادثات المنتهية يُبقي قائمتك المفتوحة صادقة ويُظهر للعميل أن الأمر انتهى."
+            },
+            "recommend": {
+              "en": "Confirm with the customer, then mark it resolved. It reopens if they write again.",
+              "ar": "أكّد مع العميل ثم ضع علامة تم الحل. تُعاد فتحها إن كتب مجددًا."
+            },
+            "action": {
+              "en": "Open the conversation.",
+              "ar": "افتح المحادثة."
+            },
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_5"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Order",
+                  "ar": "الطلب"
+                },
+                "value": "#1042"
+              },
+              {
+                "label": {
+                  "en": "Last reply",
+                  "ar": "آخر رد"
+                },
+                "value": "3 days ago"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Delivery"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "confirm_resolution",
+                "state": "prepared",
+                "label": {
+                  "en": "Confirm with the customer (edit first)",
+                  "ar": "التأكيد مع العميل (عدّل أولًا)"
+                },
+                "preview": {
+                  "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we see that order #1042 has been delivered. We hope everything is as expected. If you need anything else, reply here and we will help; otherwise we will mark this conversation as resolved.\"",
+                  "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، نلاحظ أن الطلب #1042 قد وصل. نأمل أن يكون كل شيء كما توقعت. إن احتجت أي شيء فرد هنا وسنساعدك، وإلا سنعتبر المحادثة منتهية.\""
+                },
+                "capability": "support.messages.send",
+                "input": {
+                  "conversation_id": "cnv_example_5",
+                  "text": "Hello, we see that order #1042 has been delivered. We hope everything is as expected. If you need anything else, reply here and we will help; otherwise we will mark this conversation as resolved.\n\nمرحبًا، نلاحظ أن الطلب #1042 قد وصل. نأمل أن يكون كل شيء كما توقعت. إن احتجت أي شيء فرد هنا وسنساعدك، وإلا سنعتبر المحادثة منتهية.",
+                  "visibility": "public"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "text",
+                    "label": {
+                      "en": "Message to the customer",
+                      "ar": "الرسالة إلى العميل"
+                    },
+                    "min": 1,
+                    "max": 4000
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_5"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "resolve_conversation",
+                "state": "prepared",
+                "label": {
+                  "en": "Mark as resolved",
+                  "ar": "وضع علامة تم الحل"
+                },
+                "preview": {
+                  "en": "Marks the conversation resolved. The customer is not messaged. If the customer writes again it reopens; a resolved conversation closes by itself after 7 days.",
+                  "ar": "تُوضع على المحادثة علامة تم الحل. لا يُرسل شيء إلى العميل. إن كتب العميل مجددًا تُعاد فتحها؛ وتُغلق المحادثة المحلولة تلقائيًا بعد 7 أيام."
+                },
+                "capability": "support.conversations.update",
+                "input": {
+                  "conversation_id": "cnv_example_5",
+                  "status": "resolved",
+                  "reason": "The issue was settled."
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "reason",
+                    "label": {
+                      "en": "Reason",
+                      "ar": "السبب"
+                    },
+                    "min": 3,
+                    "max": 300
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversation",
+                  "id": "cnv_example_5"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "confirm_resolution",
+            "state": "prepared",
+            "label": {
+              "en": "Confirm with the customer (edit first)",
+              "ar": "التأكيد مع العميل (عدّل أولًا)"
+            },
+            "preview": {
+              "en": "Sends this reply to the customer as you, after you read and edit it: \"Hello, we see that order #1042 has been delivered. We hope everything is as expected. If you need anything else, reply here and we will help; otherwise we will mark this conversation as resolved.\"",
+              "ar": "يرسل هذا الرد إلى العميل باسمك بعد أن تقرأه وتعدّله: \"مرحبًا، نلاحظ أن الطلب #1042 قد وصل. نأمل أن يكون كل شيء كما توقعت. إن احتجت أي شيء فرد هنا وسنساعدك، وإلا سنعتبر المحادثة منتهية.\""
+            },
+            "capability": "support.messages.send",
+            "input": {
+              "conversation_id": "cnv_example_5",
+              "text": "Hello, we see that order #1042 has been delivered. We hope everything is as expected. If you need anything else, reply here and we will help; otherwise we will mark this conversation as resolved.\n\nمرحبًا، نلاحظ أن الطلب #1042 قد وصل. نأمل أن يكون كل شيء كما توقعت. إن احتجت أي شيء فرد هنا وسنساعدك، وإلا سنعتبر المحادثة منتهية.",
+              "visibility": "public"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "text",
+                "label": {
+                  "en": "Message to the customer",
+                  "ar": "الرسالة إلى العميل"
+                },
+                "min": 1,
+                "max": 4000
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_5"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "resolve_conversation",
+            "state": "prepared",
+            "label": {
+              "en": "Mark as resolved",
+              "ar": "وضع علامة تم الحل"
+            },
+            "preview": {
+              "en": "Marks the conversation resolved. The customer is not messaged. If the customer writes again it reopens; a resolved conversation closes by itself after 7 days.",
+              "ar": "تُوضع على المحادثة علامة تم الحل. لا يُرسل شيء إلى العميل. إن كتب العميل مجددًا تُعاد فتحها؛ وتُغلق المحادثة المحلولة تلقائيًا بعد 7 أيام."
+            },
+            "capability": "support.conversations.update",
+            "input": {
+              "conversation_id": "cnv_example_5",
+              "status": "resolved",
+              "reason": "The issue was settled."
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "reason",
+                "label": {
+                  "en": "Reason",
+                  "ar": "السبب"
+                },
+                "min": 3,
+                "max": 300
+              }
+            ],
+            "target": {
+              "screen": "support.conversation",
+              "id": "cnv_example_5"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Order",
+              "ar": "الطلب"
+            },
+            "value": "#1042",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Last reply",
+              "ar": "آخر رد"
+            },
+            "value": "3 days ago",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Delivery",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversation",
+          "id": "cnv_example_5"
+        }
+      }
+    },
+    {
+      "skill_key": "support.service_quality",
+      "subject": "support.service_quality:2026-W50",
+      "severity": "warning",
+      "title": {
+        "en": "Support quality needs attention",
+        "ar": "جودة الدعم تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Service quality missed its target this week: The middle first-reply time is 15 hours (target 8 hours). The middle time to resolve is 4 days (target 3 days). Why it matters: Slow replies and conversations that come back are what customers remember, and they drive refunds and bad reviews. Recommended: Look at who answers first, which topics reopen, and whether a ready-made reply or an owner per conversation would help. Your Customer Support can help. You can: Open the conversations. Prepared for you: Add a task to review support quality",
+        "ar": "جودة الخدمة لم تبلغ هدفها هذا الأسبوع: الزمن الأوسط لأول رد 15 ساعة (الهدف 8 ساعات). الزمن الأوسط للحل 4 أيام (الهدف 3 أيام). لماذا يهم: الردود البطيئة والمحادثات التي تعود هي ما يتذكره العملاء، وهي سبب الاستردادات والتقييمات السيئة. التوصية: انظر من يجيب أولًا وأي المواضيع تُعاد فتحها، وهل يفيد رد جاهز أو مسؤول لكل محادثة. يمكن لـدعم العملاء المساعدة. يمكنك: افتح المحادثات. جهّزنا لك: أضف مهمة لمراجعة جودة الدعم"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.service_quality",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Service quality missed its target this week: The middle first-reply time is 15 hours (target 8 hours). The middle time to resolve is 4 days (target 3 days).",
+              "ar": "جودة الخدمة لم تبلغ هدفها هذا الأسبوع: الزمن الأوسط لأول رد 15 ساعة (الهدف 8 ساعات). الزمن الأوسط للحل 4 أيام (الهدف 3 أيام)."
+            },
+            "why": {
+              "en": "Slow replies and conversations that come back are what customers remember, and they drive refunds and bad reviews.",
+              "ar": "الردود البطيئة والمحادثات التي تعود هي ما يتذكره العملاء، وهي سبب الاستردادات والتقييمات السيئة."
+            },
+            "recommend": {
+              "en": "Look at who answers first, which topics reopen, and whether a ready-made reply or an owner per conversation would help.",
+              "ar": "انظر من يجيب أولًا وأي المواضيع تُعاد فتحها، وهل يفيد رد جاهز أو مسؤول لكل محادثة."
+            },
+            "action": {
+              "en": "Open the conversations.",
+              "ar": "افتح المحادثات."
+            },
+            "target": {
+              "screen": "support.conversations"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Conversations read",
+                  "ar": "المحادثات المقروءة"
+                },
+                "value": "6"
+              },
+              {
+                "label": {
+                  "en": "Middle first reply",
+                  "ar": "الزمن الأوسط لأول رد"
+                },
+                "value": "15 hours"
+              },
+              {
+                "label": {
+                  "en": "Middle time to resolve",
+                  "ar": "الزمن الأوسط للحل"
+                },
+                "value": "4 days"
+              },
+              {
+                "label": {
+                  "en": "Came back",
+                  "ar": "عادت"
+                },
+                "value": "0%"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_service_quality",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review support quality",
+                  "ar": "أضف مهمة لمراجعة جودة الدعم"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review customer support quality",
+                  "detail": "The middle first-reply time is 15 hours (target 8 hours). The middle time to resolve is 4 days (target 3 days).",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "support.conversations"
+                }
+              }
+            ],
+            "specialist": "support"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_service_quality",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review support quality",
+              "ar": "أضف مهمة لمراجعة جودة الدعم"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review customer support quality",
+              "detail": "The middle first-reply time is 15 hours (target 8 hours). The middle time to resolve is 4 days (target 3 days).",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "support.conversations"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Conversations read",
+              "ar": "المحادثات المقروءة"
+            },
+            "value": "6",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Middle first reply",
+              "ar": "الزمن الأوسط لأول رد"
+            },
+            "value": "15 hours",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Middle time to resolve",
+              "ar": "الزمن الأوسط للحل"
+            },
+            "value": "4 days",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Came back",
+              "ar": "عادت"
+            },
+            "value": "0%",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "support",
+        "target": {
+          "screen": "support.conversations"
+        }
+      }
+    },
+    {
+      "skill_key": "support.weekly_briefing",
+      "subject": "scheduled",
+      "severity": "info",
+      "title": {
+        "en": "Weekly support briefing",
+        "ar": "الملخص الأسبوعي للدعم"
+      },
+      "body": {
+        "en": "This week: 5 new conversations, 5 resolved. Open now: 5, of which 5 are waiting for your reply and 0 are escalated. Middle first-reply time: 7 hours (80% within target). Middle time to resolve: 22 hours. 0% of finished conversations came back. 1 return requests are open, the oldest for 4 days.",
+        "ar": "هذا الأسبوع: 5 محادثات جديدة، 5 تم حلها. المفتوحة الآن: 5، منها 5 تنتظر ردك و0 مصعّدة. الزمن الأوسط لأول رد: 7 ساعات (80% ضمن الهدف). الزمن الأوسط للحل: 22 ساعة. 0% من المحادثات المنتهية عادت. 1 طلبات إرجاع مفتوحة، أقدمها منذ 4 أيام."
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "support",
+        "skill_key": "support.weekly_briefing",
+        "route": "business.workforce.specialist",
+        "briefing": {
+          "kind": "support_weekly",
+          "period_days": 7,
+          "quality": {
+            "sample": 5,
+            "created": 5,
+            "responded": 5,
+            "median_first_response_hours": 7,
+            "within_target_pct": 80,
+            "resolved": 5,
+            "median_resolution_hours": 22,
+            "reopened": 0,
+            "reopen_pct": 0
+          },
+          "open": 5,
+          "waiting": 5,
+          "escalated": 0,
+          "open_returns": 1
+        },
+        "target": {
+          "screen": "support.conversations"
+        },
+        "related_specialist": "support"
+      }
+    }
+  ]
+}

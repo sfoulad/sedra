@@ -159,7 +159,7 @@ describe("workforce notification examples and navigation vocabulary", () => {
     walk(dir)
     used.delete("")
     for (const s of used) expect(Object.keys(TARGET_SCREENS)).toContain(s)
-    expect(listSkills().length).toBe(46)
+    expect(listSkills().length).toBe(56)
   })
 
   it("examples carry complete bilingual text, array-shaped prepared actions with server ids and states", async () => {
