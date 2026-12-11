@@ -9,6 +9,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push supersedes the older run of the same pull request. Runs on foulad/main (push, schedule, dispatch) are keyed
+# by their commit, so a newer commit never cancels another commit's scan.
+concurrency:
+  group: foulad-upstream-guard-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 jobs:
   boundary:
     runs-on: ubuntu-latest

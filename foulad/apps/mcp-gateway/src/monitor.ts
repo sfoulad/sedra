@@ -1,4 +1,5 @@
 import type { Env } from "./index"
+import { route } from "./routing"
 
 /**
  * Security monitoring and usage alerts for token validation (foulad/docs/security-standards.md, "MCP gateway token
@@ -71,6 +72,39 @@ export const countKvWrite = (n = 1) => { pending.kv_write += n }
 export const countMiss = (n = 1) => { pendingMiss += n }
 export const utcDay = (t = Date.now()) => new Date(t).toISOString().slice(0, 10)
 
+/*
+ * Hard stop at 100% of a daily allowance: NEW sessions and authorization claims are refused with 503 `capacity`; sessions
+ * already open and token refreshes keep working. Decided in this isolate from the totals the usage object last returned
+ * (refreshed about once a minute by flushUsage, so no extra Durable Object request per call) plus what this isolate
+ * has counted since. Totals are the day's; a new UTC day clears the stop.
+ */
+let known: { day: string; totals: Partial<Record<Metric, number>> } | null = null
+const noteTotals = (day: string, totals: Partial<Record<Metric, number>> | null | undefined) => { if (totals) known = { day, totals } }
+export function atCapacity(env: Partial<Env>, now = Date.now()) {
+  const day = utcDay(now)
+  const cfg = config(env)
+  for (const m of METRICS) {
+    const base = known && known.day === day ? known.totals[m] ?? 0 : 0
+    if (base + pending[m] >= cfg.allowances[m]) return true
+  }
+  return false
+}
+/** The 503 for a new session (POST without a session id) or a new authorization claim while at capacity; otherwise null. */
+export function capacityGate(request: Request, env: Partial<Env>): Response | null {
+  if (request.method !== "POST" || !atCapacity(env)) return null
+  const r = route(request)
+  const p = new URL(request.url).pathname
+  const newSession = (r === "mcp" || r === "root") && !request.headers.has("mcp-session-id")
+  const newClaim = r === "app" && (p === "/authorize/consent" || p === "/authorize/code" || p === "/authorize")
+  return newSession || newClaim ? capacityResponse() : null
+}
+/** 503 for a refused new session or claim. */
+export function capacityResponse() {
+  return new Response(JSON.stringify({ error: "capacity", error_description: "Sedra is at capacity for today. Open sessions keep working; try connecting again later." }), {
+    status: 503, headers: { "content-type": "application/json", "retry-after": "600", "cache-control": "no-store" },
+  })
+}
+
 /** Sends this isolate's counts to today's usage object about once a minute (one extra DO request per isolate-minute). */
 export function flushUsage(env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }, force = false) {
   const now = Date.now()
@@ -83,7 +117,8 @@ export function flushUsage(env: Env, ctx?: { waitUntil(p: Promise<unknown>): voi
   const p = (async () => {
     try {
       const { addUsage } = await import("./claim")
-      await addUsage(env.AUTHZ_CLAIM, { add, misses, allowances: cfg.allowances, percents: cfg.percents, day: utcDay(now) })
+      const r = await addUsage(env.AUTHZ_CLAIM, { add, misses, allowances: cfg.allowances, percents: cfg.percents, day: utcDay(now) })
+      noteTotals(utcDay(now), (r as any)?.totals)
     } catch {
       for (const m of METRICS) pending[m] += add[m]
       pendingMiss += misses
@@ -115,4 +150,4 @@ export async function usageAlert(env: Env | undefined, a: UsageAlert) {
 }
 
 /** Tests only. */
-export const _reset = () => { counts.clear(); pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = 0 }
+export const _reset = () => { known = null; counts.clear(); pending = { do: 0, kv_read: 0, kv_write: 0 }; pendingMiss = 0; lastFlush = 0 }

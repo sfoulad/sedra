@@ -347,3 +347,30 @@ test("a flood of made-up grants under a known (legacy) connection id stops costi
   // Another connection is unaffected.
   assert.equal((await G.gate(e, req(), tokenFor(await G.signedUserId(KEY, connId())), "mcp")).ok, true)
 })
+
+/* ------------------------------------------------------------------ hard stop at 100% of an allowance */
+
+test("capacity: at 100% of a daily allowance new sessions and claims get 503 capacity; open sessions, refreshes and other routes keep working", async () => {
+  reset()
+  const e = env({ USAGE_DAILY_DO_ALLOWANCE: "100", USAGE_DAILY_KV_READ_ALLOWANCE: "100000", USAGE_DAILY_KV_WRITE_ALLOWANCE: "100000" })
+  const post = (path, headers = {}) => new Request(`${ORIGIN}${path}`, { method: "POST", headers, body: "{}" })
+  assert.equal(G.capacityGate(post("/mcp"), e), null, "below the allowance nothing is refused")
+  G.countDo(99); assert.equal(G.capacityGate(post("/mcp"), e), null, "99%")
+  await G.flushUsage(e, undefined, true) // the usage object now holds 100 (99 + the flush itself)
+  const sid = "a".repeat(64)
+  for (const [name, req] of [["new session on /mcp", post("/mcp")], ["new session on /", post("/")], ["consent claim", post("/authorize/consent")], ["code claim", post("/authorize/code")]]) {
+    const r = G.capacityGate(req, e)
+    assert.equal(r?.status, 503, name)
+    assert.equal((await r.json()).error, "capacity", name)
+    assert.ok(r.headers.get("retry-after"), name)
+  }
+  assert.equal(G.capacityGate(post("/mcp", { "mcp-session-id": sid }), e), null, "an open session is never interrupted")
+  assert.equal(G.capacityGate(post("/", { "mcp-session-id": sid }), e), null)
+  assert.equal(G.capacityGate(post("/token"), e), null, "token refresh and exchange are not new claims")
+  assert.equal(G.capacityGate(post("/authorize/email/start"), e), null, "sign-in steps before the claim are untouched")
+  assert.equal(G.capacityGate(new Request(`${ORIGIN}/authorize`, { method: "GET" }), e), null, "reads are untouched")
+  // Another UTC day clears the stop.
+  offset += 86_400_000 + 1000
+  assert.equal(G.capacityGate(post("/mcp"), e), null, "a new UTC day starts fresh")
+  offset -= 86_400_000 + 1000
+})

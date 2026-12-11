@@ -1,0 +1,5 @@
+cost hardening: atomic email cap, fail-closed phone proof, Worker CPU limits, gateway capacity stop
+
+- Core: the monthly email cap is reserved with one atomic increment before the provider is called (released if the provider fails) and tenant-attributed sends also count against a per-tenant monthly sub-cap (default 10% of the cap, SEDRA_EMAIL_TENANT_MONTHLY_BUDGET). Merchant phone proof limits now fail closed (503 `phone_unavailable`) when the shared cache is down and count failures under the lock.
+- Workers: `limits.cpu_ms` (50 storefront and media, 200 MCP gateway and backup ingest). The MCP gateway refuses new sessions and new authorization claims with 503 `capacity` once a daily allowance reaches 100%; open sessions are never interrupted. Backup ingest accepts at most 12 objects and 1 GiB a day (429 `Daily limit reached`).
+- CI: timeouts and concurrency groups for the security and upstream-guard workflows. Contracts: additive (new error statuses on previously unlimited paths only).

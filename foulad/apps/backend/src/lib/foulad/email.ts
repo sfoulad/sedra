@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { isProductionRuntime } from "./runtime-env"
-import { assertEmailBudget, countEmailSent } from "./email-budget"
+import { reserveEmailBudget } from "./email-budget"
 
 /**
  * Transactional email (sign-in codes, order and booking notifications) through a replaceable provider adapter.
@@ -39,7 +39,7 @@ export function emailProvider(env: Env = process.env): EmailProvider | null {
 
 export const emailConfigured = (env: Env = process.env) => emailProvider(env) !== null
 
-export type EmailMessage = { to: string; subject: string; text: string; html?: string; devCode?: string }
+export type EmailMessage = { to: string; subject: string; text: string; html?: string; devCode?: string; tenantId?: string }
 type Fetch = typeof fetch
 
 const failed = (reason: string, status: number, provider: EmailProvider, providerCode: number | null = null) =>
@@ -89,11 +89,15 @@ export async function sendViaResend(m: EmailMessage, env: Env = process.env, f: 
 export async function sendEmail(c: any, m: EmailMessage, env: Env = process.env, f: Fetch = fetch): Promise<"email" | "dev_log"> {
   const p = emailProvider(env)
   if (p) {
-    // Monthly sending cap (email-budget.ts): refused before the provider is called; counted once it accepted.
-    await assertEmailBudget(c, env)
-    if (p === "cloudflare") await sendViaCloudflare(m, env, f)
-    else await sendViaResend(m, env, f)
-    await countEmailSent(c, env)
+    // Monthly sending cap (email-budget.ts): reserved atomically before the provider is called, released on failure.
+    const reservation = await reserveEmailBudget(c, env, m.tenantId)
+    try {
+      if (p === "cloudflare") await sendViaCloudflare(m, env, f)
+      else await sendViaResend(m, env, f)
+    } catch (e) {
+      await reservation.release()
+      throw e
+    }
     return "email"
   }
   // Fail closed (runtime-env): only a positively identified local process may log instead of refusing.
