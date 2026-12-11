@@ -5,9 +5,10 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { ERP_MODULE } from "../../src/modules/erp"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ensureErpBusiness } from "../../src/lib/foulad/erp/business"
 import {
-  INVENTORY_EMITTER_ENV, MovementConflict, recordFulfilment, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement,
+  INVENTORY_EMITTER_ENV, MISORDER_TOLERANCE_MS, MovementConflict, movementId, recordFulfilment, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement,
 } from "../../src/lib/foulad/erp/inventory-movement"
 import * as movementModule from "../../src/lib/foulad/erp/inventory-movement"
 
@@ -228,6 +229,105 @@ medusaIntegrationTestRunner({
         expect(applied.applied).toEqual({ movements_created: 1, outbox_rows_created: 1 })
         const again = await reconcileMovements(c(), { tenantId: ctx.shop.id }, ON)
         expect(again.missing).toMatchObject({ fulfilments: 0, outbox_rows: 0, chain_breaks: 1, seq_gaps: 1 }) // anomalies are reported, never rewritten
+      })
+
+      it("kit components and two lines of one item: one movement per inventory item, equal to what Medusa took off the level", async () => {
+        await ledger()
+        const inv: any = c().resolve(Modules.INVENTORY)
+        const [itemB] = await inv.createInventoryItems([{ sku: "KIT-B" }])
+        await inv.createInventoryLevels([{ inventory_item_id: itemB.id, location_id: ctx.loc, stocked_quantity: 20 }])
+        await (c().resolve(ContainerRegistrationKeys.LINK) as any).create({ [Modules.PRODUCT]: { variant_id: ctx.coffee.variant }, [Modules.INVENTORY]: { inventory_item_id: itemB.id }, data: { required_quantity: 2 } })
+        const o = await order(3)
+        const f = await fulfil(o)
+        expect((await recordFulfilment(c(), o.id, f, ON)).created).toBe(2)
+        const m = await moves()
+        const byItem = Object.fromEntries(m.map((r: any) => [r.inventory_item_id, Number(r.quantity)]))
+        // Medusa takes ordered quantity times required_quantity off each component: A 3 x 1, B 3 x 2. The movement equals it.
+        expect(byItem).toEqual({ [ctx.coffee.item]: -3, [itemB.id]: -6 })
+        expect(await level(ctx.coffee.item)).toBe(GOLDEN.baselineUnits - 3)
+        const [lb] = await inv.listInventoryLevels({ inventory_item_id: itemB.id, location_id: ctx.loc })
+        expect(Number(lb.stocked_quantity)).toBe(20 - 6)
+      })
+
+      it("two order lines of the same item fold into one movement (no silent undercount, no conflict)", async () => {
+        await ledger()
+        const r = await call("orders.create", { contact: { name: "Walk In", phone: "+97333000112" }, items: [{ variant_id: ctx.coffee.variant, quantity: 2 }, { variant_id: ctx.coffee.variant, quantity: 1 }] }, { idempotency_key: `it-mv-two-${Math.random()}` })
+        expect(JSON.stringify(r.ok ? null : r.error)).toBe("null")
+        const f = await fulfil({ id: r.data.order_id, line: "" })
+        const res = await recordFulfilment(c(), r.data.order_id, f, ON)
+        expect(res.skipped).toBeUndefined()
+        const m = await moves()
+        expect(m).toHaveLength(1)
+        expect(Number(m[0].quantity)).toBe(-(GOLDEN.baselineUnits - (await level(ctx.coffee.item))))
+        expect(Number(m[0].quantity)).toBe(-3)
+      })
+
+      it("a permanent conflict is held visibly (failed audit, no throw, so the event bus does not retry forever)", async () => {
+        await ledger()
+        const o = await order(2)
+        const f = await fulfil(o)
+        await recordMovement(c(), base({ movementId: movementId("mv_ful", f, ctx.coffee.item, ctx.loc), type: "sale", reason: "fulfilment", sourceRef: "other-source", quantity: -9 }), ON)
+        const res = await recordFulfilment(c(), o.id, f, ON)
+        expect(res.skipped).toBe("movement_conflict")
+        const audits = await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: ctx.shop.id, capability: "inventory.movement_record", status: "failed" })
+        expect(audits).toHaveLength(1)
+        expect(audits[0].result_summary.reason).toMatch(/different facts/)
+        expect((await moves()).map((r: any) => Number(r.quantity))).toEqual([-9]) // nothing was changed
+      })
+
+      it("the module service has no way to update, delete, soft-delete, restore or create a movement", async () => {
+        await ledger()
+        const a: any = await recordMovement(c(), base({ movementId: "mv_blocked_0001" }), ON)
+        const svc: any = c().resolve(ERP_MODULE)
+        for (const name of ["updateErpInventoryMovements", "deleteErpInventoryMovements", "softDeleteErpInventoryMovements", "restoreErpInventoryMovements", "createErpInventoryMovements"]) {
+          await expect(svc[name]({ id: a.row.id })).rejects.toThrow(/insert-only/)
+        }
+        expect(await moves()).toHaveLength(1)
+        expect(Number((await moves())[0].quantity)).toBe(1)
+      })
+
+      it("the chain check counts sale and return rows, so a break is not masked, and checks stock_after = stock_before + quantity", async () => {
+        await ledger()
+        await recordMovement(c(), base({ movementId: "mv_cc_adj_00001", sourceRef: "adj:c1", quantity: 5, stockBefore: 10, stockAfter: 15 }), ON)
+        await recordMovement(c(), base({ movementId: "mv_cc_sale_0001", sourceRef: "ful_x", type: "sale", reason: "fulfilment", quantity: -4 }), ON) // no levels recorded
+        await recordMovement(c(), base({ movementId: "mv_cc_adj_00002", sourceRef: "adj:c2", quantity: 1, stockBefore: 11, stockAfter: 12 }), ON) // 15 - 4 = 11: consistent
+        expect((await reconcileMovements(c(), { tenantId: ctx.shop.id }, ON)).missing.chain_breaks).toBe(0)
+        await recordMovement(c(), base({ movementId: "mv_cc_adj_00003", sourceRef: "adj:c3", quantity: 1, stockBefore: 14, stockAfter: 15 }), ON) // 12 expected: break
+        await recordMovement(c(), base({ movementId: "mv_cc_adj_00004", sourceRef: "adj:c4", quantity: 2, stockBefore: 15, stockAfter: 99 }), ON) // arithmetic break
+        const rep = await reconcileMovements(c(), { tenantId: ctx.shop.id }, ON)
+        expect(rep.missing.chain_breaks).toBe(2)
+        expect(rep.samples.chain_breaks.map((x: any) => [x.movement_id, x.kind])).toEqual([["mv_cc_adj_00003", "continuity"], ["mv_cc_adj_00004", "arithmetic"]])
+      })
+
+      it("misordered uses the latest time in the series with a tolerance: non-adjacent is caught, small skew and reversals are not", async () => {
+        await ledger()
+        const t0 = Date.now()
+        const at = (ms: number) => new Date(t0 + ms)
+        await recordMovement(c(), base({ movementId: "mv_mo_a_000001", sourceRef: "adj:ma", effectiveAt: at(10 * 60_000) }), ON)
+        await recordMovement(c(), base({ movementId: "mv_mo_b_000001", sourceRef: "adj:mb", effectiveAt: at(5 * 60_000) }), ON) // earlier than A: misordered
+        await recordMovement(c(), base({ movementId: "mv_mo_c_000001", sourceRef: "adj:mc", effectiveAt: at(7 * 60_000) }), ON) // earlier than A, later than B: misordered (not adjacent to A)
+        await recordMovement(c(), base({ movementId: "mv_mo_d_000001", sourceRef: "adj:md", effectiveAt: at(10 * 60_000 - MISORDER_TOLERANCE_MS / 2) }), ON) // within tolerance
+        const a: any = await recordMovement(c(), base({ movementId: "mv_mo_e_000001", sourceRef: "adj:me", effectiveAt: at(11 * 60_000) }), ON)
+        await reverseMovement(c(), a.row, undefined, ON) // dated when recorded
+        const rep = await reconcileMovements(c(), { tenantId: ctx.shop.id }, ON)
+        expect(rep.misordered).toBe(2)
+        expect(rep.samples.misordered.map((x: any) => x.movement_id)).toEqual(["mv_mo_b_000001", "mv_mo_c_000001"])
+      })
+
+      it("reconciliation pages through a series with the same result, and a repaired outbox row depends on the previous movement", async () => {
+        await ledger()
+        for (let i = 1; i <= 7; i++) await recordMovement(c(), base({ movementId: `mv_pg_${i}_00001`, sourceRef: `adj:pg${i}`, quantity: i, stockBefore: (i * (i - 1)) / 2, stockAfter: (i * (i + 1)) / 2 }), ON)
+        await recordMovement(c(), base({ inventoryItemId: ctx.mug.item, movementId: "mv_pg_mug_0001", sourceRef: "adj:pgm" }), ON)
+        const whole = await reconcileMovements(c(), { tenantId: ctx.shop.id }, ON)
+        const paged = await reconcileMovements(c(), { tenantId: ctx.shop.id, pageSize: 3 }, ON)
+        expect(paged).toEqual(whole)
+        expect(whole).toMatchObject({ movements: 8, series: 2, missing: { chain_breaks: 0, seq_gaps: 0, outbox_rows: 0 } })
+        await pg().raw(`delete from foulad_erp_outbox where event_id in ('mv_pg_3_00001', 'mv_pg_mug_0001')`)
+        const fixed = await reconcileMovements(c(), { tenantId: ctx.shop.id, dryRun: false, pageSize: 3 }, ON)
+        expect(fixed.applied.outbox_rows_created).toBe(2)
+        const rows = (await pg().raw(`select event_id, depends_on from foulad_erp_outbox where event_id in ('mv_pg_3_00001', 'mv_pg_mug_0001')`)).rows
+        expect(rows.find((r: any) => r.event_id === "mv_pg_3_00001").depends_on).toEqual(["mv_pg_2_00001"])
+        expect(rows.find((r: any) => r.event_id === "mv_pg_mug_0001").depends_on).toEqual([])
       })
 
       it("the database refuses a second original for one source and a second chain position", async () => {
