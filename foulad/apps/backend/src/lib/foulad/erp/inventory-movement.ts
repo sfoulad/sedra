@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { erpBusinessOf } from "./business"
 import { erpSyncEnabled, findByEventId } from "./outbox"
 
@@ -189,6 +190,35 @@ async function tenantOfOrder(c: any, orderId: string): Promise<{ tenantId: strin
   return tenantId ? { tenantId, order } : null
 }
 
+/** Fulfilment lines of one fulfilment folded to one entry per inventory item (two lines of one item, or kit components that share an item, are ONE movement). Quantities are summed; zero or missing items are dropped. */
+export function aggregateFulfilmentItems(items: any[], variantOfLine: Map<string, string | null> = new Map()): { inventoryItemId: string; quantity: number; sku: string | null; variantId: string | null }[] {
+  const out = new Map<string, { inventoryItemId: string; quantity: number; sku: string | null; variantId: string | null }>()
+  for (const it of items ?? []) {
+    const qty = Math.round(Number(it.quantity))
+    if (!it.inventory_item_id || !(qty > 0)) continue
+    const prev = out.get(it.inventory_item_id)
+    if (prev) prev.quantity += qty
+    else out.set(it.inventory_item_id, { inventoryItemId: it.inventory_item_id, quantity: qty, sku: it.sku ?? null, variantId: variantOfLine.get(it.line_item_id) ?? null })
+  }
+  return [...out.values()]
+}
+
+/**
+ * A movement conflict is permanent (the same source arrived with different facts): retrying cannot help, so the event bus must NOT
+ * retry forever. It is held visibly instead: a failed audit entry (operations.failed) with a reason code, and the source stays
+ * listed by `reconcileMovements` (missing fulfilments). Any other error is transient and propagates so the bus retries.
+ */
+async function holdConflict<T extends object>(c: any, tenantId: string, what: string, ref: string, e: unknown, partial: T): Promise<T & { skipped: string }> {
+  if (!(e instanceof MovementConflict)) throw e
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: "system", actor_id: "system", tenant_id: tenantId, capability: "inventory.movement_record", action_class: "write", status: "failed", channel: "system",
+      input_redacted: { what, ref }, result_summary: { reason: e.reason }, duration_ms: 0, idempotency_key: `${what}:${ref}:conflict`,
+    })
+  } catch { /* the hold is still visible through reconcileMovements */ }
+  return { ...partial, skipped: "movement_conflict" }
+}
+
 /** `order.fulfillment_created`: one `sale` movement (negative) per fulfilled inventory item and location; partial quantities are separate fulfilments. */
 export async function recordFulfilment(c: any, orderId: string, fulfillmentId: string, env: NodeJS.ProcessEnv = process.env): Promise<{ created: number; existing: number; skipped?: string }> {
   if (!inventoryEmitterEnabled(env)) return { created: 0, existing: 0, skipped: "disabled" }
@@ -198,17 +228,18 @@ export async function recordFulfilment(c: any, orderId: string, fulfillmentId: s
   if (!f || f.canceled_at) return { created: 0, existing: 0, skipped: "fulfillment_not_found" }
   const variantOf = new Map<string, string | null>((t.order.items ?? []).map((i: any) => [i.id, i.variant_id ?? null]))
   let created = 0, existing = 0
-  for (const it of f.items ?? []) {
-    const qty = Math.round(Number(it.quantity))
-    if (!it.inventory_item_id || !(qty > 0)) continue
-    const r = await recordMovement(c, {
-      tenantId: t.tenantId, movementId: movementId("mv_ful", f.id, it.inventory_item_id, f.location_id), type: "sale", reason: "fulfilment", sourceRef: f.id,
-      variantId: variantOf.get(it.line_item_id) ?? null, sku: it.sku ?? null, inventoryItemId: it.inventory_item_id, locationId: f.location_id, quantity: -qty, effectiveAt: f.created_at ? new Date(f.created_at) : new Date(),
-    }, env)
-    if (r.status === "created") created++
-    else if (r.status === "exists") existing++
-    else return { created, existing, skipped: r.status === "skipped" ? r.reason : r.status }
-  }
+  try {
+    // Medusa's fulfilment item quantity is the line quantity times the component's required_quantity: the same figure it takes off the level.
+    for (const it of aggregateFulfilmentItems(f.items ?? [], variantOf)) {
+      const r = await recordMovement(c, {
+        tenantId: t.tenantId, movementId: movementId("mv_ful", f.id, it.inventoryItemId, f.location_id), type: "sale", reason: "fulfilment", sourceRef: f.id,
+        variantId: it.variantId, sku: it.sku, inventoryItemId: it.inventoryItemId, locationId: f.location_id, quantity: -it.quantity, effectiveAt: f.created_at ? new Date(f.created_at) : new Date(),
+      }, env)
+      if (r.status === "created") created++
+      else if (r.status === "exists") existing++
+      else return { created, existing, skipped: r.status === "skipped" ? r.reason : r.status }
+    }
+  } catch (e) { return holdConflict(c, t.tenantId, "fulfilment", fulfillmentId, e, { created, existing }) }
   return { created, existing }
 }
 
@@ -219,10 +250,12 @@ export async function recordFulfilmentCanceled(c: any, orderId: string, fulfillm
   if (!t) return { reversed: 0, none: false, skipped: "no_tenant" }
   const { rows } = await pg(c).raw(`select * from foulad_erp_inventory_movement where tenant_id = ? and type = 'sale' and source_ref = ? and reverses is null and deleted_at is null order by seq`, [t.tenantId, fulfillmentId])
   let reversed = 0
-  for (const m of rows) {
-    const r = await reverseMovement(c, m, { type: "system", id: null }, env)
-    if (r.status === "created") reversed++
-  }
+  try {
+    for (const m of rows) {
+      const r = await reverseMovement(c, m, { type: "system", id: null }, env)
+      if (r.status === "created") reversed++
+    }
+  } catch (e) { return { ...(await holdConflict(c, t.tenantId, "fulfilment_cancel", fulfillmentId, e, { reversed })), none: false } }
   // none: the fulfilment predates the emitter (its stock change has no movement to reverse; the baseline rule covers it).
   return { reversed, none: rows.length === 0 }
 }
@@ -250,6 +283,7 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
     }
   }
   let created = 0
+  try {
   for (const [itemId, w] of wanted) {
     const { rows } = await pg(c).raw(
       `select coalesce(sum(quantity), 0)::int as q, count(*)::int as n from foulad_erp_inventory_movement
@@ -264,6 +298,7 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
     }, env)
     if (r.status === "created") created++
   }
+  } catch (e) { return holdConflict(c, tenantId, "return", returnId, e, { created }) }
   return { created }
 }
 
@@ -271,6 +306,10 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
 
 const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 const SAMPLE = 20
+/** Rows read per page: nothing here ever loads a tenant's whole history (or a huge array parameter) at once. */
+export const RECONCILE_PAGE = 1000
+/** An effective time earlier than the latest one already recorded in the series by more than this is "misordered" (clock skew and event delay are not). */
+export const MISORDER_TOLERANCE_MS = 5000
 
 export type MovementReconciliation = {
   tenant_id: string
@@ -281,54 +320,90 @@ export type MovementReconciliation = {
   missing: { fulfilments: number; outbox_rows: number; reversal_originals: number; chain_breaks: number; seq_gaps: number }
   /** More than one original per source, more than one reversal per original. Blocked by unique indexes: non-zero means the index is absent. */
   duplicated: { sources: number; reversals: number }
-  /** A later sequence number with an earlier effective time than its predecessor in the same series. */
+  /** Effective time earlier than the latest in the series by more than the tolerance (reversals excluded: they are dated when recorded). */
   misordered: number
   applied: { movements_created: number; outbox_rows_created: number }
   samples: Record<string, any[]>
 }
 
 /**
+ * The running-balance check of one series, pure. A row that carries `stock_before` must equal the balance the previous rows leave
+ * (rows without a level, sale and return, still move the balance by their quantity, so they no longer mask a break); a row that
+ * carries both levels must satisfy stock_after = stock_before + quantity. Returns the new balance and the defects found.
+ */
+export function chainStep(balance: number | null, row: { stock_before: number | null; stock_after: number | null; quantity: number }): { balance: number | null; breaks: ("continuity" | "arithmetic")[] } {
+  const breaks: ("continuity" | "arithmetic")[] = []
+  if (row.stock_before != null) {
+    if (balance != null && row.stock_before !== balance) breaks.push("continuity")
+    if (row.stock_after != null && row.stock_after !== row.stock_before + row.quantity) breaks.push("arithmetic")
+    return { balance: row.stock_after ?? row.stock_before + row.quantity, breaks }
+  }
+  return { balance: balance == null ? null : balance + row.quantity, breaks }
+}
+
+/**
  * Per-variant control (a series is one tenant, inventory item and location): finds missing, duplicated and misordered movements, not
  * only an aggregate difference. Read-only by default (dry run). With dryRun false it records the missing fulfilment movements and the
- * missing held outbox rows (never edits or deletes a movement); that needs the flag on. Returns counts and at most 20 sample ids per kind.
+ * missing held outbox rows (with their dependency on the previous movement; never edits or deletes a movement); that needs the flag
+ * on. Reads in keyset pages of RECONCILE_PAGE rows. Returns counts and at most 20 sample ids per kind.
  */
-export async function reconcileMovements(c: any, opts: { tenantId: string; dryRun?: boolean }, env: NodeJS.ProcessEnv = process.env): Promise<MovementReconciliation> {
+export async function reconcileMovements(c: any, opts: { tenantId: string; dryRun?: boolean; pageSize?: number }, env: NodeJS.ProcessEnv = process.env): Promise<MovementReconciliation> {
   const dry = opts.dryRun !== false
   const t = opts.tenantId
+  const PAGE = Math.max(1, Math.floor(opts.pageSize ?? RECONCILE_PAGE))
   const samples: Record<string, any[]> = {}
   const add = (k: string, v: any) => { (samples[k] ??= []).length < SAMPLE && samples[k].push(v) }
-  const { rows: all } = await pg(c).raw(
-    `select movement_id, tenant_id, actor_type, actor_id, type, source_ref, inventory_item_id, location_id, quantity, stock_before, stock_after, effective_at, seq, reverses from foulad_erp_inventory_movement
-      where tenant_id = ? and deleted_at is null order by inventory_item_id, location_id, seq`, [t])
-  const out: MovementReconciliation = { tenant_id: t, dry_run: dry, movements: all.length, series: 0, missing: { fulfilments: 0, outbox_rows: 0, reversal_originals: 0, chain_breaks: 0, seq_gaps: 0 }, duplicated: { sources: 0, reversals: 0 }, misordered: 0, applied: { movements_created: 0, outbox_rows_created: 0 }, samples }
-  const ids = new Set(all.map((m: any) => m.movement_id))
-  const sources = new Map<string, number>(), reversals = new Map<string, number>()
-  let prev: any = null, key = ""
-  for (const m of all) {
-    const k = `${m.inventory_item_id}|${m.location_id}`
-    if (k !== key) { out.series++; key = k; prev = null }
-    if (prev) {
-      if (Number(m.seq) !== Number(prev.seq) + 1) { out.missing.seq_gaps++; add("seq_gaps", { movement_id: m.movement_id, after_seq: Number(prev.seq), seq: Number(m.seq) }) }
-      if (prev.stock_after != null && m.stock_before != null && Number(prev.stock_after) !== Number(m.stock_before)) { out.missing.chain_breaks++; add("chain_breaks", { movement_id: m.movement_id, expected_before: Number(prev.stock_after), stock_before: Number(m.stock_before) }) }
-      if (new Date(m.effective_at).getTime() < new Date(prev.effective_at).getTime()) { out.misordered++; add("misordered", { movement_id: m.movement_id, effective_at: m.effective_at, previous: prev.movement_id }) }
-    }
-    if (m.reverses) {
-      if (!ids.has(m.reverses)) { out.missing.reversal_originals++; add("reversal_originals", { movement_id: m.movement_id, reverses: m.reverses }) }
-      reversals.set(m.reverses, (reversals.get(m.reverses) ?? 0) + 1)
-    } else {
-      const sk = `${m.type}|${m.source_ref}|${k}`
-      sources.set(sk, (sources.get(sk) ?? 0) + 1)
-    }
-    prev = m
-  }
-  for (const [k, n] of sources) if (n > 1) { out.duplicated.sources++; add("duplicated_sources", { key: k, count: n }) }
-  for (const [k, n] of reversals) if (n > 1) { out.duplicated.reversals++; add("duplicated_reversals", { reverses: k, count: n }) }
+  const out: MovementReconciliation = { tenant_id: t, dry_run: dry, movements: 0, series: 0, missing: { fulfilments: 0, outbox_rows: 0, reversal_originals: 0, chain_breaks: 0, seq_gaps: 0 }, duplicated: { sources: 0, reversals: 0 }, misordered: 0, applied: { movements_created: 0, outbox_rows_created: 0 }, samples }
 
-  const { rows: held } = await pg(c).raw(`select event_id from foulad_erp_outbox where tenant_id = ? and deleted_at is null and event_id = any(?)`, [t, [...ids]])
-  const have = new Set(held.map((r: any) => r.event_id))
-  const noOutbox = all.filter((m: any) => !have.has(m.movement_id))
-  out.missing.outbox_rows = noOutbox.length
-  for (const m of noOutbox) add("outbox_rows", { movement_id: m.movement_id })
+  // Per-series scan, keyset paged on (inventory_item_id, location_id, seq).
+  let cur: [string, string, number] | null = null
+  let key = "", prev: any = null, balance: number | null = null, maxEffective = 0
+  for (;;) {
+    const { rows }: { rows: any[] } = await pg(c).raw(
+      `select movement_id, type, inventory_item_id, location_id, quantity, stock_before, stock_after, effective_at, seq, reverses from foulad_erp_inventory_movement
+        where tenant_id = ? and deleted_at is null ${cur ? "and (inventory_item_id, location_id, seq) > (?, ?, ?)" : ""} order by inventory_item_id, location_id, seq limit ?`,
+      cur ? [t, cur[0], cur[1], cur[2], PAGE] : [t, PAGE])
+    for (const m of rows) {
+      out.movements++
+      const k = `${m.inventory_item_id}|${m.location_id}`
+      if (k !== key) { out.series++; key = k; prev = null; balance = null; maxEffective = 0 }
+      const q = Number(m.quantity)
+      if (prev && Number(m.seq) !== Number(prev.seq) + 1) { out.missing.seq_gaps++; add("seq_gaps", { movement_id: m.movement_id, after_seq: Number(prev.seq), seq: Number(m.seq) }) }
+      const step = chainStep(balance, { stock_before: m.stock_before == null ? null : Number(m.stock_before), stock_after: m.stock_after == null ? null : Number(m.stock_after), quantity: q })
+      for (const b of step.breaks) { out.missing.chain_breaks++; add("chain_breaks", { movement_id: m.movement_id, kind: b, expected_before: balance, stock_before: m.stock_before == null ? null : Number(m.stock_before) }) }
+      balance = step.balance
+      const at = new Date(m.effective_at).getTime()
+      if (!m.reverses) {
+        if (maxEffective && at < maxEffective - MISORDER_TOLERANCE_MS) { out.misordered++; add("misordered", { movement_id: m.movement_id, effective_at: m.effective_at }) }
+        if (at > maxEffective) maxEffective = at
+      }
+      prev = m
+    }
+    if (rows.length < PAGE) break
+    const last = rows[rows.length - 1]
+    cur = [last.inventory_item_id, last.location_id, Number(last.seq)]
+  }
+
+  // Duplicates and orphans in SQL (indexes should make these zero; the check proves it).
+  const { rows: dupSrc } = await pg(c).raw(
+    `select type, source_ref, inventory_item_id, location_id, count(*)::int as n from foulad_erp_inventory_movement where tenant_id = ? and deleted_at is null and reverses is null
+      group by 1, 2, 3, 4 having count(*) > 1 limit 1000`, [t])
+  out.duplicated.sources = dupSrc.length
+  for (const d of dupSrc) add("duplicated_sources", { type: d.type, source_ref: d.source_ref, count: d.n })
+  const { rows: dupRev } = await pg(c).raw(`select reverses, count(*)::int as n from foulad_erp_inventory_movement where tenant_id = ? and deleted_at is null and reverses is not null group by 1 having count(*) > 1 limit 1000`, [t])
+  out.duplicated.reversals = dupRev.length
+  for (const d of dupRev) add("duplicated_reversals", { reverses: d.reverses, count: d.n })
+  const { rows: orphan } = await pg(c).raw(
+    `select m.movement_id, m.reverses from foulad_erp_inventory_movement m where m.tenant_id = ? and m.deleted_at is null and m.reverses is not null
+        and not exists (select 1 from foulad_erp_inventory_movement o where o.tenant_id = m.tenant_id and o.movement_id = m.reverses and o.deleted_at is null) limit 1000`, [t])
+  out.missing.reversal_originals = orphan.length
+  for (const o of orphan) add("reversal_originals", { movement_id: o.movement_id, reverses: o.reverses })
+
+  // Movements without their held outbox row (counted in SQL, repaired in pages).
+  const noOutboxSql = `from foulad_erp_inventory_movement m where m.tenant_id = ? and m.deleted_at is null
+        and not exists (select 1 from foulad_erp_outbox x where x.tenant_id = m.tenant_id and x.event_id = m.movement_id and x.deleted_at is null)`
+  out.missing.outbox_rows = (await pg(c).raw(`select count(*)::int as n ${noOutboxSql}`, [t])).rows[0].n
+  for (const r of (await pg(c).raw(`select m.movement_id ${noOutboxSql} order by m.created_at limit ${SAMPLE}`, [t])).rows) add("outbox_rows", { movement_id: r.movement_id })
 
   // Fulfilments that happened after the emitter started recording for this business but have no sale movement.
   const { rows: gap } = await pg(c).raw(
@@ -347,7 +422,19 @@ export async function reconcileMovements(c: any, opts: { tenantId: string; dryRu
   if (!dry && inventoryEmitterEnabled(env)) {
     for (const g of gap) { const r = await recordFulfilment(c, g.order_id, g.fulfillment_id, env); out.applied.movements_created += r.created }
     const biz = await erpBusinessOf(c, t)
-    if (biz) for (const m of noOutbox) { if (await holdOutbox(c, biz, m, null)) out.applied.outbox_rows_created++ }
+    if (biz) {
+      for (;;) {
+        const { rows: batch } = await pg(c).raw(`select m.* ${noOutboxSql} order by m.created_at, m.id limit ${PAGE}`, [t])
+        if (!batch.length) break
+        let made = 0
+        for (const m of batch) {
+          // The dependency every held row has: the previous movement of the same series.
+          const { rows: pv } = await pg(c).raw(`select movement_id from foulad_erp_inventory_movement where tenant_id = ? and inventory_item_id = ? and location_id = ? and seq < ? and deleted_at is null order by seq desc limit 1`, [t, m.inventory_item_id, m.location_id, m.seq])
+          if (await holdOutbox(c, biz, m, pv[0]?.movement_id ?? null)) { out.applied.outbox_rows_created++; made++ }
+        }
+        if (!made) break // nothing more can be created (a concurrent writer holds the same ids): never spin
+      }
+    }
   }
   return out
 }

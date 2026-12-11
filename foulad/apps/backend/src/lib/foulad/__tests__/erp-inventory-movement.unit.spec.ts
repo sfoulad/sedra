@@ -1,5 +1,5 @@
 import {
-  INVENTORY_EMITTER_ENV, MovementConflict, PROVISIONAL_WIRE_TYPES, inventoryEmitterEnabled, movementActor, movementId, recordAdjustment, recordFulfilment,
+  INVENTORY_EMITTER_ENV, MovementConflict, aggregateFulfilmentItems, chainStep, PROVISIONAL_WIRE_TYPES, inventoryEmitterEnabled, movementActor, movementId, recordAdjustment, recordFulfilment,
   recordFulfilmentCanceled, recordMovement, recordReturnReceived, reverseMovement, reversalMovementId, wireTypeOf,
 } from "../erp/inventory-movement"
 
@@ -56,5 +56,26 @@ describe("inventory movement ledger (pure parts)", () => {
     expect(movementActor({ type: "user", id: "u1" })).toEqual({ type: "user", id: "u1" })
     expect(movementActor({ type: "api_client", id: "k1" })).toEqual({ type: "ai", id: "k1" })
     expect(movementActor(undefined)).toEqual({ type: "system", id: null })
+  })
+
+  it("folds fulfilment lines per inventory item and drops empty ones", () => {
+    const v = new Map([["li_1", "var_1"], ["li_2", "var_2"]])
+    expect(aggregateFulfilmentItems([
+      { inventory_item_id: "iitem_a", quantity: 2, sku: "A", line_item_id: "li_1" },
+      { inventory_item_id: "iitem_a", quantity: "1", sku: "A", line_item_id: "li_2" },
+      { inventory_item_id: "iitem_b", quantity: 6, sku: "B", line_item_id: "li_1" },
+      { inventory_item_id: null, quantity: 5 },
+      { inventory_item_id: "iitem_c", quantity: 0 },
+    ], v)).toEqual([{ inventoryItemId: "iitem_a", quantity: 3, sku: "A", variantId: "var_1" }, { inventoryItemId: "iitem_b", quantity: 6, sku: "B", variantId: "var_1" }])
+  })
+
+  it("running balance: rows without levels still move it; continuity and arithmetic breaks are reported", () => {
+    let s = chainStep(null, { stock_before: 10, stock_after: 15, quantity: 5 })
+    expect(s).toEqual({ balance: 15, breaks: [] })
+    s = chainStep(s.balance, { stock_before: null, stock_after: null, quantity: -4 })
+    expect(s).toEqual({ balance: 11, breaks: [] })
+    expect(chainStep(s.balance, { stock_before: 12, stock_after: 13, quantity: 1 }).breaks).toEqual(["continuity"])
+    expect(chainStep(s.balance, { stock_before: 11, stock_after: 20, quantity: 1 }).breaks).toEqual(["arithmetic"])
+    expect(chainStep(null, { stock_before: null, stock_after: null, quantity: 3 }).balance).toBeNull()
   })
 })
