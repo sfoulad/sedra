@@ -1513,8 +1513,8 @@
                   "ar": "تجهيز الاسترداد للموافقة"
                 },
                 "preview": {
-                  "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.",
-                  "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا."
+                  "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first. Items on the order: Oud Oil 50ml x1. The amount is the full paid-minus-refunded total and cannot be edited here.",
+                  "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا. المنتجات في الطلب: Oud Oil 50ml x1. المبلغ هو إجمالي المدفوع بعد خصم المسترد ولا يمكن تعديله هنا."
                 },
                 "capability": "orders.refund",
                 "input": {
@@ -1591,8 +1591,8 @@
               "ar": "تجهيز الاسترداد للموافقة"
             },
             "preview": {
-              "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.",
-              "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا."
+              "en": "Asks for approval to refund 24.500 BHD (what was paid and not yet refunded) on order #1042. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first. Items on the order: Oud Oil 50ml x1. The amount is the full paid-minus-refunded total and cannot be edited here.",
+              "ar": "يطلب الموافقة على استرداد 24.500 BHD (المدفوع وغير المسترد) للطلب #1042. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا. المنتجات في الطلب: Oud Oil 50ml x1. المبلغ هو إجمالي المدفوع بعد خصم المسترد ولا يمكن تعديله هنا."
             },
             "capability": "orders.refund",
             "input": {

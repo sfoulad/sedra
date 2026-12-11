@@ -7,6 +7,12 @@ import type { Breach } from "../types"
  * Noor: the website draft has changes that are not live. Prepares a private preview link of the draft and the publishing approval (the
  * existing website.publish approval). Noor never publishes. A draft that was never published belongs to the setup checklist (Khalid).
  */
+/** Setting names as website.diff reports them, in both languages (so the English and Arabic text list the same changed parts). */
+const SETTING: Record<string, { en: string; ar: string }> = {
+  branding: { en: "branding", ar: "الهوية" }, announcement: { en: "announcement", ar: "الإعلان" }, seo: { en: "search settings", ar: "إعدادات البحث" }, contact: { en: "contact details", ar: "بيانات التواصل" },
+  social: { en: "social links", ar: "روابط التواصل الاجتماعي" }, navigation: { en: "navigation", ar: "التنقل" }, footer: { en: "footer", ar: "التذييل" }, catalog: { en: "catalogue display", ar: "عرض الكتالوج" },
+}
+
 export default defineSkill({
   key: "marketing.website_draft_review",
   version: "1.0.0",
@@ -35,14 +41,15 @@ export default defineSkill({
     if (at && ctx.now.getTime() - at < Number(ctx.params.after_hours) * 36e5) return { breaches: [], decision: { available: true, pending: true, waiting: "recently_edited" } }
     const df: any = await ctx.tryCall("website.diff", {})
     const x = df.ok ? df.data ?? {} : {}
-    const parts = [...(x.settings ?? []), ...((x.home?.added ?? []).length ? ["new sections"] : []), ...((x.home?.changed ?? []).length ? ["changed sections"] : []), ...((x.pages?.added ?? []).length ? ["new pages"] : [])]
+    const parts: { en: string; ar: string }[] = [...(x.settings ?? []).map((k: string) => SETTING[k] ?? { en: String(k), ar: String(k) }), ...((x.home?.added ?? []).length ? [{ en: "new sections", ar: "أقسام جديدة" }] : []), ...((x.home?.changed ?? []).length ? [{ en: "changed sections", ar: "أقسام معدّلة" }] : []), ...((x.pages?.added ?? []).length ? [{ en: "new pages", ar: "صفحات جديدة" }] : [])]
+    const partsEn = parts.map((q) => q.en).join(", "), partsAr = parts.map((q) => q.ar).join("، ")
     const by = d.draft_changed_by?.type === "ai_assistant" || d.draft_changed_by?.type === "specialist" ? { en: "prepared for you", ar: "مجهّزة لك" } : { en: "made in the app", ar: "أُجريت في التطبيق" }
     const advice = mkadvice({
-      what: { en: `Your website draft has changes that are not live (${by.en}${parts.length ? `: ${parts.join(", ")}` : ""}).`, ar: `في مسودة موقعك تغييرات غير منشورة (${by.ar}).` },
+      what: { en: `Your website draft has changes that are not live (${by.en}${parts.length ? `: ${partsEn}` : ""}).`, ar: `في مسودة موقعك تغييرات غير منشورة (${by.ar}${parts.length ? `: ${partsAr}` : ""}).` },
       why: { en: "Customers still see the old version until you approve publishing.", ar: "ما زال العملاء يرون النسخة القديمة حتى توافق على النشر." },
       recommend: { en: "Open the preview link, check it on your phone in both languages, then approve publishing or discard the changes.", ar: "افتح رابط المعاينة وافحصه على هاتفك باللغتين ثم وافق على النشر أو تجاهل التغييرات." },
       action: { en: "Open the website.", ar: "افتح الموقع." }, target: { screen: "business.setup" },
-      supporting: [fact("Live version", "النسخة المنشورة", String(d.published_version)), ...(parts.length ? [fact("Changed", "ما تغيّر", parts.join(", "))] : [])],
+      supporting: [fact("Live version", "النسخة المنشورة", String(d.published_version)), ...(parts.length ? [fact("Changed", "ما تغيّر", `${partsEn} / ${partsAr}`)] : [])],
       prepared: [
         { id: "website_preview_link", label: { en: "Create a private preview link", ar: "أنشئ رابط معاينة خاصًا" }, preview: { en: "Creates a private link, valid for 24 hours, that shows the draft exactly as customers would see it. Nothing is published.", ar: "ينشئ رابطًا خاصًا صالحًا 24 ساعة يعرض المسودة كما سيراها العملاء. لا يُنشر شيء." }, capability: "website.preview_link", input: {}, requires_approval: false, target: { screen: "business.setup" } },
         { id: "publish_website", label: { en: "Approve publishing", ar: "وافق على النشر" }, preview: { en: "Publishes the current draft as a new version visible to customers. Only approve after you have checked the preview.", ar: "ينشر المسودة الحالية كنسخة جديدة يراها العملاء. لا توافق إلا بعد فحص المعاينة." }, capability: "website.publish", input: { note: "Reviewed from Noor's notification" }, requires_approval: true, target: { screen: "business.setup" } },

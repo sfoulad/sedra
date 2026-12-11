@@ -78,14 +78,13 @@
                   "ar": "احفظ الوصف المقترح"
                 },
                 "preview": {
-                  "en": "Saves the English and Arabic descriptions shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
-                  "ar": "يحفظ الوصفين الإنجليزي والعربي المعروضين، المبنيين على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
+                  "en": "Saves the English description shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
+                  "ar": "يحفظ الوصف الإنجليزي المعروض، المعتمد على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
                 },
                 "capability": "catalog.products.update",
                 "input": {
                   "id": "prod_example_2",
-                  "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
-                  "description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+                  "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts."
                 },
                 "requires_approval": false,
                 "expires_at": "2026-12-18T10:00:00.000Z",
@@ -95,15 +94,6 @@
                     "label": {
                       "en": "Description (English)",
                       "ar": "الوصف (الإنجليزية)"
-                    },
-                    "min": 10,
-                    "max": 5000
-                  },
-                  {
-                    "field": "description_ar",
-                    "label": {
-                      "en": "Description (Arabic)",
-                      "ar": "الوصف (العربية)"
                     },
                     "min": 10,
                     "max": 5000
@@ -260,14 +250,13 @@
               "ar": "احفظ الوصف المقترح"
             },
             "preview": {
-              "en": "Saves the English and Arabic descriptions shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
-              "ar": "يحفظ الوصفين الإنجليزي والعربي المعروضين، المبنيين على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
+              "en": "Saves the English description shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.",
+              "ar": "يحفظ الوصف الإنجليزي المعروض، المعتمد على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو."
             },
             "capability": "catalog.products.update",
             "input": {
               "id": "prod_example_2",
-              "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
-              "description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+              "description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts."
             },
             "requires_approval": false,
             "expires_at": "2026-12-18T10:00:00.000Z",
@@ -277,15 +266,6 @@
                 "label": {
                   "en": "Description (English)",
                   "ar": "الوصف (الإنجليزية)"
-                },
-                "min": 10,
-                "max": 5000
-              },
-              {
-                "field": "description_ar",
-                "label": {
-                  "en": "Description (Arabic)",
-                  "ar": "الوصف (العربية)"
                 },
                 "min": 10,
                 "max": 5000
@@ -471,7 +451,7 @@
                 "arabic"
               ],
               "suggested_description": "Product prod_example_2. Category: Gifts. Size: S, M. Order online from Example Gifts.",
-              "suggested_description_ar": "Product prod_example_2. الفئة: Gifts. Size: S، M. اطلب عبر الإنترنت من Example Gifts."
+              "suggested_description_ar": null
             },
             {
               "id": "prod_example_1",
@@ -1413,7 +1393,7 @@
       },
       "body": {
         "en": "Your website draft has changes that are not live (made in the app: announcement). Why it matters: Customers still see the old version until you approve publishing. Recommended: Open the preview link, check it on your phone in both languages, then approve publishing or discard the changes. Your Marketing can help. You can: Open the website. Prepared for you: Create a private preview link; Approve publishing",
-        "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق). لماذا يهم: ما زال العملاء يرون النسخة القديمة حتى توافق على النشر. التوصية: افتح رابط المعاينة وافحصه على هاتفك باللغتين ثم وافق على النشر أو تجاهل التغييرات. يمكن لـالتسويق المساعدة. يمكنك: افتح الموقع. جهّزنا لك: أنشئ رابط معاينة خاصًا؛ وافق على النشر"
+        "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق: الإعلان). لماذا يهم: ما زال العملاء يرون النسخة القديمة حتى توافق على النشر. التوصية: افتح رابط المعاينة وافحصه على هاتفك باللغتين ثم وافق على النشر أو تجاهل التغييرات. يمكن لـالتسويق المساعدة. يمكنك: افتح الموقع. جهّزنا لك: أنشئ رابط معاينة خاصًا؛ وافق على النشر"
       },
       "data": {
         "type": "workforce",
@@ -1424,7 +1404,7 @@
           {
             "what": {
               "en": "Your website draft has changes that are not live (made in the app: announcement).",
-              "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق)."
+              "ar": "في مسودة موقعك تغييرات غير منشورة (أُجريت في التطبيق: الإعلان)."
             },
             "why": {
               "en": "Customers still see the old version until you approve publishing.",
@@ -1454,7 +1434,7 @@
                   "en": "Changed",
                   "ar": "ما تغيّر"
                 },
-                "value": "announcement"
+                "value": "announcement / الإعلان"
               }
             ],
             "prepared": [
@@ -1568,7 +1548,7 @@
               "en": "Changed",
               "ar": "ما تغيّر"
             },
-            "value": "announcement",
+            "value": "announcement / الإعلان",
             "advice_index": 0
           }
         ],
@@ -1771,8 +1751,8 @@
         "ar": "يمكن تجهيز عرض موسمي"
       },
       "body": {
-        "en": "A draft discount code of 15% is ready to prepare for Bahrain National Day. Why it matters: You allowed offers up to this level. The margin is unknown because Sedra has no cost prices; check it before you activate the code. Recommended: Create the draft, then decide whether to activate it. Your Marketing can help. You can: Open promotions. Prepared for you: Create the draft discount code",
-        "ar": "رمز خصم مسودة بنسبة 15% جاهز للتجهيز لمناسبة العيد الوطني البحريني. لماذا يهم: سمحت بعروض حتى هذا المستوى. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز. التوصية: أنشئ المسودة ثم قرر هل تفعّلها. يمكن لـالتسويق المساعدة. يمكنك: افتح العروض. جهّزنا لك: أنشئ رمز الخصم كمسودة"
+        "en": "A draft discount code of 10% is ready to prepare for Bahrain National Day. Why it matters: You allowed offers up to 15%; the draft starts at 10%. The margin is unknown because Sedra has no cost prices; check it before you activate the code. Recommended: Create the draft, then decide whether to activate it. Your Marketing can help. You can: Open promotions. Prepared for you: Create the draft discount code",
+        "ar": "رمز خصم مسودة بنسبة 10% جاهز للتجهيز لمناسبة العيد الوطني البحريني. لماذا يهم: سمحت بعروض حتى 15%؛ وتبدأ المسودة من 10%. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز. التوصية: أنشئ المسودة ثم قرر هل تفعّلها. يمكن لـالتسويق المساعدة. يمكنك: افتح العروض. جهّزنا لك: أنشئ رمز الخصم كمسودة"
       },
       "data": {
         "type": "workforce",
@@ -1782,12 +1762,12 @@
         "advice": [
           {
             "what": {
-              "en": "A draft discount code of 15% is ready to prepare for Bahrain National Day.",
-              "ar": "رمز خصم مسودة بنسبة 15% جاهز للتجهيز لمناسبة العيد الوطني البحريني."
+              "en": "A draft discount code of 10% is ready to prepare for Bahrain National Day.",
+              "ar": "رمز خصم مسودة بنسبة 10% جاهز للتجهيز لمناسبة العيد الوطني البحريني."
             },
             "why": {
-              "en": "You allowed offers up to this level. The margin is unknown because Sedra has no cost prices; check it before you activate the code.",
-              "ar": "سمحت بعروض حتى هذا المستوى. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز."
+              "en": "You allowed offers up to 15%; the draft starts at 10%. The margin is unknown because Sedra has no cost prices; check it before you activate the code.",
+              "ar": "سمحت بعروض حتى 15%؛ وتبدأ المسودة من 10%. الهامش غير معروف لأن سيدرا لا تملك أسعار التكلفة؛ تحقق منه قبل تفعيل الرمز."
             },
             "recommend": {
               "en": "Create the draft, then decide whether to activate it.",
@@ -1803,8 +1783,15 @@
             "supporting": [
               {
                 "label": {
-                  "en": "Offer up to",
-                  "ar": "عرض حتى"
+                  "en": "Suggested discount",
+                  "ar": "الخصم المقترح"
+                },
+                "value": "10%"
+              },
+              {
+                "label": {
+                  "en": "Your maximum",
+                  "ar": "حدك الأقصى"
                 },
                 "value": "15%"
               },
@@ -1833,14 +1820,14 @@
                   "ar": "أنشئ رمز الخصم كمسودة"
                 },
                 "preview": {
-                  "en": "Creates the code BH-NATIONAL-DAY-2026 (15% off the order) as a DRAFT. It lowers no price until you activate it.",
-                  "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 15% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
+                  "en": "Creates the code BH-NATIONAL-DAY-2026 (10% off the order) as a DRAFT. It lowers no price until you activate it.",
+                  "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 10% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
                 },
                 "capability": "promotions.create",
                 "input": {
                   "code": "BH-NATIONAL-DAY-2026",
                   "type": "percentage",
-                  "value": 15,
+                  "value": 10,
                   "activate": false
                 },
                 "requires_approval": false,
@@ -1864,14 +1851,14 @@
               "ar": "أنشئ رمز الخصم كمسودة"
             },
             "preview": {
-              "en": "Creates the code BH-NATIONAL-DAY-2026 (15% off the order) as a DRAFT. It lowers no price until you activate it.",
-              "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 15% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
+              "en": "Creates the code BH-NATIONAL-DAY-2026 (10% off the order) as a DRAFT. It lowers no price until you activate it.",
+              "ar": "ينشئ الرمز BH-NATIONAL-DAY-2026 (خصم 10% على الطلب) كمسودة. لا يخفض أي سعر حتى تفعّله."
             },
             "capability": "promotions.create",
             "input": {
               "code": "BH-NATIONAL-DAY-2026",
               "type": "percentage",
-              "value": 15,
+              "value": 10,
               "activate": false
             },
             "requires_approval": false,
@@ -1886,8 +1873,16 @@
         "supporting": [
           {
             "label": {
-              "en": "Offer up to",
-              "ar": "عرض حتى"
+              "en": "Suggested discount",
+              "ar": "الخصم المقترح"
+            },
+            "value": "10%",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Your maximum",
+              "ar": "حدك الأقصى"
             },
             "value": "15%",
             "advice_index": 0

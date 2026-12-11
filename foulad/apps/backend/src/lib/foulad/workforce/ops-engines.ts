@@ -49,7 +49,7 @@ export function reorderPlan(i: ReorderInput): ReorderResult {
 /** Percentage change from `before` to `after`; null when `before` is not positive. */
 export const changePct = (before: number, after: number): number | null => (before > 0 ? Math.round(((after - before) / before) * 1000) / 10 : null)
 
-/** Suggested transfer from a location with surplus to one that is short: half of the donor's stock, at least `min`, never leaving the donor short. */
+/** Suggested transfer from a location with surplus to one that is short: half of the donor's SPARE stock (available minus `short_units`), at least `min`, never leaving the donor short. */
 export function transferQty(donorAvailable: number, receiverAvailable: number, o: { short_units: number; min: number }): number {
   const spare = donorAvailable - o.short_units
   if (spare < o.min || receiverAvailable > o.short_units) return 0

@@ -30,7 +30,7 @@ Sources: `lib/foulad/workforce/skills/support-*.ts`, `support-kit.ts`, `support-
 | `support.conversations.update` | take (`assignee: "me"`), resolve (`status: "resolved"`) | `reason` (3-300) | resolve needs `support.manage`; the customer is not messaged and a new message reopens it |
 | `support.conversations.escalate` | escalation candidates | `reason` (3-300) | needs `support.manage`; the customer sees that Sedra support joined, not the reason |
 | `orders.customer_requests.decide` | return backlog | `reason` (3-500) | accept, decline or resolve; manager; moves no money and sends nothing |
-| `orders.refund` | return backlog (accepted return only) | `note` (3-500) | `requires_approval: true`; the amount is what was paid and not yet refunded in the currency's decimals and cannot be edited; the preview says to decline and refund from the order for a partial return |
+| `orders.refund` | return backlog (accepted return only) | `note` (3-500) | `requires_approval: true`; the amount is what was paid and not yet refunded in the currency's decimals and cannot be edited; the preview says to decline and refund from the order for a partial return, and lists the order's line items (name, quantity, value from `orders.get`) so a manager can see what is being refunded |
 | `memory.assignments.save` | all | `title`, `detail` | a task for the team |
 
 ## 4. The ten skills

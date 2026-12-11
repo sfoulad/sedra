@@ -4,6 +4,8 @@ import { assertLeastPrivilege, getSkill, specialistActor } from "../workforce"
 import { resolveParams } from "../workforce/params"
 import { defaultFor } from "../workforce/defaults"
 import { isKnownTarget } from "../workforce/targets"
+import { loadStock, loadVelocity } from "../workforce/ops-kit"
+import { transferQty } from "../workforce/ops-engines"
 
 const AR = /[؀-ۿ]/
 export const now = new Date("2026-12-10T10:00:00Z")
@@ -156,6 +158,37 @@ describe("inventory.oversell_guard and stale_reservations", () => {
     const full = Array.from({ length: 100 }, (_, n) => ({ id: `o${n}`, status: "pending", items: [] }))
     const b = fake("inventory.stale_reservations", { caps: { "inventory.levels.list": stock, "orders.list": () => ({ orders: full }) } })
     expect((await b.skill.evaluate!(b.ctx)).breaches).toEqual([])
+  })
+})
+
+describe("Ali review follow-ups", () => {
+  it("treats a non-finite available quantity as unknown and skips the row", async () => {
+    const bad = { ...lvl("v2", "p2", 5), available_quantity: "n/a" }
+    const nul = { ...lvl("v3", "p3", 5), available_quantity: null }
+    const { ctx } = fake("inventory.stockout_risk", { caps: { "inventory.levels.list": [lvl("v1", "p1", 4), bad, nul] } })
+    const rows = await loadStock(ctx)
+    expect(rows!.map((r) => r.variant_id)).toEqual(["v1"])
+    expect(rows![0].available).toBe(4)
+  })
+  it("a missing tenant.created_at does not understate rates: the observed span of the orders is used", async () => {
+    const { ctx } = fake("inventory.stockout_risk", { tenant: { created_at: null }, caps: orderCaps(sales("v1", 4, 20)) })
+    const v = await loadVelocity(ctx, 90)
+    expect(v!.window_days).toBeLessThanOrEqual(21)
+    const rate = v!.daily.get("v1")!.reduce((a, n) => a + n, 0) / v!.window_days
+    expect(rate).toBeGreaterThan(3.5)
+    const none = fake("inventory.stockout_risk", { tenant: { created_at: null }, caps: orderCaps([]) })
+    expect((await loadVelocity(none.ctx, 90))!.complete).toBe(false)
+  })
+  it("stale_reservations reads open orders without a date window, so an old holder is not flagged falsely", async () => {
+    const stock = [lvl("v1", "p1", 5, { stocked: 12, reserved: 7 })]
+    const seen: any[] = []
+    const { ctx, skill } = fake("inventory.stale_reservations", { caps: { "inventory.levels.list": stock, "orders.list": (i: any) => { seen.push(i); return { orders: i.fulfillment_status === "not_fulfilled" && !i.offset ? [{ id: "old", status: "pending", created_at: "2024-01-01T00:00:00Z", items: [{ variant_id: "v1", quantity: 7 }] }] : [] } } } })
+    expect((await skill.evaluate!(ctx)).breaches).toEqual([])
+    expect(seen.length).toBeGreaterThan(0)
+    for (const i of seen) expect(i.since).toBeUndefined()
+  })
+  it("transferQty uses half of the spare stock", async () => {
+    expect(transferQty(30, 0, { short_units: 10, min: 2 })).toBe(10)
   })
 })
 
