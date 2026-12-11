@@ -845,17 +845,19 @@ independently of every Arabic gate.
 
 ### 17.4 Decision implementation tables (proposals)
 
-D7 limits for controlled Mac-only benchmarks. All values are a proposal for Guardian (Mac Guardian agent) to accept or change; how
-Guardian enforces them is not described in any file read and is owner decision O4 (section 19.11, decided).
+D7 limits for controlled Mac-only benchmarks. These are the limits the owner approved and Mac Guardian enforces on the existing Mac mini
+(8 GiB RAM, swap already heavily used, about 16 GiB free disk); full table: sfoulad/sedra-internal-contracts issue 39 (comment of
+2026-12-11 09:02Z). Guardian confirms in writing before any run.
 
-| Limit | Proposal |
+| Limit | Approved |
 | --- | --- |
-| Disk | Dedicated working directory; at most 10 GB of weights and caches per candidate; at least 20 GB free before a run; nothing outside the directory |
-| RAM | At most 6 GB resident per run; one model loaded at a time |
-| Time | At most 30 minutes per candidate, 4 hours per session; hard stop |
-| Cleanup | Weights, caches and converted files deleted at the end of the session; free space re-checked; only the counts-only report is kept |
-| Network egress | Allowed only to the pinned model host for the weights; no business, customer or tenant data, no credentials, in the environment or the inputs (synthetic or consented sets only); no `trust_remote_code`, no pickle |
-| Evidence | Report: model, pinned revision, licence read (D6), size, peak memory, time, scores, cleanup confirmed |
+| Disk | 8 GiB total in one directory (`~/mac-guardian/work/d7-bench/`); one candidate at a time; abort if free disk would fall below 12 GiB |
+| Model size | At most 3 GiB quantized per candidate; larger needs owner approval |
+| RAM | At most 4 GiB resident; no run if swap used is above 12 GiB (stop at 14 GiB); never during an Apple build, simulator test or while the heavy-build lock is held |
+| Time | Under the heavy-build lock only; 30 minutes per candidate, 2 hours per round, single process; abort on throttling or load above 6 |
+| Network | Official publisher repository over HTTPS; pinned revision with SHA-256 and licence recorded; safetensors or GGUF only, no `trust_remote_code`; no credentials; no business data; no network egress during inference |
+| Cleanup | Weights deleted after each candidate; directory removed and free disk re-measured at round end; Guardian's cleanup policy removes `d7-bench` older than 24 hours |
+| Evidence | Report: model, pinned revision, licence read (D6), size, peak memory, time, scores, cleanup confirmed (counts only, no content) |
 
 D8 retention (merchant control: a per-business policy setting, proposed; legal retention periods for the merchant's country are
 decided as O5 in section 19.11):
@@ -1166,7 +1168,8 @@ Findings from the code: the expense attachment is limited to 2 MB by the receipt
 1. Keep 2 MB for images and rely on the on-device compression in the scan flow (never below a readable minimum, with a "too small to read" warning).
 2. Allow up to 5 MB for PDF evidence (supplier bills, tax invoices), with the file type and size checked on the server, not only the app.
 3. Allow more than one attachment per document only through the evidence store, under a per-business evidence quota that is separate from the product media allowance, so storage stays bounded.
-4. Raise the request body limit only where needed and keep base64 within it; measure before changing.
+4. Apple's estimate (not measured): a readable single A4 page is about 0.2 to 0.8 MB, supplier PDFs 1 to 5 MB; Apple suggests up to 5 files per expense or about 8 MB for PDFs, and never recompressing an original PDF (the app refuses rather than degrades an original that does not fit). Core decides between the 5 MB PDF cap in item 2 and Apple's 8 MB or multi-file option after measuring real examples against the evidence quota.
+5. Raise the request body limit only where needed and keep base64 within it; measure before changing.
 
 PNG transparency (owner direction): the editing and upload pipeline keeps the alpha channel end to end. Cut-outs are exported and uploaded as PNG, never flattened to JPEG; compression for transparent images uses lossless PNG optimisation or a format that supports alpha; tests check that alpha survives edit, save, upload, Core storage and every derived size, and that a flattened result is rejected for assets marked as cut-outs. Whether Core's WebP variants keep transparency remains to be verified (Appendix B).
 
