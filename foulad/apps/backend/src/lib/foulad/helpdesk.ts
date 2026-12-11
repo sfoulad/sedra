@@ -224,6 +224,8 @@ async function customerName(c: C, customerId: string | null) {
   } catch { return "Customer" }
 }
 
+const isoOrNull = (d: any) => (d ? new Date(d).toISOString() : null)
+
 async function conversationView(c: C, v: Viewer, conv: any, unread: number, names?: Map<string, string>, bizName?: string | null) {
   const p = permsOf(v)
   const nm = names ?? (await personNames(c, [conv.assignee_type === "person" ? conv.assignee_id : null, v.party === "sedra" ? conv.sedra_assignee_id : null]))
@@ -262,6 +264,8 @@ async function conversationView(c: C, v: Viewer, conv: any, unread: number, name
     last_message_preview: conv.last_public_preview ?? null,
     message_count: conv.message_count,
     unread,
+    // Additive (Maryam intelligence): response clocks for the business and Sedra, never for the customer. Null until the first such message.
+    last_customer_message_at: isoOrNull(conv.last_customer_message_at), last_business_reply_at: isoOrNull(conv.last_business_reply_at), status_changed_at: isoOrNull(conv.status_changed_at),
     due_at: null, breached: null,
     allowed_actions: allowedActions(conv, p, v),
     allowed_next: p.manage ? allowedNext(conv) : [],

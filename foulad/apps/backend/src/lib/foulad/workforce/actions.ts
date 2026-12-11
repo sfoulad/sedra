@@ -38,6 +38,22 @@ export const EDITABLE_FIELDS: Record<string, Record<string, EditableDef>> = {
     subject: { min: 3, max: 140, label: { en: "Subject", ar: "الموضوع" } },
     text: { min: 1, max: 4000, label: { en: "Message", ar: "الرسالة" } },
   },
+  // Maryam (support): the person reads and edits the words before running. Ids, statuses, decisions and amounts cannot be edited.
+  "support.messages.send": {
+    text: { min: 1, max: 4000, label: { en: "Message to the customer", ar: "الرسالة إلى العميل" } },
+  },
+  "support.conversations.update": {
+    reason: { min: 3, max: 300, label: { en: "Reason", ar: "السبب" } },
+  },
+  "support.conversations.escalate": {
+    reason: { min: 3, max: 300, label: { en: "Reason for asking Sedra support", ar: "سبب طلب دعم سيدرا" } },
+  },
+  "orders.customer_requests.decide": {
+    reason: { min: 3, max: 500, label: { en: "Reason for the decision", ar: "سبب القرار" } },
+  },
+  "orders.refund": {
+    note: { min: 3, max: 500, label: { en: "Refund note", ar: "ملاحظة الاسترداد" } },
+  },
   "memory.assignments.save": {
     title: { min: 1, max: 160, label: { en: "Title", ar: "العنوان" } },
     detail: { min: 0, max: 1500, label: { en: "Details", ar: "التفاصيل" } },
