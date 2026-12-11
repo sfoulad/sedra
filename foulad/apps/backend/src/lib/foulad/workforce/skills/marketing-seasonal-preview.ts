@@ -10,6 +10,8 @@ import type { Breach } from "../types"
  * (D6), so this never builds a second calendar. It prepares, for the person to run: a DRAFT campaign (from the open proposal, or from the
  * event's pack) and a DRAFT website announcement. Nothing is scheduled, published or discounted by Noor: the campaign preview link,
  * scheduling and website publishing follow as separate approvals (marketing.campaign_review, marketing.website_draft_review).
+ * The announcement is never prepared over an announcement the website draft already has (it would overwrite the person's own wording, and
+ * an unreadable draft counts as unknown): the advice then says the existing announcement is left as it is.
  * A moment the merchant dismissed is left alone. Silent when the calendar is not enabled.
  */
 export default defineSkill({
@@ -27,14 +29,16 @@ export default defineSkill({
   params: {
     notice_days_before: { type: "integer", min: 3, max: 60, default: 14, label: { en: "Prepare this many days before", ar: "التجهيز قبل (أيام)" }, help: { en: "How early a moment is raised with a draft ready.", ar: "كم يومًا قبل الموعد يُنبَّه إليه مع مسودة جاهزة." } },
   },
-  capabilities: ["calendar.upcoming", "campaigns.opportunities.list", "campaigns.list", "website.status"],
+  capabilities: ["calendar.upcoming", "campaigns.opportunities.list", "campaigns.list", "website.status", "website.get"],
   events: [],
   schedule: { every_minutes: 1440 },
   notify: "managers_and_owners",
   async evaluate(ctx) {
     const up: any = await ctx.tryCall("calendar.upcoming", {})
     if (!up.ok) return { breaches: [], decision: { available: false } }
-    const [opps, camps, site]: any[] = await Promise.all([ctx.tryCall("campaigns.opportunities.list", { status: ["open", "converted", "dismissed"] }), ctx.tryCall("campaigns.list", { limit: 100 }), ctx.tryCall("website.status", {})])
+    const [opps, camps, site, web]: any[] = await Promise.all([ctx.tryCall("campaigns.opportunities.list", { status: ["open", "converted", "dismissed"] }), ctx.tryCall("campaigns.list", { limit: 100 }), ctx.tryCall("website.status", {}), ctx.tryCall("website.get", {})])
+    const existing = web.ok ? web.data?.draft?.announcement : undefined
+    const draftHasAnnouncement = !web.ok || !!(existing && (String(existing.en ?? "").trim() || String(existing.ar ?? "").trim()))
     const oppBy = new Map<string, any>((opps.ok ? opps.data?.opportunities ?? [] : []).map((o: any) => [o.occurrence_id, o]))
     const campaigns: any[] = camps.ok ? camps.data?.campaigns ?? [] : []
     const live = (c: any) => ["draft", "pending_approval", "scheduled", "active"].includes(c.state)
@@ -59,7 +63,7 @@ export default defineSkill({
         ? { id: "create_draft_campaign", label: { en: "Create the draft campaign", ar: "أنشئ الحملة المسودة" }, preview: { en: "Creates a DRAFT campaign from the proposal (announcement, banner, in-stock featured products). It is not scheduled and nothing changes on your store. You can rename it first.", ar: "ينشئ حملة مسودة من الاقتراح (إعلان ولافتة ومنتجات متوفرة). لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا." }, capability: "campaigns.opportunities.convert", input: { id: opp.id, title }, requires_approval: false, target: { screen: "campaigns.list" } }
         : { id: "create_draft_campaign", label: { en: "Create the draft campaign", ar: "أنشئ الحملة المسودة" }, preview: { en: "Creates a DRAFT campaign for this moment with a short announcement. It is not scheduled and nothing changes on your store. You can rename it first.", ar: "ينشئ حملة مسودة لهذه المناسبة بإعلان قصير. لا تُجدول ولا يتغير شيء في متجرك. يمكنك تغيير اسمها أولًا." }, capability: "campaigns.create", input: { title, occurrence_id: it.occurrence_id, ...(packId && packVer && !opp ? { pack_id: packId, pack_version: Number(packVer) } : { overlay: { announcement } }) }, requires_approval: false, target: { screen: "campaigns.list" } }
       const prepared: any[] = [first]
-      if (published) prepared.push({
+      if (published && !draftHasAnnouncement) prepared.push({
         id: "draft_website_announcement", label: { en: "Draft the storefront announcement", ar: "جهّز إعلان المتجر كمسودة" },
         preview: { en: `Puts this announcement in your website DRAFT only: "${announcement.en}". Customers see nothing until you review the preview and approve publishing. Edit the wording in the draft.`, ar: `يضع هذا الإعلان في مسودة موقعك فقط: «${announcement.ar}». لا يرى العملاء شيئًا حتى تراجع المعاينة وتوافق على النشر. عدّل الصياغة في المسودة.` },
         capability: "website.update_draft", input: { patch: { announcement }, assisted_by: "template" }, requires_approval: false, target: { screen: "business.setup" },
@@ -67,7 +71,7 @@ export default defineSkill({
       const advice = mkadvice({
         what: { en: `${name.en} starts in ${it.days_until} days (${range}).`, ar: `${name.ar} بعد ${it.days_until} أيام (${range}).` },
         why: { en: `A prepared campaign and announcement let customers find your products in time.${approx ? ` ${APPROXIMATE_NOTE.en}` : ""}`, ar: `الحملة والإعلان المجهّزان يتيحان للعملاء الوصول إلى منتجاتك في الوقت المناسب.${approx ? ` ${APPROXIMATE_NOTE.ar}` : ""}` },
-        recommend: { en: "Create the draft campaign, review its preview link, then approve scheduling yourself.", ar: "أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة." },
+        recommend: { en: `Create the draft campaign, review its preview link, then approve scheduling yourself.${published && draftHasAnnouncement ? " Your website draft already has an announcement, so none is prepared; edit it in the draft if you want the seasonal wording." : ""}`, ar: `أنشئ الحملة المسودة وراجع رابط المعاينة ثم وافق بنفسك على الجدولة.${published && draftHasAnnouncement ? " مسودة موقعك فيها إعلان بالفعل، لذا لا يُجهَّز إعلان؛ عدّله في المسودة إن أردت الصياغة الموسمية." : ""}` },
         action: { en: "Open the Commerce Calendar.", ar: "افتح تقويم التجارة." }, target: { screen: "campaigns.list" },
         supporting: [fact("Dates", "التواريخ", `${range}${approx ? " (approximate / تقريبي)" : ""}`), fact("Days left", "الأيام المتبقية", String(it.days_until)), ...(opp ? [fact("Products proposed", "المنتجات المقترحة", String((opp.products ?? []).length))] : []), ...(opp?.offer ? [fact("Offer up to", "عرض حتى", `${opp.offer.up_to_pct}%`)] : []), ...(published === null ? [] : [fact("Website", "الموقع", published ? "live / منشور" : "not published / غير منشور")])],
         prepared,

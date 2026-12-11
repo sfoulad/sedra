@@ -33,7 +33,7 @@ export default defineSkill({
     check_images: { type: "boolean", default: true, label: { en: "Check for a photo", ar: "التحقق من وجود صورة" }, help: { en: "Flags published products without any photo.", ar: "ينبّه إلى المنتجات المنشورة التي لا صورة لها." } },
     check_description: { type: "boolean", default: true, label: { en: "Check for a description", ar: "التحقق من وجود وصف" }, help: { en: "Flags published products with no or a very short description.", ar: "ينبّه إلى المنتجات المنشورة التي لا وصف لها أو وصفها قصير جدًا." } },
     min_description_length: { type: "integer", min: 1, max: 500, default: 30, label: { en: "Shortest description (characters)", ar: "أقصر وصف (أحرف)" }, help: { en: "A description shorter than this counts as missing.", ar: "يُعدّ الوصف الأقصر من هذا العدد ناقصًا." } },
-    check_translation: { type: "boolean", default: true, label: { en: "Check for Arabic text", ar: "التحقق من النص العربي" }, help: { en: "Flags published products with no Arabic name or description.", ar: "ينبّه إلى المنتجات المنشورة بلا اسم أو وصف بالعربية." } },
+    check_translation: { type: "boolean", default: true, label: { en: "Check for Arabic text", ar: "التحقق من النص العربي" }, help: { en: "Flags published products with no Arabic name or description, but only when your business already uses Arabic (Arabic is your default language, or some products already have Arabic text).", ar: "ينبّه إلى المنتجات المنشورة بلا اسم أو وصف بالعربية، لكن فقط عندما تستخدم منشأتك العربية فعلًا (العربية لغتك الافتراضية أو لبعض المنتجات نص عربي)." } },
     max_new_per_run: { type: "integer", min: 1, max: 10, default: 6, label: { en: "New products per notification", ar: "منتجات جديدة في كل إشعار" }, help: { en: "At most this many products are raised at a time; the next ones follow as these are fixed.", ar: "يُنبَّه إلى هذا العدد كحد أقصى في كل مرة؛ وتتبعها منتجات أخرى كلما عولجت هذه." } },
   },
   capabilities: ["catalog.products.search", "catalog.products.validate_text"],
@@ -51,13 +51,17 @@ export default defineSkill({
       if ((r.products ?? []).length < PAGE) break
     }
     const open: Map<string, any> = typeof ctx.openEpisodes === "function" ? await ctx.openEpisodes() : new Map()
+    // Arabic gaps are only judged where the business shows it uses Arabic: its default language is Arabic, or at least one product it
+    // already has carries Arabic text. A catalogue with no Arabic at all is left quiet (no per-product nagging).
+    const usesArabic = ctx.tenant?.default_locale === "ar" || products.some((p) => String(p.title_ar ?? "").trim() || String(p.description_ar ?? "").trim())
+    const judgeArabic = !!ctx.params.check_translation && usesArabic
     const found: { p: any; noImage: boolean; noDesc: boolean; noAr: boolean; key: string }[] = []
     for (const p of products) {
       const noImage = !!ctx.params.check_images && !(p.images?.length) && !p.thumbnail
       const descLen = String(p.description ?? "").trim().length
       const noDesc = !!ctx.params.check_description && descLen < minLen
       // Only judged when the search reports the Arabic fields (a null is "none saved"; undefined is "not reported").
-      const noAr = !!ctx.params.check_translation && p.title_ar !== undefined && (!p.title_ar || (descLen >= minLen && !p.description_ar))
+      const noAr = judgeArabic && p.title_ar !== undefined && (!p.title_ar || (descLen >= minLen && !p.description_ar))
       if (noImage || noDesc || noAr) found.push({ p, noImage, noDesc, noAr, key: `marketing.product_content:${p.id}` })
     }
     // Episodes already open stay open; at most max_new_per_run new ones are raised so each notification stays reviewable and every
@@ -77,13 +81,14 @@ export default defineSkill({
       }
       // Suggestions come from the product's own recorded data and are checked before they are offered.
       const wantEn = noDesc
-      const wantAr = noAr && !p.description_ar
+      const wantAr = noAr && !p.description_ar && !!p.title_ar
       let suggested: Record<string, string> = {}
       let warnings = 0
       const raw = (wantEn || wantAr) ? suggestDescriptions(p, String(ctx.tenant?.name ?? "")) : null
-      if (raw && validated < VALIDATE_PER_RUN) {
+      const arText = wantAr ? raw?.description_ar ?? null : null
+      if (raw && (wantEn || arText) && validated < VALIDATE_PER_RUN) {
         validated++
-        const input: Record<string, unknown> = { id: p.id, ...(wantEn ? { description: raw.description } : {}), ...(wantAr ? { description_ar: raw.description_ar } : {}) }
+        const input: Record<string, unknown> = { id: p.id, ...(wantEn ? { description: raw.description } : {}), ...(arText ? { description_ar: arText } : {}) }
         const v: any = await ctx.tryCall("catalog.products.validate_text", input)
         if (v.ok && v.data?.valid && v.data.normalized_patch) {
           const { id: _id, ...patch } = v.data.normalized_patch
@@ -94,7 +99,7 @@ export default defineSkill({
       const prepared = [] as any[]
       if (Object.keys(suggested).length) prepared.push({
         id: "improve_product_text", label: { en: "Save the suggested description", ar: "احفظ الوصف المقترح" },
-        preview: { en: `Saves the ${Object.keys(suggested).length === 2 ? "English and Arabic descriptions" : suggested.description ? "English description" : "Arabic description"} shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.`, ar: `يحفظ ${Object.keys(suggested).length === 2 ? "الوصفين الإنجليزي والعربي" : suggested.description ? "الوصف الإنجليزي" : "الوصف العربي"} المعروضين، المبنيين على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو.` },
+        preview: { en: `Saves the ${Object.keys(suggested).length === 2 ? "English and Arabic descriptions" : suggested.description ? "English description" : "Arabic description"} shown, built from this product's own name, categories and options. You can edit the text first. Nothing else changes and the product stays as it is.`, ar: `${Object.keys(suggested).length === 2 ? "يحفظ الوصفين الإنجليزي والعربي المعروضين" : suggested.description ? "يحفظ الوصف الإنجليزي المعروض" : "يحفظ الوصف العربي المعروض"}، المعتمد على اسم المنتج وفئاته وخياراته. يمكنك تعديل النص أولًا. لا يتغير شيء آخر ويبقى المنتج كما هو.` },
         capability: "catalog.products.update", input: { id: p.id, ...suggested }, requires_approval: false, target: { screen: "catalog.products", id: p.id },
       })
       if (noAr && !p.title_ar) prepared.push({

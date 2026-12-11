@@ -58,7 +58,11 @@ const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1)
  * A starting description built only from what the business already recorded: the product's own title, its category names and its
  * option values, plus the store name. No claims, materials, sizes, prices or benefits are invented, and no model is called. The person
  * edits it before it is saved; catalog.products.validate_text checks it first. Returns null when there is nothing verifiable to say.
+ * The Arabic description is built only from Arabic text the product already has (its Arabic name, plus category and option names that
+ * are themselves in Arabic): English text is never put into an Arabic field. Without an Arabic name `description_ar` is null (no
+ * Arabic description is prepared; Sedra does not translate).
  */
+const HAS_ARABIC = /[\u0600-\u06FF]/
 export function suggestDescriptions(p: { title?: string; title_ar?: string | null; categories?: { name?: string }[]; options?: { title?: string; values?: string[] }[] }, store: string) {
   const title = String(p.title ?? "").trim()
   if (!title) return null
@@ -66,9 +70,12 @@ export function suggestDescriptions(p: { title?: string; title_ar?: string | nul
   const opts = (p.options ?? []).filter((o) => o.title && (o.values ?? []).length).slice(0, 2).map((o) => ({ t: String(o.title).trim(), v: (o.values ?? []).slice(0, 6).map((x) => String(x).trim()).filter(Boolean) })).filter((o) => o.v.length)
   const shop = String(store ?? "").trim()
   const en = [`${title}.`, cats.length ? `Category: ${cats.join(", ")}.` : "", ...opts.map((o) => `${o.t}: ${o.v.join(", ")}.`), shop ? `Order online from ${shop}.` : "Order online."].filter(Boolean).join(" ")
-  const nameAr = String(p.title_ar ?? "").trim() || title
-  const ar = [`${nameAr}.`, cats.length ? `الفئة: ${cats.join("، ")}.` : "", ...opts.map((o) => `${o.t}: ${o.v.join("، ")}.`), shop ? `اطلب عبر الإنترنت من ${shop}.` : "اطلب عبر الإنترنت."].filter(Boolean).join(" ")
-  return { description: clip(en, 600), description_ar: clip(ar, 600) }
+  const nameAr = String(p.title_ar ?? "").trim()
+  if (!HAS_ARABIC.test(nameAr)) return { description: clip(en, 600), description_ar: null as string | null }
+  const catsAr = cats.filter((c) => HAS_ARABIC.test(c))
+  const optsAr = opts.filter((o) => HAS_ARABIC.test(o.t) && o.v.every((x) => HAS_ARABIC.test(x)))
+  const ar = [`${nameAr}.`, catsAr.length ? `الفئة: ${catsAr.join("، ")}.` : "", ...optsAr.map((o) => `${o.t}: ${o.v.join("، ")}.`), shop && HAS_ARABIC.test(shop) ? `اطلب عبر الإنترنت من ${shop}.` : "اطلب عبر الإنترنت."].filter(Boolean).join(" ")
+  return { description: clip(en, 600), description_ar: clip(ar, 600) as string | null }
 }
 
 /** Marketing-relevant text of a product as the search returns it. */

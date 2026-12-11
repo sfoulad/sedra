@@ -6,7 +6,8 @@ import type { Breach, L10n, Severity } from "./types"
 
 /**
  * Shared helpers for Ali (operations and inventory). Ali reads stock, orders and the accounting ledger and PREPARES: tasks and draft
- * purchase lists a person reads, edits and acts on. Ali never creates a purchase order (Core has no purchase order capability, see
+ * purchase lists a person reads, edits and acts on. Skills declare reads (plus `memory.assignments.save` for tasks) only; the one
+ * non-task prepared action is `hide_product` (inventory.hide_out_of_stock), which the person runs. Ali never creates a purchase order (Core has no purchase order capability, see
  * foulad/docs/contracts/workforce-operations-ali.md) and never messages a supplier or a customer. Fact labels: stock quantities are
  * Core's own records (no label); a unit cost from the ledger is `accounting`; demand measured from orders is `commerce_estimate`;
  * anything computed forward (days of cover, reorder quantities) is `projection`.
@@ -64,8 +65,13 @@ export async function loadStock(ctx: any): Promise<StockRow[] | null> {
     const id = String(x.variant_id ?? "")
     if (!id) continue
     const cur = by.get(id) ?? { variant_id: id, product_id: x.product_id ?? null, product: x.product ?? null, variant: x.variant ?? null, sku: x.sku ?? null, available: 0, stocked: 0, reserved: 0, locations: [] as Loc[] }
-    cur.available += Number(x.available_quantity), cur.stocked += Number(x.stocked_quantity), cur.reserved += Number(x.reserved_quantity)
-    cur.locations.push({ location_id: String(x.location_id), available: Number(x.available_quantity), stocked: Number(x.stocked_quantity), reserved: Number(x.reserved_quantity) })
+    // A non-finite available quantity is unknown, never a number: the row is skipped.
+    const available = Number(x.available_quantity)
+    if (x.available_quantity === null || x.available_quantity === undefined || !Number.isFinite(available)) continue
+    const stocked = Number(x.stocked_quantity), reserved = Number(x.reserved_quantity)
+    const st = Number.isFinite(stocked) ? stocked : 0, rs = Number.isFinite(reserved) ? reserved : 0
+    cur.available += available, cur.stocked += st, cur.reserved += rs
+    cur.locations.push({ location_id: String(x.location_id), available, stocked: st, reserved: rs })
     by.set(id, cur)
   }
   return [...by.values()]
@@ -93,7 +99,10 @@ export async function loadVelocity(ctx: any, days: number, minHistoryDays = 14):
     orders = await pagedOrders(ctx, { since: since.toISOString(), environment: ctx.tenant.is_test ? "sandbox" : "production" }, { pages: MAX_ORDER_PAGES })
   } catch { return null }
   const capped = orders.length >= MAX_ORDER_PAGES * 100
-  const created = ctx.tenant.created_at ? new Date(ctx.tenant.created_at).getTime() : 0
+  const createdAt = ctx.tenant.created_at ? new Date(ctx.tenant.created_at).getTime() : NaN
+  // A missing creation date is never treated as epoch 0 (that would understate rates): the observed span of the orders read is used instead.
+  const observed = orders.map((o) => new Date(o.created_at).getTime()).filter(Number.isFinite)
+  const created = Number.isFinite(createdAt) ? createdAt : observed.length ? Math.min(...observed) : ctx.now.getTime()
   let start = Math.max(since.getTime(), created)
   if (capped) { const oldest = Math.min(...orders.map((o) => new Date(o.created_at).getTime())); if (Number.isFinite(oldest)) start = Math.max(start, oldest) }
   const window = Math.max(1, Math.floor((ctx.now.getTime() - start) / dayMs))

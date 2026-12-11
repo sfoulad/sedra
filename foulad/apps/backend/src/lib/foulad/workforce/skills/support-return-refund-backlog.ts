@@ -29,9 +29,13 @@ export function refundAction(o: OrderFacts): PreparedAction | null {
   const due = Math.round((o.paid - o.refunded) * 10 ** currencyDecimals(o.currency)) / 10 ** currencyDecimals(o.currency)
   if (!(due > 0)) return null
   const amount = due.toFixed(currencyDecimals(o.currency))
+  const lines = (o.lines ?? []).slice(0, 8).map((l) => `${l.title} x${l.quantity}${l.total != null ? ` (${l.total.toFixed(currencyDecimals(o.currency))} ${o.currency})` : ""}`)
+  const more = (o.lines ?? []).length > 8 ? ` +${(o.lines ?? []).length - 8}` : ""
+  const listEn = lines.length ? ` Items on the order: ${lines.join("; ")}${more}. The amount is the full paid-minus-refunded total and cannot be edited here.` : ""
+  const listAr = lines.length ? ` المنتجات في الطلب: ${lines.join("؛ ")}${more}. المبلغ هو إجمالي المدفوع بعد خصم المسترد ولا يمكن تعديله هنا.` : ""
   return {
     id: "refund_return", label: { en: "Prepare the refund for approval", ar: "تجهيز الاسترداد للموافقة" }, capability: "orders.refund", requires_approval: true, target: { screen: "orders.detail", id: o.id },
-    preview: { en: `Asks for approval to refund ${amount} ${o.currency} (what was paid and not yet refunded) on order ${o.label}. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.`, ar: `يطلب الموافقة على استرداد ${amount} ${o.currency} (المدفوع وغير المسترد) للطلب ${o.label}. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا.` },
+    preview: { en: `Asks for approval to refund ${amount} ${o.currency} (what was paid and not yet refunded) on order ${o.label}. Nothing is refunded until a manager approves. If only part of the order is returned, decline this and refund the right amount from the order. You can edit the note first.${listEn}`, ar: `يطلب الموافقة على استرداد ${amount} ${o.currency} (المدفوع وغير المسترد) للطلب ${o.label}. لا يُسترد شيء قبل موافقة المدير. إن أُرجع جزء من الطلب فقط فارفض هذا واسترد المبلغ الصحيح من الطلب. يمكنك تعديل الملاحظة أولًا.${listAr}` },
     input: { order_id: o.id, amount, note: "Refund for an accepted return." },
   }
 }

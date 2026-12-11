@@ -6,7 +6,8 @@ import type { Breach } from "../types"
 /**
  * Ali: stock reserved for no open order. Reserved units are compared with the units on open orders (not fulfilled, or partly
  * fulfilled: counted in full, which can only hide a stale reservation, never invent one). When the open orders cannot be read in full
- * the skill stays silent. Core has no capability to release a reservation, so only a task is prepared and it says what to check.
+ * the skill stays silent. The open-order read has NO date window (a reservation can be held by an order of any age), so the page cap
+ * is the only way coverage can fail, and then the skill is silent. Core has no capability to release a reservation, so only a task is prepared and it says what to check.
  */
 const PAGES = 5
 export default defineSkill({
@@ -33,11 +34,10 @@ export default defineSkill({
     if (!stock) return { breaches: [], decision: { stock_available: false } }
     const candidates = stock.filter((s) => s.reserved > 0)
     if (!candidates.length) return { breaches: [], decision: { candidates: 0 } }
-    const since = new Date(ctx.now.getTime() - 365 * 864e5).toISOString()
     const demand = new Map<string, number>()
     for (const status of ["not_fulfilled", "partially_fulfilled", "partially_shipped"]) {
       let orders: any[]
-      try { orders = await pagedOrders(ctx, { fulfillment_status: status, since }, { pages: PAGES }) } catch { return { breaches: [], decision: { orders_available: false } } }
+      try { orders = await pagedOrders(ctx, { fulfillment_status: status }, { pages: PAGES }) } catch { return { breaches: [], decision: { orders_available: false } } }
       if (orders.length >= PAGES * 100) return { breaches: [], decision: { orders_complete: false } }
       for (const o of orders) { if (o.status === "canceled") continue; for (const i of o.items ?? []) if (i.variant_id) demand.set(i.variant_id, (demand.get(i.variant_id) ?? 0) + Number(i.quantity ?? 0)) }
     }

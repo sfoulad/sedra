@@ -8,6 +8,7 @@ import { applyEdits, editableOf, rebuildPrepared } from "../workforce/actions"
 import { MOMENTS, momentOf } from "../workforce/marketing-moments"
 import { suggestDescriptions } from "../workforce/marketing-kit"
 import { DATASET, occurrencesIn } from "../calendar"
+import { getCapability } from "../registry"
 import { enrich } from "../notification-meta"
 
 const AR = /[؀-ۿ]/
@@ -114,7 +115,7 @@ describe("marketing.product_content_check: the known defect (notice-only error s
     expect(prep[0]).toMatchObject({ capability: "catalog.products.update", requires_approval: false })
     expect(prep[0].input.description).toContain("Product p2")
     expect(prep[0].input.description).toContain("Size: S, M")
-    expect(prep[0].input.description_ar).toMatch(AR)
+    expect(prep[0].input.description_ar).toBeUndefined()
     expect(prep[1].input).toEqual({ id: "p2", title_ar: "" })
     expect(calls.some((c) => c.cap === "catalog.products.validate_text" && c.i.id === "p2")).toBe(true)
     // Editable and allow-listed: the Arabic name must be written before the action can run; ids and status cannot be edited.
@@ -123,6 +124,32 @@ describe("marketing.product_content_check: the known defect (notice-only error s
     expect(applyEdits("catalog.products.update", prep[1].input, { title_ar: "كوب" }).title_ar).toBe("كوب")
     expect(() => applyEdits("catalog.products.update", prep[0].input, { status: "published" })).toThrow()
     expect(applyEdits("catalog.products.update", prep[0].input, { description: "A better English description of the mug." }).description).toBe("A better English description of the mug.")
+  })
+  it("never puts English into an Arabic field: with an Arabic name the Arabic description uses only Arabic parts, without it none is prepared", () => {
+    const p = { title: "Mug", title_ar: "كوب", categories: [{ name: "Gifts" }, { name: "هدايا" }], options: [{ title: "Size", values: ["S", "M"] }, { title: "اللون", values: ["أحمر"] }] }
+    const s = suggestDescriptions(p, "Gulf Gifts")!
+    expect(s.description_ar).toBe("كوب. الفئة: هدايا. اللون: أحمر. اطلب عبر الإنترنت.")
+    expect(s.description_ar).not.toMatch(/[A-Za-z]/)
+    expect(suggestDescriptions({ ...p, title_ar: null }, "Shop")!.description_ar).toBeNull()
+    expect(suggestDescriptions({ ...p, title_ar: "Mug" }, "Shop")!.description_ar).toBeNull()
+  })
+  it("check_translation stays quiet for a catalogue with no Arabic at all, unless Arabic is the default language", async () => {
+    const eng = (id: string) => product(id, { title_ar: null, description_ar: null })
+    const caps = { "catalog.products.search": { count: 2, products: [eng("e1"), eng("e2")] }, "catalog.products.validate_text": validate }
+    const quiet = fake("marketing.product_content_check", { caps })
+    expect((await quiet.skill.evaluate!(quiet.ctx)).breaches).toEqual([])
+    const arDefault = fake("marketing.product_content_check", { caps })
+    arDefault.ctx.tenant = { ...tenant, default_locale: "ar" }
+    expect((await arDefault.skill.evaluate!(arDefault.ctx)).breaches).toHaveLength(2)
+    const some = fake("marketing.product_content_check", { caps: { ...caps, "catalog.products.search": { count: 2, products: [eng("e1"), product("e2")] } } })
+    expect((await some.skill.evaluate!(some.ctx)).breaches.map((b) => b.subject_id)).toEqual(["e1"])
+  })
+  it("every capability string the marketing skills reference is registered", () => {
+    for (const k of NOOR) {
+      const s = getSkill(k)!
+      for (const c of s.capabilities) expect({ k, c, registered: !!getCapability(c) }).toEqual({ k, c, registered: true })
+    }
+    expect(getCapability("promotions.performance")).toBeTruthy()
   })
   it("a suggestion that fails validation is dropped, not offered", async () => {
     const { ctx, skill } = fake("marketing.product_content_check", { caps: { ...base, "catalog.products.validate_text": { valid: false, issues: [{ code: "x" }] } } })
@@ -158,7 +185,7 @@ describe("marketing.product_content_check: the known defect (notice-only error s
 
 describe("marketing.seasonal_campaign_preview", () => {
   const nd = item("bh_national_day", 2026)
-  const caps = (extra: any = {}) => ({ "calendar.upcoming": { items: [nd] }, "campaigns.opportunities.list": { opportunities: [] }, "campaigns.list": { campaigns: [] }, "website.status": { published: true }, ...extra })
+  const caps = (extra: any = {}) => ({ "calendar.upcoming": { items: [nd] }, "campaigns.opportunities.list": { opportunities: [] }, "campaigns.list": { campaigns: [] }, "website.status": { published: true }, "website.get": { draft: { announcement: null } }, ...extra })
   it("is silent when the calendar is not available", async () => {
     const { ctx, skill } = fake("marketing.seasonal_campaign_preview", { caps: {} })
     expect((await skill.evaluate!(ctx)).breaches).toEqual([])
@@ -190,6 +217,15 @@ describe("marketing.seasonal_campaign_preview", () => {
       const f = fake("marketing.seasonal_campaign_preview", o)
       expect((await f.skill.evaluate!(f.ctx)).breaches).toEqual([])
     }
+  })
+  it("does not prepare an announcement over a draft announcement that already exists, and says so", async () => {
+    const f = fake("marketing.seasonal_campaign_preview", { caps: caps({ "website.get": { draft: { announcement: { en: "Our own wording", ar: "صياغتنا" } } } }) })
+    const b: any = (await f.skill.evaluate!(f.ctx)).breaches[0]
+    expect(b.data.advice.prepared.map((p: any) => p.capability)).toEqual(["campaigns.create"])
+    expect(b.data.advice.recommend.en).toMatch(/already has an announcement/)
+    expect(b.data.advice.recommend.ar).toMatch(AR)
+    const unreadable = fake("marketing.seasonal_campaign_preview", { caps: caps({ "website.get": undefined }) })
+    expect(((await unreadable.skill.evaluate!(unreadable.ctx)).breaches[0].data as any).advice.prepared.map((p: any) => p.capability)).toEqual(["campaigns.create"])
   })
   it("labels Hijri moments approximate and does not draft the website when it is not published", async () => {
     const rm = item("ramadan", 2027)
@@ -224,6 +260,9 @@ describe("marketing.campaign_review and marketing.website_draft_review", () => {
     const ev = await f.skill.evaluate!(f.ctx)
     expect(ev.breaches.map((b) => b.subject_key)).toEqual(["marketing.website_draft:rev9"])
     expect((ev.breaches[0].data as any).advice.prepared.map((x: any) => [x.capability, x.requires_approval])).toEqual([["website.preview_link", false], ["website.publish", true]])
+    const a: any = (ev.breaches[0].data as any).advice
+    expect(a.what.en).toContain("announcement")
+    expect(a.what.ar).toContain("الإعلان")
     for (const o of [{ draft_changed_by: { type: "user", at: "2026-12-11T08:00:00Z" } }, { published_version: null }, { has_unpublished_changes: false }]) {
       const g = fake("marketing.website_draft_review", { caps: w(o) })
       expect((await g.skill.evaluate!(g.ctx)).breaches).toEqual([])
@@ -252,7 +291,13 @@ describe("marketing.seasonal_offer_draft", () => {
   it("prepares a DRAFT code only where a maximum discount is set", async () => {
     const f = fake("marketing.seasonal_offer_draft", { caps: { "campaigns.opportunities.list": { opportunities: [opp({ up_to_pct: 15 })] }, "promotions.list": [] } })
     const b: any = (await f.skill.evaluate!(f.ctx)).breaches[0]
-    expect(b.data.advice.prepared[0]).toMatchObject({ capability: "promotions.create", input: { code: "BH-NATIONAL-DAY-2026", type: "percentage", value: 15, activate: false } })
+    expect(b.data.advice.prepared[0]).toMatchObject({ capability: "promotions.create", input: { code: "BH-NATIONAL-DAY-2026", type: "percentage", value: 10, activate: false } })
+    expect(b.data.advice.what.en).toContain("10%")
+    expect(b.data.advice.why.en).toContain("15%")
+    const low = fake("marketing.seasonal_offer_draft", { caps: { "campaigns.opportunities.list": { opportunities: [opp({ up_to_pct: 5 })] }, "promotions.list": [] } })
+    expect(((await low.skill.evaluate!(low.ctx)).breaches[0].data as any).advice.prepared[0].input).toMatchObject({ value: 5, activate: false })
+    const set = fake("marketing.seasonal_offer_draft", { params: { suggested_pct: 20 }, caps: { "campaigns.opportunities.list": { opportunities: [opp({ up_to_pct: 15 })] }, "promotions.list": [] } })
+    expect(((await set.skill.evaluate!(set.ctx)).breaches[0].data as any).advice.prepared[0].input).toMatchObject({ value: 15, activate: false })
     const none = fake("marketing.seasonal_offer_draft", { caps: { "campaigns.opportunities.list": { opportunities: [opp(null)] }, "promotions.list": [] } })
     expect((await none.skill.evaluate!(none.ctx)).breaches).toEqual([])
     const have = fake("marketing.seasonal_offer_draft", { caps: { "campaigns.opportunities.list": { opportunities: [opp({ up_to_pct: 15 })] }, "promotions.list": [{ code: "GULF-BH-NATIONAL-DAY-2026" }] } })

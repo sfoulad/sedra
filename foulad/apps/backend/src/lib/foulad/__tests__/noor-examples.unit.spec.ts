@@ -48,7 +48,7 @@ const validate = (i: any) => ({ valid: true, warnings: [], normalized_patch: { .
 
 async function build() {
   const nd = occ("bh_national_day", 2026)
-  const cal = (items: any[]) => ({ "calendar.upcoming": { items }, "campaigns.opportunities.list": { opportunities: [] }, "campaigns.list": { campaigns: [] }, "website.status": { published: true } })
+  const cal = (items: any[]) => ({ "calendar.upcoming": { items }, "campaigns.opportunities.list": { opportunities: [] }, "campaigns.list": { campaigns: [] }, "website.status": { published: true }, "website.get": { draft: { announcement: null } } })
   const out = [
     await example("marketing.product_content_check", { "catalog.products.search": { count: 3, products: [product("prod_example_1", { images: [] }), product("prod_example_2", { description: "short", title_ar: null, description_ar: null }), product("prod_example_3")] }, "catalog.products.validate_text": validate }, "several products (target lists the exact ids; each product has its own target and prepared actions)"),
     await example("marketing.product_content_check", { "catalog.products.search": { count: 1, products: [product("prod_example_4", { images: [] })] } }, "one product, photo only (per-product target, task)"),
