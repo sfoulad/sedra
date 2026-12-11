@@ -232,25 +232,35 @@ export async function kindCounts(c: any, tenantId: string, link: string, filt: s
  */
 export async function reconcileCustomerKinds(c: any, actor: Actor, tenantId: string, dryRun = true) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  // Only rows that are still untouched defaults: no relationship row, or a default-source row that is still retail. A row a person
+  // classified (any other source), or one that is already business or both, is never selected, so it is never rewritten.
+  // Company-party evidence matches the personal id and the company party ("<id>:biz") alike, whatever order the books returned them.
   const { rows: evidence } = await pg.raw(
-    `select distinct cu.id as customer_id, cu.company_name is not null and cu.company_name <> '' as has_company_name
+    `select distinct cu.id as customer_id
        from foulad_tenant_foulad_tenant_customer_customer lk join customer cu on cu.id = lk.customer_id and cu.deleted_at is null
        left join foulad_customer_relationship r on r.tenant_id = lk.foulad_tenant_id and r.customer_id = cu.id and r.deleted_at is null
-      where lk.foulad_tenant_id = ? and lk.deleted_at is null and (r.id is null or r.kind_source = 'default')
+      where lk.foulad_tenant_id = ? and lk.deleted_at is null and (r.id is null or (r.kind_source = 'default' and coalesce(r.customer_kind, 'retail') = 'retail'))
         and ( (cu.company_name is not null and cu.company_name <> '')
-              or exists (select 1 from foulad_erp_outbox o where o.tenant_id = lk.foulad_tenant_id and o.deleted_at is null and o.type = 'customer.upserted' and o.payload->>'customer_id' = cu.id and o.payload->>'customer_type' = 'company') )`, [tenantId]).catch(async () => ({ rows: [] as any[] }))
+              or exists (select 1 from foulad_erp_outbox o where o.tenant_id = lk.foulad_tenant_id and o.deleted_at is null and o.type = 'customer.upserted' and regexp_replace(o.payload->>'customer_id', ':biz$', '') = cu.id and o.payload->>'customer_type' = 'company') )`, [tenantId]).catch(async () => ({ rows: [] as any[] }))
   const ids: string[] = evidence.map((r: any) => r.customer_id)
+  let applied = 0
   if (!dryRun && ids.length) {
     const svc = c.resolve(TENANT_MODULE)
+    const customers = await c.resolve(Modules.CUSTOMER).listCustomers({ id: ids }, { take: ids.length, select: ["id", "company_name"] })
+    const companyOf = new Map<string, string>(customers.map((cu: any) => [cu.id, cu.company_name]))
     for (const id of ids) {
       const rel = await relOf(c, tenantId, id)
-      const cu = (await c.resolve(Modules.CUSTOMER).listCustomers({ id }, { take: 1 }))[0]
-      const patch = { customer_kind: "business", kind_source: "migrated", kind_updated_at: new Date(), ...(cu?.company_name ? { company_name: String(cu.company_name).slice(0, 140) } : {}), updated_by: `${actor.type}:${actor.id}` }
+      // Re-checked at write time: a person may have classified the customer since the list was read.
+      if (rel && !(rel.kind_source === "default" && (rel.customer_kind ?? "retail") === "retail")) continue
+      const company = companyOf.get(id)
+      // Only the classification columns change; a company name the merchant already entered is kept.
+      const patch = { customer_kind: "business", kind_source: "migrated", kind_updated_at: new Date(), ...(company && !rel?.company_name ? { company_name: String(company).slice(0, 140) } : {}), updated_by: `${actor.type}:${actor.id}` }
       if (rel) await svc.updateCustomerRelationships({ id: rel.id, ...patch })
       else await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: id, ...patch })
+      applied++
     }
   }
-  const report = { dry_run: dryRun, proposed_business: ids.length, applied: dryRun ? 0 : ids.length, policy: "Only customers already sent to the books as a company, or with a company name on file, are marked business (source migrated, needs the merchant's confirmation of the company profile). Nobody else is reclassified." }
+  const report = { dry_run: dryRun, proposed_business: ids.length, applied, policy: "Only customers already sent to the books as a company, or with a company name on file, are marked business (source migrated, needs the merchant's confirmation of the company profile). Nobody else is reclassified." }
   await audit(c, actor, tenantId, "customers.kind.reconcile", dryRun ? "read" : "write", { dry_run: dryRun }, report)
   return report
 }

@@ -1,7 +1,7 @@
 import { erpContractViolation } from "../erp/events"
 import { getCapability } from "../registry"
 import "../capabilities/purchasing"
-import { duplicateBillOf, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf, listClearableItems, shapeClearable, encodeClearableCursor, decodeClearableCursor } from "../erp/purchasing"
+import { duplicateBillOf, closedPeriodOverlapping, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf, listClearableItems, shapeClearable, encodeClearableCursor, decodeClearableCursor } from "../erp/purchasing"
 
 /** Purchasing and bank clearing events: the Core mirror of ERP's events.py rules (purchase.invoiced, purchase.paid, bank.cleared). */
 const bill = { date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }] }
@@ -167,5 +167,18 @@ describe("finance.bank.clearable", () => {
     for (const { q, p } of seen) { expect(q).toMatch(/tenant_id = \?/); expect(p).toContain("ten_1") }
     expect(seen.map((x) => x.q).join(" ")).toMatch(/b\.tenant_id = o\.tenant_id/)
     expect(seen.map((x) => x.q).join(" ")).toMatch(/b\.status in \('pending', 'sent', 'applied'\)/)
+  })
+})
+
+describe("closed VAT period lookup (finance.vat.close_period refuses an already closed period with 409 period_overlap)", () => {
+  it("finds a live filed period of this business overlapping the requested one, other than the event itself", async () => {
+    const seen: any[] = []
+    const c = (rows: any[]) => ({ resolve: () => ({ raw: async (q: string, p: any[]) => { seen.push({ q, p }); return { rows } } }) })
+    expect(await closedPeriodOverlapping(c([{ event_id: "vat_1", period_start: "2026-07-01", period_end: "2026-09-30" }]), "ten_1", "2026-07-01", "2026-09-30", "vat_me")).toMatchObject({ event_id: "vat_1" })
+    expect(await closedPeriodOverlapping(c([]), "ten_1", "2026-10-01", "2026-12-31", "vat_me")).toBeNull()
+    expect(seen[0].p).toEqual(["ten_1", "vat_me", "2026-09-30", "2026-07-01"])
+    expect(seen[0].q).toMatch(/type = 'vat.period_closed'/)
+    expect(seen[0].q).toMatch(/status <> 'failed_permanent'/)
+    expect(seen[0].q).toMatch(/period_start' <= \? and payload->>'period_end' >= \?/)
   })
 })

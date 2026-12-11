@@ -40,7 +40,7 @@ describe("Khalid: registration, least privilege and catalogue coverage", () => {
       expect(specialistActor("ten_1", s).platformAdmin).toBe(false)
     }
     expect(listSkills().filter((s) => s.specialist === "manager")).toHaveLength(12)
-    expect(listSkills()).toHaveLength(56)
+    expect(listSkills()).toHaveLength(68)
   })
 
   it("covers eleven of the twelve original catalogue skills; the twelfth (weekly or monthly review) is the existing review job", () => {

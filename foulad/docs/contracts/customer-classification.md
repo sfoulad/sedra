@@ -56,14 +56,17 @@ customers" `kind=all`.
   `customer_not_business`); the invoice then goes to the company party. Without `bill_to` it goes to the personal party.
 - Off until ERP confirms the contract: `SEDRA_ERP_BUSINESS_PARTY=1`. While off, nothing changes in the books and `bill_to` is recorded
   on the order only. Payment terms are held by Core; mapping them to ERP credit terms is an open question to ERP.
+- Anything that reads the books by party (for example Zain's credit risk) treats `"<id>"` and `"<id>:biz"` as one Sedra customer: amounts are added and the result is the same whichever of the two the ERP returns first.
 - Bahrain VAT shape: 15 digits in Core; ERP accepts 8 to 20 digits, so a Core-valid number is always accepted.
 
 ## Migration (historical business relationships)
 
 Nothing is reclassified by a migration. The schema change adds columns only (defaults: retail, source `default`). A business
 relationship is set only on evidence the merchant created: `reconcileCustomerKinds(tenant, dryRun = true)` proposes `business`
-(source `migrated`) for customers already sent to the books as a company party or with a company name on file, never overwrites a
-person's classification, and writes an audit entry. Everyone else stays retail and is listed for the merchant to confirm.
+(source `migrated`) for customers already sent to the books as a company party (the personal id or the `"<id>:biz"` party) or with a
+company name on file, and writes an audit entry. It selects only rows that are still untouched defaults (no row, or source `default` and
+still retail), re-checks each row when writing, never overwrites a person's classification or a company name already entered, and
+reports `applied` as the rows it actually changed. Everyone else stays retail and is listed for the merchant to confirm.
 
 ## Intelligence
 

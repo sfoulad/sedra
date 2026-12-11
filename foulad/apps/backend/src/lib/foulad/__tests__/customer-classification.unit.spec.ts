@@ -1,6 +1,9 @@
-import { PAYMENT_TERMS, businessComplete, classificationView, cleanProfile, isValidVat, kindCondition, shopperSuggestion, sortOf } from "../customer-business"
+import { PAYMENT_TERMS, reconcileCustomerKinds, businessComplete, classificationView, cleanProfile, isValidVat, kindCondition, shopperSuggestion, sortOf } from "../customer-business"
 import { buildBusinessPartyEvent, buildInvoicedEvent, erpContractViolation } from "../erp/events"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { sampleOrder } from "./erp-samples"
+
+jest.mock("../admin-audit", () => ({ audit: jest.fn(async () => undefined) }))
 
 const mgr = { id: "u1", type: "user", platformAdmin: false, memberships: { t1: "manager" } } as any
 const viewer = { id: "u2", type: "user", platformAdmin: false, memberships: { t1: "viewer" } } as any
@@ -74,5 +77,34 @@ describe("books: a company party never replaces the personal one", () => {
       const personal: any = buildInvoicedEvent({ ...sampleOrder(), metadata: {} }, { timeZone: "Asia/Bahrain", vatRegistered: true })
       expect(personal.event.customer_id).toBe(sampleOrder().customer_id)
     } finally { delete process.env.SEDRA_ERP_BUSINESS_PARTY }
+  })
+})
+
+describe("reconcileCustomerKinds touches only the rows it must", () => {
+  const fakeC = (evidence: string[], rels: Record<string, any>, companies: Record<string, string | null>) => {
+    const sql: string[] = [], writes: any[] = []
+    const svc = { listCustomerRelationships: async (f: any) => (rels[f.customer_id] ? [rels[f.customer_id]] : []), updateCustomerRelationships: async (p: any) => { writes.push({ op: "update", ...p }) }, createCustomerRelationships: async (p: any) => { writes.push({ op: "create", ...p }) } }
+    const customer = { listCustomers: async (f: any) => f.id.map((id: string) => ({ id, company_name: companies[id] ?? null })) }
+    const pg = { raw: async (q: string) => { sql.push(q); return { rows: evidence.map((customer_id) => ({ customer_id })) } } }
+    const c = { resolve: (k: any) => (k === ContainerRegistrationKeys.PG_CONNECTION ? pg : k === Modules.CUSTOMER ? customer : svc) }
+    return { c, sql, writes }
+  }
+  it("selects only untouched retail defaults, matches the company party in either id form, and never rewrites a person's or a business row", async () => {
+    const { c, sql, writes } = fakeC(["cus_new", "cus_default", "cus_late"], { cus_default: { id: "r1", kind_source: "default", customer_kind: "retail", company_name: "Kept Co" }, cus_late: { id: "r2", kind_source: "merchant", customer_kind: "retail" } }, { cus_new: "Shopper Co", cus_default: "Shopper Other", cus_late: "Late Co" })
+    const r = await reconcileCustomerKinds(c, { type: "user", id: "u1" } as any, "t1", false)
+    expect(sql[0]).toMatch(/kind_source = 'default' and coalesce\(r\.customer_kind, 'retail'\) = 'retail'/)
+    expect(sql[0]).toMatch(/regexp_replace\(o\.payload->>'customer_id', ':biz\$', ''\) = cu\.id/)
+    expect(r).toMatchObject({ proposed_business: 3, applied: 2 })
+    expect(writes).toHaveLength(2)
+    expect(writes.find((w) => w.customer_id === "cus_new")).toMatchObject({ op: "create", customer_kind: "business", kind_source: "migrated", company_name: "Shopper Co" })
+    const upd = writes.find((w) => w.id === "r1")
+    expect(upd).toMatchObject({ op: "update", customer_kind: "business", kind_source: "migrated" })
+    expect(upd).not.toHaveProperty("company_name")
+    expect(writes.some((w) => w.id === "r2")).toBe(false)
+  })
+  it("a dry run writes nothing", async () => {
+    const { c, writes } = fakeC(["cus_new"], {}, { cus_new: "X" })
+    expect(await reconcileCustomerKinds(c, { type: "user", id: "u1" } as any, "t1", true)).toMatchObject({ proposed_business: 1, applied: 0 })
+    expect(writes).toEqual([])
   })
 })
