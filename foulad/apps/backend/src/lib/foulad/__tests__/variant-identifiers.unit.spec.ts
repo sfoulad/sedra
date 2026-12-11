@@ -1,5 +1,5 @@
-jest.mock("../scope", () => ({ TenantScope: { productIds: async () => [] } }))
-import { assertNoDuplicateWithinRequest, barcodeInput, eanInput, hasValidGs1CheckDigit, identifiersOf, identifierShape, identifierShapeNullable, splitIdentifiers, upcInput, variantIdentifierView } from "../variant-identifiers"
+jest.mock("../scope", () => ({ TenantScope: { productIds: async () => ["prod_mine"] } }))
+import { assertIdentifiersUnique, assertNoDuplicateWithinRequest, barcodeInput, eanInput, hasValidGs1CheckDigit, identifiersOf, identifierShape, identifierShapeNullable, splitIdentifiers, upcInput, variantIdentifierView } from "../variant-identifiers"
 import { z } from "zod"
 
 describe("GS1 check digits", () => {
@@ -65,5 +65,18 @@ describe("duplicates inside one request", () => {
   })
   it("allows one variant to repeat its own code in two fields", () => {
     expect(() => assertNoDuplicateWithinRequest([{ barcode: "96385074", ean: "96385074" }, { barcode: "other" }])).not.toThrow()
+  })
+})
+
+describe("holder ids in the conflict", () => {
+  const container: any = { resolve: () => ({ raw: async () => ({ rows: [{ id: "variant_x", product_id: "prod_mine", field: "ean" }, { id: "variant_y", product_id: "prod_other_tenant", field: "ean" }] }) }) }
+  it("names the holder in the same business, never one of another business", async () => {
+    await expect(assertIdentifiersUnique(container, "ten_1", { ean: "96385074" })).rejects.toMatchObject({ code: "conflict", details: { reason: "barcode_in_use", field: "ean", variant_id: "variant_x", product_id: "prod_mine" } })
+  })
+  it("omits the holder ids for a vendor seat", async () => {
+    await expect(assertIdentifiersUnique(container, "ten_1", { ean: "96385074" }, undefined, true)).rejects.toMatchObject({ details: { reason: "barcode_in_use", field: "ean", variant_id: null, product_id: null } })
+  })
+  it("does not conflict with the variant's own code", async () => {
+    await expect(assertIdentifiersUnique(container, "ten_1", { ean: "96385074" }, "variant_x")).resolves.toBeUndefined()
   })
 })
