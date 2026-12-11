@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { vatWithHistoryStatement } from "./tax-history"
 
 /**
  * VAT registration (owner directive 2026-12-01): VAT is charged only for businesses that have recorded a VAT
@@ -93,7 +94,7 @@ export function normalizeVatNumber(raw: unknown): string | null {
  * Records a business's VAT registration. Only settings.vat changes. Registered businesses are charged VAT on carts
  * calculated from now on; orders already placed keep the tax they were placed with.
  */
-export async function setVatRegistration(c: any, tenantId: string, input: { registered: boolean; number?: string | null; effective_from?: string | null; effective_to?: string | null }, actorId: string) {
+export async function setVatRegistration(c: any, tenantId: string, input: { registered: boolean; number?: string | null; effective_from?: string | null; effective_to?: string | null; /** Flag SEDRA_TAX_REGISTRATION_HISTORY on: append a history entry in the same statement (skipped when nothing changed). */ history?: { jurisdiction: string } }, actorId: string) {
   const number = normalizeVatNumber(input.number)
   const badDate = (field: string) => new FouladError("invalid_input", `${field} must be a calendar date (YYYY-MM-DD)`, { field, reason: "invalid_effective_date" }, {
     en: "Enter the date as YYYY-MM-DD.", ar: "أدخل التاريخ بصيغة YYYY-MM-DD.",
@@ -117,14 +118,21 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   const vat = { registered: input.registered === true, number, ...window, updated_at: new Date().toISOString(), updated_by: actorId }
   // Only settings.vat is written, in one statement: a concurrent writer of other settings keys can't revert it, and
   // this write can't revert theirs.
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `update foulad_tenant
+  const prevWindow = vatWindowOf(t)
+  const prevReg = vatRegistrationOf(t)
+  const recordChanged = prevReg.registered !== vat.registered || prevReg.number !== number || prevWindow.effective_from !== window.effective_from || prevWindow.effective_to !== window.effective_to
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const withHistory = input.history && recordChanged ? vatWithHistoryStatement(t.id, JSON.stringify(vat), { jurisdiction: input.history.jurisdiction, registered: vat.registered, number, ...window, recorded_by: actorId }) : null
+  const { rows } = withHistory
+    ? await pg.raw(withHistory.sql, withHistory.params)
+    : await pg.raw(
+        `update foulad_tenant
         set settings = jsonb_set(case when jsonb_typeof(settings) = 'object' then settings else '{}'::jsonb end, '{vat}', ?::jsonb, true),
             updated_at = now()
       where id = ? and deleted_at is null
   returning id`,
-    [JSON.stringify(vat), t.id]
-  )
+        [JSON.stringify(vat), t.id]
+      )
   if (!rows?.length) throw new FouladError("not_found", "Business not found")
   const previous = vatRegistrationOf(t)
   const next = vatRegistrationOf({ settings: { vat } })

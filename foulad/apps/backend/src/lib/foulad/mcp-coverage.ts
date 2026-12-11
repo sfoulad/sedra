@@ -75,7 +75,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET profile": { capability: "business.profile.get" }, "POST profile": { capability: "business.profile.update" },
   "GET profile/contact-verification": { capability: "business.profile.get" }, "POST profile/contact-verification/[channel]/start": { exempt: EX.contactOtp }, "POST profile/contact-verification/[channel]/confirm": { exempt: EX.contactOtp },
   "GET checkout-settings": { capability: "checkout.settings.get" }, "POST checkout-settings": { capability: "checkout.settings.set" },
-  "GET vat": { capability: "checkout.settings.get" }, "POST vat": { exempt: EX.vat },
+  "GET vat": { capability: "checkout.settings.get" }, "GET vat/history": { capability: "tax.registration.get" }, "POST vat": { exempt: EX.vat },
   "GET finance/expenses": { capability: "finance.expenses.list" }, "POST finance/expenses": { capability: "finance.expenses.create" },
   "GET finance/expenses/summary": { capability: "finance.expenses.summary" }, "GET finance/expenses/[id]": { capability: "finance.expenses.get" },
   "PATCH finance/expenses/[id]": { capability: "finance.expenses.update" }, "POST finance/expenses/[id]": { capability: "finance.expenses.update" },
