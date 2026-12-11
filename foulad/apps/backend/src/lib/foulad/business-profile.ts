@@ -205,6 +205,10 @@ export async function updateProfile(c: C, tenantId: string, a: ProfileAuthor, p:
       await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_business_profile set social = ?::jsonb, updated_at = now() where id = ?`, [cols.social === null ? null : JSON.stringify(cols.social), row.id])
     }
   }
+  // A changed phone or email is no longer the verified one (business-contact-otp.ts; additive signal, best effort).
+  if (rest.contact && (rest.contact.phone !== undefined || rest.contact.email !== undefined)) {
+    await require("./business-contact-otp").clearOnContactChange(c, tenantId, { phone: rest.contact.phone, email: rest.contact.email }).catch(() => undefined)
+  }
   // The ledger's merchant profile uses these fields: a waiting ledger is checked at once (best effort, never fails the save).
   if (keys.length) await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "profile_updated")
   return profileView(c, tenantId)
@@ -318,7 +322,9 @@ export async function profileView(c: C, tenantId: string) {
   const r = await resolveProfile(c, tenantId)
   const missing = (["trading_name", "legal_name", "cr_number", "registered_address"] as const).filter((k) => r[k].status === "missing")
   if (r.contact.phone.status === "missing" && r.contact.whatsapp.status === "missing" && r.contact.email.status === "missing") missing.push("contact" as any)
-  return { ...r, completeness: { missing, blocks_selling: false } }
+  // Additive: verified state of the phone and email (business-contact-otp.ts). Not business verification; never gates anything.
+  const contact_verification = await require("./business-contact-otp").contactVerificationView(c, tenantId)
+  return { ...r, contact_verification, completeness: { missing, blocks_selling: false } }
 }
 
 /** Public subset (storefront, legal pages, receipts): plain values, no provenance, nothing private. */

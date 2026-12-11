@@ -11,7 +11,7 @@ import * as outbox from "../erp/outbox"
 import { classifyResponse, permanentReason } from "../erp/client"
 import { erpContractViolation } from "../erp/events"
 import {
-  EXPENSE_CATEGORY_MAP, accountingTimezone, attachErpSync, reconcileExpenses, syncStatusOf, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
+  EXPENSE_CATEGORY_MAP, accountingTimezone, attachErpSync, reconcileExpenses, syncStatusOf, syncReasonOf, erpCorrections, ERP_SYNC_REASONS, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
 } from "../erp/expense-emit"
 import { createExpense, deleteExpense, updateExpense } from "../expenses"
 
@@ -27,8 +27,14 @@ let expenses: any[]
 let seq: number
 const pgFake = () => ({
   raw: async (sql: string, args: any[]) => {
+    if (sql.includes("e.deleted_at is not null")) return { rows: expenses.filter((e) => e.deleted_at) }
     if (sql.includes("from foulad_erp_outbox")) return { rows: rows.filter((o) => args[1].includes(o.source_id)).sort((a, b) => a.seq - b.seq) }
-    if (sql.includes("from foulad_expense")) return { rows: expenses }
+    if (sql.includes("from foulad_expense")) {
+      const key = (e: any) => new Date(e.created_at).toISOString()
+      let list = expenses.map((e) => ({ ...e, created_at_key: key(e) })).sort((a, b) => (a.created_at_key < b.created_at_key ? -1 : a.created_at_key > b.created_at_key ? 1 : a.id < b.id ? -1 : 1))
+      if (sql.includes("(created_at, id) >")) list = list.filter((e) => e.created_at_key > args[2] || (e.created_at_key === args[2] && e.id > args[3]))
+      return { rows: list.slice(0, args[args.length - 1]) }
+    }
     return { rows: [] }
   },
   transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }),
@@ -194,12 +200,12 @@ describe("hardening", () => {
     expect(syncStatusOf(row({ amount: "9.000" }), [rec("applied")])).toEqual({ status: "not_synced", reason: "out_of_date" })
     expect(syncStatusOf(row(), [])).toEqual({ status: "not_synced", reason: "never_sent" })
     const rev = { type: "expense.reversed", event_id: "exp_exp_01ABC:deleted", status: "failed_permanent", last_error_reason: "http_422:rejected:already_reversed", payload: { original_event_id: "exp_exp_01ABC:recorded" }, depends_on: [] }
-    expect(syncStatusOf(row({ deleted_at: new Date() }), [rec("applied"), rev])).toEqual({ status: "held", reason: "already_reversed" })
+    expect(syncStatusOf(row({ deleted_at: new Date() }), [rec("applied"), rev])).toEqual({ status: "held", reason: "already_reversed", correction: "reversal_held" })
     expect(syncStatusOf(row({ deleted_at: new Date() }), [rec("applied"), { ...rev, status: "applied" }])).toEqual({ status: "synced", reason: null })
     // a re-record waiting on a held reversal reads as held, not pending
     const held = { type: "expense.reversed", event_id: "exp_exp_01ABC:rev2", status: "failed_permanent", last_error_reason: "http_422:rejected:period_closed", payload: { original_event_id: "exp_exp_01ABC:recorded" }, depends_on: [] }
     const rec2 = rec("pending", { event_id: "exp_exp_01ABC:rec2", depends_on: ["exp_exp_01ABC:rev2"], payload: (buildExpenseRecordedEvent(row({ amount: "120.000" }), "x") as any).event })
-    expect(syncStatusOf(row({ amount: "120.000" }), [rec("applied"), held, rec2])).toEqual({ status: "held", reason: "period_closed" })
+    expect(syncStatusOf(row({ amount: "120.000" }), [rec("applied"), held, rec2])).toEqual({ status: "held", reason: "period_closed", correction: "reversal_held" })
   })
   it("erp_sync is additive and absent with the flag off or without a ledger", async () => {
     const views = [{ id: "exp_01ABC", amount: "110.000" }]
@@ -259,7 +265,7 @@ describe("replacement refused after the reversal succeeded", () => {
     const rev = rows.find((r) => r.event_id === "exp_exp_01ABC:rev2"), rec = rows.find((r) => r.event_id === "exp_exp_01ABC:rec2")
     rev.status = "applied"                                              // ERP reversed the original
     rec.status = "failed_permanent"; rec.last_error_reason = hold("period_closed")   // ERP refused the replacement
-    expect(syncStatusOf(e1, rows.filter((r) => r.source_id === "exp_01ABC"))).toEqual({ status: "held", reason: "period_closed" })
+    expect(syncStatusOf(e1, rows.filter((r) => r.source_id === "exp_01ABC"))).toEqual({ status: "held", reason: "period_closed", correction: "replacement_held" })
     // reconcile leaves a held replacement for a person, and replays do not add rows or a second reversal
     expenses = [e1]
     expect(await reconcileExpenses(container(), { tenantId: "ten_1", dryRun: false }, ON)).toMatchObject({ gaps: 0, enqueued: 0 })
@@ -267,7 +273,7 @@ describe("replacement refused after the reversal succeeded", () => {
     expect(rows.filter((r) => r.type === "expense.reversed")).toHaveLength(1); expect(rows.filter((r) => r.event_id === "exp_exp_01ABC:rec2")).toHaveLength(1)
     // the cause is fixed and the dead letter is retried (same event id back to pending), then ERP accepts it
     rec.status = "pending"; rec.last_error_reason = null
-    expect(syncStatusOf(e1, rows)).toEqual({ status: "pending", reason: null })
+    expect(syncStatusOf(e1, rows)).toEqual({ status: "pending", reason: null, correction: "replacement_pending" })
     rec.status = "applied"
     expect(syncStatusOf(e1, rows)).toEqual({ status: "synced", reason: null })
     await afterExpenseUpdated(container(), x, row(), e1, ON)
@@ -277,8 +283,8 @@ describe("replacement refused after the reversal succeeded", () => {
     const base = [{ type: "expense.reversed", event_id: "exp_exp_01ABC:rev2", status: "applied", payload: { original_event_id: "exp_exp_01ABC:recorded" }, depends_on: [] }]
     const rec1 = { type: "expense.recorded", event_id: "exp_exp_01ABC:recorded", status: "applied", payload: (buildExpenseRecordedEvent(row(), "x") as any).event, depends_on: [] }
     const rec2 = (reason: string) => ({ type: "expense.recorded", event_id: "exp_exp_01ABC:rec2", status: "failed_permanent", last_error_reason: reason, payload: {}, depends_on: ["exp_exp_01ABC:rev2"] })
-    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2(hold("duplicate_reference"))])).toEqual({ status: "held", reason: "duplicate_reference" })
-    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2("unmapped_category")])).toEqual({ status: "held", reason: "unmapped_category" })
+    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2(hold("duplicate_reference"))])).toMatchObject({ status: "held", reason: "duplicate_reference" })
+    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2("unmapped_category")])).toMatchObject({ status: "held", reason: "unmapped_category" })
     expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base])).toEqual({ status: "not_synced", reason: "out_of_date" })
   })
 })
@@ -352,5 +358,117 @@ describe("flag off is a no-op", () => {
     await deleteExpense(ctx, "exp_01ABC")
     expect(outbox.erpEligible).not.toHaveBeenCalled(); expect(outbox.enqueueErpEvent).not.toHaveBeenCalled(); expect(outbox.filedPeriodOf).not.toHaveBeenCalled()
     expect(resolved.filter((k) => /erp|logger/i.test(k))).toEqual([])
+  })
+})
+
+describe("reconcile covers every expense (keyset pages) and reports the aggregate gap", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => row({ id: `exp_${String(i).padStart(5, "0")}`, created_at: new Date(Date.UTC(2026, 5, 1) + i * 1000) }))
+  it("walks more rows than the 2000 page cap: the dry run counts them all and writes nothing, the apply records each exactly once", async () => {
+    expenses = many(2005)
+    const dry: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 5000 }, ON) // capped to a 2000 page
+    expect(dry).toMatchObject({ dry_run: true, scanned: 2005, pages: 2, gaps: 2005, held: 0, enqueued: 0, truncated: false, next_cursor: null, counts: { record_missing: 2005 } })
+    expect(dry.sample).toHaveLength(50); expect(rows).toHaveLength(0)
+    const run: any = await reconcileExpenses(container(), { tenantId: "ten_1", dryRun: false }, ON)
+    expect(run).toMatchObject({ scanned: 2005, pages: 5, gaps: 2005, enqueued: 2005, failed: 0 })
+    expect(new Set(rows.map((r) => r.event_id)).size).toBe(2005)
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1", limit: 700 }, ON)).toMatchObject({ scanned: 2005, gaps: 0 })
+  })
+  it("stops after maxPages with a cursor that resumes exactly where it stopped, with identical timestamps", async () => {
+    const same = new Date(Date.UTC(2026, 5, 1))
+    expenses = Array.from({ length: 7 }, (_, i) => row({ id: `exp_${i}`, created_at: same }))
+    const a: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 3, maxPages: 1 }, ON)
+    expect(a).toMatchObject({ scanned: 3, truncated: true }); expect(a.next_cursor).toBeTruthy()
+    const b: any = await reconcileExpenses(container(), { tenantId: "ten_1", limit: 3, cursor: a.next_cursor }, ON)
+    expect(b).toMatchObject({ scanned: 4, truncated: false, next_cursor: null })
+  })
+  it("counts held records separately from gaps", async () => {
+    await afterExpenseCreated(container(), x, row({ id: "exp_H", category: "equipment" }), ON)
+    expenses = [row({ id: "exp_H", category: "equipment" })]
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1" }, ON)).toMatchObject({ gaps: 0, held: 1 })
+  })
+})
+
+describe("ERP refusal codes and readiness", () => {
+  const reject = (code: unknown) => classifyResponse(422, { ok: false, error: "rejected", detail: "x", code })
+  it("carries any plain 422 rejected code verbatim, known or not, and never free text", () => {
+    expect(reject("some_new_code")).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code: "some_new_code" })
+    expect(permanentReason("expense.recorded", reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
+    expect(permanentReason("order.invoiced", reject("some_new_code") as any)).toBe("http_422:rejected")
+    expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
+  })
+  it("migration_not_ready (422 code or 503) is retryable as erp_not_ready, a plain 503 stays http_503", () => {
+    expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" })).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 422 })
+    expect(classifyResponse(503, { message: { ok: false, code: "migration_not_ready" } })).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
+    expect(classifyResponse(503, { ok: false, error: "migration_not_ready" })).toMatchObject({ kind: "retryable", reason: "erp_not_ready" })
+    expect(classifyResponse(503, { ok: false, error: "busy, retry" })).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("maps raw reasons to the closed merchant vocabulary and never exposes raw text", () => {
+    const m = (r: unknown, env: any = {}) => syncReasonOf(r, env)
+    expect(m("http_422:rejected:tax_registration_unknown")).toBe("tax_registration_unknown") // the code ERP confirmed
+    expect(m("http_422:rejected:some_new_code")).toBe("rejected_other")
+    expect(m("http_422:rejected:some_new_code", { SEDRA_ERP_EXPENSE_HOLD_CODES: "some_new_code, Bad Code" })).toBe("some_new_code")
+    expect(m("http_422:ValidationError")).toBe("rejected_other"); expect(m("http_422:rejected")).toBe("rejected_other"); expect(m("http_422:invalid")).toBe("rejected_other"); expect(m("http_403")).toBe("rejected_other")
+    for (const r of ["http_503", "http_500", "http_429", "http_401", "client_error", "timeout", "retries_exhausted:http_503", "retries_exhausted:erp_not_ready_x", "erp_site_missing"]) expect(m(r)).toBe("erp_unavailable")
+    expect(m("erp_not_ready")).toBe("erp_not_ready")
+    for (const r of ["contract:amount", "payload_mismatch", "business_mismatch", "unbuildable", "", null, "Traceback (most recent call last)"]) expect(m(r)).toBe("held")
+    expect(m("closed_period")).toBe("period_closed")
+    for (const r of ["http_422:rejected:period_closed", "unmapped_category", "pre_ledger", "weird <raw> text", "http_422:rejected:x_y"]) expect(ERP_SYNC_REASONS as readonly string[]).toContain(m(r))
+  })
+  it("a pending row that is being retried reads erp_unavailable or erp_not_ready; a fresh one has no reason", () => {
+    const rec = (extra: any) => ({ type: "expense.recorded", event_id: "exp_exp_01ABC:recorded", status: "pending", payload: (buildExpenseRecordedEvent(row(), "x") as any).event, depends_on: [], ...extra })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "http_503" })])).toEqual({ status: "pending", reason: "erp_unavailable" })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "erp_not_ready" })])).toEqual({ status: "pending", reason: "erp_not_ready" })
+    expect(syncStatusOf(row(), [rec({ last_error_reason: "contract:x" })])).toEqual({ status: "pending", reason: null })
+    expect(syncStatusOf(row(), [rec({})])).toEqual({ status: "pending", reason: null })
+  })
+})
+
+describe("a correction ERP has not accepted never reads as removed", () => {
+  const gone = () => row({ deleted_at: new Date() })
+  it("delete refused by ERP: stays listed, held with a correction, counted; accepted: removed and synced; retry is idempotent", async () => {
+    await afterExpenseCreated(container(), x, row(), ON)
+    rows[0].status = "applied"
+    expenses = [gone()]
+    await afterExpenseDeleted(container(), x, gone(), ON)
+    const del = rows.find((r) => r.event_id === "exp_exp_01ABC:deleted")
+    // pending: not synced yet, listed
+    expect(syncStatusOf(gone(), rows)).toEqual({ status: "pending", reason: null, correction: "reversal_pending" })
+    expect((await erpCorrections(container(), "ten_1", ON))?.map((x) => x.erp_sync.correction)).toEqual(["reversal_pending"])
+    // refused (already_reversed): held, still listed, counted in held, never a gap to retry by itself
+    del.status = "failed_permanent"; del.last_error_reason = "http_422:rejected:already_reversed"
+    expect(syncStatusOf(gone(), rows)).toEqual({ status: "held", reason: "already_reversed", correction: "reversal_held" })
+    expect((await erpCorrections(container(), "ten_1", ON))?.[0].erp_sync).toEqual({ status: "held", reason: "already_reversed", correction: "reversal_held" })
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1", dryRun: false }, ON)).toMatchObject({ held: 1, gaps: 0, enqueued: 0, corrections: { reversal_held: 1 } })
+    await afterExpenseDeleted(container(), x, gone(), ON) // replay: no second reversal
+    expect(rows.filter((r) => r.type === "expense.reversed")).toHaveLength(1)
+    // fixed and retried under the same id, then accepted: synced, no correction, no longer listed
+    del.status = "pending"; del.last_error_reason = null
+    expect(syncStatusOf(gone(), rows)).toMatchObject({ status: "pending", correction: "reversal_pending" })
+    del.status = "applied"
+    const done = syncStatusOf(gone(), rows)
+    expect(done).toEqual({ status: "synced", reason: null }); expect(done).not.toHaveProperty("correction")
+    expect(await erpCorrections(container(), "ten_1", ON)).toEqual([])
+  })
+  it("a deleted expense whose reversal was never enqueued is a gap and reads reversal_pending, never removed", async () => {
+    await afterExpenseCreated(container(), x, row(), ON)
+    rows[0].status = "applied"
+    expect(syncStatusOf(gone(), rows)).toEqual({ status: "not_synced", reason: "out_of_date", correction: "reversal_pending" })
+    expenses = [gone()]
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1" }, ON)).toMatchObject({ gaps: 1, counts: { reverse_deleted: 1 }, corrections: { reversal_pending: 1 } })
+  })
+  it("edit: a replacement refused after an accepted reversal is held with replacement_held; a held reversal is reversal_held", async () => {
+    const e1 = row({ amount: "120.000", revision: 2 })
+    const rec1 = { type: "expense.recorded", event_id: "exp_exp_01ABC:recorded", status: "applied", payload: (buildExpenseRecordedEvent(row(), "x") as any).event, depends_on: [] }
+    const rv = (status: string, extra: any = {}) => ({ type: "expense.reversed", event_id: "exp_exp_01ABC:rev2", status, payload: { original_event_id: "exp_exp_01ABC:recorded" }, depends_on: ["exp_exp_01ABC:recorded"], ...extra })
+    const rec2 = (status: string, extra: any = {}) => ({ type: "expense.recorded", event_id: "exp_exp_01ABC:rec2", status, payload: (buildExpenseRecordedEvent(e1, "x") as any).event, depends_on: ["exp_exp_01ABC:rev2"], ...extra })
+    expect(syncStatusOf(e1, [rec1, rv("applied"), rec2("failed_permanent", { last_error_reason: "http_422:rejected:tax_registration_unknown" })])).toEqual({ status: "held", reason: "tax_registration_unknown", correction: "replacement_held" })
+    expect(syncStatusOf(e1, [rec1, rv("applied"), rec2("pending")])).toEqual({ status: "pending", reason: null, correction: "replacement_pending" })
+    expect(syncStatusOf(e1, [rec1, rv("pending"), rec2("pending")])).toMatchObject({ status: "pending", correction: "reversal_pending" })
+    expect(syncStatusOf(e1, [rec1, rv("failed_permanent", { last_error_reason: "http_422:rejected:period_closed" }), rec2("pending")])).toEqual({ status: "held", reason: "period_closed", correction: "reversal_held" })
+    expect(syncStatusOf(e1, [rec1, rv("applied"), rec2("applied")])).toEqual({ status: "synced", reason: null })
+  })
+  it("flag off: no corrections and no query", async () => {
+    expect(await erpCorrections(thrower(), "ten_1", OFF)).toBeNull()
   })
 })

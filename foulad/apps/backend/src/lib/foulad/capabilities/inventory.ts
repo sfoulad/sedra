@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createInventoryLevelsWorkflow, updateInventoryLevelsWorkflow } from "@medusajs/medusa/core-flows"
@@ -6,7 +7,8 @@ import { TenantScope, scopedProductIds, assertScopedProduct } from "../scope"
 import { FouladError } from "../errors"
 import { locationReadiness } from "../address/core"
 import { schemaFor } from "../address/schema"
-import { BULK_MAX_ROWS, EXPORT_COLUMNS, MAX_STOCK, applyBulkSet, planBulkSet, publicPlan, tenantLocations, toInventoryCsv } from "../inventory-bulk"
+import { inventoryEmitterEnabled, movementActor, recordAdjustment, safely } from "../erp/inventory-movement"
+import { BULK_MAX_ROWS, EXPORT_COLUMNS, MAX_STOCK, applyBulkSet, withInventoryItemLocks, planBulkSet, publicPlan, tenantLocations, toInventoryCsv } from "../inventory-bulk"
 
 export async function tenantInventory(ctx: any, opts: { product_id?: string; low_stock_threshold?: number } = {}) {
   const c = ctx.container
@@ -103,13 +105,19 @@ defineCapability({
     const itemId = v.inventory_items?.[0]?.inventory_item_id
     if (!itemId) throw new FouladError("conflict", "Variant does not manage inventory")
     const inv = c.resolve(Modules.INVENTORY)
-    const [lvl] = await inv.listInventoryLevels({ inventory_item_id: itemId, location_id: input.location_id }, { take: 1 })
-    const current = lvl ? Number(lvl.stocked_quantity) : 0
-    const target = input.stocked_quantity ?? current + (input.adjust_by ?? 0)
-    if (target < 0) throw new FouladError("invalid_input", `Adjustment would make stock negative (current ${current})`)
-    if (lvl) await updateInventoryLevelsWorkflow(c).run({ input: { updates: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
-    else await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
-    return { variant_id: input.variant_id, location_id: input.location_id, previous: current, stocked_quantity: target }
+    const write = async () => {
+      const [lvl] = await inv.listInventoryLevels({ inventory_item_id: itemId, location_id: input.location_id }, { take: 1 })
+      const current = lvl ? Number(lvl.stocked_quantity) : 0
+      const target = input.stocked_quantity ?? current + (input.adjust_by ?? 0)
+      if (target < 0) throw new FouladError("invalid_input", `Adjustment would make stock negative (current ${current})`)
+      if (lvl) await updateInventoryLevelsWorkflow(c).run({ input: { updates: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
+      else await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
+      // Inventory movement ledger (SEDRA_ERP_INVENTORY_EMITTER, default off): recorded under the same inventory-item lock as the write; never fails the change.
+      await safely(c, "inventory.levels.set", () => recordAdjustment(c, { tenantId: ctx.tenantId!, variantId: input.variant_id, inventoryItemId: itemId, locationId: input.location_id, before: current, after: target, key: ctx.idempotencyKey ?? `set:${crypto.randomUUID()}`, actor: movementActor(ctx.actor), note: input.note }))
+      return { variant_id: input.variant_id, location_id: input.location_id, previous: current, stocked_quantity: target }
+    }
+    // Flag off: exactly the previous code path (no lock, no extra reads).
+    return inventoryEmitterEnabled() ? withInventoryItemLocks(c, [itemId], write) : write()
   },
 })
 
