@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
-import { vatRegistrationOf } from "../vat"
+import { decideVat, businessDateOf } from "../tax-decision"
 import {
   ORDER_FIELDS, PAYMENT_FIELDS, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, localDate, type Built,
@@ -106,7 +106,7 @@ export async function emitOrderInvoiced(c: any, orderId: string, correlationId: 
   // An invoice is the first fact of a ledger it requests: the books start at the order itself, so this order is inside them.
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
-  const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: vatRegistrationOf(g.tenant).registered })
+  const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: decideVat(g.tenant, businessDateOf(g.tenant, new Date(order.created_at)), { basis: "supply" }).registered === true })
   if (pre) return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { preLedger: true })
   // An order with an item of another business (marketplace) cannot be posted to one ledger: kept as a dead letter with the
   // reason, never touching the vendor's outbox (ensureOrderMaster would otherwise emit the vendor's items for the vendor).

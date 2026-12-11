@@ -1,4 +1,5 @@
 /** A completion refused over a phone session's older account email (also at a payment webhook) is logged and audited. */
+jest.mock("../../../lib/foulad/tax-point-guard", () => ({ assertTaxPointCurrent: async () => undefined }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 jest.mock("../../../lib/foulad/checkout-policy", () => ({ cartSignInCheck: async () => ({ ok: true }), signInRefusalMessage: () => "" }))
 jest.mock("../../../lib/foulad/delivery-option-guard", () => ({ assertDeliveryOptionsUsable: async () => undefined, isDeliveryOptionRefusal: () => false }))

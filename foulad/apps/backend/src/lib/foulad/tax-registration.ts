@@ -1,4 +1,5 @@
 import { registrationIdOf } from "./tax-history"
+import { businessDateOf, decideVat } from "./tax-decision"
 import { DEFAULT_JURISDICTION, TAX_JURISDICTIONS, jurisdictionInfo, rateOn, type JurisdictionInfo, type RateOn, type TaxJurisdictionT } from "./tax-jurisdictions"
 import { vatRegistrationOf, vatStatusOn, vatWindowOf, type VatStatusOn } from "./vat"
 import { FouladError } from "./errors"
@@ -54,21 +55,13 @@ const settingsOf = (t: any) => {
   return s && typeof s === "object" ? s : {}
 }
 
-/** The business-calendar date today (YYYY-MM-DD) in its timezone; UTC when the zone is unknown. */
-export function businessToday(t: any, now: Date = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: t?.timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
-  } catch {
-    return now.toISOString().slice(0, 10)
-  }
-}
+/** The business-calendar date today (YYYY-MM-DD) in its accounting timezone; Bahrain when none is recorded or it is unknown. */
+export const businessToday = (t: any, now: Date = new Date()): string => businessDateOf(t, now)
 
-/** not_registered, scheduled, registered or deregistered, as of `today`. `registered` (the flag) stays the checkout truth. */
+/** not_registered, scheduled, registered or deregistered on `today`: the decision checkout uses (tax-decision.ts), never the bare flag. */
 export function registrationStatus(t: any, today: string): RegistrationStatus {
-  const flagged = vatRegistrationOf(t).registered
-  const w = vatWindowOf(t)
-  if (flagged) return w.effective_from && today < w.effective_from ? "scheduled" : "registered"
-  return w.effective_to ? "deregistered" : "not_registered"
+  const s = decideVat(t, today, { basis: "supply" }).status
+  return s === "unknown" ? "not_registered" : s
 }
 
 export type TaxRegistrationView = {
@@ -78,7 +71,7 @@ export type TaxRegistrationView = {
   /** Today's standard rate from the jurisdiction catalog (null when the catalog has none for today). */
   standard_rate: RateOn | null
   /** Present when a date was requested: the registration status and the rate on that date. */
-  as_of?: { date: string; /** null = unknown (effective_from_unknown): never reported as unregistered. */ registered: boolean | null; status: "registered" | "not_registered" | "unknown"; reason: VatStatusOn["reason"]; standard_rate: RateOn | null }
+  as_of?: { date: string; /** The basis of `registered`/`status`/`reason` here: "expense" (a missing start date is unknown). `supply` is the same date on the sales basis (a missing start date is registered from the beginning, as checkout treats it). */ basis: "expense"; supply: { registered: boolean | null; status: string; reason: VatStatusOn["reason"] }; /** null = unknown (effective_from_unknown): never reported as unregistered. */ registered: boolean | null; status: "registered" | "not_registered" | "unknown"; reason: VatStatusOn["reason"]; standard_rate: RateOn | null }
   erp_sync: { state: "not_applicable" | "pending_erp_support" | "synced"; detail: string }
 }
 
@@ -105,7 +98,8 @@ export function taxRegistrationView(t: any, opts: { date?: string; now?: Date; c
     const s = vatStatusOn(t, opts.date)
     // Owner tax decision: an unknown registration start is never silently "not registered" (matches ERP's tri-state).
     const unknown = s.reason === "effective_from_unknown"
-    view.as_of = { date: opts.date, registered: unknown ? null : s.registered, status: unknown ? "unknown" : s.registered ? "registered" : "not_registered", reason: s.reason, standard_rate: rateOn(DEFAULT_JURISDICTION, opts.date, "standard", catalog) }
+    const sup = decideVat(t, opts.date, { basis: "supply" })
+    view.as_of = { date: opts.date, basis: "expense", supply: { registered: sup.registered, status: sup.status, reason: sup.reason }, registered: unknown ? null : s.registered, status: unknown ? "unknown" : s.registered ? "registered" : "not_registered", reason: s.reason, standard_rate: rateOn(DEFAULT_JURISDICTION, opts.date, "standard", catalog) }
   }
   return view
 }
