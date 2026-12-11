@@ -6,8 +6,8 @@ import { accountingSetupWritesEnabled, booksStartDateOf, openingAsOfFor, validDa
 import { erpBusinessOf } from "./erp/business"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { localDate } from "./erp/events"
-import { importOpeningReceivables } from "./erp/opening"
-import type { ErpActor } from "./erp/outbox"
+import { importOpeningReceivables, openingEventId } from "./erp/opening"
+import { findByEventId, type ErpActor } from "./erp/outbox"
 
 /**
  * Opening balances beyond receivables (docs/contracts/accounting-setup-readiness.md). Core captures what the merchant states the
@@ -26,7 +26,7 @@ export type Side = "debit" | "credit"
 const KIND_SIDE: Record<Exclude<OpeningKind, "opening_equity">, Side> = { receivable: "debit", bank: "debit", cash: "debit", inventory: "debit", fixed_asset: "debit", supplier_advance: "debit", payable: "credit", customer_advance: "credit" }
 
 /** Closed list of refusal and hold reasons (details.reason / held_reason). */
-export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected"] as const
+export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected", "duplicate_receivable", "opening_line_immutable"] as const
 export type OpeningReason = (typeof OPENING_REASONS)[number]
 const refuse = (code: "conflict" | "invalid_input" | "unprocessable", message: string, reason: OpeningReason, extra: Record<string, unknown> = {}) => new FouladError(code, message, { reason, ...extra })
 
@@ -62,6 +62,7 @@ export type Balance = { debits: string; credits: string; difference: string; bal
 export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: string): { lines: PreparedLine[]; balance: Balance } {
   if (!validDate(set.as_of) || set.as_of > today) throw refuse("invalid_input", "as_of must be a real date, not in the future", "invalid_as_of")
   const seen = new Set<string>()
+  const orders = new Set<string>()
   const lines: PreparedLine[] = []
   let d = 0n
   let c = 0n
@@ -77,6 +78,10 @@ export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: stri
       side = KIND_SIDE[l.kind]
     }
     if (l.order_id && l.kind !== "receivable") throw refuse("invalid_input", `lines[${i}].order_id applies to receivables only`, "order_id_only_for_receivable", { index: i })
+    if (l.order_id) {
+      if (orders.has(l.order_id)) throw refuse("unprocessable", `lines[${i}] repeats the order of an earlier line: one opening receivable per order`, "duplicate_receivable", { index: i, order_id: l.order_id })
+      orders.add(l.order_id)
+    }
     const line_id = openingLineId(tenantId, l.kind, l.reference, set.as_of)
     if (seen.has(line_id)) throw refuse("invalid_input", `lines[${i}] repeats the kind and reference of an earlier line`, "duplicate_line", { index: i })
     seen.add(line_id)
@@ -92,6 +97,25 @@ export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: stri
 }
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
+
+/**
+ * The only places that change or remove a stored line. A line that was sent to the ledger (status `sent`, or an event id) is
+ * immutable: its kind, side, reference, date, amount and order are never rewritten and it is never deleted. Only the ledger's
+ * answer (status, held_reason, event_id) may be recorded on it, and only by the sync and the sender below.
+ */
+const STATUS_KEYS = new Set(["status", "held_reason", "event_id"])
+const isSent = (r: any) => r?.status === "sent" || !!r?.event_id
+async function updateOpeningLine(c: any, row: any, patch: Record<string, unknown>) {
+  const bad = Object.keys(patch).filter((k) => !STATUS_KEYS.has(k))
+  if (bad.length && isSent(row)) throw refuse("conflict", "A sent opening balance can no longer be changed", "opening_line_immutable", { fields: bad })
+  if (bad.length) throw refuse("conflict", "Opening balance values are never rewritten; only their status is recorded", "opening_line_immutable", { fields: bad })
+  return svc(c).updateErpOpeningBalances({ id: row.id, ...patch })
+}
+async function deleteOpeningLines(c: any, rows: any[]) {
+  if (rows.some(isSent)) throw refuse("conflict", "A sent opening balance can no longer be removed", "opening_line_immutable")
+  return svc(c).deleteErpOpeningBalances(rows.map((r) => r.id))
+}
+export const __openingGuards = { updateOpeningLine, deleteOpeningLines }
 const publicLine = (r: any) => ({ id: r.line_id, kind: r.kind, side: r.side, reference: r.reference, as_of: r.as_of, amount: r.amount, order_id: r.order_id ?? null, status: r.status, held_reason: r.held_reason ?? null })
 export type OpeningLineView = ReturnType<typeof publicLine>
 
@@ -128,7 +152,7 @@ export async function syncOpeningFromOutbox(c: any, tenantId: string, rows: any[
     if ((x.status === "held" || x.status === "failed_permanent") && !(r.status === "held" && r.held_reason === openingHoldReasonOf(x.last_error_reason))) next = { status: "held", held_reason: openingHoldReasonOf(x.last_error_reason) }
     else if ((x.status === "pending" || x.status === "sent" || x.status === "applied") && r.status === "held" && r.event_id) next = { status: "sent", held_reason: null }
     if (next) {
-      try { await svc(c).updateErpOpeningBalances({ id: r.id, ...next }) } catch { /* a read never fails on the sync */ }
+      try { await updateOpeningLine(c, r, next) } catch { /* a read never fails on the sync */ }
       out.push({ ...r, ...next })
     } else out.push(r)
   }
@@ -199,6 +223,16 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
     if (!expected) throw refuse("unprocessable", "Set the books start date first: opening balances are stated as of the day before it", "books_start_required")
     if (set.as_of !== expected) throw refuse("unprocessable", `as_of must be ${expected}, the day before the books start`, "as_of_not_books_start", { expected_as_of: expected })
   }
+  // One opening receivable per order: not already in this business under another line, nor already sent through the order import.
+  const orderLines = lines.filter((l) => l.order_id && !existing.has(l.line_id))
+  if (orderLines.length) {
+    const ids = orderLines.map((l) => l.order_id as string)
+    const clash = all.find((r: any) => r.order_id && ids.includes(r.order_id))
+    if (clash) throw refuse("conflict", "This order already has an opening receivable", "duplicate_receivable", { order_id: clash.order_id })
+    for (const id of ids) {
+      if (await findByEventId(c, openingEventId(id))) throw refuse("conflict", "This order already has an opening receivable", "duplicate_receivable", { order_id: id })
+    }
+  }
   for (const l of lines) {
     const e = existing.get(l.line_id)
     if (e && (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id)) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
@@ -214,7 +248,12 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
     } catch (err) {
       // A concurrent capture of the same keys won the unique index: read what is there; any difference is still a conflict.
       const again = new Map<string, any>((await svc(c).listErpOpeningBalances({ tenant_id: tenantId, line_id: missing.map((l) => l.line_id) }, { take: missing.length })).map((r: any) => [r.line_id, r]))
-      if (again.size !== missing.length) throw err
+      if (again.size !== missing.length) {
+        // The unique index on (business, order) refuses a second line for one order, whichever capture got there first.
+        const orders = missing.filter((l) => l.order_id).map((l) => l.order_id as string)
+        if (orders.length && (await svc(c).listErpOpeningBalances({ tenant_id: tenantId, order_id: orders }, { take: 1 })).length) throw refuse("conflict", "This order already has an opening receivable", "duplicate_receivable")
+        throw err
+      }
       for (const l of missing) {
         const e = again.get(l.line_id)
         if (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
@@ -223,7 +262,7 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
     }
     // Two first captures of different sets can both pass the check above: if lines outside this set now exist, take ours back.
     if (created.size && (await listOpeningPage(c, tenantId)).rows.some((r: any) => !lines.some((l) => l.line_id === r.line_id))) {
-      await svc(c).deleteErpOpeningBalances([...created.values()].map((r: any) => r.id))
+      await deleteOpeningLines(c, [...created.values()])
       throw refuse("conflict", "This business already has its opening balances; only the same set can be repeated", "opening_set_already_captured")
     }
   }
@@ -275,7 +314,7 @@ export async function sendOpeningReceivables(c: any, tenantId: string, actor: Er
     if (!x) results.push({ id: l.line_id, status: "skipped", reason: "order_not_pre_ledger" })
     else if (x.status === "skipped") results.push({ id: l.line_id, status: "skipped", reason: "order_not_pre_ledger" })
     else if (x.status === "exists") {
-      if (!opts.dry_run) await svc(c).updateErpOpeningBalances({ id: l.id, status: "sent", event_id: x.event_id ?? null })
+      if (!opts.dry_run) await updateOpeningLine(c, l, { status: "sent", event_id: x.event_id ?? null })
       results.push({ id: l.line_id, status: "exists" })
     } else if (x.amount !== l.amount) results.push({ id: l.line_id, status: "skipped", reason: "amount_differs_from_order" })
     else if (opts.dry_run) results.push({ id: l.line_id, status: "would_send" })
@@ -288,7 +327,7 @@ export async function sendOpeningReceivables(c: any, tenantId: string, actor: Er
     for (const l of lines.filter((x: any) => go.includes(String(x.order_id)))) {
       const x = sent.get(l.order_id)
       if (x && (x.status === "sent" || x.status === "exists")) {
-        await svc(c).updateErpOpeningBalances({ id: l.id, status: "sent", event_id: x.event_id ?? null })
+        await updateOpeningLine(c, l, { status: "sent", event_id: x.event_id ?? null })
         results.push({ id: l.line_id, status: x.status === "exists" ? "exists" : "sent" })
       } else results.push({ id: l.line_id, status: "skipped", reason: "order_not_pre_ledger" })
     }

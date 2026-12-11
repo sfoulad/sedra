@@ -1811,6 +1811,15 @@
           "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_erp_opening_balance_line\" ON \"foulad_erp_opening_balance\" (\"tenant_id\", \"line_id\") WHERE deleted_at IS NULL"
         },
         {
+          "keyName": "IDX_foulad_erp_opening_balance_order",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_erp_opening_balance_order\" ON \"foulad_erp_opening_balance\" (\"tenant_id\", \"order_id\") WHERE deleted_at IS NULL AND order_id IS NOT NULL"
+        },
+        {
           "keyName": "IDX_foulad_erp_opening_balance_tenant",
           "columnNames": [],
           "composite": false,

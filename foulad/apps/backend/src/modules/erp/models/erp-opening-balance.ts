@@ -27,5 +27,7 @@ export const ErpOpeningBalance = model
   })
   .indexes([
     { name: "IDX_foulad_erp_opening_balance_line", on: ["tenant_id", "line_id"], unique: true, where: "deleted_at IS NULL" },
+    // One opening receivable per order and business, enforced by the database (also across concurrent captures).
+    { name: "IDX_foulad_erp_opening_balance_order", on: ["tenant_id", "order_id"], unique: true, where: "deleted_at IS NULL AND order_id IS NOT NULL" },
     { name: "IDX_foulad_erp_opening_balance_tenant", on: ["tenant_id", "kind"], where: "deleted_at IS NULL" },
   ])
