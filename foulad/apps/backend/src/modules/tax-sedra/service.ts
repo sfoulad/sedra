@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { ITaxProvider, ItemTaxCalculationLine, ShippingTaxCalculationLine, TaxCalculationContext, ItemTaxLineDTO, ShippingTaxLineDTO } from "@medusajs/framework/types"
+import { FouladError } from "../../lib/foulad/errors"
 import { registeredLines, vatTaxLines } from "../../lib/foulad/vat"
 
 /** Log tag when a business's VAT registration can't be read (alert on it). */
@@ -29,14 +30,14 @@ export default class SedraVatTaxProvider implements ITaxProvider {
 
   async getTaxLines(itemLines: ItemTaxCalculationLine[], shippingLines: ShippingTaxCalculationLine[], _context: TaxCalculationContext): Promise<(ItemTaxLineDTO | ShippingTaxLineDTO)[]> {
     if (!itemLines.length && !shippingLines.length) return []
+    let registered: Awaited<ReturnType<typeof registeredLines>>
     try {
       const pg = this.cradle[ContainerRegistrationKeys.PG_CONNECTION]
-      const registered = await this.lookup(
+      registered = await this.lookup(
         pg,
         itemLines.map((l: any) => l.line_item?.product_id),
         shippingLines.map((l: any) => l.shipping_line?.id)
       )
-      return vatTaxLines(itemLines as any, shippingLines as any, registered, this.getIdentifier()) as any
     } catch (e: any) {
       try {
         // Stable tag for alerting; counts only, no personal or business data.
@@ -44,5 +45,8 @@ export default class SedraVatTaxProvider implements ITaxProvider {
       } catch {}
       return []
     }
+    // An unknown registration is never treated as registered or as unregistered: the calculation fails visibly.
+    if ((registered as any).unknown?.size) throw new FouladError("conflict", "The VAT registration of a business in this cart is not known", { reason: "tax_registration_unknown" })
+    return vatTaxLines(itemLines as any, shippingLines as any, registered, this.getIdentifier()) as any
   }
 }

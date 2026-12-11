@@ -6,7 +6,8 @@ import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
 import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
-import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
+import { chargesVat } from "../../../../lib/foulad/vat"
+import { decideVatNow } from "../../../../lib/foulad/tax-decision"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -43,7 +44,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         // Additive: whether this business has recorded a VAT registration, and whether its own lines are charged VAT
         // now (charges_vat: registered once the Bahrain region uses the Sedra VAT provider, every business before).
         // Show a VAT line only when tax_total > 0.
-        vat_registered: vatRegistrationOf(t).registered,
+        vat_registered: decideVatNow(t).registered === true, // by effective date today (a scheduled or deregistered business is not registered here)
+        vat_status: decideVatNow(t).status,
         charges_vat: await chargesVat(req.scope, t),
       },
     })

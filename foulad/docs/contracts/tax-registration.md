@@ -32,4 +32,16 @@ The deployed ERP validates `profile.updated` strictly and accepts `vat {register
 ## Rules to keep
 
 - The catalog rate (10%, effective-dated) is descriptive. Pooled posting, checkout and ERP must never read it: the Bahrain tax region (`provision.ts`) and the ERP profile (`erp/events.ts`, `rate: 10`) still carry their own constant, and a test pins that they equal the catalog.
-- Checkout charges VAT from the `registered` flag only (`registeredLines`), so a registration with a future `effective_from` (`status: scheduled`) is already taxed at checkout. This change does not alter that; reported to the coordinator.
+
+## VAT effective-date decision (checkout and accounting)
+
+One function decides (`lib/foulad/tax-decision.ts`, `decideVat(business, as_of, {basis})`): `registered` true, false or null (unknown), `status` (registered, not_registered, scheduled, deregistered, unknown) and a reason code. `as_of` is the supply date for sales and the expense date for expenses, in the business's accounting timezone (Bahrain by default). No other code reads the bare `registered` flag to decide taxation.
+
+- Scheduled (`effective_from` in the future): NOT charged. Deregistered (after `effective_to`): NOT charged on supplies after that date. A deregistration date in the future keeps VAT on until that date even though the flag is already off.
+- A registration without `effective_from` (recorded before dates existed): supplies treat it as registered from the beginning, exactly as before (existing businesses with a plain flag are unchanged); expenses treat it as unknown (owner decision 2026-12-05, `vat_effective_from_required`), never defaulted.
+- Unknown is never registered and never silently unregistered: the tax calculation fails with `conflict`, `details.reason = tax_registration_unknown`. It cannot occur for supplies under the rule above; it is the safeguard if it ever does.
+- Used by: the Sedra tax provider (cart totals, checkout, order creation and manual orders, which all pass through it), expenses (`vatStatusOn`), the public tenant read, the ERP profile (`vat.registered` is the decision for today; a scheduled registration is not sent as registered) and the invoice reconciliation reference. A daily job (`sedra-tax-date-sync`, 00:05 Bahrain) re-sends the profile and recalculates open carts for businesses whose registration starts today or ended yesterday.
+- Refunds and corrections keep the original treatment: they are built from the original order's stored tax and amounts and never call the decision with today's date.
+- Apple: `GET /store/foulad/tenant` `vat_registered` now means registered by effective date today (false while scheduled or after deregistration); additive `vat_status`. `charges_vat` follows the same decision. No field is removed or retyped.
+- No feature flag: for every business without dates the behaviour is identical; only businesses that recorded dates change, as intended.
+- Known limits: ERP posts VAT by its own flag at posting time (no effective dates; a back-dated document follows today's state), so quotations and invoices are computed by ERP from the profile Core sends for today; dated registrations reach ERP only when ERP supports them (erp_sync `pending_erp_support`). A cart created before `effective_from` and completed after it keeps the tax lines it was priced with until it is recalculated (the daily job recalculates open carts). A failure to read a business's registration still adds no VAT and is logged (`vat_lookup_failed`), as before.

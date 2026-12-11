@@ -1,4 +1,5 @@
 import { registrationIdOf } from "./tax-history"
+import { businessDateOf, decideVat } from "./tax-decision"
 import { DEFAULT_JURISDICTION, TAX_JURISDICTIONS, jurisdictionInfo, rateOn, type JurisdictionInfo, type RateOn, type TaxJurisdictionT } from "./tax-jurisdictions"
 import { vatRegistrationOf, vatStatusOn, vatWindowOf, type VatStatusOn } from "./vat"
 import { FouladError } from "./errors"
@@ -54,21 +55,13 @@ const settingsOf = (t: any) => {
   return s && typeof s === "object" ? s : {}
 }
 
-/** The business-calendar date today (YYYY-MM-DD) in its timezone; UTC when the zone is unknown. */
-export function businessToday(t: any, now: Date = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: t?.timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
-  } catch {
-    return now.toISOString().slice(0, 10)
-  }
-}
+/** The business-calendar date today (YYYY-MM-DD) in its accounting timezone; Bahrain when none is recorded or it is unknown. */
+export const businessToday = (t: any, now: Date = new Date()): string => businessDateOf(t, now)
 
-/** not_registered, scheduled, registered or deregistered, as of `today`. `registered` (the flag) stays the checkout truth. */
+/** not_registered, scheduled, registered or deregistered on `today`: the decision checkout uses (tax-decision.ts), never the bare flag. */
 export function registrationStatus(t: any, today: string): RegistrationStatus {
-  const flagged = vatRegistrationOf(t).registered
-  const w = vatWindowOf(t)
-  if (flagged) return w.effective_from && today < w.effective_from ? "scheduled" : "registered"
-  return w.effective_to ? "deregistered" : "not_registered"
+  const s = decideVat(t, today, { basis: "supply" }).status
+  return s === "unknown" ? "not_registered" : s
 }
 
 export type TaxRegistrationView = {

@@ -99,7 +99,8 @@ describe("registration status and reads by date", () => {
 
   it("business today follows the business timezone", () => {
     expect(businessToday({ timezone: "Pacific/Kiritimati" }, new Date("2026-12-11T12:00:00Z"))).toBe("2026-12-12")
-    expect(businessToday({ timezone: "Not/AZone" }, new Date("2026-12-11T23:59:00Z"))).toBe("2026-12-11")
+    expect(businessToday({ timezone: "Not/AZone" }, new Date("2026-12-11T23:59:00Z"))).toBe("2026-12-12") // unknown zone: Bahrain (UTC+3)
+    expect(businessToday({}, new Date("2026-12-11T21:30:00Z"))).toBe("2026-12-12")
   })
 })
 
