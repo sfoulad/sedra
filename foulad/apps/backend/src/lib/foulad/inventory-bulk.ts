@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { batchInventoryItemLevelsWorkflow } from "@medusajs/medusa/core-flows"
 import { TenantScope, scopedProductIds } from "./scope"
 import { FouladError } from "./errors"
+import { inventoryEmitterEnabled, movementActor, recordAdjustment, safely } from "./erp/inventory-movement"
 import { KvUnavailable, kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 
 /**
@@ -257,7 +258,7 @@ function bulkInvalid(plan: Plan) {
  * order reservations and stock adjustments take), so no reservation or adjustment changes these items between
  * planning and writing. Without a locking module (unit tests) the job runs directly.
  */
-async function withInventoryItemLocks<T>(c: any, itemIds: string[], job: () => Promise<T>): Promise<T> {
+export async function withInventoryItemLocks<T>(c: any, itemIds: string[], job: () => Promise<T>): Promise<T> {
   let locking: any = null
   try { locking = c.resolve(Modules.LOCKING) } catch {}
   const keys = [...new Set(itemIds.filter(Boolean))].sort()
@@ -318,6 +319,13 @@ export async function applyBulkSet(ctx: Ctx, input: { rows: BulkRowInput[]; defa
         const update = changes.filter((r) => r._exists).map((r) => ({ inventory_item_id: r._item!, location_id: r.location_id!, stocked_quantity: r.after! }))
         if (create.length || update.length) await batchInventoryItemLevelsWorkflow(c).run({ input: { create, update, delete: [] } as any })
         written = true
+        // Inventory movement ledger (SEDRA_ERP_INVENTORY_EMITTER, default off): one adjustment per changed row, under the item locks held here.
+        if (inventoryEmitterEnabled()) {
+          const batch = ctx.idempotencyKey ? `bulk:${ctx.tenantId}:${sha(ctx.idempotencyKey)}` : `bulk:${crypto.randomUUID()}`
+          for (const r of changes) {
+            await safely(c, "inventory.levels.bulk_set", () => recordAdjustment(c, { tenantId: ctx.tenantId!, variantId: r.variant_id, sku: r.sku, inventoryItemId: r._item!, locationId: r.location_id!, before: r.before ?? 0, after: r.after!, key: `${batch}:${r.row}`, actor: movementActor(ctx.actor), note: input.note }))
+          }
+        }
         const p = publicPlan(plan)
         return {
           applied: true,
