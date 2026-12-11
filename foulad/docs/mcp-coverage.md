@@ -207,6 +207,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | support | `support.conversations.triage` | yes (`POST helpdesk/conversations/{id}/triage`) | yes | yes | operator | - | - | helpdesk-h2 |
 | support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | yes | operator | - | - | helpdesk-h2 |
 | support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | yes | manager | - | - | helpdesk-h2 |
+| tax | `tax.registration.get` | yes (`GET vat/history`) | yes | yes | manager | - | The registration number is a format check, not verified by the authority. | tax-country-aware |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey |

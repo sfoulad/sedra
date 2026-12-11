@@ -2,6 +2,8 @@ import { z } from "zod"
 import { appRoute } from "../../../_route"
 import { assertNotVendorSeat, tenantFor } from "../../../../../../lib/foulad/tenant-access"
 import { audit } from "../../../../../../lib/foulad/admin-audit"
+import { appendRegistrationHistory, parseDateParam, taxRegistrationView } from "../../../../../../lib/foulad/tax-registration"
+import { DEFAULT_JURISDICTION, assertRegistrableJurisdiction } from "../../../../../../lib/foulad/tax-jurisdictions"
 import { recalcAfterVatChange, setVatRegistration, vatAuditOf, vatReconciliationOf, vatRegistrationOf, vatWindowOf } from "../../../../../../lib/foulad/vat"
 
 /**
@@ -13,25 +15,33 @@ import { recalcAfterVatChange, setVatRegistration, vatAuditOf, vatReconciliation
  *      a registration without effective_from is not assumed for any date (expense VAT is refused with
  *      vat_effective_from_required). Both answers add needs_effective_from and expenses_to_review (existing expenses with
  *      VAT on dates the registration does not cover; flagged, never changed).
+ * Additive (tax-country-aware contracts): jurisdiction (ISO code, default "bh"; only a validated jurisdiction is accepted,
+ * else invalid_input reason tax_jurisdiction_not_validated), status (not_registered, scheduled, registered,
+ * deregistered), jurisdiction_info (authority, tax system, number rule), standard_rate (today), erp_sync
+ * (pending_erp_support while the ledger cannot take dated registrations), and with GET ?date=YYYY-MM-DD as_of
+ * { date, registered, reason, standard_rate }. The registration history is GET vat/history (manager).
  * VAT is added at checkout only for registered businesses; the default is not registered. Orders already placed keep
  * the tax they were placed with.
  */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "viewer")
   assertNotVendorSeat(ctx!.actor, t.id)
-  return { vat: { ...vatRegistrationOf(t), ...vatWindowOf(t), ...(await vatReconciliationOf(req.scope, t)) } }
+  const date = parseDateParam((req.query as any)?.date)
+  return { vat: { ...vatRegistrationOf(t), ...vatWindowOf(t), ...(await vatReconciliationOf(req.scope, t)), ...taxRegistrationView(t, { date }) } }
 })
 
 export const POST = appRoute(
-  { limit: 30, body: z.object({ registered: z.boolean(), number: z.string().max(40).nullable().optional(), effective_from: z.string().max(10).nullable().optional(), effective_to: z.string().max(10).nullable().optional() }).strict() },
+  { limit: 30, body: z.object({ registered: z.boolean(), number: z.string().max(40).nullable().optional(), effective_from: z.string().max(10).nullable().optional(), effective_to: z.string().max(10).nullable().optional(), jurisdiction: z.string().max(2).optional() }).strict() },
   async (req, b, ctx) => {
     const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant, "owner")
+    const jurisdiction = assertRegistrableJurisdiction(b.jurisdiction ?? DEFAULT_JURISDICTION).code
     const r = await setVatRegistration(req.scope, t.id, b, `${ctx!.actor.type}:${ctx!.actor.id}`)
     // The audit keeps whether a number was set, never the number (O1).
-    await audit(req.scope, ctx!.actor, t.id, "business.vat.set", "sensitive", vatAuditOf(b), { previous: vatAuditOf(r.previous), vat: vatAuditOf(r.vat) })
+    await audit(req.scope, ctx!.actor, t.id, "business.vat.set", "sensitive", vatAuditOf(b), { previous: vatAuditOf(r.previous), vat: vatAuditOf(r.vat), jurisdiction, effective_from: r.window.effective_from, effective_to: r.window.effective_to })
+    await appendRegistrationHistory(req.scope, t.id, { jurisdiction, registered: r.vat.registered, number: r.vat.number, ...r.window }, `${ctx!.actor.type}:${ctx!.actor.id}`)
     // Open carts priced under the old status are recalculated in the background (not awaited; errors are logged).
     if (r.changed) void recalcAfterVatChange(req.scope, t.id)
     const after = await (req.scope.resolve(require("../../../../../../modules/tenant").TENANT_MODULE) as any).retrieveTenant(t.id)
-    return { vat: { ...r.vat, ...r.window, ...(await vatReconciliationOf(req.scope, after)) } }
+    return { vat: { ...r.vat, ...r.window, ...(await vatReconciliationOf(req.scope, after)), ...taxRegistrationView(after) } }
   }
 )
