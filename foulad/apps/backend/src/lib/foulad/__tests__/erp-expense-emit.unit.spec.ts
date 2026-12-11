@@ -11,7 +11,7 @@ import * as outbox from "../erp/outbox"
 import { classifyResponse, permanentReason } from "../erp/client"
 import { erpContractViolation } from "../erp/events"
 import {
-  EXPENSE_CATEGORY_MAP, attachErpSync, reconcileExpenses, syncStatusOf, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
+  EXPENSE_CATEGORY_MAP, accountingTimezone, attachErpSync, reconcileExpenses, syncStatusOf, afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, beforeExpenseDeleted, beforeExpenseUpdated, buildExpenseRecordedEvent, expensePostingChanged, paidFromOf,
 } from "../erp/expense-emit"
 import { createExpense, deleteExpense, updateExpense } from "../expenses"
 
@@ -21,6 +21,7 @@ const OFF = {} as any
 const x = { tenantId: "ten_1", actor: { type: "user", id: "usr_1" }, correlationId: null }
 const row = (o: any = {}) => ({ id: "exp_01ABC", tenant_id: "ten_1", vendor_id: null, source: "manual", currency_code: "bhd", expense_date: "2026-11-02", amount: "110.000", category: "rent", payment_method: "bank_transfer", description: "Shop rent", vat_amount: "10.000", vat_recoverable: true, revision: 1, created_at: new Date(), ...o })
 
+let tenantRow: any
 let rows: any[]
 let expenses: any[]
 let seq: number
@@ -32,11 +33,11 @@ const pgFake = () => ({
   },
   transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }),
 })
-const container = () => ({ resolve: (k: string) => (k === "logger" ? { info() {}, warn() {}, error() {} } : pgFake()) })
+const container = () => ({ resolve: (k: string) => (k === "logger" ? { info() {}, warn() {}, error() {} } : k === "foulad_tenant" ? { listTenants: async () => [tenantRow] } : pgFake()) })
 const thrower = () => ({ resolve: () => { throw new Error("container must not be touched") } })
 
 beforeEach(() => {
-  rows = []; expenses = []; seq = 0
+  rows = []; expenses = []; seq = 0; tenantRow = { id: "ten_1", timezone: "Asia/Bahrain" }
   ;(outbox.erpEligible as jest.Mock).mockReset().mockResolvedValue({ ok: true, tenant: { id: "ten_1", timezone: "Asia/Bahrain" } })
   ;(outbox.filedPeriodOf as jest.Mock).mockReset().mockResolvedValue(null)
   ;(outbox.enqueueErpEvent as jest.Mock).mockReset().mockImplementation(async (_c: any, i: any) => {
@@ -209,6 +210,76 @@ describe("hardening", () => {
     expect(w).not.toHaveProperty("erp_sync")
     ;(require("../erp/business").erpBusinessOf as jest.Mock).mockResolvedValueOnce(null)
     expect(await attachErpSync(container(), "ten_1", [row()], views, ON)).toBe(views)
+  })
+})
+
+describe("accounting timezone", () => {
+  const booksAt = (iso: string) => (require("../erp/business").erpBusinessOf as jest.Mock).mockResolvedValue({ books_start_at: new Date(iso) })
+  afterEach(() => booksAt("2026-01-01T00:00:00Z"))
+  const edit = async (date: string) => {
+    await afterExpenseCreated(container(), x, row({ expense_date: "2026-01-02" }), ON)
+    return beforeExpenseUpdated(container(), "ten_1", row({ expense_date: "2026-01-02" }), row({ expense_date: date }), ON).then(() => "ok", (e: any) => e.toJSON().details.cause)
+  }
+  it("derives the zone from the business configuration, with Bahrain as the default for a missing or invalid one", () => {
+    expect(accountingTimezone({ timezone: "America/New_York" })).toBe("America/New_York")
+    expect(accountingTimezone({})).toBe("Asia/Bahrain"); expect(accountingTimezone(null)).toBe("Asia/Bahrain")
+    expect(accountingTimezone({ timezone: "Not/AZone" })).toBe("Asia/Bahrain")
+  })
+  // Books start 2026-01-01 21:30 UTC: that is 2026-01-02 00:30 in Bahrain (UTC+3) but 2026-01-01 16:30 in New York.
+  it("near the midnight boundary the configured zone decides whether a date is before the books", async () => {
+    booksAt("2026-01-01T21:30:00Z")
+    tenantRow = { id: "ten_1", timezone: "America/New_York" }
+    expect(await edit("2026-01-01")).toBe("ok")
+  })
+  it("a missing or invalid zone uses Bahrain, where the same date is before the books", async () => {
+    booksAt("2026-01-01T21:30:00Z")
+    tenantRow = { id: "ten_1" }
+    expect(await edit("2026-01-01")).toBe("before_books_start")
+    rows = []; tenantRow = { id: "ten_1", timezone: "Nope/Zone" }
+    expect(await edit("2026-01-01")).toBe("before_books_start")
+    rows = []; tenantRow = { id: "ten_1", timezone: "Asia/Bahrain" }
+    expect(await edit("2026-01-02")).toBe("ok")
+  })
+  it("the reconcile backfill start date follows the same zone", async () => {
+    booksAt("2026-01-01T21:30:00Z")
+    let seen: any[] = []
+    const mk = (tz?: string) => { ;(outbox.erpEligible as jest.Mock).mockResolvedValue({ ok: true, tenant: { id: "ten_1", timezone: tz } }); return { resolve: (k: string) => (k === "logger" ? { info() {}, warn() {}, error() {} } : { raw: async (sql: string, a: any[]) => { if (sql.includes("from foulad_expense")) seen = a; return { rows: [] } } }) } }
+    await reconcileExpenses(mk("America/New_York"), { tenantId: "ten_1" }, ON); expect(seen[1]).toBe("2026-01-01")
+    await reconcileExpenses(mk(undefined), { tenantId: "ten_1" }, ON); expect(seen[1]).toBe("2026-01-02")
+  })
+})
+
+describe("replacement refused after the reversal succeeded", () => {
+  const hold = (code: string) => permanentReason("expense.recorded", { reason: "http_422:rejected", code })
+  it("stays visible as held, is recoverable by retry, and replays create exactly one reversal and one replacement", async () => {
+    await afterExpenseCreated(container(), x, row(), ON)
+    rows[0].status = "applied"
+    const e1 = row({ amount: "120.000", revision: 2 })
+    await afterExpenseUpdated(container(), x, row(), e1, ON)
+    const rev = rows.find((r) => r.event_id === "exp_exp_01ABC:rev2"), rec = rows.find((r) => r.event_id === "exp_exp_01ABC:rec2")
+    rev.status = "applied"                                              // ERP reversed the original
+    rec.status = "failed_permanent"; rec.last_error_reason = hold("period_closed")   // ERP refused the replacement
+    expect(syncStatusOf(e1, rows.filter((r) => r.source_id === "exp_01ABC"))).toEqual({ status: "held", reason: "period_closed" })
+    // reconcile leaves a held replacement for a person, and replays do not add rows or a second reversal
+    expenses = [e1]
+    expect(await reconcileExpenses(container(), { tenantId: "ten_1", dryRun: false }, ON)).toMatchObject({ gaps: 0, enqueued: 0 })
+    await afterExpenseUpdated(container(), x, row(), e1, ON)
+    expect(rows.filter((r) => r.type === "expense.reversed")).toHaveLength(1); expect(rows.filter((r) => r.event_id === "exp_exp_01ABC:rec2")).toHaveLength(1)
+    // the cause is fixed and the dead letter is retried (same event id back to pending), then ERP accepts it
+    rec.status = "pending"; rec.last_error_reason = null
+    expect(syncStatusOf(e1, rows)).toEqual({ status: "pending", reason: null })
+    rec.status = "applied"
+    expect(syncStatusOf(e1, rows)).toEqual({ status: "synced", reason: null })
+    await afterExpenseUpdated(container(), x, row(), e1, ON)
+    expect(rows.map((r) => r.event_id)).toEqual(["exp_exp_01ABC:recorded", "exp_exp_01ABC:rev2", "exp_exp_01ABC:rec2"])
+  })
+  it("duplicate_reference and unmapped read as held too; a missing replacement after an applied reversal is a gap reconcile repairs", async () => {
+    const base = [{ type: "expense.reversed", event_id: "exp_exp_01ABC:rev2", status: "applied", payload: { original_event_id: "exp_exp_01ABC:recorded" }, depends_on: [] }]
+    const rec1 = { type: "expense.recorded", event_id: "exp_exp_01ABC:recorded", status: "applied", payload: (buildExpenseRecordedEvent(row(), "x") as any).event, depends_on: [] }
+    const rec2 = (reason: string) => ({ type: "expense.recorded", event_id: "exp_exp_01ABC:rec2", status: "failed_permanent", last_error_reason: reason, payload: {}, depends_on: ["exp_exp_01ABC:rev2"] })
+    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2(hold("duplicate_reference"))])).toEqual({ status: "held", reason: "duplicate_reference" })
+    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base, rec2("unmapped_category")])).toEqual({ status: "held", reason: "unmapped_category" })
+    expect(syncStatusOf(row({ revision: 2 }), [rec1, ...base])).toEqual({ status: "not_synced", reason: "out_of_date" })
   })
 })
 

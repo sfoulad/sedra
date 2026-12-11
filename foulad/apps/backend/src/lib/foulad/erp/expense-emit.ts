@@ -1,5 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { EXPENSE_HOLD_CODES } from "./client"
 import { FouladError } from "../errors"
+import { TENANT_MODULE } from "../../../modules/tenant"
 import { booksStartFor, ensureErpBusiness, erpBusinessOf } from "./business"
 import {
   ERP_LEDGER_CURRENCY, erpContractViolation, expenseDeletedEventId, expenseRecordedEventId, expenseReRecordedEventId, expenseReversedEventId, localDate,
@@ -102,6 +104,18 @@ async function gate(c: any, tenantId: string, env: NodeJS.ProcessEnv): Promise<G
 }
 const isGate = (g: Gate | Skipped): g is Gate => !("status" in g)
 
+/** The accounting timezone of a business: its configured timezone when it is a valid IANA name, else Bahrain (the one supported market today). */
+export const DEFAULT_ACCOUNTING_TIMEZONE = "Asia/Bahrain"
+export function accountingTimezone(tenant: any): string {
+  const tz = typeof tenant?.timezone === "string" ? tenant.timezone.trim() : ""
+  if (!tz) return DEFAULT_ACCOUNTING_TIMEZONE
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz } catch { return DEFAULT_ACCOUNTING_TIMEZONE }
+}
+async function tenantTimezone(c: any, tenantId: string): Promise<string> {
+  const [t] = await c.resolve(TENANT_MODULE).listTenants({ id: tenantId }, { take: 1 }).catch(() => [])
+  return accountingTimezone(t)
+}
+
 /** Expenses dated before the calendar day the books started are history: skipped `pre_ledger`, like the facts of an order placed before. */
 const beforeBooks = (biz: any, date: string, tz: string) => !!biz?.books_start_at && date < localDate(new Date(biz.books_start_at), tz)
 
@@ -155,7 +169,7 @@ async function underLock<T>(c: any, tenantId: string, expenseId: string, fn: () 
 async function record(c: any, g: Gate, x: ExpenseActorCtx, row: any, eventId: string, env: NodeJS.ProcessEnv, dependsOn: string[] = []): Promise<EnqueueResult> {
   const biz = await ensureErpBusiness(c, x.tenantId, { booksStartAt: booksStartFor(row.created_at ?? new Date()) })
   const built = buildExpenseRecordedEvent(row, eventId)
-  const pre = built.ok && beforeBooks(biz, String(row.expense_date).slice(0, 10), g.tenant.timezone ?? "Asia/Bahrain")
+  const pre = built.ok && beforeBooks(biz, String(row.expense_date).slice(0, 10), accountingTimezone(g.tenant))
   return enqueue(c, x.tenantId, built, "expense.recorded", eventId, row.id, actorOf(x), env, { dependsOn, preLedger: pre })
 }
 
@@ -181,13 +195,13 @@ const notPostable = (cause: string) => new FouladError("conflict", "This change 
   { en: "This change cannot be posted to the accounting ledger (for example an unsupported category or currency), so it was not applied", ar: "لا يمكن ترحيل هذا التعديل إلى دفتر الحسابات (مثل فئة أو عملة غير مدعومة)، لذلك لم يُطبَّق" })
 
 /** Why the new state of an expense cannot be posted, or null when it can. Checked before anything is reversed. */
-async function unpostableReason(c: any, tenantId: string, after: any): Promise<string | null> {
+async function unpostableReason(c: any, tenantId: string, after: any, tz: string): Promise<string | null> {
   const built = buildExpenseRecordedEvent(after, `exp_${after.id}:rec0`)
   if (!built.ok) return built.reason
   const violation = erpContractViolation(built.event)
   if (violation) return `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}`
   const biz = await erpBusinessOf(c, tenantId)
-  if (biz && beforeBooks(biz, String(after.expense_date).slice(0, 10), "Asia/Bahrain")) return "before_books_start"
+  if (biz && beforeBooks(biz, String(after.expense_date).slice(0, 10), tz)) return "before_books_start"
   return null
 }
 
@@ -214,7 +228,7 @@ export async function beforeExpenseUpdated(c: any, tenantId: string, before: any
   if (!isCompanyExpense(before) || !expensePostingChanged(before, after)) return
   const live = await liveRecord(c, tenantId, before.id)
   if (!live?.in_ledger) return
-  const bad = await unpostableReason(c, tenantId, { ...after, id: before.id })
+  const bad = await unpostableReason(c, tenantId, { ...after, id: before.id }, await tenantTimezone(c, tenantId))
   if (bad) throw notPostable(bad)
   await assertOpenPeriods(c, tenantId, live, [String(after.expense_date).slice(0, 10)])
 }
@@ -233,7 +247,7 @@ async function applyEdit(c: any, g: Gate, x: ExpenseActorCtx, live: Live, after:
   const events: string[] = []
   let dependsOn: string[] = []
   if (live.in_ledger) {
-    const bad = await unpostableReason(c, x.tenantId, after)
+    const bad = await unpostableReason(c, x.tenantId, after, accountingTimezone(g.tenant))
     if (bad) return { status: "held", reason: `expense_not_postable:${bad}` }
     const revId = expenseReversedEventId(after.id, n)
     const rev = await enqueue(c, x.tenantId, { ok: true, event: buildExpenseReversedEvent(revId, live.date, live.event_id) }, "expense.reversed", revId, after.id, actorOf(x), env, { dependsOn: [live.event_id] })
@@ -302,8 +316,8 @@ export type ExpenseSync = { status: ExpenseSyncStatus; reason: string | null }
 /** ERP's hold codes and Core's own reasons as one short code: period_closed, duplicate_reference, already_reversed, unmapped_category, pre_ledger, ... */
 export function syncReasonOf(raw: unknown): string {
   const s = String(raw ?? "")
-  const m = /:(period_closed|duplicate_reference|already_reversed)$/.exec(s)
-  if (m) return m[1]
+  const last = s.split(":").pop() ?? ""
+  if (EXPENSE_HOLD_CODES.has(last)) return last
   return s === "closed_period" ? "period_closed" : s || "held"
 }
 
@@ -366,7 +380,7 @@ export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS
   if (!isGate(g)) return g
   const biz = await erpBusinessOf(c, o.tenantId)
   if (!biz?.books_start_at) return { status: "skipped" as const, reason: "no_ledger" }
-  const tz = g.tenant.timezone ?? "Asia/Bahrain"
+  const tz = accountingTimezone(g.tenant)
   const limit = Math.min(Math.max(o.limit ?? 500, 1), 2000)
   const { rows: exps } = await pg(c).raw(
     `select id, tenant_id, vendor_id, source, currency_code, expense_date, amount::text as amount, category, description, payment_method, vat_amount::text as vat_amount, vat_recoverable, revision, created_at, deleted_at
