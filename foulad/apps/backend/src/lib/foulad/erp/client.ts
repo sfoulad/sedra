@@ -105,7 +105,16 @@ export type ErpOutcome =
   | { kind: "applied"; document: string; status: number; duplicate: boolean; /** The `quotation` block ERP returns with quotation events (ERP-computed totals and status). */ result?: Record<string, unknown> }
   | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
   | { kind: "retryable"; reason: string; status: number | null }
-  | { kind: "permanent"; reason: string; status: number | null }
+  | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable refusal code, only from EXPENSE_HOLD_CODES (a closed allowlist; never free text). */ code?: string }
+
+/**
+ * The ERP refusal codes of expense events that are held for a person, never retried: a filed period, a repeated supplier
+ * invoice, a second reversal (erp-expenses.md in sedra-erp). Only these words are kept; the outbox reads them for expense.* rows only.
+ */
+export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set(["period_closed", "duplicate_reference", "already_reversed"])
+
+/** The dead-letter reason of a permanent refusal: ERP's hold code is appended for expense.* rows only; every other type keeps its reason. */
+export const permanentReason = (type: unknown, outcome: { reason: string; code?: string }) => (String(type).startsWith("expense.") && outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
 
 /** A safe reason suffix: Frappe's exception class name (never its message). */
 const excType = (body: any) => {
@@ -136,7 +145,8 @@ export function classifyResponse(status: number, body: any): ErpOutcome {
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
-  return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status }
+  const code = status === 422 && typeof m?.code === "string" && EXPENSE_HOLD_CODES.has(m.code) ? m.code : null
+  return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string> }>
