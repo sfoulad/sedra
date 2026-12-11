@@ -37,8 +37,9 @@ step() { local t="$1"; shift; timeout "$t" "$@" >>"$LOG" 2>&1; }
 
 # Development secrets: created once outside the repo (normally by the environment setup script, so the seeded
 # database and the keys match), then loaded for every step below; loaded before the guards so its values are
-# checked too. Values are never printed.
-SEDRA_DEV_ENV="$DEV_ENV" bash "$REPO/foulad/tools/cloud/dev-secrets.sh" >>"$LOG" 2>&1 || fail "could not create $DEV_ENV"
+# checked too. Values are never printed. dev-secrets.sh is taken from the directory of this script, so the pinned
+# copy under /opt/sedra-bootstrap runs its own pinned sibling, not the checked-out branch's.
+SEDRA_DEV_ENV="$DEV_ENV" bash "$(cd "$(dirname "$0")" && pwd)/dev-secrets.sh" >>"$LOG" 2>&1 || fail "could not create $DEV_ENV"
 set -a; . "$DEV_ENV"; set +a
 
 # 0. Local-only guards: never migrate, seed or write fixtures anywhere but this VM.
