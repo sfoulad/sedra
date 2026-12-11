@@ -155,13 +155,67 @@ describe("refunds and corrections keep the original treatment", () => {
   })
 })
 
-describe("the daily date sync", () => {
-  it("touches only businesses whose registration starts today or ended yesterday (business timezone)", async () => {
-    const raw = jest.fn(async () => ({ rows: [{ id: "ten_a" }, { id: "ten_b" }] }))
-    const c = { resolve: (k: string) => (k === Modules.TAX ? { listTaxRegions: async () => [] } : { raw, error: jest.fn(), info: jest.fn() }) }
-    const r = await syncTaxDateFlips(c, new Date("2026-12-11T21:05:00Z")) // 00:05 on the 12th in Bahrain
-    expect(r).toEqual({ businesses: 2 })
-    expect((raw.mock.calls[0] as any)[1]).toEqual(["2026-12-12", "2026-12-11"])
-    expect((afterMerchantDetailsChanged as jest.Mock).mock.calls.map((x) => x[1])).toEqual(["ten_a", "ten_b"])
+describe("the tax-date sync reconciles instead of matching a date", () => {
+  const NOW = new Date("2026-12-11T09:00:00Z")
+  const run = async (rows: any[], hookFails: string[] = []) => {
+    const raws: any[] = []
+    const logger = { error: jest.fn(), info: jest.fn() }
+    const pg = { raw: jest.fn(async (sql: string, b?: any[]) => (/^\s*select id, timezone/.test(sql) ? { rows } : (raws.push({ sql, b }), { rows: [] }))) }
+    const c = { resolve: (k: string) => (k === Modules.TAX ? { listTaxRegions: async () => [] } : k === "__pg_connection__" ? pg : logger) }
+    ;(afterMerchantDetailsChanged as jest.Mock).mockReset().mockImplementation(async (_c: any, id: string) => { if (hookFails.includes(id)) throw new Error("boom") })
+    const r = await syncTaxDateFlips(c, NOW)
+    return { r, raws, logger, hook: (afterMerchantDetailsChanged as jest.Mock).mock.calls.map((x) => x[1]) }
+  }
+  const row = (id: string, vat: any, extra: any = {}) => ({ id, timezone: null, settings: { vat, ...extra } })
+
+  it("acts on a mismatch between the decision now and the last synced decision, and stores the new synced decision", async () => {
+    const started = row("ten_a", { registered: true, number: NUM, effective_from: "2026-12-11" }, { vat_synced: { registered: false } }) // started today, ledger still has false
+    const same = row("ten_b", { registered: true, number: NUM, effective_from: "2026-01-01" }, { vat_synced: { registered: true } })
+    const { r, hook, raws } = await run([started, same])
+    expect(r).toEqual({ businesses: 2, changed: 1, failed: 0 })
+    expect(hook).toEqual(["ten_a"])
+    expect(raws.map((x) => x.b[1])).toEqual(["ten_a"])
+    expect(JSON.parse(raws[0].b[0])).toMatchObject({ registered: true })
+  })
+
+  it("recovers a missed run: a registration that started days ago and was never synced is still reconciled", async () => {
+    const missed = row("ten_m", { registered: true, number: NUM, effective_from: "2026-12-01" }, { vat_synced: { registered: false } })
+    expect((await run([missed])).hook).toEqual(["ten_m"])
+  })
+
+  it("a business never synced before: the recorded flag is what the ledger last had; no action when the decision agrees, one baseline write", async () => {
+    const legacy = row("ten_l", { registered: true, number: NUM })
+    const { r, hook, raws } = await run([legacy])
+    expect(r.changed).toBe(0)
+    expect(hook).toEqual([])
+    expect(raws).toHaveLength(1)
+    const scheduled = row("ten_s", { registered: true, number: NUM, effective_from: "2027-01-01" }) // flag true, decision false: the ledger must be told
+    expect((await run([scheduled])).hook).toEqual(["ten_s"])
+  })
+
+  it("one business failing never stops the later ones; the failure is logged under the alert tag and counted", async () => {
+    const a = row("ten_1", { registered: true, number: NUM, effective_from: "2026-12-11" }, { vat_synced: { registered: false } })
+    const b = row("ten_2", { registered: true, number: NUM, effective_from: "2026-12-11" }, { vat_synced: { registered: false } })
+    const { r, hook, logger } = await run([a, b], ["ten_1"])
+    expect(hook).toEqual(["ten_1", "ten_2"])
+    expect(r).toMatchObject({ failed: 1, changed: 1 })
+    expect(logger.error.mock.calls.some((x: any[]) => String(x[0]).includes("tax_date_sync_failed business=ten_1"))).toBe(true)
+  })
+
+  it("uses each business's own timezone", async () => {
+    // 2026-12-11T21:30Z is already the 12th in Bahrain but still the 11th in UTC
+    const at = new Date("2026-12-11T21:30:00Z")
+    const mk = (tz: string | null) => row("ten_z", { registered: true, number: NUM, effective_from: "2026-12-12" }, { vat_synced: { registered: false } })
+    const pgRows = [{ ...mk(null), timezone: "UTC" }]
+    const calls: string[] = []
+    const logger = { error: jest.fn(), info: jest.fn() }
+    const pg = { raw: jest.fn(async (sql: string) => (/^\s*select id, timezone/.test(sql) ? { rows: pgRows } : { rows: [] })) }
+    const c = { resolve: (k: string) => (k === Modules.TAX ? { listTaxRegions: async () => [] } : k === "__pg_connection__" ? pg : logger) }
+    ;(afterMerchantDetailsChanged as jest.Mock).mockReset().mockImplementation(async (_c: any, id: string) => { calls.push(id) })
+    await syncTaxDateFlips(c, at)
+    expect(calls).toEqual([]) // UTC business: still the 11th, still scheduled, decision equals the synced false
+    pgRows[0].timezone = "Asia/Bahrain"
+    await syncTaxDateFlips(c, at)
+    expect(calls).toEqual(["ten_z"])
   })
 })

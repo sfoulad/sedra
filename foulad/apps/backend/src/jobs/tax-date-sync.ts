@@ -2,11 +2,19 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { syncTaxDateFlips } from "../lib/foulad/tax-date-sync"
 
-/** Daily at 00:05 Asia/Bahrain (21:05 UTC): follow VAT registrations that start or end today (ledger profile, open carts). */
+/**
+ * Hourly: reconcile each business's VAT decision (tenant timezone) with the last decision synced to the ledger profile and
+ * open carts, so a registration that starts or ends is followed and a missed run is recovered. A failure for any business
+ * fails the run (heartbeat) after every business was tried, and is logged as `[sedra] tax_date_sync_failed` (alert on it).
+ */
 async function taxDateSync(container: MedusaContainer) {
-  await withHeartbeat(container, "sedra-tax-date-sync", async () => syncTaxDateFlips(container))
+  await withHeartbeat(container, "sedra-tax-date-sync", async () => {
+    const r = await syncTaxDateFlips(container)
+    if (r.failed) throw new Error(`tax_date_sync_failed: ${r.failed} of ${r.businesses}`)
+    return r
+  })
 }
 
 export default scheduledJob(taxDateSync)
 
-export const config = { name: "sedra-tax-date-sync", schedule: "5 21 * * *" }
+export const config = { name: "sedra-tax-date-sync", schedule: "7 * * * *" }

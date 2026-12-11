@@ -66,11 +66,11 @@ describe("registration status and reads by date", () => {
   it("answers registration and standard rate on a date with the same rule the expenses use (vatStatusOn)", () => {
     const t = tenant({ registered: true, number: "200000000000003", effective_from: "2024-03-01" })
     const v = taxRegistrationView(t, { date: "2024-02-29", now: NOON })
-    expect(v.as_of).toEqual({ date: "2024-02-29", registered: false, status: "not_registered", reason: "before_effective_from", standard_rate: expect.objectContaining({ rate: "10" }) })
+    expect(v.as_of).toMatchObject({ date: "2024-02-29", basis: "expense", registered: false, status: "not_registered", reason: "before_effective_from", standard_rate: expect.objectContaining({ rate: "10" }) })
     expect(taxRegistrationView(t, { date: "2024-03-01", now: NOON }).as_of).toMatchObject({ registered: true, reason: null })
     expect(taxRegistrationView(t, { now: NOON }).as_of).toBeUndefined()
     // A registration without a recorded start date is never assumed for a past date, and the checkout flag is unchanged.
-    expect(taxRegistrationView(tenant({ registered: true, number: "200000000000003" }), { date: "2025-01-01", now: NOON }).as_of).toEqual({ date: "2025-01-01", registered: null, status: "unknown", reason: "effective_from_unknown", standard_rate: expect.objectContaining({ rate: "10" }) })
+    expect(taxRegistrationView(tenant({ registered: true, number: "200000000000003" }), { date: "2025-01-01", now: NOON }).as_of).toMatchObject({ date: "2025-01-01", basis: "expense", registered: null, status: "unknown", reason: "effective_from_unknown", supply: { registered: true, status: "registered", reason: null }, standard_rate: expect.objectContaining({ rate: "10" }) })
     expect(taxRegistrationView(t, { date: "2021-06-01", now: NOON }).as_of!.standard_rate).toBeNull()
   })
 
