@@ -1,3 +1,4 @@
+jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { forecast, type ForecastInput } from "../workforce/finance-forecast"
 import { buildVatPreview, previousQuarter } from "../workforce/finance-vat"
 import { computeRatios } from "../workforce/finance-ratios"
@@ -83,6 +84,7 @@ describe("VAT return preview", () => {
     expect(p.disclaimer.en).toMatch(/does not file the return/)
     const closed = mk({ closed_period: { period_start: "2026-07-01", period_end: "2026-09-30", return_reference: "R-1" } })
     expect(closed.status).toBe("already_closed")
+    expect(closed.steps.find((x) => x.key === "file")!.note.en).not.toMatch(/filed/i)
     expect(closed.steps[2].state).toBe("closed")
   })
   it("finds the previous complete quarter", () => {
@@ -142,7 +144,9 @@ describe("recurring expenses", () => {
   })
 })
 
-import { applyEdits, editableOf, isPastOrToday } from "../workforce/actions"
+import "../capabilities"
+import { getCapability } from "../registry"
+import { REFERENCE, applyEdits, earliestStatementDate, editableOf, isPastOrToday } from "../workforce/actions"
 describe("required edits", () => {
   const now = new Date("2026-12-10T10:00:00Z")
   it("a required field is exposed empty and refuses the run until the person fills it", () => {
@@ -158,6 +162,29 @@ describe("required edits", () => {
     expect(isPastOrToday("2026-02-30", now)).toBe(false)
     expect(isPastOrToday("10/12/2026", now)).toBe(false)
     expect(() => applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2027-01-01" }, now)).toThrow(/not in the future/)
+  })
+  it("filing reference accepts exactly letters, digits, space and . _ / - (no colon), 3 to 64, starting with a letter or digit", () => {
+    for (const ok of ["NBR-1/2026", "abc", "A1 b2", "R_1.2/3-4", "9".repeat(64)]) expect(REFERENCE.test(ok)).toBe(true)
+    for (const bad of ["NBR:1", "ab", "-abc", " abc", "a".repeat(65), "R#1", "R\n1", "RÉF1", "a;b", "<x>", "a\\b"]) expect(REFERENCE.test(bad)).toBe(false)
+    expect(() => applyEdits("finance.vat.close_period", { return_reference: "" }, { return_reference: "NBR:1" }, now)).toThrow(/letters, digits/)
+  })
+  it("a bank statement date older than 5 years is refused; the boundary day is accepted (Bahrain time)", () => {
+    expect(earliestStatementDate(now)).toBe("2021-12-10")
+    expect(applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2021-12-10" }, now).date).toBe("2021-12-10")
+    expect(() => applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2021-12-09" }, now)).toThrow(/5 years/)
+    expect(() => applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2016-12-10" }, now)).toThrow(/5 years/)
+    expect(earliestStatementDate(new Date("2026-12-10T22:00:00Z"))).toBe("2021-12-11")
+    expect(earliestStatementDate(new Date("2028-02-29T10:00:00Z"))).toBe("2023-03-01")
+    expect(applyEdits("finance.bank.clear", { date: "", items: [] }, { date: "2026-12-10" }, now).date).toBe("2026-12-10")
+  })
+  it("a run with the required field absent fails with edit_required, and the capability schema refuses it too", () => {
+    for (const [cap, field, input] of [["finance.vat.close_period", "return_reference", { period_start: "2026-07-01", period_end: "2026-09-30" }], ["finance.bank.clear", "date", { items: [] }]] as const) {
+      let err: any
+      try { applyEdits(cap, input, undefined, now) } catch (e) { err = e }
+      expect(err?.code).toBe("invalid_input")
+      expect(err?.details).toMatchObject({ reason: "edit_required", field })
+      expect(getCapability(cap)!.input.safeParse(input).success).toBe(false)
+    }
   })
   it("other capabilities are unaffected", () => {
     expect(applyEdits("memory.assignments.save", { title: "a" }, undefined, now)).toEqual({ title: "a" })

@@ -63,7 +63,7 @@ export function buildVatPreview(i: VatPreviewInput): VatPreview {
       ...base, status: "already_closed", totals: totalsOf(i.vat), lines: i.vat_return?.lines ?? null, missing: [], discrepancies: [], disclaimer,
       steps: [
         { key: "prepare", state: "done", note: { en: "The preview was prepared.", ar: "جُهّزت المعاينة." } },
-        { key: "file", state: "done", note: { en: "Recorded as filed.", ar: "سُجّل كمُقدَّم." } },
+        { key: "file", state: "done", note: { en: "The filing reference was recorded in your books.", ar: "سُجّل مرجع التقديم في دفاترك." } },
         { key: "close_period", state: "closed", note: { en: `The period is closed in your books${i.closed_period.return_reference ? ` (reference ${i.closed_period.return_reference})` : ""}.`, ar: `الفترة مغلقة في دفاترك${i.closed_period.return_reference ? ` (المرجع ${i.closed_period.return_reference})` : ""}.` } },
       ],
     }
