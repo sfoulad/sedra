@@ -44,3 +44,7 @@ sedra-erp#58 reports are integrated in Core (`finance.erp_report`) and used by K
 ## Zain Round 3 (finance controller)
 
 Sixteen finance skills now consume the reports `vat`, `payables`, `commitments`, `payment_plans`, `receivables`, `receivables_ageing`, `customer_payment_behaviour`, `cash_flow`, `bank_reconciliation`, `cost_center_pl`, `fixed_assets`, `profit_and_loss`, `balance_sheet`, `trial_balance` and `inventory_valuation` (see `workforce-finance-controller.md`). Still requested from ERP on issue 39 and not used until confirmed: `vat_return`, credit-note and debit-note flags, supplier prepayments, depreciation fields, `closed_periods`, `data_integrity`, balance-sheet classification, `monthly_expenses`.
+
+## Ali Round (operations and inventory)
+
+Twelve inventory skills (see `workforce-operations-ali.md`) read `product_profitability` (unit cost per SKU, margin) and `commitments` (open purchase orders, supplier lateness). No purchase order capability exists in Core or ERP, so replenishment is a draft purchase list inside an editable task. Requested from ERP, not used until confirmed: a purchase order contract, item-to-supplier mapping and last purchase price, item quantities on open purchase orders, and goods receipt dates.

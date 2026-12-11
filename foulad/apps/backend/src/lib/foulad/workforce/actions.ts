@@ -31,7 +31,7 @@ export type ActionState = "prepared" | "executing" | "awaiting_approval" | "exec
  * capability here, in code, so a stored action can never be edited into something else: only these top-level string fields of the
  * stored input, within these lengths. Nothing else in the input (order, amounts, prices, ids) can be changed by an edit.
  */
-type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
+type EditableDef = { max: number; min: number; label: { en: string; ar: string }; /** Starts empty and must be filled by the person before the action can run; never pre-filled by Sedra. */ required?: true; /** With `required`: only enforced when the stored input carries the field (one capability serves several prepared actions). */ when_present?: true; /** Typed check on top of the length. */ format?: "date_not_future" | "reference" }
 export const EDITABLE_FIELDS: Record<string, Record<string, EditableDef>> = {
   ...NOOR_EDITABLE,
   "support.conversations.create": {
@@ -55,13 +55,21 @@ export function editableOf(capability: string, input: any) {
   const allowed = EDITABLE_FIELDS[capability] ?? {}
   return Object.entries(allowed).filter(([f]) => typeof input?.[f] === "string").map(([field, d]) => ({ field, label: d.label, min: d.min, max: d.max, ...(d.required ? { required: true, empty: String(input[field]).trim() === "" } : {}), ...(d.format ? { format: d.format } : {}) }))
 }
-const REFERENCE = /^[A-Za-z0-9][A-Za-z0-9 ._\/-]{2,63}$/
+/** Filing reference rule (contract: workforce-finance-controller.md section 2): starts with a letter or digit; then letters, digits, space and . _ / - only; 3 to 64 characters. A colon is NOT accepted. */
+export const REFERENCE = /^[A-Za-z0-9][A-Za-z0-9 ._\/-]{2,63}$/
+/** A bank statement date is never older than this many years before today (business time): a typo such as 2016 for 2026 is refused. */
+export const STATEMENT_MAX_AGE_YEARS = 5
 /** A calendar date (YYYY-MM-DD) that is real and not after today in Bahrain (UTC+3); `now` is passed in so the check is testable. */
 export function isPastOrToday(v: string, now: Date) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
   const d = new Date(`${v}T00:00:00Z`)
   if (Number.isNaN(+d) || d.toISOString().slice(0, 10) !== v) return false
   return v <= new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10)
+}
+/** The earliest accepted statement date: the same calendar day STATEMENT_MAX_AGE_YEARS years ago in Bahrain (29 Feb moves to 1 Mar). */
+export function earliestStatementDate(now: Date) {
+  const t = new Date(now.getTime() + 3 * 3600_000)
+  return new Date(Date.UTC(t.getUTCFullYear() - STATEMENT_MAX_AGE_YEARS, t.getUTCMonth(), t.getUTCDate())).toISOString().slice(0, 10)
 }
 /**
  * Applies a person's edits to the stored input; anything outside the declared fields, lengths or formats is refused, never trimmed
@@ -78,11 +86,13 @@ export function applyEdits(capability: string, input: Record<string, any>, edits
     if (t.length < d.min) throw new FouladError("invalid_input", `The field "${field}" is too short`, { reason: "edit_too_short", field, min: d.min })
     if (t.length > d.max) throw new FouladError("invalid_input", `The field "${field}" is too long`, { reason: "edit_too_long", field, max: d.max })
     if (d.format === "date_not_future" && !isPastOrToday(t, now)) throw new FouladError("invalid_input", `The field "${field}" must be a real date (YYYY-MM-DD) that is not in the future`, { reason: "edit_invalid", field })
+    if (d.format === "date_not_future" && t < earliestStatementDate(now)) throw new FouladError("invalid_input", `The field "${field}" cannot be more than ${STATEMENT_MAX_AGE_YEARS} years in the past`, { reason: "edit_invalid", field })
     if (d.format === "reference" && !REFERENCE.test(t)) throw new FouladError("invalid_input", `The field "${field}" must be 3 to 64 letters, digits, spaces or . _ / -`, { reason: "edit_invalid", field })
     merged[field] = t
   }
   for (const [field, d] of Object.entries(allowed)) {
-    if (d.required && typeof input[field] === "string" && String(merged[field] ?? "").trim() === "") throw new FouladError("invalid_input", `Fill in "${field}" before running this action`, { reason: "edit_required", field })
+    // A required field that is missing from the stored input altogether is refused the same way as an empty one (the capability's own schema would refuse it too).
+    if (d.required && !(d.when_present && typeof input[field] !== "string") && String(typeof merged[field] === "string" ? merged[field] : "").trim() === "") throw new FouladError("invalid_input", `Fill in "${field}" before running this action`, { reason: "edit_required", field })
   }
   return merged
 }
