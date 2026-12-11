@@ -4,6 +4,8 @@ Status: evidence record, 2026-12-11. Docs only: no code, contract, deployment or
 
 Role: the accounting architecture study is led elsewhere. Core maintains this record of what the code and documents show, confirms contracts and lists dependencies. It does not repeat the assessments already written; it consolidates them by reference and adds only what the code read for this record changes or contradicts.
 
+Stale reads, stated first: the earlier gap assessments read ERP at c7cfad1 and Apple at be9c3a5. Both are older than `origin/main` (ERP a850053, Apple c9ca0ce). Any statement in those assessments that ERP lacks a handler (for example `vat.period_closed`) or that Apple does not send VAT dates is superseded for repository evidence (R, A) by this record, and says nothing about what is deployed (D).
+
 Consolidated sources (not copied): [accounting-ownership](contracts/accounting-ownership.md), [accounting-setup](contracts/accounting-setup.md), [accounting-sync](contracts/accounting-sync.md), [erp-gateway](contracts/erp-gateway.md), [erp-invoices](contracts/erp-invoices.md), [erp-purchasing](contracts/erp-purchasing.md), [erp-quotations](contracts/erp-quotations.md), [erp-finance-reports](contracts/erp-finance-reports.md), [workforce-erp-coverage](contracts/workforce-erp-coverage.md), [expense assessment](expense-modernization-gap-assessment.md), [tax assessment](tax-compliance-gap-assessment.md), [roadmap-expenses](roadmap-expenses.md), [roadmap-tax](roadmap-tax.md), [roadmap-workforce](roadmap-workforce.md), and the Business Fundamentals Audit Core part (`business-fundamentals-audit-core.md`, pending on branch `docs/business-fundamentals-audit`, read there; not yet on main).
 
 ## 1. Evidence legend and method
@@ -21,6 +23,32 @@ Versions read (all read-only): Core `origin/foulad/main` 1cc3177991 (paths below
 Method warning (found while preparing this record): the local ERP checkout at `/home/user/sedra-erp` is on branch `fix/feed-stamp-survives-cancel` at c7cfad1, which does not contain sedra-erp#51 to #58, and the local Apple checkout is at be9c3a5, behind `origin/main`. The two gap assessments (2026-12-11) were read at those older revisions; see the contradictions in section 4. Everything below uses the `origin/main` revisions.
 
 Deployment evidence available: one record only, in accounting-sync.md: Core `foulad/main` 2281b95 and later, acceptance 2026-12-05 on the QA business `qa-shop` (ledger provisioned, 25 of 25 events applied, ERP-issued invoice, cancellation and amendment pulled with zero mismatches; cited as sfoulad/sedra#239 and sfoulad/sedra-erp#26; the underlying records were not read for this document). It predates sedra-erp#51 to #58. No deployment record exists in the repository for any later ERP revision: those are D "not verified".
+
+## Study lead decisions (2026-12-11)
+
+Recorded as decisions, not designed here. Each is wired into the section named.
+
+| # | Decision | Where used |
+| --- | --- | --- |
+| 1 | Physical inventory movement follows FULFILMENT, not only invoice issuance. ERPNext native Delivery Note and its relationship to Sales Invoice must be evaluated for partial fulfilment, several deliveries per order, invoicing before or after delivery, immediate sales, customer returns, credit notes and refunds, and valuation and COGS timing. Revenue and VAT timing are decided separately by the applicable accounting and jurisdiction rules. Exactly one authoritative stock-posting path per fulfilment: where a Delivery Note posts stock, the linked Sales Invoice must not post it again. Immediate sales keep the simplified merchant experience. A backward-compatible migration strategy for today's `order.invoiced` stock behaviour is required before any change. No immediate rewrite of sales posting. | 3.1, 3.4, 5 |
+| 2 | Inventory movement contract proceeds, on ERPNext native documents and valuation where possible. A movement has an immutable business-scoped identity, source reference, product or variant identity, warehouse, quantity, effective timestamp and reason; supports idempotency, concurrency protection, reversal and reconciliation; does not rely only on aggregate stock comparison; and missing, duplicated and mis-ordered movements are detectable. | 3.4, 5 |
+| 3 | Golden scenario expected values are the study lead's independently recalculated figures, never derived from ERP output. | 7 |
+| 4 | `vat.period_closed` deployment (finding e) is UNRESOLVED until Guardian supplies exact deployed-version and handler-registration evidence; commit ancestry alone is not accepted. | 3.6, 4e, 9 |
+| 5 | Core guides merchants to the right economic transaction (operating expense, supplier bill, supplier payment, inventory purchase, fixed asset acquisition, prepayment, reimbursement). Cross-workflow duplicate protection is a requirement: an inventory purchase or a supplier bill payment must never create a second operating expense. | 3.3, 4g |
+| 6 | Sequence: the approved expense revisions (ERP-side PR #67) and tax development continue; this document merges through the normal docs-only process. No Build 58 scope expansion; commercial gates unchanged; real merchant accounting stays disabled. | 8 |
+
+### Decision 1 evidence: where stock is posted today, and what a safe migration must cover
+
+Found (R, ERP `origin/main` a850053):
+- `ERP:adapter/sedra_erp_adapter.py` `post_sales_invoice` sets `update_stock: 1` and `set_warehouse` (one default warehouse) on every Sales Invoice built from `order.invoiced`; there is no flag or per-business switch. `post_amendment` reuses `post_sales_invoice`, so a replacement invoice also posts stock.
+- `post_purchase_invoice` sets `update_stock` to 1 only when a line item is a stock item. `ERP:provisioning/e2e_docs.py` sets 0 for its own test invoice only.
+- Returns and cancellations are credit notes against the invoice (`post_credit_note`); the stock effect follows the return document (not verified in the adapter).
+- ERPNext only moves stock for stock items (`is_stock_item` from `product.upserted`, Core sets it from `manage_inventory`).
+- The repository does not use Delivery Note anywhere (no handler, no event, no test); Stock Entry appears only as a test seed.
+- Core: no fulfilment or delivery event reaches ERP. Core's subscribers send `order.placed` and `order.completed` as one `order.invoiced` (`subscribers/erp-order-invoiced.ts`), so stock leaves ERP at order time while Medusa reduces its level at fulfilment (R, section 5).
+- Affected: every ledger that has received `order.invoiced` since the first (QA businesses; real merchants none while activation is off). Existing posted invoices are immutable and keep their stock effect.
+
+A safe migration must cover (requirements only): a per-business setting, defaulting to today's behaviour, that decides whether the invoice posts stock; per-business cutover at a stated date, never a global switch; detection of a dual run (an order whose invoice posted stock and whose Delivery Note also exists) before and after cutover; refusal or alert instead of a second stock posting; handling of orders invoiced before the cutover and delivered after it; credit notes and returns across the cutover; Core and ERP deployed in a compatible order (ERP first, additive); the 2026-12-05 acceptance subset and the ERP oracle re-run unchanged as the regression baseline.
 
 ## 2. Ownership rules and deviations
 
@@ -50,7 +78,7 @@ Conventions: owner system in the first column; evidence per step. "Core wiring" 
 
 | Step | Owner | Source event (Core id pattern) | Accounting document / ledger effect | Status | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Order placed or completed | Core, Medusa | `order.invoiced` (`ord_<order>:invoiced`) | Sales Invoice, receivable, sales, VAT output; stock out (`update_stock = 1`) | pending, sent, applied, failed_permanent, skipped | R, C (`subscribers/erp-order-invoiced.ts`), D+E (record) |
+| Order placed or completed | Core, Medusa | `order.invoiced` (`ord_<order>:invoiced`) | Sales Invoice, receivable, sales, VAT output; stock out (`update_stock = 1`; decision 1: today's behaviour, not to be rewritten before a migration strategy) | pending, sent, applied, failed_permanent, skipped | R, C (`subscribers/erp-order-invoiced.ts`), D+E (record) |
 | Payment captured | Core | `payment.captured` (`pay_<id>:captured`) | Payment Entry; bank (cash, transfer) or PSP clearing (Tap, CrediMax, BENEFIT) | same | R, C (`erp-payment-captured.ts`), D+E |
 | Booking deposit | Core | `deposit.received` (`pay_<id>:deposit`) | Unallocated customer advance | same | R, C (`L/erp/emit.ts` `enqueueDeposit` path), not in the acceptance record |
 | Cancel, return | Core | `order.cancelled`, `order.returned` | Credit note against invoice; stock back through the return document | same | R, C, D+E for cancel; return stock effect not verified in the adapter (R: `ERP:adapter` `post_credit_note`) |
@@ -58,6 +86,7 @@ Conventions: owner system in the first column; evidence per step. "Core wiring" 
 | Pre-books refund or chargeback | Core | same ids | Journal against Opening Balance Equity | `skipped` or posted | R (accounting-setup.md; `ERP:AGENTS.md`) |
 | PSP payout | Core | `payout.settled` | Clearing to bank | | R (builder `buildSettledEvent`, unit test); no caller: DISCONNECTED |
 | Chargeback | Core | `chargeback.opened` | Journal against clearing | | R; no caller: DISCONNECTED |
+| Fulfilment, delivery | Core, Medusa | none (decision 1) | Delivery Note not used anywhere in ERP; partial and several deliveries per order have no event | R; DISCONNECTED (X12) |
 | Order amended | Core | `order.amended` (ERP type) | Credit note plus replacement invoice | | ERP R only; no Core type or emitter: DISCONNECTED |
 | ERP-issued invoices and credit notes | ERP | inbound feed (`invoice.issued`, `credit_note.issued`, `*.cancelled`) | Read-only in Core | applied, ignored_stale | R, C (`L/erp/feed.ts`), D+E |
 | Reconciliation | Core and ERP | sweep every 10 minutes, `reconcile` | matched, mismatch, erp_missing; totals matched, behind | | R, C (`L/erp/sweep.ts`), D+E |
@@ -87,10 +116,11 @@ Exceptions: duplicate bill per supplier refused by Core; closed period held. Rec
 | Edit, delete | Core | none | in place with history; soft delete | R; no lifecycle protection (finding f) |
 | Clearance | Core | `bank.cleared` accepts `expense.recorded` ids | | R (`CLEARABLE_TYPES`); no expense is ever emitted, so none is clearable |
 | Receipt | Core | none | original bytes, 2 MB | R, A |
+| Classification (decision 5) | Core guides | none today | operating expense, supplier bill, supplier payment, inventory purchase, fixed asset acquisition, prepayment, reimbursement: Core offers expense, bill, payment and asset as separate screens with no guidance between them; prepayment and reimbursement have no workflow | R, A; requirement, see finding g |
 
 ### 3.4 Inventory to Accounting
 
-See section 5. Short form: availability is Medusa (R, C, A); financial stock is ERP through invoice lines and `product.upserted` `is_stock_item`; there is no movement event; the two never exchange quantity. Valuation read: `inventory_valuation` (ERP R; in Core `ERP_REPORTS` in `L/erp/client.ts` and used by one Zain skill, `L/workforce/skills/finance-financial-ratios.ts`; not in the `finance.erp_report` capability enum, `L/erp/finance-reports.ts` 18).
+See section 5. Short form (decisions 1 and 2 in section 5): availability is Medusa (R, C, A); financial stock is ERP through invoice lines and `product.upserted` `is_stock_item`; there is no movement event; the two never exchange quantity. Valuation read: `inventory_valuation` (ERP R; in Core `ERP_REPORTS` in `L/erp/client.ts` and used by one Zain skill, `L/workforce/skills/finance-financial-ratios.ts`; not in the `finance.erp_report` capability enum, `L/erp/finance-reports.ts` 18).
 
 ### 3.5 Banking and Reconciliation
 
@@ -109,7 +139,7 @@ See section 5. Short form: availability is Medusa (R, C, A); financial stock is 
 | Registration with effective dates | R (`L/vat.ts`), A (`APPLE:VatRegistrationView.swift` sends `effective_from`, `effective_to` at c9ca0ce) |
 | Sales VAT | R: flag only, dates ignored (`modules/tax-sedra/service.ts`, `L/erp/emit.ts` line 109); expenses use dates (`vatStatusOn`) |
 | VAT report | `vat` report: ERP R, C, A; `filing_supported: false` |
-| Period close | `finance.vat.close_period` to `vat.period_closed`: Core R, C, A (`ErpBanking.swift` `closeVATPeriod`); ERP handler R at origin/main, D not verified (finding e) |
+| Period close | `finance.vat.close_period` to `vat.period_closed`: Core R, C, A (`ErpBanking.swift` `closeVATPeriod`); ERP handler R at origin/main; deployment UNRESOLVED (decision 4, finding e) |
 | Return form, filing, payment, closed-period read | none; requested (TXR-30, TXR-31, WFR-06) |
 
 ### 3.7 Record to Report
@@ -140,6 +170,7 @@ Covered in section 6. Authoritative records: business profile and VAT (Core), le
 | X8 | Opening balances for bank, payables, stock, assets, advances | ERP could take journals | any event or Core import (section 6) |
 | X9 | Supplier master | none | both sides (EXR-20) |
 | X10 | Apple: assets, budgets, cost centres, opening receivables, expense VAT and supplier VAT inputs | Core capabilities exist | Apple calls and screens (A absent); expense create sends date, category, payment method, supplier, description, amount only (`APPLE:ExpensesAPI.swift` 84 to 90) |
+| X12 | Fulfilment and delivery as an accounting input (Delivery Note, goods issued not invoiced) | Medusa fulfilment | event and ERP document on both sides (decision 1) |
 | X11 | Configured bank and cash account list for "paid through" | ERP default accounts only | list read both sides (EXR-13, EXR-22) |
 
 ## 4. Critical findings register
@@ -152,9 +183,9 @@ Evidence per side: Core / ERP / Apple. "Reconcile first" is the ask list for Gua
 | b | Core nine categories versus ERP seven | R both: `L/expenses.ts` nine; `ERP:events.py` seven | R; ERP maps to fixed accounts | A offers the nine | Core budgets use ERP's seven (`BUDGET_CATEGORIES`) while Core expenses use nine; only five names coincide (rent, utilities, salaries, marketing, other); four Core names unmapped (inventory_purchase, delivery, fees, equipment); two ERP names have no Core source (supplies, bank_fees) | Deployed ERP category set equals origin/main | Owner decision on mapping; EXR-10, EXR-21 (chart of accounts) with ERP. Before a |
 | c | Medusa stock adjustments not synchronised with financial inventory | R: `inventory.levels.set/bulk_set` call Medusa workflow only; no ERP subscriber on inventory events (`subscribers/`) | R: no stock event; stock moves only through sale and stock-item bill lines | A (`BulkStockEditorView`, `Build15Catalog`) | None; audit BFA-I-02 and I-04 agree | Whether any ERP site has a manual Stock Entry or Reconciliation policy | Needs the movement contract (section 5); BFA-I-04, WFR-08 for history first. Track C. ERP then Core |
 | d | VAT registration effective dates not applied consistently | R: expenses use `vatStatusOn`; sales use the flag only (`L/erp/emit.ts` 109, `modules/tax-sedra`) | R: sales template fixed 10% per business flag (`sedra_vat_registered`) | A sends dates (c9ca0ce) | Tax assessment finding 4 says Apple does not send dates (read at older Apple be9c3a5); at origin/main it does | Deployed Core commit; whether any real business has a dated registration | R3 behaviour change: TXR-20 then TXR-21. Owner decision first (undated registrations). Track E |
-| e | ERP period closing versus deployment records | R: Core queues `vat.period_closed`, holds later facts once the close event is recorded (`L/erp/outbox.ts` 224) | R at origin/main: handler `close_vat_period`, `period_closed` code (sedra-erp#52, #54, 2026-12-10); not in c7cfad1 | A (`closeVATPeriod`) | Tax assessment finding 9 and its question say ERP lacks the handler (read at c7cfad1, an older revision than #52); roadmap-tax TXR-30 and accounting-setup.md assume it. No deployment record for either side | Deployed ERP image revision and whether `vat.period_closed` returns 200; if not, Core holds facts for a period ERP never locked | TXR-30 narrows to "confirm deployed" if D confirms. Track E. ERP, Guardian |
+| e | ERP period closing versus deployment records | R: Core queues `vat.period_closed`, holds later facts once the close event is recorded (`L/erp/outbox.ts` 224) | R at origin/main: handler `close_vat_period`, `period_closed` code (sedra-erp#52, #54, 2026-12-10); not in c7cfad1 | A (`closeVATPeriod`) | Tax assessment finding 9 and its question say ERP lacks the handler (read at c7cfad1, an older revision than #52); roadmap-tax TXR-30 and accounting-setup.md assume it. No deployment record for either side | ERP reports it deployed; Guardian's earlier evidence says otherwise. Resolve by exact version and handler registration, not commit ancestry: (1) deployed image or commit digest; (2) the handler registry listing from the running site (the `apply_event` type set, `endpoint/sedra_erp/events.py` `TYPES` as loaded); (3) a live synthetic-business call returning 200 for `vat.period_closed` versus the unknown-event 422. If not deployed, Core holds facts for a period ERP never locked | UNRESOLVED (decision 4). TXR-30 narrows to "confirm deployed" only after the evidence below. Track E. ERP, Guardian |
 | f | Core expense edits and deletions need lifecycle protection | R: `updateExpense` in place with history, `deleteExpense` soft delete; neither checks sync or closed period | n/a (no expense posted) | A edit and delete calls | accounting-ownership.md says corrections are new facts; code edits in place | Deployed Core build identical | EXR-11, before a. Core. Track A |
-| g | Expense, supplier bill, inventory purchase and asset workflows overlap | R: expense category `inventory_purchase` and `equipment`; `purchase.invoiced` stock lines; `asset.acquired` | R: expense posts a journal; bill posts inventory; asset posts capitalisation | A has separate screens | None; EXR-12 already names the link | Whether any business recorded the same purchase through two paths | EXR-12 plus rule: one purchase one workflow; accountant review. Track C/D. Core, owner decision |
+| g | Expense, supplier bill, inventory purchase and asset workflows overlap | R: expense category `inventory_purchase` and `equipment`; `purchase.invoiced` stock lines; `asset.acquired` | R: expense posts a journal; bill posts inventory; asset posts capitalisation | A has separate screens | None; EXR-12 already names the link | Whether any business recorded the same purchase through two paths | Decision 5: Core guides the merchant to one economic transaction and an inventory purchase or a supplier bill payment must never create a second operating expense. Existing protection (R): outbox event ids unique per business; `Idempotency-Key` on bill, payment and clearing writes; `duplicateBillOf` (supplier plus bill number); `bank.cleared` `already_cleared`; expense `document_number` and an attachment hash exist as fields but are not used to detect duplicates across workflows, and no expense-to-bill link exists (EXR-12). The requirement is new cross-workflow detection (supplier, document number, amount, date) with a block or an explicit override. EXR-12 plus EXR-20. Track C/D. Core, owner decision |
 | h | Opening balances do not cover all accounts and subledgers | R: receivables only (`L/erp/opening.ts`) | R: `opening.receivable` only; Opening Balance Equity exists | A: no opening import call | accounting-ownership.md "opening balances are out of scope" is superseded for receivables by accounting-setup.md | ERP deployed image includes #51 | Track B. Owner list in section 6. Ledger journals for the rest are NEW |
 
 ## 5. Inventory movement contract evidence
@@ -173,6 +204,8 @@ Duplicate protection as implemented: outbox event ids are deterministic from the
 Stock kinds that exist: physical or stocked quantity, reserved, available (Medusa, `inventory.levels.list`; BFA-I-01); financial quantity and value (ERP `inventory_valuation`, moving average per the ERP oracle). No object ties the two.
 
 ERPNext native first: Stock Entry exists in the ERP repo as a posting and numbered doctype (`ERP:hooks.py` `POSTING`, `NUMBERED`, `binding.py`) and tests use a Material Receipt only to seed stock (`tests/adapter_test.py`, `endpoint_test.py`, `headless_test.py`, `load.py`). No event handler creates a Stock Entry, and Stock Reconciliation does not appear anywhere in the repository. So native documents are present but unused by the contract. Delivery Note and Purchase Receipt are not used either.
+
+Decisions 1 and 2 (study lead): physical movement follows fulfilment; ERPNext Delivery Note is to be evaluated natively against Sales Invoice, with exactly one stock-posting path per fulfilment (the migration requirements are in the decisions section). The movement contract uses ERPNext native documents and valuation where possible. A movement is immutable and business-scoped, carries source reference, product or variant, warehouse, quantity, effective timestamp and reason, and supports idempotency, concurrency protection, reversal and reconciliation. Reconciliation must not rest only on aggregate stock comparison: missing, duplicated and mis-ordered movements must each be detectable (per-movement ids and a per-item sequence). Nothing is built or changed by this record.
 
 Minimum single movement contract, requirements only: tenant-scoped deterministic movement id; item (sku and variant) and location; signed quantity and unit; movement type from a closed set (sale, receipt, return, adjustment, opening, transfer, damage, expiry); effective date in business time; source document reference; reason code and actor; unit cost where the type needs it; one emitter per physical event (no second path through an invoice); closed-period handling like other facts.
 
@@ -203,6 +236,29 @@ Core side: unit specs `erp-events`, `erp-outbox` (integration, 32 cases), `erp-p
 
 Coverage of the golden steps by a Core-through-ERP run: none found for the whole scenario. Steps with a test only on one side: purchase, supplier payment, expense, stock valuation, VAT report (ERP oracle only). Steps with no test anywhere: expense through the outbox (not emitted), opening balances beyond receivables, stock receipt through Core.
 
+Approved expected final values (decision 3): the study lead's independently recalculated figures, in BHD, not derived from any ERP output. They are recorded here only so the golden run has one approved reference; expected values must never be derived from actual ERP output.
+
+| Item | BHD |
+| --- | --- |
+| Bank | 989.000 |
+| Inventory (six units) | 12.000 |
+| Input VAT | 3.000 |
+| Output VAT | 2.000 |
+| Net VAT recoverable | 1.000 |
+| Accounts receivable | 0 |
+| Accounts payable | 0 |
+| Revenue | 20.000 |
+| COGS | 8.000 |
+| Operating expenses | 10.000 |
+| Net profit | 2.000 |
+| Equity including profit | 1,002.000 |
+| Assets under net VAT presentation | 1,002.000 |
+| Trial balance difference | 0 |
+
+Scenario outline (corrected wording): 1 opening balances; 2 purchase order; 3 payment to supplier (the merchant pays the supplier); 4 goods received; 5 supplier bill; 6 sales invoice; 7 customer payment; 8 expense; 9 stock valuation; 10 VAT; 11 financial reporting. The existing ERP oracle in `ERP:tests/oracle.py` has a different, smaller figure set and is not the approved reference for these values; the two must not be mixed. Whether the ERP oracle's step names say "supplier payment" was not checked.
+
+Required intermediate ledger assertions (requirement): goods received but not billed; supplier bill allocation; customer receivables and settlement. Required extension: partial delivery and invoicing at different times (decision 1), plus the extension list below.
+
 Extension scenarios (list only): returns, discounts, refunds, partial payments, supplier advances, duplicate events, concurrent operations, network failures, closed periods, two-business pooled isolation with overlapping identifiers (exists in ERP, not Core-through), notification failure not rolling back a transaction. Expected values belong to the study lead's independent oracle (extend `ERP:tests/oracle.py` and `expected.json`); this record writes none.
 
 ## 8. Consolidated backlog mapping
@@ -217,6 +273,8 @@ Existing ids only. Gates are unchanged: real merchant activation (owner), live p
 | D Financial operations | EXR-10, EXR-13, EXR-21 to EXR-24, EXR-30 to EXR-32, BFA-F-01 to F-03 | ERP asks 3 and 4; track A first |
 | E Taxation and financial reporting | TXR-01 to TXR-13, TXR-21 to TXR-23, TXR-31 to TXR-34, TXR-40, WFR-06 | ERP asks; jurisdiction validation |
 | F Advanced accounting capabilities | EXR-24, EXR-32, BFA-RP-07 (profit), multi-currency beyond BHD, Native Intelligence skills | After A to E; owner gates |
+
+Sequencing (decision 6): the approved expense revisions (ERP-side PR #67; not read here) and tax development (TXR items) continue; this record merges through the normal docs-only process; no Build 58 scope expansion; commercial gates unchanged; real merchant accounting stays disabled. New items from the decisions, no existing id: fulfilment and Delivery Note evaluation plus the `order.invoiced` stock migration strategy (NEW, track C, depends on ERP; R3 before any change), and cross-workflow duplicate protection and transaction classification (NEW, track C/D, extends EXR-12).
 
 Duplicates and stale items to resolve: EXR-10 appears in both track A and D (the mapping decision is A, the emitter is D); WFR-05 and BFA-I-13 and erp-purchasing.md request 7 describe the same purchase order gap, and request 7 and workforce-erp-coverage.md ("no purchase order capability exists in Core or ERP") are stale for ERP (handler exists at origin/main); TXR-30 and tax finding 9 are stale if ERP deployed #52; erp-quotations.md ("not merged in sedra-erp") is stale for ERP origin/main (`quotation.issued` handler present); `finance-reports.ts` comment on `inventory_valuation` is out of date against `L/erp/client.ts`.
 
@@ -236,4 +294,6 @@ For ERP:
 4. Opening journals for bank, payables, stock, assets and supplier advances: supported through which events.
 5. Confirm `inventory_valuation` fields and the `closed_periods` read.
 
-Unverified: any D level after 2026-12-05; the contents of the cited acceptance records; Apple behaviour at runtime (only call sites read); ERP bench results later than 2026-12-07; stock effect of ERP credit notes; PMO ids; Zoho Books behaviour (benchmark only, not read here).
+Added by decision 4 (Guardian): deployed image or commit digest of ERP; handler registry listing from the running site; live 200 versus unknown-event response of `vat.period_closed` on a synthetic business. Finding e stays unresolved until supplied.
+
+Unverified: ERP-side PR #67 (not read); the stock effect of a Delivery Note in ERPNext (not used in the repository); any D level after 2026-12-05; the contents of the cited acceptance records; Apple behaviour at runtime (only call sites read); ERP bench results later than 2026-12-07; stock effect of ERP credit notes; PMO ids; Zoho Books behaviour (benchmark only, not read here).
