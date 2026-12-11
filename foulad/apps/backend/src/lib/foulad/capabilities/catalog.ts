@@ -215,7 +215,7 @@ defineCapability({
   handler: async (ctx, input) => withUsageLock(ctx.container, ctx.tenantId!, "products", () => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
     await assertUsage(ctx.container, ctx.tenantId!, "products")
     assertNoDuplicateWithinRequest(input.variants)
-    for (const v of input.variants) await assertIdentifiersUnique(ctx.container, ctx.tenantId!, v)
+    for (const v of input.variants) await assertIdentifiersUnique(ctx.container, ctx.tenantId!, v, undefined, !!ctx.vendorId)
     const c = ctx.container
     const [scIds, locIds, catIds, currency] = await Promise.all([
       TenantScope.salesChannelIds(c, ctx.tenantId!),

@@ -61,6 +61,25 @@ medusaIntegrationTestRunner({
         expect(bad.ok).toBe(false)
       })
 
+      // IN-PROCESS LOCK COVERAGE ONLY. Both writes run in this one Node process, so the test harness's in-memory locking
+      // module serialises them. This does NOT prove cross-process protection: with several Core processes that depends on the
+      // Redis locking module (REDIS_URL) in production, which no CI test exercises.
+      it("in-process lock coverage: two parallel writes of the same barcode in one business, exactly one wins, the other is barcode_in_use (not proof of cross-process protection)", async () => {
+        const [x, y] = await Promise.all([create("vida", "c1", { barcode: "RACE-1" }), create("vida", "c2", { barcode: "RACE-1" })])
+        const results = [x, y]
+        expect(results.filter((r) => r.ok)).toHaveLength(1)
+        const lost = results.find((r) => !r.ok)
+        expect(lost.error.code).toBe("conflict")
+        expect(lost.error.details.reason).toBe("barcode_in_use")
+        expect((await call("vida", "catalog.products.search", { barcode: "RACE-1" }, "c3")).data.count).toBe(1)
+        // the same race through variants.update on two existing variants
+        const p1 = await create("vida", "c4", {}), p2 = await create("vida", "c5", {})
+        const vid = async (r: any) => (await call("vida", "catalog.products.get", { id: r.data.id }, `cg-${r.data.id}`)).data.variants[0].id
+        const [u, w] = await Promise.all([call("vida", "catalog.variants.update", { id: await vid(p1), ean: EAN }, "c6"), call("vida", "catalog.variants.update", { id: await vid(p2), ean: EAN }, "c7")])
+        expect([u, w].filter((r) => r.ok)).toHaveLength(1)
+        expect([u, w].find((r) => !r.ok).error.details.reason).toBe("barcode_in_use")
+      })
+
       it("barcode search finds product and variant in this business only", async () => {
         expect((await create("vida", "a1", { ean: EAN, barcode: "SHELF-1" })).ok).toBe(true)
         expect((await create("vidb", "b1", { ean: EAN })).ok).toBe(true)

@@ -102,8 +102,9 @@ export async function variantsHoldingCode(c: any, code: string): Promise<{ id: s
  * Throws conflict (details.reason "barcode_in_use") when a code is already held by a different variant of the same
  * business, or twice in the same request. Another business's codes are never consulted or revealed.
  * @param selfVariantId the variant being updated (its own current codes never conflict)
+ * @param hideHolder omit the holder's variant and product ids from the error (vendor seats: the holder may belong to another vendor)
  */
-export async function assertIdentifiersUnique(c: any, tenantId: string, input: Record<string, any>, selfVariantId?: string) {
+export async function assertIdentifiersUnique(c: any, tenantId: string, input: Record<string, any>, selfVariantId?: string, hideHolder = false) {
   const wanted = wantedOf(input)
   const codes = new Set<string>()
   for (const w of wanted) {
@@ -117,7 +118,7 @@ export async function assertIdentifiersUnique(c: any, tenantId: string, input: R
     const holders = (await variantsHoldingCode(c, code)).filter((h) => mine.has(h.product_id) && h.id !== selfVariantId)
     if (holders.length) {
       const w = wanted.find((x) => x.value === code)!
-      throw inUse(w.field, holders[0].id, holders[0].product_id)
+      throw hideHolder ? inUse(w.field, null, null) : inUse(w.field, holders[0].id, holders[0].product_id)
     }
   }
 }

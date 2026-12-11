@@ -40,6 +40,8 @@ export const ERP_BACKOFF_BASE_MS = 30_000
 export const ERP_BACKOFF_MAX_MS = 60 * 60_000
 /** Retryable failures move to the dead letter after this many attempts (about a day at the maximum backoff). */
 export const ERP_MAX_ATTEMPTS = 30
+/** An expense row that ERP keeps answering "not ready" for this long is held (reads erp_unavailable) instead of retrying for ever. */
+export const ERP_NOT_READY_CAP_MS = 7 * 24 * 60 * 60_000
 export const ERP_DELIVERY_CAPABILITY = "accounting.erp_delivery"
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -424,8 +426,15 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   // An expense refused for a filed period, a repeated supplier invoice or a second reversal is held with ERP's code as its reason
   // (a person decides; never retried). Every other event type keeps its reason unchanged.
   if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(row.type, outcome), outcome.status)
-  // ERP not ready (its migration is running): never exhausted into the dead letter, the row stays pending and visible with its reason.
-  if (row.attempts >= ERP_MAX_ATTEMPTS && outcome.reason !== ERP_NOT_READY) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
+  // ERP not ready (its migration is running), expense.* only: not exhausted by the attempt cap, but bounded in time. The first
+  // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
+  if (outcome.reason === ERP_NOT_READY && String(row.type).startsWith("expense.")) {
+    const since = Date.parse(String(row.meta?.erp_not_ready_since ?? "")) || now.getTime()
+    if (now.getTime() - since >= ERP_NOT_READY_CAP_MS) return deadLetter(c, row, "retries_exhausted:erp_not_ready_7d", outcome.status)
+    if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })
+    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
+  }
+  if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
   return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
 }
 

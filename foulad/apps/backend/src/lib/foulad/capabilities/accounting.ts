@@ -41,7 +41,13 @@ defineCapability({
   tenantScoped: true,
   feature: "erp_sync",
   input: z.object({}).strict(),
-  handler: async (ctx) => erpSetupStatus(ctx.container, ctx.tenantId!),
+  handler: async (ctx) => {
+    const status = await erpSetupStatus(ctx.container, ctx.tenantId!)
+    // Additive: readiness (docs/contracts/accounting-setup-readiness.md). A failure to compute it never hides the setup state.
+    // Loaded on use: keeps the capability module light for its other callers.
+    const readiness = await require("../accounting-setup-readiness").accountingReadiness(ctx.container, ctx.tenantId!, status).catch(() => null)
+    return readiness ? { ...status, readiness } : status
+  },
 })
 
 defineCapability({

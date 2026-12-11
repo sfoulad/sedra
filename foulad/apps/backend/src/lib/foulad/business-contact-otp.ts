@@ -198,6 +198,9 @@ export async function startContactVerification(c: C, actor: Actor, tenantRef: st
 
   await ensureRow(c, t.id, channel)
   let ref: string
+  // Once a message has left Core (an SMS is paid for, an email counted) NOTHING is refunded or dropped, whatever a
+  // later write does: a sent message always stays counted.
+  let delivered = false
   const locale = String(body.locale ?? "").toLowerCase().startsWith("ar") ? "ar" : "en"
   try {
     if (channel === "email") {
@@ -205,15 +208,20 @@ export async function startContactVerification(c: C, actor: Actor, tenantRef: st
       ref = codeHash(t.id, channel, target, code, env)
       await pg(c).raw(`update ${TABLE} set pending_target = ?, pending_ref = ?, pending_expires_at = ?, pending_attempts = 0, pending_started_by = ?, updated_at = now() where tenant_id = ? and channel = ? and deleted_at is null`, [target, ref, inSeconds(CONTACT_OTP.ttlSeconds), actor.id, t.id, channel])
       await delivery.send(c, { channel, to: target, code, locale, tenantId: t.id })
+      delivered = true
     } else {
       if (!body.recaptcha) throw new FouladError("invalid_input", "A reCAPTCHA token is required to send an SMS", { reason: "recaptcha_required" })
       const sent = await startPhoneSignIn(c, { phone: raw, country: await merchantCountryOf(c, t.id), locale, recaptcha: body.recaptcha, purpose: "merchant" }, { ip: ctx.ip, appCheckHeader: ctx.appCheckHeader, env })
+      delivered = true
       ref = sha(String(sent.verification_id))
       await pg(c).raw(`update ${TABLE} set pending_target = ?, pending_ref = ?, pending_expires_at = ?, pending_attempts = 0, pending_started_by = ?, updated_at = now() where tenant_id = ? and channel = ? and deleted_at is null`, [target, ref, inSeconds(CONTACT_OTP.ttlSeconds), actor.id, t.id, channel])
       await audit(c, actor, t.id, "business.contact_otp.start", "sensitive", { channel, target_masked: mask(channel, target) }, { sent: true })
       return { channel, target_masked: mask(channel, target), expires_in: CONTACT_OTP.ttlSeconds, resend_after_s: CONTACT_OTP.cooldownSeconds, code_length: CONTACT_OTP.codeLength, verification_id: sent.verification_id }
     }
   } catch (e) {
+    if (delivered) throw e
+    // The phone flow reports an unclear provider failure as provider_error and assumes the SMS was sent (ADR 0018): keep the slots.
+    if ((e as any)?.details?.reason === "provider_error") throw e
     await giveBack()
     // Nothing was delivered: drop the challenge so a code that never left Core cannot be guessed.
     if (channel === "email") await pg(c).raw(`update ${TABLE} set pending_target = null, pending_ref = null, pending_expires_at = null, pending_attempts = 0, updated_at = now() where tenant_id = ? and channel = ? and pending_ref = ? and deleted_at is null`, [t.id, channel, ref!]).catch(() => undefined)
@@ -317,7 +325,10 @@ const EMPTY = (available: boolean): ChannelState => ({ verified: false, verified
  * value is still the verified one. Never throws: without the table or on any error the contact reads as unverified.
  */
 export async function contactVerificationView(c: C, tenantId: string, env: Env = process.env): Promise<ContactVerificationView> {
-  const out: ContactVerificationView = { phone_verified_at: null, phone_verified_value: null, email_verified_at: null, email_verified_value: null, phone: EMPTY(contactOtpEnabled("phone", env)), email: EMPTY(contactOtpEnabled("email", env)) }
+  // Both channels off (the default): no database access at all on every profile read.
+  const flags = { phone: contactOtpEnabled("phone", env), email: contactOtpEnabled("email", env) }
+  const out: ContactVerificationView = { phone_verified_at: null, phone_verified_value: null, email_verified_at: null, email_verified_value: null, phone: EMPTY(flags.phone), email: EMPTY(flags.email) }
+  if (!flags.phone && !flags.email) return out
   try {
     const profile = await profileRow(c, tenantId)
     for (const channel of CONTACT_CHANNELS) {
