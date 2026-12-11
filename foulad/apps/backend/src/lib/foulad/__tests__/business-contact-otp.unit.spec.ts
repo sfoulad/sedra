@@ -53,9 +53,15 @@ describe("business contact OTP: guards (before any database access)", () => {
     expect(await reason(startContactVerification(c, user({ platformAdmin: true }) as any, "shop", "email", body, ctx))).toBe("act_as_not_allowed")
     expect(await reason(confirmContactVerification(c, user({ actingAs: { grantId: "g", tenantId: "ten_1" } }) as any, "shop", "email", { code: "123456" }, { env: ENV }))).toBe("act_as_not_allowed")
   })
-  it("the read view never throws and reads as unverified without a table", async () => {
-    const v = await contactVerificationView(c, "ten_1", {})
-    expect(v).toMatchObject({ phone_verified_at: null, email_verified_at: null, email: { verified: false, available: false } })
+  it("the read view never throws and reads as unverified without a table (flags on)", async () => {
+    const v = await contactVerificationView(c, "ten_1", { SEDRA_BUSINESS_EMAIL_OTP: "1" })
+    expect(v).toMatchObject({ phone_verified_at: null, email_verified_at: null, email: { verified: false, available: true }, phone: { available: false } })
+  })
+  it("with both flags off the read view does no database access at all", async () => {
+    const touched = jest.fn(() => { throw new Error("database touched") })
+    const v = await contactVerificationView({ resolve: touched }, "ten_1", {})
+    expect(touched).not.toHaveBeenCalled()
+    expect(v).toMatchObject({ phone_verified_at: null, email_verified_at: null, email: { verified: false, available: false }, phone: { verified: false, available: false } })
   })
 })
 
