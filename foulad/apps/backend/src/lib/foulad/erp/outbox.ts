@@ -410,6 +410,12 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   } catch {
     outcome = { kind: "retryable", reason: "client_error", status: null }
   }
+  // The "not ready" clock runs only while ERP keeps answering not ready: any other answer clears it.
+  if (row.meta?.erp_not_ready_since && !(outcome.kind === "retryable" && outcome.reason === ERP_NOT_READY)) {
+    const meta = withoutNotReadySince(row.meta)
+    await svc(c).updateErpOutboxEvents({ id: row.id, meta })
+    row = { ...row, meta }
+  }
   if (outcome.kind === "applied") {
     await svc(c).updateErpOutboxEvents({
       id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status,
@@ -512,6 +518,9 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
  * letter that holds no ERP event (Core could not build it) is rebuilt from its source first; one that still cannot be
  * built stays a dead letter (it would only fail again as payload_mismatch) and is listed in `still_unbuildable`.
  */
+/** The row's meta with the "not ready" clock reset (set to null, not deleted: a JSON column update may merge keys, so a missing key would survive). */
+const withoutNotReadySince = (meta: any) => ({ ...(meta ?? {}), erp_not_ready_since: null })
+
 export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: string[], opts: { env?: NodeJS.ProcessEnv; rebuild?: (c: any, row: any, env: NodeJS.ProcessEnv) => Promise<void> } = {}) {
   const rows = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, status: "failed_permanent", ...(eventIds?.length ? { event_id: eventIds } : {}) }, { take: 500 })
   const requeue: any[] = []
@@ -529,7 +538,7 @@ export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: 
       if (fresh.status === "pending") healed.push(r.event_id)
     } else stillUnbuildable.push(r.event_id)
   }
-  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date() })))
+  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date(), ...(r.meta?.erp_not_ready_since ? { meta: withoutNotReadySince(r.meta) } : {}) })))
   return {
     requeued: requeue.length + healed.length, event_ids: [...requeue.map((r: any) => r.event_id), ...healed],
     ...(stillUnbuildable.length ? { still_unbuildable: stillUnbuildable } : {}),

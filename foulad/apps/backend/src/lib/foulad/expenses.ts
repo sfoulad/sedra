@@ -516,8 +516,9 @@ async function withCorrections(ctx: any, cursor?: string) {
   if (ctx.vendorId) return {}
   const found = await erpCorrections(ctx.container, ctx.tenantId, process.env, { cursor })
   if (!found) return {}
-  // An error is explicit (never an empty list); next_cursor pages through the rest with `erp_corrections_cursor`.
-  if (found.status === "error") return { erp_corrections: [], erp_corrections_error: found.reason }
+  // An error is explicit: the array is omitted (a client that ignores the error key must not read an empty list as clean).
+  // next_cursor pages through the rest with `erp_corrections_cursor`.
+  if (found.status === "error") return { erp_corrections_error: found.reason }
   return { erp_corrections: found.items.map((x) => ({ ...expenseView(x.row), erp_sync: x.erp_sync })), erp_corrections_next_cursor: found.next_cursor }
 }
 

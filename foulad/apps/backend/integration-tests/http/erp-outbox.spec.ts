@@ -182,7 +182,7 @@ medusaIntegrationTestRunner({
         const notReady = fake(() => ({ kind: "retryable", reason: "erp_not_ready", status: 503 }))
         await deliver(notReady.send)
         expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready" })
-        expect((await rows())[0].meta?.erp_not_ready_since).toBeUndefined()
+        expect((await rows())[0].meta?.erp_not_ready_since ?? null).toBeNull()
       })
 
       it("ERP unavailable: the row stays pending with exponential backoff and is retried when due", async () => {

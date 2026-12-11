@@ -382,7 +382,8 @@ describe("reconcile covers every expense (keyset pages) and reports the aggregat
   })
   it("a reconcile cursor that was not issued raises (it never silently restarts from the first page)", async () => {
     rows = []; expenses = [row()]
-    for (const cursor of ["garbage", Buffer.from(JSON.stringify(["x", 1])).toString("base64url"), Buffer.from("[]").toString("base64url")]) {
+    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url")
+    for (const cursor of ["garbage", enc(["x", 1]), Buffer.from("[]").toString("base64url"), enc(["2026-13-45 25:61:61+00", "exp_1"]), enc(["2026-02-30 10:00:00+00", "exp_1"]), enc(["2026-11-02 10:00:00+00; drop table x", "exp_1"]), enc(["2026-11-02 10:00:00+00", "exp 1'; --"]), enc(["2026-11-02 10:00:00+00", "exp_1", "extra"]), enc(["2026-11-02 10:00:00+00", ""])]) {
       await expect(reconcileExpenses(container(), { tenantId: "ten_1", cursor }, ON)).rejects.toMatchObject({ details: { reason: "invalid_cursor" } })
     }
   })
@@ -520,6 +521,11 @@ describe("a correction ERP has not accepted never reads as removed", () => {
     expect([...seen].sort()).toEqual(ids)
     expect(new Set(seen).size).toBe(ids.length)
     await expect(erpCorrections(container(), "ten_1", ON, { cursor: "not-a-cursor" })).rejects.toMatchObject({ details: { reason: "invalid_cursor" } })
+  })
+  it("a cursor the keyset issued is accepted (fraction and offset forms)", async () => {
+    for (const t of ["2026-11-05 10:00:00+00", "2026-11-05 10:00:00.123456+00", "2026-11-05T10:00:00.5Z", "2026-11-05 13:00:00.1+03:00"]) {
+      expect(await erpCorrections(container(), "ten_1", ON, { cursor: Buffer.from(JSON.stringify([t, "exp_01A"])).toString("base64url") })).toMatchObject({ status: "ok" })
+    }
   })
   it("a failed lookup is an explicit error state, never an empty list", async () => {
     await afterExpenseCreated(container(), x, row(), ON)

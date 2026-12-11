@@ -6,6 +6,7 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { deliverDue, retryFailedErpEvents, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { listExpenses } from "../../src/lib/foulad/expenses"
 import { classifyResponse } from "../../src/lib/foulad/erp/client"
 import { afterExpenseCreated, afterExpenseDeleted, afterExpenseUpdated, attachErpSync, erpCorrections, reconcileExpenses } from "../../src/lib/foulad/erp/expense-emit"
 
@@ -171,6 +172,37 @@ medusaIntegrationTestRunner({
           expect((await outbox(e.id))[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready_7d" })
           expect(await status(e)).toEqual({ status: "held", reason: "erp_unavailable" })
         })
+        it("the not-ready clock restarts: a requeued row is not held again at once, and any other answer clears it", async () => {
+          const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
+          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration_not_ready", event_id: ev.event_id } }))
+          await deliver(notReady.send)
+          expect(await deliver(notReady.send, later(24 * 8))).toMatchObject({ dead_lettered: 1 }) // held after the 7 days
+          await retryFailedErpEvents(c(), t.A.tenant.id, [`exp_${e.id}:recorded`], { env: ENV }) // the runbook requeue
+          expect((await outbox(e.id))[0].meta?.erp_not_ready_since ?? null).toBeNull()
+          expect(await deliver(notReady.send, later(24 * 8 + 1))).toMatchObject({ retrying: 1, dead_lettered: 0 }) // a fresh clock, not held again
+          expect(typeof (await outbox(e.id))[0].meta.erp_not_ready_since).toBe("string")
+          // any other answer (a plain 503) clears the clock
+          const plain = gateway((ev) => ({ status: 503, body: { ok: false, error: "busy, retry", event_id: ev.event_id } }))
+          await deliver(plain.send, later(24 * 8 + 3))
+          expect((await outbox(e.id))[0]).toMatchObject({ status: "pending", last_error_reason: "http_503" })
+          expect((await outbox(e.id))[0].meta?.erp_not_ready_since ?? null).toBeNull()
+        })
+      })
+      it("a failed corrections lookup omits the erp_corrections array and keeps only the error key", async () => {
+        const prev = { f: process.env.SEDRA_ERP_EXPENSE_EMITTER, d: process.env.SEDRA_DISABLE_ERP_SYNC }
+        process.env.SEDRA_ERP_EXPENSE_EMITTER = "1"; process.env.SEDRA_DISABLE_ERP_SYNC = ""
+        try {
+          const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
+          const container: any = { resolve: (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? { ...pg(), raw: (sql: string, a: any) => (String(sql).includes("e.deleted_at is not null") ? Promise.reject(new Error("db down")) : pg().raw(sql, a)), transaction: pg().transaction?.bind(pg()) } : c().resolve(k)) }
+          const out: any = await listExpenses({ container, tenantId: t.A.tenant.id, actor: { type: "user", id: "usr_it" } }, {})
+          expect(out.erp_corrections_error).toBe("erp_corrections_unavailable")
+          expect(out).not.toHaveProperty("erp_corrections")
+          const ok: any = await listExpenses({ container: c(), tenantId: t.A.tenant.id, actor: { type: "user", id: "usr_it" } }, {})
+          expect(ok.erp_corrections).toEqual([]); expect(ok).not.toHaveProperty("erp_corrections_error")
+        } finally {
+          if (prev.f === undefined) delete process.env.SEDRA_ERP_EXPENSE_EMITTER; else process.env.SEDRA_ERP_EXPENSE_EMITTER = prev.f
+          if (prev.d === undefined) delete process.env.SEDRA_DISABLE_ERP_SYNC; else process.env.SEDRA_DISABLE_ERP_SYNC = prev.d
+        }
       })
     })
   },

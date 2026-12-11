@@ -402,12 +402,21 @@ export async function attachErpSync<T extends { id: string }>(c: any, tenantId: 
 export type ReconcileOptions = { tenantId: string; dryRun?: boolean; limit?: number; cursor?: string | null; maxPages?: number }
 const RECON_SAMPLE = 50
 const encodeCursor = (createdAt: string, id: string) => Buffer.from(JSON.stringify([createdAt, id])).toString("base64url")
+/** A full Postgres timestamptz text (what the keyset issues): a real calendar date and time, optional fraction (up to 6 digits) and offset, nothing after. */
+function isCursorTime(v: unknown): v is string {
+  const m = typeof v === "string" ? /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)?$/.exec(v) : null
+  if (!m) return false
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number)
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && h < 24 && mi < 60 && se < 60
+}
+
 /** A cursor this module did not issue is an error, never a silent restart from the first page (that would re-scan and hide where the run stopped). */
 function decodeCursor(cursor?: string | null): [string, string] | null {
   if (!cursor) return null
   try {
     const v = JSON.parse(Buffer.from(cursor, "base64url").toString())
-    if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(v[0])) return [v[0], v[1]]
+    if (Array.isArray(v) && v.length === 2 && isCursorTime(v[0]) && typeof v[1] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v[1])) return [v[0], v[1]]
   } catch { /* falls through */ }
   throw new FouladError("invalid_input", "invalid cursor: resume with the next_cursor a previous run returned, or omit it to start from the first page", { reason: "invalid_cursor" })
 }
