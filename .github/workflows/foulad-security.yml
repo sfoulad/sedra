@@ -9,10 +9,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push supersedes the older run of the same pull request. Runs on foulad/main (push, schedule, dispatch) are keyed
+# by their commit, so a newer commit never cancels another commit's scan.
+concurrency:
+  group: foulad-security-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 jobs:
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -26,6 +32,7 @@ jobs:
   dependencies:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix: { app: [backend, mcp-gateway, storefront] }
@@ -39,6 +46,7 @@ jobs:
   codeql:
     name: CodeQL (Foulad code)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions: { security-events: write, contents: read, actions: read }
     steps:
       - uses: actions/checkout@v4

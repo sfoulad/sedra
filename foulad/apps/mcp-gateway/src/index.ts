@@ -24,7 +24,7 @@ export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
 import { withConsistentKv } from "./consistent-kv"
 import { gate, grantSeen, logGate, recordMiss, tokenEndpointGate } from "./bearer-check"
-import { countDo, countMiss, flushUsage, tokenCheckEvent } from "./monitor"
+import { capacityGate, countDo, countMiss, flushUsage, tokenCheckEvent } from "./monitor"
 
 export interface Env {
   MCP_OBJECT: DurableObjectNamespace
@@ -355,11 +355,12 @@ function buildGateway(env: Env) {
       }
       const found = await authorizationServer.validateToken<Props>(resource, token, env)
       if (!found) { countMiss(); await recordMiss(env, g.connection); await tokenCheckEvent(env, "miss", { request, connection: g.connection }) }
-      else { grantSeen(g.connection, g.grant); await logGate(env, request, g) }
+      else { grantSeen(g.connection, g.grant); await logGate(env, request, g); countDo(2, true) } // the MCP session object: binding check and the request
       return found
     }
     try {
       const cat = await new FouladApi(env.FOULAD_API_URL, token).catalog()
+      countDo(2, true)
       return { props: { apiToken: token, actorId: cat.actor.id, actorName: cat.actor.name }, audience: resource, scope: [] as string[] }
     } catch {
       return null
@@ -386,14 +387,16 @@ export default {
     const g = gateway
     // Usage counter for the daily Durable Object allowance alerts (monitor.ts), sent about once a minute.
     flushUsage(rawEnv, ctx)
+    // Hard stop at 100% of a daily allowance (monitor.ts): refuse NEW sessions (initialize without a session id) and new
+    // authorization claims; open sessions, token refreshes and every other request are never touched.
+    const full = capacityGate(request, rawEnv)
+    if (full) return full
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":
-        if (request.headers.has("authorization")) countDo(2) // the MCP session object: binding check and the request
         return g.mcp.fetch(request, env, ctx)
       case "prm_root":
       case "root":
-        if (request.headers.has("authorization")) countDo(2)
         return g.root.fetch(request, env, ctx)
       case "as": {
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
