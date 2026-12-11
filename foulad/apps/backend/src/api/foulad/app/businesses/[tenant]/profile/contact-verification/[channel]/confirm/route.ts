@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { tenantFor } from "../../../../../../../../../lib/foulad/tenant-access"
 import { appRoute } from "../../../../../../_route"
 import { confirmContactVerification } from "../../../../../../../../../lib/foulad/business-contact-otp"
 import { APP_CHECK_HEADER } from "../../../../../../../../../lib/foulad/shopper-phone/app-check"
@@ -12,5 +13,8 @@ import { APP_CHECK_HEADER } from "../../../../../../../../../lib/foulad/shopper-
 export const POST = appRoute({ limit: 20, body: z.object({
   code: z.string().max(10),
   verification_id: z.string().min(8).max(64).optional(),
-}).strict() }, async (req, b, ctx) =>
-  confirmContactVerification(req.scope, ctx!.actor, String(req.params.tenant), String(req.params.channel), { code: b.code, verification_id: b.verification_id ?? null }, { appCheckHeader: req.headers[APP_CHECK_HEADER] }))
+}).strict() }, async (req, b, ctx) => {
+  // Central business guard first (membership and role); the library checks again.
+  await tenantFor(req.scope, ctx!.actor, String(req.params.tenant), "manager")
+  return confirmContactVerification(req.scope, ctx!.actor, String(req.params.tenant), String(req.params.channel), { code: b.code, verification_id: b.verification_id ?? null }, { appCheckHeader: req.headers[APP_CHECK_HEADER] })
+})
