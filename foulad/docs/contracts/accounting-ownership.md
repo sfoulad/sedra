@@ -23,7 +23,7 @@ twice. Transport: [erp-gateway.md](erp-gateway.md). Sync status for the app: [ac
 | Record | System of record | Core's role |
 | --- | --- | --- |
 | Orders, payments, refunds, offline payment records | Core | Source facts; sent as `order.*`, `payment.*` events |
-| Expenses (amount, input VAT, supplier VAT number) | Core | Source fact; sent as `expense.recorded` |
+| Expenses (amount, input VAT, supplier VAT number) | Core | Source fact. Target design: sent as `expense.recorded`. Not yet implemented: Core has no emitter today, so expenses are not posted to the ERP ledger (see `expense-modernization-gap-assessment.md`) |
 | Sales invoices and credit notes (numbers, totals, VAT) | ERP | Lists from the outbox and feed, state via `reconcile`, PDF via `document` |
 | Issued invoice / credit note / receipt PDF | ERP renders once; Core stores the authoritative copy and hash | Archive and serve to permitted users |
 | Ledger, trial balance, P&L, balance sheet, cash flow | ERP | `report` reads only |
