@@ -91,13 +91,13 @@ defineCapability({
   preview: async (ctx, i) => {
     await assertScopedProduct(ctx, i.product_id)
     assertCurrencyPrecision(i.price, (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code, "price")
-    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i)
+    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i, undefined, !!ctx.vendorId)
     return { will_create: { product_id: i.product_id, title: i.title, options: i.options ?? "from title", price: i.price, sku: i.sku ?? null } }
   },
   handler: (ctx, i) => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
     const c = ctx.container
     await assertScopedProduct(ctx, i.product_id)
-    await assertIdentifiersUnique(c, ctx.tenantId!, i)
+    await assertIdentifiersUnique(c, ctx.tenantId!, i, undefined, !!ctx.vendorId)
     const { native, metadata } = splitIdentifiers(i)
     const product = await productWithOptions(c, i.product_id)
     if ((product.variants ?? []).length >= 100) throw new FouladError("invalid_input", "A product can have at most 100 variants")
@@ -136,7 +136,7 @@ defineCapability({
   apiClientApproval: { reason: "price changes", when: (_ctx, i) => i.price !== undefined },
   preview: async (ctx, i) => {
     const v = await variantOfTenant(ctx, i.id)
-    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i, i.id)
+    await assertIdentifiersUnique(ctx.container, ctx.tenantId!, i, i.id, !!ctx.vendorId)
     if (i.price === undefined) return { will_update: i }
     // A price change is shown to the approver with the current price (same shape as catalog.prices.bulk_update).
     const currency = (await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
@@ -147,7 +147,7 @@ defineCapability({
   handler: (ctx, i) => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
     const c = ctx.container
     const existing = await variantOfTenant(ctx, i.id)
-    await assertIdentifiersUnique(c, ctx.tenantId!, i, i.id)
+    await assertIdentifiersUnique(c, ctx.tenantId!, i, i.id, !!ctx.vendorId)
     const currency = (await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)).default_currency_code
     const stored = i.price !== undefined ? await currentPrice(ctx, i.id, currency) : null
     assertChangedCurrencyPrecision(i.price, stored, currency, "price") // only a changed price is checked; an unchanged legacy price never fails
