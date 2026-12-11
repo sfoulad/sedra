@@ -241,5 +241,13 @@ session; the SessionStart hook runs too late. The setup script:
 - adds it as the `sedra` marketplace and installs the five enabled plugins at user scope;
 - never fails the setup, and logs to `/tmp/sedra-skills-setup.log`.
 
+The setup script also installs `claude-security@claude-plugins-official` (verified 0.13.1, Live scan view off) and copies
+`session-start.sh` and `dev-secrets.sh` from a pinned `foulad/main` commit (read from git objects, never from the working tree)
+to the root-owned, read-only `/opt/sedra-bootstrap`. The SessionStart hook in `.claude/settings.json` runs only that copy; if it
+is absent the hook prints one line and starts nothing, so a branch cannot change what runs at session start. After this
+script changes under `foulad/tools/cloud/`, update the pinned commit in the setup script (reviewed change), because the
+checked-out copy is no longer what runs. The script still executes repository code that the backend itself needs (npm
+scripts, `medusa`, `qa-fixtures.mjs`) against the local database only, behind the pinned local-only guards.
+
 The SessionStart hook prints `Sedra skills: N/5 pinned plugins installed (v1.14.0)` as the evidence a fresh session
 records. `sedra-apple` is not enabled for this repository.
