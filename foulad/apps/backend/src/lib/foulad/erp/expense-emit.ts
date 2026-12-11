@@ -402,9 +402,14 @@ export async function attachErpSync<T extends { id: string }>(c: any, tenantId: 
 export type ReconcileOptions = { tenantId: string; dryRun?: boolean; limit?: number; cursor?: string | null; maxPages?: number }
 const RECON_SAMPLE = 50
 const encodeCursor = (createdAt: string, id: string) => Buffer.from(JSON.stringify([createdAt, id])).toString("base64url")
+/** A cursor this module did not issue is an error, never a silent restart from the first page (that would re-scan and hide where the run stopped). */
 function decodeCursor(cursor?: string | null): [string, string] | null {
   if (!cursor) return null
-  try { const v = JSON.parse(Buffer.from(cursor, "base64url").toString()); return typeof v?.[0] === "string" && typeof v?.[1] === "string" ? [v[0], v[1]] : null } catch { return null }
+  try {
+    const v = JSON.parse(Buffer.from(cursor, "base64url").toString())
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(v[0])) return [v[0], v[1]]
+  } catch { /* falls through */ }
+  throw new FouladError("invalid_input", "invalid cursor: resume with the next_cursor a previous run returned, or omit it to start from the first page", { reason: "invalid_cursor" })
 }
 
 /**
@@ -485,23 +490,40 @@ export async function reconcileExpenses(c: any, o: ReconcileOptions, env: NodeJS
   return summary
 }
 
+export type ErpCorrectionsPage =
+  | { status: "ok"; items: Array<{ row: any; erp_sync: ExpenseSync }>; next_cursor: string | null }
+  | { status: "error"; reason: "erp_corrections_unavailable" }
+
 /**
  * Deleted-in-Core expenses whose ledger reversal ERP has not accepted (pending, held or not yet enqueued), with their sync status, so they stay
- * discoverable: the expense list returns them additively as `erp_corrections`. Null with the emitter off or without a ledger (the field is then absent).
+ * discoverable: the expense list returns them additively as `erp_corrections`. Paged by keyset (deleted_at, id), newest first: `limit` is the page
+ * size (1 to 200, default 200) and `next_cursor` resumes. Null with the emitter off or without a ledger (the field is then absent). A failed
+ * lookup returns an explicit error state, never an empty list (an empty list would read as "nothing diverges"); a cursor not issued here raises.
  */
-export async function erpCorrections(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env, limit = 200): Promise<Array<{ row: any; erp_sync: ExpenseSync }> | null> {
+export async function erpCorrections(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env, o: { limit?: number; cursor?: string | null } = {}): Promise<ErpCorrectionsPage | null> {
   if (!expenseEmitterEnabled(env)) return null
+  const limit = Math.min(Math.max(o.limit ?? 200, 1), 200)
+  const after = decodeCursor(o.cursor)
   try {
     if (!(await erpBusinessOf(c, tenantId))) return null
     const { rows: exps } = await pg(c).raw(
-      `select e.* from foulad_expense e where e.tenant_id = ? and e.vendor_id is null and coalesce(e.source, 'manual') = 'manual' and e.deleted_at is not null
+      `select e.*, e.deleted_at::text as deleted_at_key from foulad_expense e where e.tenant_id = ? and e.vendor_id is null and coalesce(e.source, 'manual') = 'manual' and e.deleted_at is not null
+          ${after ? "and (e.deleted_at, e.id) < (?::timestamptz, ?)" : ""}
           and exists (select 1 from foulad_erp_outbox o where o.tenant_id = e.tenant_id and o.source_id = e.id and o.type = 'expense.recorded' and o.status in ('pending', 'sent', 'applied') and o.deleted_at is null)
           and not exists (select 1 from foulad_erp_outbox r where r.tenant_id = e.tenant_id and r.source_id = e.id and r.type = 'expense.reversed' and r.status = 'applied' and r.deleted_at is null)
-        order by e.deleted_at desc limit ?`, [tenantId, limit])
-    const byId = await outboxRowsOf(c, tenantId, exps.map((e: any) => e.id))
-    return exps.map((row: any) => ({ row, erp_sync: syncStatusOf(row, byId.get(row.id)) })).filter((x: any) => x.erp_sync.correction)
-  } catch {
-    return null
+        order by e.deleted_at desc, e.id desc limit ?`, [tenantId, ...(after ?? []), limit + 1])
+    const more = exps.length > limit
+    const page = more ? exps.slice(0, limit) : exps
+    const byId = await outboxRowsOf(c, tenantId, page.map((e: any) => e.id))
+    const last = page[page.length - 1]
+    return {
+      status: "ok",
+      items: page.map((row: any) => ({ row, erp_sync: syncStatusOf(row, byId.get(row.id)) })).filter((x: any) => x.erp_sync.correction),
+      next_cursor: more && last ? encodeCursor(String(last.deleted_at_key), last.id) : null,
+    }
+  } catch (err) {
+    console.error(`[erp-expense] erp_corrections lookup failed: ${(err as Error)?.message ?? err}`)
+    return { status: "error", reason: "erp_corrections_unavailable" }
   }
 }
 

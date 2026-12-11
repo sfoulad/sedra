@@ -40,7 +40,7 @@ medusaIntegrationTestRunner({
       const refuse = (ev: any, code: string) => ({ status: 422, body: { ok: false, error: "rejected", detail: "refused", event_id: ev.event_id, code } })
       const gateway = (answer: (ev: any, n: number) => { status: number; body: any }) => {
         const calls: string[] = []
-        const send: Sender = async (_cfg, _biz, req) => { calls.push(String(req.event.event_id)); return classifyResponse(...(Object.values(answer(req.event, calls.filter((i) => i === req.event.event_id).length)) as [number, any])) }
+        const send: Sender = async (_cfg, _biz, req) => { calls.push(String(req.event.event_id)); const r = answer(req.event, calls.filter((i) => i === req.event.event_id).length); return classifyResponse(r.status, r.body, req.event.type) }
         return { calls, send }
       }
       const deliver = (send: Sender, now?: Date) => deliverDue(c(), { env: ENV, config: CFG, send, ...(now ? { now } : {}) })
@@ -109,13 +109,13 @@ medusaIntegrationTestRunner({
         await deliver(gateway((ev) => refuse(ev, "already_reversed")).send)
         const held = { status: "held", reason: "already_reversed", correction: "reversal_held" }
         expect(await status(gone)).toEqual(held)
-        expect((await erpCorrections(c(), t.A.tenant.id, ENV))?.map((i: any) => ({ id: i.row.id, ...i.erp_sync }))).toEqual([{ id: e.id, ...held }])
+        expect(((await erpCorrections(c(), t.A.tenant.id, ENV)) as any)?.items.map((i: any) => ({ id: i.row.id, ...i.erp_sync }))).toEqual([{ id: e.id, ...held }])
         expect(await reconcileExpenses(c(), { tenantId: t.A.tenant.id, dryRun: false }, ENV)).toMatchObject({ held: 1, gaps: 0, enqueued: 0, corrections: { reversal_held: 1 } })
         await afterExpenseDeleted(c(), x(), gone, ENV) // replay
         await retryFailedErpEvents(c(), t.A.tenant.id, [`exp_${e.id}:deleted`], { env: ENV })
         await deliver(gateway((ev) => ok(ev)).send)
         expect(await status(gone)).toEqual({ status: "synced", reason: null })
-        expect(await erpCorrections(c(), t.A.tenant.id, ENV)).toEqual([])
+        expect(await erpCorrections(c(), t.A.tenant.id, ENV)).toEqual({ status: "ok", items: [], next_cursor: null })
         expect((await outbox(e.id)).filter((r: any) => r.type === "expense.reversed")).toHaveLength(1)
       })
 
@@ -157,6 +157,18 @@ medusaIntegrationTestRunner({
           const plain = gateway((ev) => ({ status: 503, body: { ok: false, error: "busy, retry", event_id: ev.event_id } }))
           expect(await deliver(plain.send, later(3))).toMatchObject({ dead_lettered: 1 })
           expect((await outbox(e.id))[0]).toMatchObject({ event_id: id, status: "failed_permanent", last_error_reason: "retries_exhausted:http_503" })
+          expect(await status(e)).toEqual({ status: "held", reason: "erp_unavailable" })
+        })
+        it("erp_not_ready is capped at 7 days: the row is then held and reads erp_unavailable, and the cap never counts a fresh row", async () => {
+          const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
+          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration_not_ready", event_id: ev.event_id } }))
+          expect(await deliver(notReady.send)).toMatchObject({ retrying: 1, dead_lettered: 0 })
+          const first = (await outbox(e.id))[0]
+          expect(typeof first.meta?.erp_not_ready_since).toBe("string") // stamped once, at the first not-ready answer
+          expect(await deliver(notReady.send, later(24 * 6))).toMatchObject({ retrying: 1, dead_lettered: 0 }) // day 6: still retrying
+          expect((await outbox(e.id))[0].meta.erp_not_ready_since).toBe(first.meta.erp_not_ready_since) // not re-stamped
+          expect(await deliver(notReady.send, later(24 * 7 + 1))).toMatchObject({ dead_lettered: 1 })
+          expect((await outbox(e.id))[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready_7d" })
           expect(await status(e)).toEqual({ status: "held", reason: "erp_unavailable" })
         })
       })

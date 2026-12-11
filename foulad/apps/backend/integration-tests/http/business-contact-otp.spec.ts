@@ -216,6 +216,27 @@ medusaIntegrationTestRunner({
           expect((await contactVerificationView(c, shop.tenant.id)).email.verified).toBe(false)
         })
 
+        it("clearing verified state is part of the contact change: when it fails the change fails visibly and nothing changes", async () => {
+          const c = getContainer()
+          const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+          await start(owner(), "email"); await confirm(owner(), "email", { code: lastCode() })
+          await pg.raw(`alter table foulad_business_contact_verification rename to foulad_bcv_tmp`)
+          try {
+            await expect(setContact(shop.tenant.id, { email: "changed@shop.example" })).rejects.toBeDefined()
+          } finally {
+            await pg.raw(`alter table foulad_bcv_tmp rename to foulad_business_contact_verification`)
+          }
+          expect((await profileView(c, shop.tenant.id)).contact.email.value).toBe("team@shop.example")
+          expect((await contactVerificationView(c, shop.tenant.id)).email.verified).toBe(true)
+        })
+
+        it("with both flags off the profile read carries an empty, unavailable state", async () => {
+          process.env.SEDRA_BUSINESS_EMAIL_OTP = "0"; process.env.SEDRA_BUSINESS_PHONE_OTP = "0"
+          try {
+            expect((await profileView(getContainer(), shop.tenant.id)).contact_verification).toMatchObject({ phone: { available: false, verified: false }, email: { available: false, verified: false } })
+          } finally { process.env.SEDRA_BUSINESS_EMAIL_OTP = "1"; process.env.SEDRA_BUSINESS_PHONE_OTP = "1" }
+        })
+
         it("a code sent to the old address cannot verify a changed contact", async () => {
           await start(owner(), "email"); const code = lastCode()
           await setContact(shop.tenant.id, { email: "other@shop.example" })

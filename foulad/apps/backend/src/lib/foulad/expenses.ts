@@ -482,7 +482,7 @@ export async function expenseAttachment(ctx: { container: C; tenantId: string; v
   return { content_type: a.content_type, filename: a.filename, body: Buffer.from(a.data_base64, "base64") }
 }
 
-export type ExpenseListFilters = { from_date?: string; to_date?: string; category?: ExpenseCategory; payment_method?: ExpensePaymentMethod; limit?: number; cursor?: string }
+export type ExpenseListFilters = { from_date?: string; to_date?: string; category?: ExpenseCategory; payment_method?: ExpensePaymentMethod; limit?: number; cursor?: string; erp_corrections_cursor?: string }
 
 function decodeCursor(cursor?: string) {
   if (!cursor) return 0
@@ -508,14 +508,17 @@ export async function listExpenses(ctx: any, f: ExpenseListFilters) {
     totals: { by_currency: totals.map((x) => ({ currency_code: x.currency_code, count: x.count, ...totalsWithVat(x.total, x.recoverable_vat, x.non_recoverable_vat, x.currency_code) })) },
     expenses: await attachErpSync(ctx.container, ctx.tenantId, rows, rows.map(expenseView)),
     // Additive, only while the emitter is on: deleted expenses whose ledger reversal ERP has not accepted stay discoverable here.
-    ...(await withCorrections(ctx)),
+    ...(await withCorrections(ctx, f.erp_corrections_cursor)),
   }
 }
 
-async function withCorrections(ctx: any) {
+async function withCorrections(ctx: any, cursor?: string) {
   if (ctx.vendorId) return {}
-  const found = await erpCorrections(ctx.container, ctx.tenantId)
-  return found ? { erp_corrections: found.map((x) => ({ ...expenseView(x.row), erp_sync: x.erp_sync })) } : {}
+  const found = await erpCorrections(ctx.container, ctx.tenantId, process.env, { cursor })
+  if (!found) return {}
+  // An error is explicit (never an empty list); next_cursor pages through the rest with `erp_corrections_cursor`.
+  if (found.status === "error") return { erp_corrections: [], erp_corrections_error: found.reason }
+  return { erp_corrections: found.items.map((x) => ({ ...expenseView(x.row), erp_sync: x.erp_sync })), erp_corrections_next_cursor: found.next_cursor }
 }
 
 type SqlWhere = { first?: string; last?: string; category?: string; payment_method?: string; currency?: string }

@@ -13,7 +13,7 @@ export const GET = appRoute({ limit: 60 }, async (req, _b, ctx) => {
   const s = (v: any) => (typeof v === "string" && v ? v : undefined)
   return runCap(req, ctx, "finance.expenses.list", {
     from_date: s(q.from_date), to_date: s(q.to_date), category: s(q.category), payment_method: s(q.payment_method),
-    limit: q.limit !== undefined ? Number(q.limit) : undefined, cursor: s(q.cursor),
+    limit: q.limit !== undefined ? Number(q.limit) : undefined, cursor: s(q.cursor), erp_corrections_cursor: s(q.erp_corrections_cursor),
   })
 })
 

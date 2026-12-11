@@ -199,15 +199,17 @@ export async function updateProfile(c: C, tenantId: string, a: ProfileAuthor, p:
     }
     // provenance is a JSON object: the module merges it, so each write replaces only the keys it touches.
     const provenance = Object.fromEntries(keys.map((k) => [k, entry]))
+    // A changed phone or email is no longer the verified one (business-contact-otp.ts). Cleared BEFORE the contact is
+    // written and never swallowed: if clearing fails the change fails visibly and nothing was changed; if the write
+    // then fails, the contact is merely unverified (the safe direction).
+    if (rest.contact && (rest.contact.phone !== undefined || rest.contact.email !== undefined)) {
+      await require("./business-contact-otp").clearOnContactChange(c, tenantId, { phone: rest.contact.phone, email: rest.contact.email })
+    }
     await svc(c).updateBusinessProfiles({ id: row.id, ...cols, provenance })
     if (rest.social !== undefined) {
       // JSON merge would keep removed links: write the social column as a whole document.
       await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_business_profile set social = ?::jsonb, updated_at = now() where id = ?`, [cols.social === null ? null : JSON.stringify(cols.social), row.id])
     }
-  }
-  // A changed phone or email is no longer the verified one (business-contact-otp.ts; additive signal, best effort).
-  if (rest.contact && (rest.contact.phone !== undefined || rest.contact.email !== undefined)) {
-    await require("./business-contact-otp").clearOnContactChange(c, tenantId, { phone: rest.contact.phone, email: rest.contact.email }).catch(() => undefined)
   }
   // The ledger's merchant profile uses these fields: a waiting ledger is checked at once (best effort, never fails the save).
   if (keys.length) await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "profile_updated")
