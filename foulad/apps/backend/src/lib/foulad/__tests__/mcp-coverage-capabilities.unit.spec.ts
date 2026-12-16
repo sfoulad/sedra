@@ -38,10 +38,10 @@ const ROWS: Row[] = [
   { name: "finance.quotations.list", scope: "reports:read", minRole: "operator", kind: "read", untrusted: true, route: "GET finance/quotations" },
   { name: "finance.quotations.get", scope: "reports:read", minRole: "operator", kind: "read", untrusted: true, route: "GET finance/quotations/[id]" },
   { name: "finance.quotations.pdf", scope: "reports:read", minRole: "operator", kind: "read", untrusted: false, route: "GET finance/quotations/[id]/pdf" },
-  { name: "finance.quotations.save", scope: "orders:write", minRole: "viewer", permission: "quotations.manage", kind: "direct_write", untrusted: true, route: "POST finance/quotations" },
-  { name: "finance.quotations.lost", scope: "orders:write", minRole: "viewer", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/lost" },
-  { name: "finance.quotations.convert", scope: "orders:write", minRole: "viewer", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/convert" },
-  { name: "finance.quotations.send", scope: "orders:write", minRole: "viewer", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/send" },
+  { name: "finance.quotations.save", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: true, route: "POST finance/quotations" },
+  { name: "finance.quotations.lost", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/lost" },
+  { name: "finance.quotations.convert", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/convert" },
+  { name: "finance.quotations.send", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/send" },
   { name: "media.library.search", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
   { name: "media.library.get", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
 ]
@@ -282,7 +282,7 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
     if (r.permission) {
       it(`a person without ${r.permission} is refused; the permission is not needed to propose as an AI assistant`, async () => {
         const { c } = world()
-        const withheld = ROLE_ORDER.filter((x) => x !== "owner" && ROLE_ORDER.indexOf(x) < ROLE_ORDER.indexOf(require("../permissions").PERMISSIONS[r.permission!].default_min_role))
+        const withheld = ROLE_ORDER.filter((x) => x !== "owner" && ROLE_ORDER.indexOf(x) >= ROLE_ORDER.indexOf(r.minRole) && ROLE_ORDER.indexOf(x) < ROLE_ORDER.indexOf(require("../permissions").PERMISSIONS[r.permission!].default_min_role))
         for (const role of withheld) {
           const res: any = await invoke(c, person(role), { capability: r.name, tenant: "ten_a", input, idempotency_key: key() }, { channel: "app" })
           expect(res.ok).toBe(false)
@@ -294,6 +294,27 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
         expect(res.status).toBe("success")
       })
     }
+  })
+})
+
+describe("quotation writes: the role is the AI gate (machineAccess skips the permission)", () => {
+  const writes = ["finance.quotations.save", "finance.quotations.lost", "finance.quotations.convert", "finance.quotations.send"]
+  it.each(writes)("%s: a viewer-seat AI credential is refused and nothing runs; an operator seat is accepted", async (name) => {
+    const cap = getCapability(name)!
+    const handler = jest.spyOn(cap, "handler").mockResolvedValue({ stubbed: true })
+    const preview = jest.spyOn(cap, "preview").mockResolvedValue({ stubbed_preview: true })
+    const { c } = world()
+    const req = { capability: name, tenant: "ten_a", input: INPUT[name], idempotency_key: key() }
+    const denied: any = await invoke(c, ai("orders:write", "viewer"), req, { channel: "mcp" })
+    expect([denied.ok, denied.error.code]).toEqual([false, "tenant_forbidden"])
+    expect(handler).not.toHaveBeenCalled()
+    const ok: any = await invoke(c, ai("orders:write", "operator"), { ...req, idempotency_key: key() }, { channel: "mcp" })
+    expect(ok.ok).toBe(true)
+    // Sending is the only one an assistant cannot complete: it becomes an approval request.
+    expect(ok.status).toBe(name === "finance.quotations.send" ? "pending_approval" : "success")
+    expect(handler).toHaveBeenCalledTimes(name === "finance.quotations.send" ? 0 : 1)
+    handler.mockRestore()
+    preview.mockRestore()
   })
 })
 

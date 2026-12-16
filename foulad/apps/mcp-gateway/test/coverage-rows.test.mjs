@@ -5,7 +5,7 @@
  */
 import test from "node:test"
 import assert from "node:assert/strict"
-import { mcpCapabilities, toInvokeBody, toMcpTool, toolName } from "../src/tools.ts"
+import { mcpCapabilities, toInvokeBody, toMcpTool, toToolResult, toolName } from "../src/tools.ts"
 
 const IDEM = "idem-12345678"
 
@@ -43,6 +43,12 @@ test("quotation send: the call only creates an approval request; direct writes c
   const send = toMcpTool(d("finance.quotations.send", { requires_approval: false }))
   // Core marks partial approval (apiClientApproval) in the pipeline, not in the descriptor: the tool is a write with dry_run and a key.
   assert.ok(send.inputSchema.required.includes("idempotency_key"))
+  // Core answers an assistant's send with pending_approval (202): the tool result is a success that says nothing was sent yet.
+  const pending = toToolResult({ ok: true, status: "pending_approval", capability: "finance.quotations.send", approval_id: "apr_1", data: { message: "A human with manager or owner role must approve this in the Sedra app before it runs." } }, false)
+  assert.equal(pending.isError, false)
+  assert.equal(pending.structuredContent.status, "pending_approval")
+  assert.equal(pending.structuredContent.approval_id, "apr_1")
+  assert.match(pending.content[0].text, /"status":"pending_approval"/)
   for (const n of DIRECT) assert.doesNotMatch(toMcpTool(d(n)).description, /Proposal only|approval request/)
 })
 
