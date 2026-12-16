@@ -18,6 +18,7 @@ import { installWriteGuard, isLocalBase, isPermanentQaBusiness } from "./qa-allo
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
+import { devSecret, signInHint } from "./lib/dev-secret.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE = path.join(HERE, "compat-baseline.json")
@@ -58,8 +59,8 @@ async function http(p, { token, pk, method = "GET", body } = {}) {
   throw new Error(`${p} stayed rate limited`)
 }
 // The seeded test platform administrator (CI) comes first; developer sign-in is the local fallback.
-const sign = (await seededPlatformAdmin(BASE, process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), SUPER)) ?? await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
-if (!sign.access_token) { console.error("sign-in failed", sign); process.exit(1) }
+const sign = (await seededPlatformAdmin(BASE, process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), SUPER)) ?? await fetch(BASE + "/sedra/app/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: devSecret(BASE), email: SUPER, device_name: "compat-check" }) }).then((r) => r.json())
+if (!sign.access_token) { console.error("sign-in failed", sign?.error?.code ?? "", sign?.error?.message ?? "", signInHint(sign?.error?.code === "unauthenticated" ? 401 : 0, sign)); process.exit(1) }
 const tok = sign.access_token
 
 /** Endpoints the Sedra apps, storefronts and integrations read. Keep in step with the apps' dependency lists. */

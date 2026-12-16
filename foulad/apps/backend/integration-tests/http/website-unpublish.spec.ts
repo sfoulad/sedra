@@ -112,6 +112,9 @@ medusaIntegrationTestRunner({
         expect(s.status).toBe(200)
         expect(s.data.site).toMatchObject({ mode: "unpublished", published_state: "unpublished", config: null, unavailable: { branding: { store_name: expect.anything() } } })
         expect(JSON.stringify(s.data.site)).not.toContain("unpublished draft edit")
+        // docs/contracts/business-profile.md: `site.business` rides along in every mode, the closed state included
+        // (core-acceptance "business profile ... store payload" reads it on qa-shop).
+        expect(s.data.site.business).toMatchObject({ trading_name: { en: "Off Co" } })
         // A preview link still shows the draft to the team.
         const pv = (await api.post(`${P("offco")}/preview-token`, {}, H(ctx.tok_manager))).data
         const tok = pv.preview_url ? new URL(pv.preview_url).searchParams.get("preview") : null

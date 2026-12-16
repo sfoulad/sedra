@@ -430,6 +430,9 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const pc = pub?.contact ?? {}
     return {
       mode: "unpublished", published_state: "unpublished", theme: themePayload(theme, site.theme_version), config: null,
+      // The public profile rides along in every mode (docs/contracts/business-profile.md), the closed state included; omitted
+      // only when the profile cannot be read (never breaks the closed page).
+      ...(pub ? { business: pub } : {}),
       unavailable: {
         since: new Date(site.unpublished_at).toISOString(),
         branding: { store_name: pub?.trading_name ?? cfg?.branding?.store_name ?? null, logo_url: pub?.logo_url ?? cfg?.branding?.logo_url ?? null },
