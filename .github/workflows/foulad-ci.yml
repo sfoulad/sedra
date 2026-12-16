@@ -200,12 +200,21 @@ jobs:
         run: npx tsc --noEmit
       # Parallel jest workers: stable (repeated runs, no failures) and about twice as fast as --runInBand on 4 vCPUs.
       - name: Unit tests
-        run: npm run test:unit:ci
+        run: npm run test:unit:ci -- --json --outputFile="$RUNNER_TEMP/unit.json"
       - name: Integration shards cover every spec exactly once (deterministic assignment)
         run: node ../../tools/ops/check-integration-shards.mjs 4
       - name: Changelog fragments fold into the changelog (offline)
         working-directory: ${{ github.workspace }}
         run: node --test foulad/tools/ops/changelog-collect.test.mjs
+      - name: QA evidence recorder guards (offline)
+        working-directory: ${{ github.workspace }}
+        run: node --test foulad/tools/ops/qa-evidence.test.mjs
+      # Only a push to foulad/main keeps the unit result for the qa-evidence job; pull requests upload nothing.
+      - name: Keep the unit result (foulad/main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with: { name: jest-unit, path: "${{ runner.temp }}/unit.json", retention-days: 7, if-no-files-found: error }
 
   backend-integration:
     name: backend-integration (shard ${{ matrix.shard }}/4)
@@ -259,7 +268,12 @@ jobs:
       # The integration runner loads the application from src (no build needed). Scheduled jobs are off in the test server
       # (integration-tests/setup.js sets SEDRA_DISABLE_SCHEDULED_JOBS=1; a production runtime ignores it).
       - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/4
-        run: npm run test:integration:http -- --shard=${{ matrix.shard }}/4
+        run: npm run test:integration:http -- --shard=${{ matrix.shard }}/4 --json --outputFile="$RUNNER_TEMP/integration-${{ matrix.shard }}.json"
+      - name: Keep the shard result (foulad/main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with: { name: "jest-integration-${{ matrix.shard }}", path: "${{ runner.temp }}/integration-${{ matrix.shard }}.json", retention-days: 7, if-no-files-found: error }
 
   backend-acceptance:
     name: backend-acceptance
@@ -411,6 +425,37 @@ jobs:
       - uses: actions/checkout@v4
       - name: Reproducible container build
         run: docker build -t foulad-os-backend:ci foulad/apps/backend
+
+  # Quality-gates evidence from SUCCESSFUL runs on foulad/main only: unit tests and all four integration shards, each
+  # result produced by `jest --json`. It turns them into registry-ready result records (artifact `qa-evidence`) with
+  # foulad/tools/ops/qa-evidence.mjs, which refuses anything but a green push to foulad/main. This job has read-only
+  # contents, no secret and no registry access, and it is not in `ci-required` (advisory). Publishing the records to
+  # sfoulad/sedra-internal-contracts qa/evidence.jsonl is a separate, not yet enabled step (it needs the GitHub App
+  # token; see foulad/changelog.d/qa-evidence-from-jest.md).
+  qa-evidence:
+    name: qa-evidence
+    needs: [backend-build, backend-integration]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main' && needs.backend-build.result == 'success' && needs.backend-integration.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Advisory until the first foulad/main run is confirmed: a failure here must not turn ci-required red.
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "jest-*", path: results }
+      - name: Result records (green foulad/main push only; the script refuses anything else)
+        run: |
+          mkdir -p evidence
+          node foulad/tools/ops/qa-evidence.mjs --suite backend-unit --context ci --checkout . --commit "$GITHUB_SHA" \
+            --jest-json results/jest-unit/unit.json --expect-files 1 --emit evidence/backend-unit.json
+          node foulad/tools/ops/qa-evidence.mjs --suite backend-http-integration --context ci --checkout . --commit "$GITHUB_SHA" \
+            --jest-json results/jest-integration-*/integration-*.json --expect-files 4 --emit evidence/backend-http-integration.json
+      - uses: actions/upload-artifact@v4
+        with: { name: qa-evidence, path: evidence, retention-days: 30, if-no-files-found: error }
 
   # The single check to require in branch protection. Runs always. A needed job may be skipped only when the `changes`
   # job succeeded and said that component has nothing to run; anything failed or cancelled fails this check, and so does
