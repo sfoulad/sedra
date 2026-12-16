@@ -127,18 +127,22 @@ one live read of Core's storefront state before it renders or serves anything, *
   `commercialState` answer `can_transact: false` with reason `business_suspended`, on every channel, whatever its
   verification says (a suspended business with a verified row cannot complete a cart or create a payment session with
   its publishable key). Fails closed: any other status value is refused too. Every other Store API read of a suspended
-  business is already a 403 (`storeTenant`). Publishable keys and the sales-channel link are NOT revoked on suspension (no
-  other layer covers checkout), so `commercialState` is the layer that does.
+  business is already a 403 (`storeTenant`). Checked in code: suspending a business (`POST /admin/tenants/:id`, and the QA clean-up in `onboarding/qa.ts`) only sets
+  `tenant.status`; it does not revoke the publishable key or unlink the sales channel, so no other layer stopped the
+  native Medusa checkout routes before this change, and `commercialState` (through `commercialCartGuard`, which also covers
+  the sandbox, test-checkout and booking-deposit paths) is the layer that does. Open question for the owner: a cart whose
+  payment was authorized before the suspension is now refused at completion (as it already is for a lock), so that shopper
+  can be charged without an order.
 - Prices, stock and checkout eligibility stay live: the gate adds to, and does not replace, the live stock read, the
   checkout POST handlers' live delivery read and Core's own checks on every cart and checkout call.
-- `never_published`: rendered as before with every read live (there is no published site to hide).
+- `never_published`: rendered as before with every read live (there is no published site to hide). **Open owner decision (review item N5, not changed here):** such a site still renders a full public storefront and Core takes its orders; the review recommends treating it as offline except preview, QA and the owner address.
 
 **How.** The state is `{ state, cache_version, live_version }` and nothing else: no `can_transact`, no lock reason, no
 verification status. `live_version` is an HMAC-SHA256 (32 hex characters) of the live parts (publication, lock, verification
 status, business status) under a key derived from the server secret `APP_JWT_SECRET` (else `JWT_SECRET`) with the label
 `sedra-storefront-live-version-v1`, so the lock and verification status cannot be recovered from it offline. No new
-environment variable: it reuses a secret that is already required. Without either secret in production the route fails
-closed (503 `unavailable`, reason `storefront_state_unconfigured`); rotating the secret changes every version once (a
+environment variable: it reuses a secret that is already required. Without either secret and with `NODE_ENV=production` the route fails
+closed (503 `unavailable`, reason `storefront_state_unconfigured`); otherwise the repository's development fallback key applies (public, as in the other places that derive keys from these secrets), so a non-production deployment without the secrets has no secrecy for this value; rotating the secret changes every version once (a
 cache miss, nothing else). The Worker keys its cached tenant, site, verification, categories, products
 and delivery reads with it (with the HTML cache on, with `cache_version`, which includes it), so after any change those
 reads are fresh at once while unchanged ones stay cached. The gate answer itself is never cached at the edge or in the
@@ -186,7 +190,9 @@ one per read.
 **No per-IP limit on live tenant reads.** `GET /store/sedra/tenant` is no longer limited per shopper IP unless the caller
 asks for the stamp (`?stamp=1`, which the Worker never does): shoppers behind one carrier NAT or office address are never
 429 at checkout. Without the stamp the read only has a per-publishable-key ceiling of 3000 a minute per Core process, which
-no normal store reaches (`TENANT_KEY_LIMIT`).
+no normal store reaches (`TENANT_KEY_LIMIT`). Trade-off: the publishable key is public, so a caller that sends about 50
+requests a second with it can make that business's live tenant reads (checkout included) answer 429 on that Core process for
+the rest of the minute; this ceiling bounds abuse of the route, it is not a defence against a determined caller (Cloudflare in front of Core is).
 
 **Deploy order.** The route exists only in the Core that contains this change. A Worker deployed before Core has it
 answers 404 to the gate and takes its storefront offline (fail closed). Deploy Core first, check the route (`GET

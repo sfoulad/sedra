@@ -93,7 +93,7 @@ cannot read it shows the store-offline 503, so the order matters.
   `Cache-Control: no-store`. A suspended business answers 403 (its storefront is then the 503 by design).
 - **Watch:** the request log line has `gate` (`live`, `unpublished`, `never_published`, `unreadable`); a rise in `unreadable`
   after a deploy means Core or the route is not reachable. Core's 503 reasons: `storefront_state_timeout`,
-  `storefront_state_busy`.
+  `storefront_state_busy`, `storefront_state_unconfigured` (production without `APP_JWT_SECRET` or `JWT_SECRET`).
 - **Rollback:** roll back the Workers first, then Core (an older Worker does not call the route). Rolling back Core alone
   takes every storefront offline.
 - **Not an incident:** an unpublish or suspension showing on the next request; a lock leaving the site online.

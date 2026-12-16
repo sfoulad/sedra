@@ -108,11 +108,15 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
   try {
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
     if (!cartId) {
-      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start.
+      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start, and a
+      // suspended business takes no deposit payment session at all (the verification lock is enforced when the booking is held).
       const providerId = String((req.body as any)?.provider_id ?? "")
-      if (req.path.includes("/payment-sessions") && isSandboxProvider(providerId)) {
+      if (req.path.includes("/payment-sessions")) {
         const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
-        if (b) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+        if (b) {
+          if (isSandboxProvider(providerId)) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+          await assertTenantsActive(req.scope, [b.tenant_id], "booking")
+        }
       }
       return next()
     }

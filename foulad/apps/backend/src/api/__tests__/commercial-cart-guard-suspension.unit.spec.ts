@@ -29,6 +29,8 @@ let verification: any
 let policyReads = 0
 let tenantReads = 0
 let cartExtra: any = {}
+let cartOfCollection: string | null = "cart_1"
+let booking: any = null
 
 const scope: any = {
   resolve: (k: string) => {
@@ -37,11 +39,11 @@ const scope: any = {
     if (k === WEBSITE_MODULE) return { listWebsites: async () => [] }
     if (k === DEVICE_MODULE) return { listVendTransactions: async () => [] }
     if (k === MARKETPLACE_MODULE) return { listMarketplaceListings: async () => [] }
-    if (k === BOOKING_MODULE) return { listBookings: async () => [] }
+    if (k === BOOKING_MODULE) return { listBookings: async () => (booking ? [booking] : []) }
     if (k === ContainerRegistrationKeys.QUERY) {
       return {
         graph: async ({ entity }: any) => {
-          if (entity === "cart_payment_collection") return { data: [{ cart_id: "cart_1" }] }
+          if (entity === "cart_payment_collection") return { data: cartOfCollection ? [{ cart_id: cartOfCollection }] : [] }
           return { data: [{ id: "cart_1", sales_channel_id: "sc_1", items: [{ product_id: "prod_1" }], completed_at: null, metadata: {}, payment_collection: null, ...cartExtra }] }
         },
       }
@@ -72,6 +74,8 @@ beforeEach(() => {
   policyReads = 0
   tenantReads = 0
   cartExtra = {}
+  cartOfCollection = "cart_1"
+  booking = null
 })
 
 describe("suspension is enforced by Core on the native checkout routes", () => {
@@ -123,6 +127,18 @@ describe("suspension is enforced by Core on the native checkout routes", () => {
     const r = await complete()
     expect(r.next).toBe(false)
     expect(r.body).toMatchObject({ error: { details: { reason: "business_suspended" } } })
+  })
+
+  it("a booking deposit's payment session (a collection with no cart) is refused for a suspended business, for any provider", async () => {
+    cartOfCollection = null
+    booking = { id: "book_1", tenant_id: "ten_1" }
+    expect((await paymentSession("pp_tap_tap")).next).toBe(true)
+    tenant = { ...tenant, status: "suspended" }
+    for (const provider of ["pp_tap_tap", "pp_offline_sedra"]) {
+      const r = await paymentSession(provider)
+      expect(r.next).toBe(false)
+      expect(r.body).toMatchObject({ error: { details: { reason: "business_suspended", channel: "booking" } } })
+    }
   })
 
   it("reinstating the business (status active) allows it again at once", async () => {
