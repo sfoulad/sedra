@@ -360,8 +360,10 @@ export async function decideApproval(
     throw e
   }
   await resolved()
+  // From here on a side effect may happen: the claim can no longer be released to pending (see releaseApprovalClaim).
+  await gov.updateApprovalRequests({ id: apr.id, result: { execution: "started", started_at: new Date().toISOString() } })
   const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
-  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
+  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
   return { id: apr.id, status: result.ok ? "executed" : "failed", result }
 }
 
@@ -377,16 +379,54 @@ async function claimApproval(container: Container, id: string, status: "approved
 }
 
 /** Puts a claimed approval back to pending when its decision could not be carried out (nothing ran). */
-async function releaseApprovalClaim(container: Container, id: string, from: "approved" | "rejected") {
+export async function releaseApprovalClaim(container: Container, id: string, from: "approved" | "rejected") {
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
-  await pg.raw("update foulad_approval_request set status = 'pending', decided_by = null, decided_at = null, updated_at = now() where id = ? and status = ?", [id, from])
+  // Only while no execution has started: once result.execution is set an irreversible effect may have happened.
+  await pg.raw("update foulad_approval_request set status = 'pending', decided_by = null, decided_at = null, updated_at = now() where id = ? and status = ? and (result is null or result->>'execution' is null)", [id, from])
+}
+
+/**
+ * Recovery for approvals whose decision was interrupted (a crash or restart between the claim and the stored outcome).
+ * Run by the existing expire-approvals job (heartbeat) and visible in the audit log / operations.failed.
+ * - claimed, execution never started: nothing ran, so it returns to pending for a person to decide again;
+ * - execution started and no outcome after the grace period: the effect is UNCERTAIN. It is recorded as failed with
+ *   result.execution = "uncertain" and an audit row, and is never run again automatically: a person reconciles it.
+ */
+export async function sweepInterruptedApprovals(container: Container, o: { graceMs?: number; now?: Date } = {}) {
+  const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const cutoff = new Date((o.now ?? new Date()).getTime() - (o.graceMs ?? 30 * 60_000))
+  const stuck = await gov.listApprovalRequests({ status: "approved", decided_at: { $lt: cutoff } }, { take: 200 })
+  let released = 0
+  let uncertain = 0
+  for (const a of stuck) {
+    if (a.result?.execution !== "started") {
+      await releaseApprovalClaim(container, a.id, "approved")
+      released += 1
+      continue
+    }
+    const outcome = { ok: false, execution: "uncertain", started_at: a.result.started_at ?? null, detected_at: new Date().toISOString(), message: "Execution was interrupted before its outcome was recorded. It was not repeated. Check the result in the business records before deciding anything." }
+    const res = await pg.raw("update foulad_approval_request set status = 'failed', result = ?::jsonb, updated_at = now() where id = ? and status = 'approved'", [JSON.stringify(outcome), a.id])
+    if (!(res?.rowCount ?? 1)) continue
+    uncertain += 1
+    await writeAudit(container, { actor_type: "system", actor_id: "approval-recovery", tenant_id: a.tenant_id, capability: a.capability, action_class: "sensitive", status: "failed", channel: "admin", error: "approval_execution_uncertain", result_summary: { approval_id: a.id, execution: "uncertain" } })
+    await resolveNotificationActions(container, [`approval:${a.id}`])
+  }
+  return { released, uncertain }
+}
+
+/** The outcome as the first decision returned it: the internal execution markers are dropped, except "uncertain". */
+function storedOutcome(result: any) {
+  if (!result || typeof result !== "object" || result.execution === "uncertain") return result ?? null
+  const { execution: _e, started_at: _s, ...rest } = result
+  return rest
 }
 
 /** A retry of the same decision by the same approver returns the stored outcome (nothing re-runs); anything else is a conflict. */
 function replayOrConflict(apr: any, approverId: string, decision: "approve" | "reject") {
   if (apr.status === "approved") throw new FouladError("conflict", "Approval is being executed", { reason: "approval_in_progress" })
   if (apr.decided_by === approverId) {
-    if (decision === "approve" && (apr.status === "executed" || apr.status === "failed")) return { id: apr.id, status: apr.status, result: apr.result ?? null, replayed: true }
+    if (decision === "approve" && (apr.status === "executed" || apr.status === "failed")) return { id: apr.id, status: apr.status, result: storedOutcome(apr.result), replayed: true }
     if (decision === "reject" && apr.status === "rejected") return { id: apr.id, status: "rejected", replayed: true }
   }
   throw new FouladError("conflict", `Approval is already ${apr.status}`, { reason: "approval_already_decided", status: apr.status })

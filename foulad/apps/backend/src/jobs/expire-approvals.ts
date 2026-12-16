@@ -2,6 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { AGENT_GOVERNANCE_MODULE } from "../modules/agent-governance"
 import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { resolveNotificationActions } from "../lib/foulad/notification-meta"
+import { sweepInterruptedApprovals } from "../lib/foulad/pipeline"
 
 /** Expires stale approval requests so old agent proposals can never be approved late. */
 async function expireApprovals(container: MedusaContainer) {
@@ -12,7 +13,9 @@ async function expireApprovals(container: MedusaContainer) {
       await gov.updateApprovalRequests(stale.map((a: any) => ({ id: a.id, status: "expired" })))
       await resolveNotificationActions(container, stale.map((a: any) => `approval:${a.id}`))
     }
-    return { expired: stale.length }
+    // Interrupted decisions: never started -> back to pending; started without an outcome -> uncertain (never repeated).
+    const recovery = await sweepInterruptedApprovals(container)
+    return { expired: stale.length, ...recovery }
   })
 }
 
