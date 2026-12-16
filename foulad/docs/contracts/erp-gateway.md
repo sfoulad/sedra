@@ -46,10 +46,12 @@ Frappe wraps the answer: `{"message": {"ok": true, "document": "<name>", "duplic
 | Answer | Core |
 | --- | --- |
 | 200 with `ok` and a document | applied, document stored, `duplicate` recorded |
-| network error, timeout, 408, 425, 429, 500, 502, 503 | retried with exponential backoff |
+| network error, timeout, 408, 423 (business suspended), 425, 429, 500, 502, 503 | retried with exponential backoff, same `event_id`, then dead letter after 30 attempts (about a day) |
+| 503 with code `migration_not_ready` (any event type; the site is not migrated, nothing was posted) | retried with backoff under the same `event_id`, reason `erp_not_ready`, bounded at 7 days, then dead letter `retries_exhausted:erp_not_ready_7d` |
 | 401 | retried (clock or key rotation) |
-| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` (no ERP text is stored), audited as `accounting.erp_delivery` |
+| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` plus `:<code>` when ERP sends a machine `code` on a 422 `rejected` (for example `bank_clear_reconciled`, `bank_clear_before_posting`, `bank_clear_voucher_cancelled`); no ERP free text is stored; audited as `accounting.erp_delivery` |
 | 404 without the gateway body (site not created) | waits |
+| a replay ERP answers as `duplicate` | applied |
 
 Before any call Core mirrors ERP's validator (`erpContractViolation`); an event ERP would refuse with 422 is kept as a
 dead letter `contract:<field>`. `fixtures/erp-contract-events.json` holds one event per type validated with ERP's own
