@@ -108,10 +108,10 @@ The stock store order routes (`GET /store/orders`, `/store/orders/{id}`) strip t
 - Requests stored before this change appear as `requested`, assigned by kind, with `legacy_record: true`. Their record is never rewritten; the first transition adds the staff entry. They were not notified retroactively.
 - Audit rows: `orders.customer_request.<kind>` (filed), `orders.customer_request.<status>` (each transition), `orders.customer_request.note`, plus the pipeline's row for each capability call.
 
-## Additional reasons (additive, documented 2026-12-16 from the implementation)
+## Additional reasons (additive, verified 2026-12-16 against the code by `helpdesk-error-reasons.unit.spec.ts`)
 
 | HTTP | code | `details.reason` | When |
 |---|---|---|---|
-| 403 | `forbidden` | `person_required` | `orders.customer_requests.decide` called by something other than a signed-in person |
-| 409 | `conflict` | `concurrent_update` | the request was changed by someone else while this call ran; retry |
+| 403 | `forbidden` | `person_required` | the `orders.customer_requests.decide` handler is reached by something other than a signed-in person. AI assistants and integrations never reach it: their call returns `pending_approval` (202) and a person decides in the Sedra app, so this is defence in depth |
+| 409 | `conflict` | `concurrent_update` | the request was changed by someone else during all 8 attempts of this call; retry |
 | 409 | `conflict` | `note_limit` | the request already holds 50 internal notes |

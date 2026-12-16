@@ -447,20 +447,25 @@ Errors (standard envelope `{ error: { code, message, user_message, details } }`)
 
 `user_message` is localized (en/ar) by `Accept-Language`.
 
-Additional reasons returned by the shipped code (additive; clients match on `details.reason`; documented 2026-12-16 from the
-implementation):
+Additional reasons (additive; clients match on `details.reason`; verified 2026-12-16 against the code by
+`helpdesk-error-reasons.unit.spec.ts`). The app, Agent API and MCP all call the `support.*` capabilities, whose input
+schema runs first: a value it rejects returns 400 `invalid_input` with the validation details and no `details.reason`.
+The reasons below are therefore returned only for values the schema accepts:
 
-| HTTP | code | details.reason | When |
-|---|---|---|---|
-| 400 | `invalid_input` | `invalid_kind` | the `kind` filter or body field is not `business_sedra`, `customer_business` or `all` |
-| 400 | `invalid_input` | `invalid_ai_state` | the `ai_state` filter is not `active`, `handoff_requested` or `paused` |
-| 400 | `invalid_input` | `invalid_ai_mode` | the settings `ai` value is not `off`, `draft` or `auto` |
-| 400 | `invalid_input` | `invalid_tag` | a tag is not in the fixed list of `GET /sedra/app/helpdesk/catalog`, or `tags` is not a list |
-| 400 | `invalid_input` | `too_many_tags` | more than 8 tags |
-| 400 | `invalid_input` | `invalid_updated_since` | `updated_since` is not an ISO time |
-| 400 | `invalid_input` | `order_required` | a business-started `customer_business` conversation names no order |
-| 422 | `unprocessable` | `no_customer` | the named order has no customer account to write to |
-| 422 | `unprocessable` | `already_sent` | the attachment already belongs to a sent message |
+| HTTP | code | details.reason | When | Returned to clients today |
+|---|---|---|---|---|
+| 400 | `invalid_input` | `invalid_tag` | the `tag` filter, or a tag in `tags` of a conversation update, is not in the fixed list of `GET /sedra/app/helpdesk/catalog` | yes. A `tags` value that is not a list is rejected by the schema (no reason) |
+| 400 | `invalid_input` | `invalid_updated_since` | `updated_since` is not an ISO time | yes, on the business and Sedra administration lists |
+| 400 | `invalid_input` | `order_required` | a business-started `customer_business` conversation names no `order_id` | yes |
+| 422 | `unprocessable` | `no_customer` | the named order has no customer account to write to | yes |
+| 422 | `unprocessable` | `already_sent` | an attachment id in a message already belongs to a sent message | yes |
+| 400 | `invalid_input` | `invalid_kind` | a `kind` filter other than `business_sedra`, `customer_business` or `all` | no: the schema (enum) answers first, so the response has no `details.reason`. Filter only; a `kind` in a create body is not checked by this reason |
+| 400 | `invalid_input` | `invalid_ai_state` | the `ai_state` filter is not `active`, `handoff_requested` or `paused` | no: schema (enum) answers first |
+| 400 | `invalid_input` | `invalid_ai_mode` | the settings `ai` value is not `off`, `draft` or `auto` | no: schema (enum) answers first |
+| 400 | `invalid_input` | `too_many_tags` | more than 8 distinct tags | no: the schema (`max 8`) answers first |
+
+The four "no" reasons are defence in depth in the service; clients must not depend on them. Clients that need to tell the
+cases apart use the catalog (`GET /sedra/app/helpdesk/catalog`) before sending.
 
 **Q14.2** Rate limits per person: 30 messages per minute, 20 uploads per hour, 10 new conversations per hour, 30 username
 lookups per hour.
