@@ -45,13 +45,13 @@ const Address = z.object({ line1: z.string().max(140), line2: z.string().max(140
 defineCapability({
   name: "finance.purchases.suppliers.upsert",
   title: "Save a supplier",
-  description: "Creates or updates a supplier's details in the business's accounting ledger: supplier_id (the id used on supplier bills), name_en (required) and optionally name_ar, vat_number (8 to 20 digits), commercial_registration, email, phone and billing_address { line1, city, line2?, po_box? }. Every save replaces the supplier's details: send every field you want to keep. A supplier first seen on a bill is created with its bill's name; this lets you complete or correct it afterwards. Needs an active accounting (ERP) connection (409 erp_not_active otherwise); input accounting would refuse is 422 erp_contract_violation. Accounting refuses a VAT number or commercial registration that belongs to another supplier of the business (it shows as failed in finance.purchases.status). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  description: "Creates or updates a supplier's details in the business's accounting ledger: supplier_id (the id used on supplier bills), name_en (required) and optionally name_ar, vat_number (8 to 20 digits), commercial_registration, email, phone and billing_address { line1, city, line2?, po_box? }. A field you leave out keeps its current value; send null to clear it. The preview shows the complete record that will be saved. A supplier first seen on a bill is created with its bill's name; this lets you complete or correct it afterwards. Needs an active accounting (ERP) connection (409 erp_not_active otherwise); input accounting would refuse is 422 erp_contract_violation. Accounting refuses a VAT number or commercial registration that belongs to another supplier of the business (it shows as failed in finance.purchases.status). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer",
   permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
   input: z.object({
-    supplier_id: z.string().max(64), name_en: z.string().max(140), name_ar: z.string().max(140).optional(), vat_number: z.string().max(20).optional(),
-    commercial_registration: z.string().max(30).optional(), email: z.string().max(190).optional(), phone: z.string().max(24).optional(), billing_address: Address.optional(),
+    supplier_id: z.string().max(64), name_en: z.string().max(140), name_ar: z.string().max(140).nullable().optional(), vat_number: z.string().max(20).nullable().optional(),
+    commercial_registration: z.string().max(30).nullable().optional(), email: z.string().max(190).nullable().optional(), phone: z.string().max(24).nullable().optional(), billing_address: Address.nullable().optional(),
   }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "supplier.upserted", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "supplier.upserted", i),

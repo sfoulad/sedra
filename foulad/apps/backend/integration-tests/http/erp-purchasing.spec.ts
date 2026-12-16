@@ -344,6 +344,99 @@ medusaIntegrationTestRunner({
         expect(((await run(viewer(), "finance.purchases.suppliers", {}, { tenant: "pur-a" })) as any).error.code).toMatch(/forbidden/)
       })
 
+      it("supplier master, credit notes and refunds: flag off 409, permissions, key rules, replay, AI only proposes, a save never blanks omitted fields", async () => {
+        const inv: any = await A("finance.purchases.invoice", bill())
+        const ret: any = await A("finance.purchases.return", { date: "2026-12-08", purchase_event_id: inv.data.event_id, lines: [{ sku: "SYN-WIDGET", qty: "1" }], reason: "damaged" })
+        expect(ret.ok).toBe(true)
+        expect(ret.data).toMatchObject({ type: "purchase.returned", state: "pending" })
+        const ref: any = await A("finance.purchases.refund", { date: "2026-12-09", purchase_return_event_id: ret.data.event_id, amount: "1.250", paid_to: "bank" })
+        expect(ref.ok).toBe(true)
+        expect(ref.data).toMatchObject({ type: "purchase.refunded", state: "pending" })
+        const inputs: Record<string, any> = {
+          "finance.purchases.suppliers.upsert": { supplier_id: "sup_1", name_en: "Gulf Supplies WLL" },
+          "finance.purchases.return": { date: "2026-12-08", purchase_event_id: inv.data.event_id, lines: [{ sku: "SYN-WIDGET", qty: "1" }] },
+          "finance.purchases.refund": { date: "2026-12-09", purchase_return_event_id: ret.data.event_id, amount: "0.500" },
+        }
+        const before = (await rows()).length
+        // Flag off (a business with no active ERP binding): 409 erp_not_active, nothing enqueued. A viewer is refused (403-class forbidden).
+        for (const [cap, input] of Object.entries(inputs)) {
+          const off: any = await run(ownerReal(), cap, input, { tenant: "pur-real" })
+          expect(off.error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active" } })
+          expect(((await run(viewer(), cap, input, { tenant: "pur-a" })) as any).error.code).toMatch(/forbidden/)
+        }
+        expect(await rows()).toHaveLength(before)
+
+        // Idempotency: the same key and the same content replays; the same key with different content is idempotency_conflict.
+        for (const [cap, input] of [["finance.purchases.suppliers.upsert", { supplier_id: "sup_k", name_en: "Key Co" }], ["finance.purchases.return", { ...inputs["finance.purchases.return"], lines: [{ sku: "SYN-WIDGET", qty: "0.500" }] }]] as const) {
+          const key = `it-pur-key-${cap}`
+          const first: any = await A(cap, input, { key })
+          expect(first.ok).toBe(true)
+          const replay: any = await A(cap, input, { key })
+          expect(replay.ok).toBe(true)
+          const changed: any = await A(cap, cap.endsWith("upsert") ? { ...input, name_en: "Other Co" } : { ...input, lines: [{ sku: "SYN-WIDGET", qty: "0.250" }] }, { key })
+          expect(changed.error.code).toBe("idempotency_conflict")
+        }
+        // The same guard below the pipeline: a direct caller reusing a key with other content is refused, never silently answered with the first event.
+        const direct = (input: any) => recordPurchasing({ container: c(), actor: { type: "user", id: owner().id }, tenantId: t.A.tenant.id, requestId: "req_it_key", idempotencyKey: "it-pur-direct-key" }, "purchase.refunded", input)
+        const one = await direct({ date: "2026-12-09", purchase_return_event_id: ret.data.event_id, amount: "0.100" })
+        expect((await direct({ date: "2026-12-09", purchase_return_event_id: ret.data.event_id, amount: "0.100" })).duplicate).toBe(true)
+        await expect(direct({ date: "2026-12-09", purchase_return_event_id: ret.data.event_id, amount: "0.200" })).rejects.toMatchObject({ code: "idempotency_conflict" })
+        expect(one.duplicate).toBe(false)
+
+        // AI assistants only propose (202 pending_approval), nothing is enqueued until a person approves.
+        const ai = (cap: string, body: any) => api.post(`/foulad/agent/invoke/${cap}`, body, { headers: { authorization: `Bearer ${aiToken}` }, validateStatus: () => true })
+        const mid = (await rows()).length
+        const proposals: any[] = []
+        for (const [i, [cap, input]] of Object.entries(inputs).entries()) {
+          const p = await ai(cap, { tenant: "pur-a", idempotency_key: `it-pur-ai-new-${i}`, input })
+          expect(p.status).toBe(202)
+          expect(p.data.status).toBe("pending_approval")
+          proposals.push(p.data.approval_id)
+        }
+        expect(await rows()).toHaveLength(mid)
+        const decided: any = await decideApproval(c(), owner(), proposals[0], "approve")
+        expect(decided.status).toBe("executed")
+        expect((await rows({ type: "supplier.upserted" })).filter((r: any) => r.actor_id === owner().id)).toHaveLength(2)
+
+        // A save never blanks what it leaves out: omitted fields keep their value, null clears one, the preview shows the full record.
+        await A("finance.purchases.suppliers.upsert", { supplier_id: "sup_m", name_en: "Merge Co", email: "ap@merge.example", vat_number: "200012345600003" })
+        const second: any = await A("finance.purchases.suppliers.upsert", { supplier_id: "sup_m", name_en: "Merge Co 2", phone: "+973 1700 0000" })
+        expect(second.ok).toBe(true)
+        const live = async () => (await rows({ type: "supplier.upserted" })).filter((r: any) => r.payload.supplier_id === "sup_m").sort((a: any, b: any) => a.payload.version - b.payload.version)
+        let [v1, v2] = await live()
+        expect(v2.payload).toMatchObject({ version: 2, name_en: "Merge Co 2", email: "ap@merge.example", vat_number: "200012345600003", phone: "+973 1700 0000" })
+        expect(v2.depends_on).toEqual([v1.event_id])
+        const dry: any = await A("finance.purchases.suppliers.upsert", { supplier_id: "sup_m", name_en: "Merge Co 2", email: null }, { dry_run: true })
+        expect(dry.data.preview?.would_enqueue?.event ?? dry.data.would_enqueue?.event).toMatchObject({ vat_number: "200012345600003", phone: "+973 1700 0000" })
+        expect((dry.data.preview?.would_enqueue?.event ?? dry.data.would_enqueue?.event).email).toBeUndefined()
+        expect(await live()).toHaveLength(2)
+        await A("finance.purchases.suppliers.upsert", { supplier_id: "sup_m", name_en: "Merge Co 2", email: null })
+        const v3 = (await live())[2]
+        expect(v3.payload.email).toBeUndefined()
+        expect(v3.payload).toMatchObject({ version: 3, vat_number: "200012345600003", phone: "+973 1700 0000" })
+
+        // Routes: the Idempotency-Key header is required (400); an operator without purchasing.manage is refused (403).
+        const user = async (email: string) => ((await createUsersWorkflow(c()).run({ input: { users: [{ email }] } as any })).result as any)[0].id as string
+        const mgr = await user("pur2-manager@example.test"), op = await user("pur2-operator@example.test")
+        await (c().resolve(TENANT_MODULE) as any).createTenantMembers([
+          { tenant_id: t.A.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
+          { tenant_id: t.A.tenant.id, actor_type: "user", actor_id: op, role: "operator" },
+        ])
+        const tok = (await issueSession(c(), mgr, "email")).access_token, opTok = (await issueSession(c(), op, "email")).access_token
+        const H = (token: string, extra: any = {}) => ({ headers: { authorization: `Bearer ${token}`, ...extra }, validateStatus: () => true })
+        const paths: [string, any][] = [["finance/purchasing/suppliers", inputs["finance.purchases.suppliers.upsert"]], ["finance/purchases/returns", inputs["finance.purchases.return"]], ["finance/purchases/refunds", inputs["finance.purchases.refund"]]]
+        for (const root of ["/sedra/app", "/foulad/app"]) {
+          for (const [path, body] of paths) {
+            const url = `${root}/businesses/pur-a/${path}`
+            expect((await api.post(url, body, H(tok))).status).toBe(400)
+            expect((await api.post(url, body, H(opTok, { "idempotency-key": `it-pur-route-op-${root.length}-${path.length}` }))).status).toBe(403)
+          }
+        }
+        const okRoute = await api.post("/sedra/app/businesses/pur-a/finance/purchasing/suppliers", { supplier_id: "sup_route", name_en: "Route Co" }, H(tok, { "idempotency-key": "it-pur-route-0001" }))
+        expect(okRoute.status).toBe(200)
+        expect(okRoute.data).toMatchObject({ type: "supplier.upserted", state: "pending" })
+      })
+
       it("clearable items: dead letters are listed as not clearable, filters, paging, viewers and a business without ERP", async () => {
         const base = [["pay_it_clr_p1:captured", "2026-12-01"], ["pay_it_clr_p2:captured", "2026-12-02"], ["pay_it_clr_p3:captured", "2026-12-03"]]
         for (const [id, date] of base) await seed(t.A.tenant.id, "payment.captured", id, { order_id: "order_it_1", date, amount: 1, provider: "tap" })

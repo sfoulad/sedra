@@ -42,7 +42,18 @@ export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
 export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[] }
 export type PaymentInput = { date: string; purchase_event_id: string; amount: string | number; paid_from?: "bank" | "cash" }
-export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string; vat_number?: string; commercial_registration?: string; email?: string; phone?: string; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } }
+/** A field left out keeps what accounting already holds; null clears it. */
+export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string | null; vat_number?: string | null; commercial_registration?: string | null; email?: string | null; phone?: string | null; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } | null }
+const SUPPLIER_KEEPABLE = ["name_ar", "vat_number", "commercial_registration", "email", "phone", "billing_address"] as const
+/**
+ * Every ERP supplier.upserted replaces the whole master, so an omitted field would blank what is there. Core therefore starts
+ * from the newest live master event of the supplier: a field the caller leaves out keeps its value, null clears it.
+ */
+export function mergeSupplierInput(i: SupplierInput, previous: Record<string, any> | null | undefined): SupplierInput {
+  const out: any = { ...i }
+  for (const k of SUPPLIER_KEEPABLE) if (out[k] === undefined && previous && previous[k] !== undefined) out[k] = previous[k]
+  return out
+}
 export type ReturnInput = { date: string; purchase_event_id: string; lines: { sku: string; qty: string | number }[]; reason?: string }
 export type RefundInput = { date: string; purchase_return_event_id: string; amount: string | number; paid_to?: "bank" | "cash" }
 export type ClearInput = { date: string; items: string[] }
@@ -164,6 +175,9 @@ export function buildVatCloseEvent(eventId: string, i: VatCloseInput) {
 }
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
+
+/** JSON with sorted object keys, so equal requests hash equal whatever the key order. */
+const stableJson = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x))
 const actorOf = (ctx: Ctx) => actorFrom(`${ctx.actor.type === "api_client" ? "api_client" : ctx.actor.type}:${ctx.actor.id}`, ctx.requestId)
 
 function keyOf(ctx: Ctx) {
@@ -182,9 +196,10 @@ async function billOf(c: any, tenantId: string, eventId: unknown) {
 /** The newest live supplier master event of this business for a supplier id (its version and event id), or null. */
 export async function latestSupplierEvent(c: any, tenantId: string, supplierId: string, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
   const { rows } = await db.raw(
-    `select event_id, (payload->>'version')::int as version from foulad_erp_outbox where tenant_id = ? and type = 'supplier.upserted' and deleted_at is null and status <> 'failed_permanent'
+    `select event_id, payload, (payload->>'version')::int as version from foulad_erp_outbox where tenant_id = ? and type = 'supplier.upserted' and deleted_at is null and status <> 'failed_permanent'
         and payload->>'supplier_id' = ? order by (payload->>'version')::int desc, created_at desc limit 1`, [tenantId, supplierId])
-  return (rows[0] as { event_id: string; version: number } | undefined) ?? null
+  const row = rows[0] as { event_id: string; version: number; payload: any } | undefined
+  return row ? { ...row, payload: typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload } : null
 }
 
 /** A return must name this business's own live bill; a refund this business's own live return. */
@@ -268,7 +283,7 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
   }
   if (kind === "supplier.upserted") {
     const last = await latestSupplierEvent(ctx.container, ctx.tenantId!, String(input.supplier_id ?? ""))
-    return { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: last ? [last.event_id] : [] }
+    return { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, mergeSupplierInput(input, last?.payload)), dependsOn: last ? [last.event_id] : [] }
   }
   if (kind === "purchase.returned") {
     const ev = buildReturnEvent(eventId, input)
@@ -337,8 +352,10 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   const tenantId = ctx.tenantId!
   await requireActiveErp(ctx.container, tenantId, env)
   const eventId = eventIdFor(kind, tenantId, ctx.actor, keyOf(ctx))
+  // The event id comes from the idempotency key; the hash of the request lets a reused key with different content be told apart from a replay.
+  const requestHash = crypto.createHash("sha256").update(stableJson({ kind, input }), "utf8").digest("hex")
   let s = await shape(ctx, kind, input, eventId)
-  const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn }, env)
+  const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn, meta: { request_hash: requestHash } }, env)
   let r: Awaited<ReturnType<typeof enqueue>>
   if (kind === "purchase.invoiced") {
     // One bill per supplier and bill number: the check and the enqueue run under a transaction-scoped advisory lock, so two
@@ -369,7 +386,7 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:supplier:${tenantId}:${supplier}`])
       if (!(await findByEventId(ctx.container, eventId))) {
         const last = await latestSupplierEvent(ctx.container, tenantId, supplier, trx)
-        s = { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: last ? [last.event_id] : [] }
+        s = { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, mergeSupplierInput(input, last?.payload)), dependsOn: last ? [last.event_id] : [] }
       }
       return enqueue()
     })
@@ -382,6 +399,9 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
     })
   } else r = await enqueue()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: r.reason })
+  if (r.status === "exists" && r.row.meta?.request_hash && r.row.meta.request_hash !== requestHash) {
+    throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
+  }
   if (r.row.status === "failed_permanent") throw new FouladError("unprocessable", "ERP would refuse this record", { reason: "erp_contract_violation", violation: r.row.last_error_reason ?? null })
   return { ...shapeRow(r.row), duplicate: r.status === "exists", beta: true }
 }

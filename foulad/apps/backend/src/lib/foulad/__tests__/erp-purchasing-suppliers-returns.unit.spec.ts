@@ -13,7 +13,7 @@ jest.mock("../erp/outbox", () => ({
     const rows: Map<string, any> = (globalThis as any).__rows
     const ex = rows.get(i.eventId)
     if (ex) return { status: "exists", row: ex }
-    const row = { event_id: i.eventId, tenant_id: i.tenantId, type: i.type, status: "pending", payload: i.event, depends_on: i.dependsOn ?? [], attempts: 0, created_at: `2026-12-16T10:00:0${rows.size}Z` }
+    const row = { event_id: i.eventId, tenant_id: i.tenantId, type: i.type, status: "pending", payload: i.event, depends_on: i.dependsOn ?? [], meta: i.meta ?? null, attempts: 0, created_at: `2026-12-16T10:00:0${rows.size}Z` }
     rows.set(i.eventId, row)
     return { status: "enqueued", row }
   },
@@ -28,9 +28,9 @@ const rows = (): Map<string, any> => G.__rows
 const actor = { type: "user", id: "user_1" }
 const pg = {
   raw: async (q: string, p: any[]) => {
-    if (/select event_id, \(payload->>'version'\)::int/.test(q)) {
+    if (/select event_id, payload, \(payload->>'version'\)::int/.test(q)) {
       const hits = [...rows().values()].filter((r) => r.tenant_id === p[0] && r.type === "supplier.upserted" && r.status !== "failed_permanent" && r.payload.supplier_id === p[1]).sort((a, b) => b.payload.version - a.payload.version)
-      return { rows: hits.slice(0, 1).map((r) => ({ event_id: r.event_id, version: r.payload.version })) }
+      return { rows: hits.slice(0, 1).map((r) => ({ event_id: r.event_id, version: r.payload.version, payload: r.payload })) }
     }
     return { rows: [] }
   },
@@ -70,6 +70,27 @@ describe("supplier.upserted", () => {
     expect(b.waits_for).toEqual([a.event_id])
     expect(rows().get(other.event_id).payload.version).toBe(1)
     expect(other.waits_for).toEqual([])
+  })
+  it("a save that omits fields keeps what is stored; null clears one; the preview shows the complete record", async () => {
+    const full = { supplier_id: "sup_m", name_en: "Merge Co", email: "ap@merge.example", vat_number: "200012345600003", phone: "+973 1700 0000", billing_address: { line1: "Road 1", city: "Manama" } }
+    await recordPurchasing(ctx("key-merge-001"), "supplier.upserted", full, {})
+    const prev: any = await previewPurchasing(ctx("key-merge-002"), "supplier.upserted", { supplier_id: "sup_m", name_en: "Merge Co 2" }, {})
+    expect(prev.would_enqueue.event).toMatchObject({ version: 2, name_en: "Merge Co 2", email: "ap@merge.example", vat_number: "200012345600003", phone: "+973 1700 0000", billing_address: { line1: "Road 1", city: "Manama" } })
+    const kept: any = await recordPurchasing(ctx("key-merge-002"), "supplier.upserted", { supplier_id: "sup_m", name_en: "Merge Co 2" }, {})
+    expect(rows().get(kept.event_id).payload).toMatchObject({ email: "ap@merge.example", vat_number: "200012345600003", billing_address: { city: "Manama" } })
+    const cleared: any = await recordPurchasing(ctx("key-merge-003"), "supplier.upserted", { supplier_id: "sup_m", name_en: "Merge Co 2", email: null, billing_address: null }, {})
+    const p = rows().get(cleared.event_id).payload
+    expect(p.version).toBe(3)
+    expect(p.email).toBeUndefined()
+    expect(p.billing_address).toBeUndefined()
+    expect(p.vat_number).toBe("200012345600003")
+    expect(erpContractViolation(p)).toBeNull()
+  })
+  it("a reused key with different content is idempotency_conflict, the same content a replay", async () => {
+    await recordPurchasing(ctx("key-reuse-001"), "supplier.upserted", sup, {})
+    await expect(recordPurchasing(ctx("key-reuse-001"), "supplier.upserted", { ...sup, name_en: "Someone Else" }, {})).rejects.toMatchObject({ code: "idempotency_conflict" })
+    expect(await recordPurchasing(ctx("key-reuse-001"), "supplier.upserted", { ...sup }, {})).toMatchObject({ duplicate: true })
+    expect(rows().size).toBe(1)
   })
   it("a replay with the same key returns the same event and adds no version", async () => {
     const a: any = await recordPurchasing(ctx("key-aaaaaaaa"), "supplier.upserted", sup, {})

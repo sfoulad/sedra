@@ -107,9 +107,13 @@ Example: `GET .../finance/bank-clearances/clearable?limit=2`
 
 All three are default-off behind the existing ERP eligibility gate (no binding or flag means 409 `erp_not_active`, nothing enqueued), manager or owner with `purchasing.manage`, human approval for AI clients, and are not available to a live business until ERP posts the matching events as deployed.
 
-- `finance.purchases.suppliers.upsert` (`POST .../finance/purchasing/suppliers`): `supplier_id`, `name_en`, `name_ar?`, `vat_number?`, `commercial_registration?`, `email?`, `phone?`, `billing_address? { line1, line2, city, po_box }`. Emits `supplier.upserted` with a per-supplier increasing `version`, each version `depends_on` the previous live one.
+- `finance.purchases.suppliers.upsert` (`POST .../finance/purchasing/suppliers`): `supplier_id`, `name_en`, `name_ar?`, `vat_number?`, `commercial_registration?`, `email?`, `phone?`, `billing_address? { line1, line2, city, po_box }`. A field left out keeps its stored value (Core starts from the newest live master event), `null` clears it, and the approval preview shows the complete record that will be saved, so a partial save or an AI proposal can never blank data. Emits `supplier.upserted` with a per-supplier increasing `version`, each version `depends_on` the previous live one.
 - `finance.purchases.return` (`POST .../finance/purchases/returns`): supplier credit note against a recorded bill, `purchase.returned` with SKU lines and a reason; `bill_not_found` 404, `bill_failed` 409.
 - `finance.purchases.refund` (`POST .../finance/purchases/refunds`): `purchase.refunded`, `paid_to` is `bank` or `cash`; `return_not_found` 404, `return_failed` 409.
 - `finance.purchases.status` `type` also accepts `supplier.upserted`, `purchase.returned`, `purchase.refunded`.
+
+Idempotency: a reused `Idempotency-Key` with different content is 409-class `idempotency_conflict` (the request hash is kept with the outbox row), the same content is a replay (`duplicate: true`). The routes need the `Idempotency-Key` header (400 without) and `purchasing.manage` (403 without).
+
+ERP main must deploy the three events (`supplier.upserted`, `purchase.returned`, `purchase.refunded`) before any tenant flag is enabled for them.
 
 Requests to ERP: `due_date` and payment terms on `purchase.invoiced` (merge and deploy #81), `vat_amount`, non-stock lines, bill cancellation or amendment, and `purchase.refunded` as a clearable bank item (not added to the clearable types until confirmed).
