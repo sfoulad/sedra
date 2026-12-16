@@ -94,7 +94,18 @@ app.use("*", async (c, next) => {
 })
 
 // Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
-app.use("*", htmlCache({ store: (c) => storeOf(c), refetch: (req, env, ctx) => app.fetch(req, env, ctx) }))
+app.use("*", htmlCache({
+  store: (c) => storeOf(c),
+  refetch: (req, env, ctx) => app.fetch(req, env, ctx),
+  // The state of the website could not be established: the store-offline page without business details (fail closed).
+  failClosed: (c) => offlinePage(c, new StoreOffline(requestLocale(c), null, {}), "60"),
+}))
+
+/** The language of a request before the tenant is known: ?lang, the language cookie, else English. */
+function requestLocale(c: C): Locale {
+  const q = c.req.query("lang"), k = getCookie(c, "fos_lang")
+  return q === "ar" || q === "en" ? q : k === "ar" || k === "en" ? k : "en"
+}
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
 function keyHints(c: C): KeyHints {
@@ -193,8 +204,11 @@ class StoreOffline extends Error {
   constructor(public locale: Locale, public tenant: any, public u: Unavailable) { super("store_offline") }
 }
 /** 503 + Retry-After (temporary: search engines keep the store's pages), never cached, noindex. See offline.tsx. */
-const offlinePage = (c: C, e: StoreOffline) =>
-  c.html(<OfflinePage locale={e.locale} name={storeName(e.locale, e.u, e.tenant)} u={e.u} />, 503, { "retry-after": "3600", "cache-control": "no-store" })
+const offlinePage = (c: C, e: StoreOffline, retryAfter = "3600") => {
+  // Internal signal for the HTML cache: this response is never replaced by a stored page.
+  (c as any).set("storeOffline", true)
+  return c.html(<OfflinePage locale={e.locale} name={storeName(e.locale, e.u, e.tenant)} u={e.u} />, 503, { "retry-after": retryAfter, "cache-control": "no-store" })
+}
 
 /** Canonical public base for links in SEO tags and the sitemap: the business's website URL, else where we are served. */
 function siteOrigin(c: C, tenant: any) {

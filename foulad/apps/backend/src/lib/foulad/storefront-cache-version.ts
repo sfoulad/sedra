@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { tenantCategoryIds } from "./scope"
 import { rateLimit } from "./rate-limit"
+import { clientIpDetails } from "./client-ip"
 
 type C = any
 
@@ -27,7 +28,7 @@ type C = any
  * - at most STAMP_MAX_CONCURRENT computations at a time per process: when full, the previous value (even if older than
  *   the memo window) or null is returned;
  * - the query runs with a statement_timeout of STAMP_STATEMENT_TIMEOUT_MS; on timeout or any error it returns null.
- * GET /store/sedra/tenant also has a per-IP limit (see the route). Null means the Worker does not cache HTML for that
+ * GET /store/sedra/tenant also has a per-IP limit for signed storefront requests (see tenantRateLimit). Null means the Worker does not cache HTML for that
  * business.
  */
 export const STAMP_TTL_MS = 10_000
@@ -96,14 +97,19 @@ export function withExtras(stamp: string | null, extras: Array<string | null | u
 }
 
 /**
- * Per-IP limit for GET /store/sedra/tenant (public, and it computes the stamp). Enforced only once storefront Workers
- * sign the shopper's IP (SEDRA_STOREFRONT_IP_SECRET, at least 32 characters, on Core and the Worker): before that,
- * every shopper of a Worker would share its egress address and one bucket. Returns null when allowed.
+ * Per-IP limit for GET /store/sedra/tenant (public, and it computes the stamp). It counts ONLY requests that carry a valid
+ * storefront signature of the shopper's IP (SEDRA_STOREFRONT_IP_SECRET, at least 32 characters, on Core and the Worker;
+ * clientIpDetails source "storefront_signed"). Any other request is never limited here: an unsigned Worker (or one whose
+ * secret does not match) arrives from its egress address, which every one of its shoppers shares, so counting it would
+ * put all shoppers of a Worker into one bucket. The stamp itself stays bounded for unsigned callers (memo, two
+ * computations at a time, statement timeout). Returns null when allowed.
  */
 export const TENANT_RATE_LIMIT = 60
-export function tenantRateLimit(ip: string | null, env: Record<string, string | undefined> = process.env, limiter = rateLimit) {
-  if ((env.SEDRA_STOREFRONT_IP_SECRET ?? "").length < 32 || !ip) return null
-  const rl = limiter(`store-tenant:${ip}`, TENANT_RATE_LIMIT)
+export function tenantRateLimit(req: { headers: Record<string, string | string[] | undefined>; ip?: string; socket?: { remoteAddress?: string } }, env: Record<string, string | undefined> = process.env, limiter = rateLimit) {
+  if ((env.SEDRA_STOREFRONT_IP_SECRET ?? "").length < 32 || !req?.headers) return null
+  const d = clientIpDetails(req, env)
+  if (d.source !== "storefront_signed") return null
+  const rl = limiter(`store-tenant:${d.ip}`, TENANT_RATE_LIMIT)
   return rl.allowed ? null : { retryAfterS: Math.ceil((rl.retryAfterMs ?? 60_000) / 1000) }
 }
 

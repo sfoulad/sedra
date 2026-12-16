@@ -50,7 +50,7 @@ before(async () => {
     import { setCookie } from "hono/cookie"
     import { htmlCache } from ${JSON.stringify(fileURLToPath(new URL("../../src/html-cache.ts", import.meta.url)))}
     const app = new Hono()
-    app.use("*", htmlCache({ store: () => ({ tenant: async () => ({ cache_version: "v1" }) }), refetch: (r, e, x) => app.fetch(r, e, x) }))
+    app.use("*", htmlCache({ store: () => ({ gate: async () => ({ state: "live", can_transact: true, cache_version: "v1" }) }), refetch: (r, e, x) => app.fetch(r, e, x), failClosed: (c) => { c.set("storeOffline", true); return c.text("offline", 503) } }))
     app.get("/", (c) => { setCookie(c, "fos_recent", "tea", { path: "/" }); return c.html("<p>sets a cookie</p>") })
     app.get("/products", (c) => c.html("<p>no cookie</p>"))
     export default app
@@ -64,17 +64,19 @@ before(async () => {
     import { Hono } from "hono"
     import { htmlCache } from ${JSON.stringify(fileURLToPath(new URL("../../src/html-cache.ts", import.meta.url)))}
     export { Obs } from ${JSON.stringify(fileURLToPath(new URL("../../src/edge.ts", import.meta.url)))}
-    export const ctl = { fail: false, reads: [], cacheControl: null }
+    export const ctl = { fail: false, offline: false, reads: [], cacheControl: null, gate: () => ({ state: "live", can_transact: true, cache_version: "v1" }), gateCalls: 0, live: [] }
     const app = new Hono()
-    app.use("*", htmlCache({ store: () => ({ tenant: async () => ({ cache_version: "v1" }) }), refetch: (r, e, x) => app.fetch(r, e, x) }))
+    app.use("*", htmlCache({ store: () => { const s = { get live() { return false }, set live(v) { ctl.live.push(v) }, gate: async () => { ctl.gateCalls++; const g = ctl.gate(); if (g instanceof Error) throw g; return g } }; return s }, refetch: (r, e, x) => app.fetch(r, e, x), failClosed: (c) => { c.set("storeOffline", true); return c.text("offline-503", 503) } }))
     const page = (c, body) => {
       for (const name of ctl.reads) c.env.OBS?.record({ name, ms: 0, cache: "miss", status: 200 })
+      if (ctl.offline) { c.set("storeOffline", true); return c.text("closed-503", 503) }
       if (ctl.fail) return c.text("down", 503)
       const res = c.html(body)
       if (ctl.cacheControl) res.headers.set("cache-control", ctl.cacheControl)
       return res
     }
     app.get("/search", (c) => page(c, "<p>search form</p>"))
+    for (const p of ["/cart", "/checkout", "/account", "/order/o1"]) app.get(p, (c) => page(c, "<p>private " + p + "</p>"))
     app.get("/products/:h", (c) => page(c, "<p>a product</p>"))
     export default app
   `)
@@ -95,7 +97,7 @@ beforeEach(() => {
   globalThis.caches = { default: cache }
   Date.now = realNow
   log = []
-  state = { version: "v1", name: "Shop", price: 2, tenantHeaders: {}, fail: {} }
+  state = { version: "v1", name: "Shop", price: 2, tenantHeaders: {}, fail: {}, publication: "live", canTransact: true, suspended: false }
 })
 
 const json = (b, init = {}) => new Response(JSON.stringify(b), { status: init.status ?? 200, headers: { "content-type": "application/json", ...(init.headers ?? {}) } })
@@ -105,10 +107,18 @@ function core() {
   globalThis.fetch = async (input, init = {}) => {
     const u = new URL(typeof input === "string" ? input : input.url)
     const pk = (init.headers ?? {})["x-publishable-api-key"] ?? ""
-    log.push({ path: u.pathname, pk, query: u.search })
+    log.push({ path: u.pathname, pk, query: u.search, hdrs: init.headers ?? {} })
     if (state.fail[u.pathname]) return json({ message: "down" }, { status: state.fail[u.pathname] })
+    if (u.pathname === "/store/sedra/tenant" && state.suspended) return json({ message: "This store is not available" }, { status: 403 })
     if (u.pathname === "/store/sedra/tenant") return json({ tenant: { name: `${state.name} ${pk}`, default_locale: "en", region_id: `reg_${pk}`, currency_code: "bhd", cache_version: state.version } }, { headers: state.tenantHeaders })
-    if (u.pathname === "/store/sedra/site") return json({ site: null })
+    if (u.pathname === "/store/sedra/storefront-state") {
+      if (state.suspended) return json({ message: "This store is not available" }, { status: 403 })
+      return json({ state: { state: state.publication, can_transact: state.canTransact, cache_version: state.version } }, { headers: { "cache-control": "no-store" } })
+    }
+    if (u.pathname === "/store/sedra/site") {
+      if (state.publication === "unpublished") return json({ site: { mode: "unpublished", published_state: "unpublished", theme: {}, config: null, unavailable: { since: "2026-12-16T10:00:00.000Z", branding: { store_name: { en: "Closed Shop", ar: null }, logo_url: null }, contact: { phone: "+97312345678" } } } })
+      return json({ site: null })
+    }
     if (u.pathname === "/store/sedra/categories") return json({ product_categories: [] })
     if (u.pathname === "/store/sedra/delivery-options") return json({ options: [] })
     if (u.pathname === "/store/sedra/payment-providers") return json({ payment_providers: [], offline_methods: [] })
@@ -127,10 +137,10 @@ function core() {
 
 const DEBUG_TOKEN = "debug_token_for_tests_0123456789"
 const ctxStub = () => { const waits = []; return { waits, waitUntil: (p) => waits.push(p), passThroughOnException() {} } }
-async function get(w, path, { env = ON, cookie, host = "store.test" } = {}) {
+async function get(w, path, { env = ON, cookie, host = "store.test", headers = {} } = {}) {
   const ctx = ctxStub()
   // Server-Timing (which carries the html result) only for a debug request (main's rule).
-  const res = await w.fetch(new Request(`https://${host}${path}`, { headers: { "x-sedra-debug": DEBUG_TOKEN, ...(cookie ? { cookie } : {}) } }), { EDGE_HEALTH_TOKEN: DEBUG_TOKEN, ...env }, ctx)
+  const res = await w.fetch(new Request(`https://${host}${path}`, { headers: { "x-sedra-debug": DEBUG_TOKEN, ...(cookie ? { cookie } : {}), ...headers } }), { EDGE_HEALTH_TOKEN: DEBUG_TOKEN, ...env }, ctx)
   const body = await res.text()
   await Promise.allSettled(ctx.waits)
   return { res, body, html: /html;desc="([a-z-]+)"/.exec(res.headers.get("server-timing") ?? "")?.[1] ?? null }
@@ -205,7 +215,7 @@ test("second anonymous view is a hit: no Core read, no render; shoppers still ge
   const n = log.length
   const b = await get(w, "/search")
   assert.equal(b.html, "hit")
-  assert.equal(log.length, n, "no Core call at all on a hit: the tenant (for the version) is an edge copy")
+  assert.deepEqual(log.slice(n).map((l) => l.path), ["/store/sedra/storefront-state"], "a hit costs exactly one Core call: the live publication gate")
   assert.equal(b.body, a.body)
   assert.equal(b.res.headers.get("cache-control"), "private, no-store")
   assert.match(b.res.headers.get("vary") ?? "", /Cookie/)
@@ -471,4 +481,302 @@ test("scheme and port each get their own page; only the canonical query spelling
   const port = await at("https://store.test:8443/search?lang=en")
   assert.equal(port.html, "miss")
   assert.match(port.canonical, /:8443\//)
+})
+
+// ---------- publication gate (owner decision 2026-12-16, conditions 2-4) ----------
+
+const gateCalls = () => log.filter((l) => l.path === "/store/sedra/storefront-state")
+
+/** A page stored while the site is live, then served once as a hit (so the stored copy is certainly there). */
+async function warm(w, path = "/search", opts = {}) {
+  const a = await get(w, path, opts)
+  assert.equal(a.html, "miss")
+  assert.equal(a.res.status, 200)
+  assert.equal((await get(w, path, opts)).html, "hit")
+  return a
+}
+
+test("unpublish: the very next request is a miss and the store-offline 503, never the stored 200 (and nothing is stored)", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  const live = await warm(w)
+  const puts = cache.htmlPuts().length
+  // Core's version changes with the unpublish (checked in the backend spec); the same isolate, the same cache, inside the fresh window.
+  state.publication = "unpublished"; state.version = "v2"
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 503)
+  assert.notEqual(r.html, "hit")
+  assert.equal(r.html, "bypass")
+  assert.match(r.body, /Closed Shop/, "the offline page of the business, from a live site read")
+  assert.equal(r.res.headers.get("retry-after"), "3600")
+  assert.equal(r.res.headers.get("cache-control"), "no-store")
+  assert.notEqual(r.body, live.body)
+  assert.equal(cache.htmlPuts().length, puts, "the offline page is never stored")
+  // Back online with the same version as before the unpublish: the stored page is valid again (nothing in it changed).
+  state.publication = "live"; state.version = "v1"
+  assert.equal((await get(w, "/search")).html, "hit")
+})
+
+test("unpublish with an unchanged version (the worst case: nothing but the state changed): still the 503, not the stored page, not an edge-cached site", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  // A fresh site copy (live) is also in the edge cache from the warm-up renders; the gate must still win.
+  state.publication = "unpublished"
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 503)
+  assert.match(r.body, /Closed Shop/)
+  assert.notEqual(r.html, "hit")
+})
+
+test("unpublish while Core's site read fails: the gate still answers the store-offline 503, never a 200", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  state.publication = "unpublished"; state.version = "v2"
+  state.fail = { "/store/sedra/site": 500 }
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 503)
+  assert.equal(r.res.headers.get("cache-control"), "no-store")
+})
+
+test("suspended business: the request after the suspension is the store-offline 503 (fail closed), never the stored 200", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  const puts = cache.htmlPuts().length
+  state.suspended = true // Core answers 403 to the tenant and the state reads
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 503)
+  assert.match(r.res.headers.get("server-timing") ?? "", /html;desc="bypass"/)
+  assert.equal(cache.htmlPuts().length, puts)
+  for (const path of ["/", "/products", "/pages/about"]) assert.equal((await get(w, path)).res.status, 503, path)
+})
+
+test("commercial lock: the request after the lock is never the stored page and is rendered live as without the cache (the lock blocks checkout; it does not take the site offline)", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  const puts = cache.htmlPuts().length
+  state.canTransact = false; state.version = "v2"
+  const a = await get(w, "/search")
+  assert.equal(a.html, "bypass")
+  assert.match(a.res.headers.get("server-timing") ?? "", /html;desc="bypass"/)
+  assert.equal(cache.htmlPuts().length, puts, "a locked business's pages are not stored")
+  // Same version as the stored page (lock flag alone): still never the stored copy.
+  state.version = "v1"
+  const b = await get(w, "/search")
+  assert.equal(b.html, "bypass")
+  assert.equal(cache.htmlPuts().length, puts)
+  // What flag-off does for the same state, so the flag adds no difference for a locked business.
+  const off = await get(w, "/search", { env: { ...ON, HTML_CACHE: undefined } })
+  assert.equal(off.res.status, a.res.status)
+  // Lock lifted: cached again.
+  state.canTransact = true
+  assert.equal((await get(w, "/search")).html, "hit")
+})
+
+test("never_published or no version: rendered as without the cache, nothing stored or served", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  const puts = cache.htmlPuts().length
+  state.publication = "never_published"
+  assert.equal((await get(w, "/search")).html, "bypass")
+  state.publication = "live"; state.version = null
+  assert.equal((await get(w, "/search")).html, "bypass")
+  assert.equal(cache.htmlPuts().length, puts)
+})
+
+test("an unreadable state fails closed: Core down, 429, 403, an old Core without the route, a malformed or partial answer all give the store-offline 503, never a stored page", async () => {
+  const cases = {
+    "core 500": () => { state.fail = { "/store/sedra/storefront-state": 500 } },
+    "rate limited 429": () => { state.fail = { "/store/sedra/storefront-state": 429 } },
+    "forbidden 403": () => { state.fail = { "/store/sedra/storefront-state": 403 } },
+    "old core 404": () => { state.fail = { "/store/sedra/storefront-state": 404 } },
+    "malformed state": () => { state.publication = "maybe" },
+    "can_transact missing": () => { state.canTransact = undefined },
+    "empty version": () => { state.version = "" },
+  }
+  for (const [name, break_] of Object.entries(cases)) {
+    cache = new FakeCache(); globalThis.caches = { default: cache }
+    state = { version: "v1", name: "Shop", price: 2, tenantHeaders: {}, fail: {}, publication: "live", canTransact: true, suspended: false }
+    core()
+    const w = (await fresh(workerFile)).default
+    await warm(w)
+    const puts = cache.htmlPuts().length
+    break_()
+    const r = await get(w, "/search")
+    assert.equal(r.res.status, 503, name)
+    assert.equal(r.res.headers.get("retry-after"), "60", name)
+    assert.equal(r.res.headers.get("cache-control"), "no-store", name)
+    assert.notEqual(r.html, "hit", name)
+    assert.equal(cache.htmlPuts().length, puts, name)
+  }
+  // A timeout is the same (the client turns an aborted read into a 503).
+  cache = new FakeCache(); globalThis.caches = { default: cache }
+  state = { version: "v1", name: "Shop", price: 2, tenantHeaders: {}, fail: {}, publication: "live", canTransact: true, suspended: false }
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  const real = globalThis.fetch
+  globalThis.fetch = (input, init) => (String(typeof input === "string" ? input : input.url).includes("storefront-state") ? new Promise((_, rej) => setTimeout(() => rej(new DOMException("timed out", "TimeoutError")), 20)) : real(input, init))
+  const r = await get(w, "/search")
+  assert.equal(r.res.status, 503)
+  assert.notEqual(r.html, "hit")
+})
+
+test("the gate is read live on every request, never from the edge or isolate cache, and is not charged to the shopper's per-IP budget", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  const env = { ...ON, SEDRA_STOREFRONT_IP_SECRET: "s".repeat(40) }
+  const headers = { "cf-connecting-ip": "203.0.113.7" }
+  await get(w, "/search", { env, headers })
+  const n = gateCalls().length
+  for (let i = 0; i < 5; i++) await get(w, "/search", { env, headers })
+  assert.equal(gateCalls().length, n + 5, "one gate read per request")
+  for (const g of gateCalls()) {
+    assert.equal(g.hdrs["x-sedra-client-ip"], undefined, "unsigned: nothing counts against a shopper's tenant budget")
+    assert.equal(g.hdrs["x-sedra-client-ip-sig"], undefined)
+    assert.equal(g.hdrs["x-publishable-api-key"], "pk_a")
+  }
+  // The tenant read of the same Worker is signed (the per-IP limit counts it, see the backend spec).
+  const tenants = log.filter((l) => l.path === "/store/sedra/tenant")
+  assert.ok(tenants.length > 0)
+  assert.ok(tenants.every((t) => t.hdrs["x-sedra-client-ip-sig"]), "tenant reads are signed")
+  assert.equal(cache.puts.filter((p) => p.key.includes("storefront-state")).length, 0, "the gate answer is not stored anywhere")
+})
+
+test("price and stock: pages that show them (home, product list, product) read stock live and are never stored; a price change shows at once through the version-keyed catalog read", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  const a = await get(w, "/")
+  assert.match(a.body, /BHD.2\.000/)
+  assert.equal(a.html, "bypass", "a page with prices is not stored (it read live stock)")
+  state.price = 3; state.version = "v2" // Core's stamp covers prices and stock levels (backend spec: price_t, n_prices, stock_h)
+  const b = await get(w, "/")
+  assert.match(b.body, /BHD.3\.000/, "new version, new catalog read: the new price at once, not the 30 s edge copy of the old one")
+  assert.equal(cache.htmlPuts().filter((p) => /BHD.\d/.test(p.body)).length, 0, "no stored page ever carries a price")
+  for (const path of ["/products", "/products/tea"]) assert.equal((await get(w, path)).html, "bypass", path)
+})
+
+test("a stored page is keyed by the live version: a catalog, price or stock change (new version) is a miss, never the old stored page", async () => {
+  core()
+  const w = (await fresh(workerFile)).default
+  await warm(w)
+  for (const v of ["v2-price", "v3-stock", "v4-catalog"]) {
+    state.version = v
+    assert.equal((await get(w, "/search")).html, "miss", v)
+  }
+})
+
+// ---------- store-offline guard and stale-if-error eligibility ----------
+
+test("the store-offline 503 is never replaced by a stored page, even one marked stale-if-error (seeded) and within its window", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.reads = ["categories"]
+  assert.equal((await sieCall(mod, "/search")).html, "miss")
+  assert.equal(storedHeaders()["x-sedra-sie"], "1", "the seeded entry may replace a plain 5xx")
+  const t = realNow() + 5 * 60_000 // past the fresh window, inside the stale-if-error hour
+  Date.now = () => t
+  mod.ctl.offline = true
+  const r = await sieCall(mod, "/search")
+  assert.equal(r.status, 503)
+  assert.equal(r.body, "closed-503")
+  assert.equal(r.reason, "store-offline")
+  // The same entry still replaces an ordinary 5xx (the guard is specific, the feature still works).
+  mod.ctl.offline = false; mod.ctl.fail = true
+  const e = await sieCall(mod, "/search")
+  assert.equal(e.status, 200)
+  assert.equal(e.html, "stale-if-error")
+})
+
+test("stale-if-error: never for an unpublished, suspended, unreadable or locked site, even with an eligible stored page and a failing render", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.reads = ["categories"]
+  assert.equal((await sieCall(mod, "/search")).html, "miss")
+  assert.equal(storedHeaders()["x-sedra-sie"], "1")
+  const t = realNow() + 5 * 60_000
+  Date.now = () => t
+  mod.ctl.fail = true
+  assert.equal((await sieCall(mod, "/search")).html, "stale-if-error", "control: eligible when the site is live")
+  const cases = [
+    ["unpublished", { state: "unpublished", can_transact: true, cache_version: "v1" }, "offline-503"],
+    ["never published", { state: "never_published", can_transact: true, cache_version: "v1" }, "down"],
+    ["locked", { state: "live", can_transact: false, cache_version: "v1" }, "down"],
+    ["no version", { state: "live", can_transact: true, cache_version: null }, "down"],
+    ["suspended or unreadable", new Error("403"), "offline-503"],
+  ]
+  for (const [name, g, body] of cases) {
+    mod.ctl.gate = () => g
+    const r = await sieCall(mod, "/search")
+    assert.equal(r.status, 503, name)
+    assert.equal(r.body, body, name)
+    assert.notEqual(r.html, "stale-if-error", name)
+    assert.doesNotMatch(r.body, /search form/, name)
+  }
+})
+
+test("an unpublished site is answered with the store-offline 503 even when its own render returns 200 or fails", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.gate = () => ({ state: "unpublished", can_transact: true, cache_version: "v2" })
+  mod.ctl.reads = []
+  const a = await sieCall(mod, "/search")
+  assert.equal(a.status, 503)
+  assert.equal(a.body, "offline-503")
+  assert.deepEqual(mod.ctl.live, [true], "every read of the request is live")
+  mod.ctl.offline = true // a render that is itself the offline page is kept as it is
+  const b = await sieCall(mod, "/search")
+  assert.equal(b.body, "closed-503")
+  assert.equal(cache.htmlPuts().length, 0)
+})
+
+test("stale-if-error: never for personalised, checkout, cart, account or order content (no gate read, no stored page, no replacement)", async () => {
+  const mod = await fresh(sieAppFile)
+  mod.ctl.reads = ["categories"]
+  assert.equal((await sieCall(mod, "/search")).html, "miss")
+  const t = realNow() + 5 * 60_000
+  Date.now = () => t
+  mod.ctl.fail = true
+  const before = mod.ctl.gateCalls
+  for (const path of ["/cart", "/checkout", "/account", "/order/o1"]) {
+    const r = await sieCall(mod, path)
+    assert.equal(r.status, 503, path)
+    assert.equal(r.html, "bypass", path)
+  }
+  for (const opts of [{ cookie: "fos_ct=token" }, { cookie: "fos_cart=c1" }, { cookie: "fos_lang=ar" }, { authorization: "Bearer x" }]) {
+    const r = await sieCall(mod, "/search", opts)
+    assert.equal(r.status, 503, JSON.stringify(opts))
+  }
+  assert.equal(mod.ctl.gateCalls - before, 1, "only the cookie-free language case reaches the gate")
+  assert.equal(cache.htmlPuts().length, 1, "only the one public page was ever stored")
+})
+
+test("the unpublished-site page and the fail-closed page are never stored (storableResponse and the offline guard)", async () => {
+  core()
+  state.publication = "unpublished"
+  const w = (await fresh(workerFile)).default
+  for (let i = 0; i < 3; i++) assert.equal((await get(w, "/search")).res.status, 503)
+  assert.equal(cache.htmlPuts().length, 0)
+})
+
+test("baseline without the cache (HTML_CACHE unset), recorded for the gate's design: unpublished is the offline 503, a suspended business a 503 try-again page, a commercially locked one an ordinary 200", async () => {
+  const OFF = { ...ON, HTML_CACHE: undefined }
+  const reset = () => { cache = new FakeCache(); globalThis.caches = { default: cache }; state = { version: "v1", name: "Shop", price: 2, tenantHeaders: {}, fail: {}, publication: "live", canTransact: true, suspended: false }; core() }
+  reset()
+  let w = (await fresh(workerFile)).default
+  state.publication = "unpublished"
+  assert.equal((await get(w, "/search", { env: OFF })).res.status, 503)
+  reset(); w = (await fresh(workerFile)).default
+  state.suspended = true
+  const suspended = await get(w, "/search", { env: OFF })
+  assert.equal(suspended.res.status, 503, "without the cache a suspended business is the branded try-again page (Core's 403 on the tenant read), once the edge copy of the tenant has expired")
+  reset(); w = (await fresh(workerFile)).default
+  assert.equal((await get(w, "/search", { env: ON })).html, "miss")
+  state.suspended = true
+  assert.equal((await get(w, "/search", { env: ON })).res.status, 503, "with the cache a suspended business is always the store-offline 503")
+  reset(); w = (await fresh(workerFile)).default
+  state.canTransact = false
+  assert.equal((await get(w, "/search", { env: OFF })).res.status, 200, "a lock does not take the site offline")
+  assert.equal((await get(w, "/search", { env: ON })).res.status, 200)
 })

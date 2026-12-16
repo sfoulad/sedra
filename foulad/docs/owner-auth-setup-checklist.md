@@ -160,8 +160,9 @@ would treat every storefront shopper as one. Name: `SEDRA_STOREFRONT_IP_SECRET`;
 every storefront Worker; Sedra never sees it. It must be different from the MCP gateway's secret.
 
 **Order matters: all four storefront Workers first, Railway last.** As soon as Core has the secret it enforces per-IP
-limits (for example 60 a minute on `GET /store/sedra/tenant`); a Worker that is not yet signing is then counted as one
-shopper by its Cloudflare address, so its real shoppers would share one limit and be refused.
+limits (for example 60 a minute on `GET /store/sedra/tenant`, counted only for requests carrying a valid signature, so a
+Worker that is not yet signing is not limited there); other limits (email codes, sign-in) would count such a Worker as
+one shopper by its Cloudflare address, so its real shoppers would share one limit and be refused.
 
 1. Generate a random value of at least 32 characters on your own computer, for example `openssl rand -base64 48` in a
    terminal, or a 48-character random password from your password manager. Store it in your password manager.

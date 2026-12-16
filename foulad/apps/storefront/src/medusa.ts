@@ -152,7 +152,7 @@ export class Store {
     return signedClientIpHeaders(this.env.CLIENT_IP, this.env.SEDRA_STOREFRONT_IP_SECRET)
   }
 
-  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
+  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean; anonymousIp?: boolean } = {}): Promise<any> {
     if (this.live && opts.publicCache) opts = { ...opts, publicCache: false }
     if (method !== "GET") {
       this.memo.clear()
@@ -168,7 +168,7 @@ export class Store {
     return p
   }
 
-  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean }) {
+  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean; anonymousIp?: boolean }) {
     const key = `${this.env.PUBLISHABLE_KEY}:${path}`
     // Public reads without an edge rule keep the isolate cache they had before.
     const isolateOnly = !!opts.publicCache && method === "GET" && !edgeRule(method, path, false)
@@ -181,7 +181,7 @@ export class Store {
       method,
       headers: {
         "content-type": "application/json",
-        ...(await this.ipHeaders()),
+        ...(opts.anonymousIp ? {} : await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
         ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
         ...(this.confirmation && method === "POST" && /\/(complete|payment-sessions)$/.test(path) ? { "x-sedra-checkout-confirmation": this.confirmation } : {}),
@@ -198,6 +198,15 @@ export class Store {
     return json
   }
 
+  /**
+   * Live publication and commercial state of the business (Core's GET /store/sedra/storefront-state), for the HTML cache
+   * only. Never cached at the edge or in the isolate, never served stale on error (no edge rule), and sent WITHOUT the
+   * shopper's signed IP: it runs once per cacheable page view, so it must not spend the shopper's per-IP tenant budget
+   * (many shoppers share one address behind a carrier NAT). Throws on any failure, including an old Core without the route.
+   */
+  gate() {
+    return this.call("GET", "/store/sedra/storefront-state", undefined, { publicCache: false, anonymousIp: true }).then((r) => r.state)
+  }
   tenant() {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }

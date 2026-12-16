@@ -65,8 +65,10 @@ bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise n
 ## Storefront IP secret (`SEDRA_STOREFRONT_IP_SECRET`): first setup and rotation
 
 Storefront Workers sign each shopper's IP for Core with this shared secret; Core's per-IP limits (for example 60 a
-minute on `GET /store/sedra/tenant`) are enforced only while Core has the secret. A Worker that does not sign (or signs
-with a different value) is seen by its Cloudflare egress address, so all its shoppers would share one limit.
+minute on `GET /store/sedra/tenant`) are enforced only while Core has the secret. The tenant limit counts only requests
+with a valid signature: a Worker that does not sign (or signs with a different value) is not limited there. Other limits
+that read the address (email codes, sign-in) see such a Worker by its Cloudflare egress address, so all its shoppers
+would share one limit.
 
 - **First setup:** set it on **all four** storefront Workers (`sedra-sites`, `foulad-os-store-foulad`,
   `foulad-os-store-market`, `foulad-os-store-midad`) and deploy them; only then set it on Railway (`sedra-backend`).

@@ -6,7 +6,6 @@ import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
 import { storefrontCacheVersion, tenantRateLimit, withExtras } from "../../../../lib/foulad/storefront-cache-version"
-import { attributableClientIp } from "../../../../lib/foulad/client-ip"
 import { FouladError } from "../../../../lib/foulad/errors"
 import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
 import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
@@ -14,8 +13,8 @@ import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    // Per shopper IP (signed by the storefront Worker); inert until the Worker signs it (see tenantRateLimit).
-    const limited = tenantRateLimit(attributableClientIp(req as any))
+    // Per shopper IP, counted only for requests the storefront Worker signed (see tenantRateLimit); unsigned traffic is never limited here.
+    const limited = tenantRateLimit(req as any)
     if (limited) { res.setHeader("Retry-After", String(limited.retryAfterS)); throw new FouladError("rate_limited", "Too many requests") }
     const { tenant: t, salesChannelIds } = await storeTenant(req)
     const [[region], stamp, url] = await Promise.all([

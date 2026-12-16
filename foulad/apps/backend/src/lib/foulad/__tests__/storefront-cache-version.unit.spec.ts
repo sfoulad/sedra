@@ -1,4 +1,5 @@
 /** Storefront cache version: changes with any stamped input, stable otherwise, memoised, null when it cannot be computed. */
+import crypto from "crypto"
 import { storefrontCacheVersion, withExtras, resetStampMemo, tenantRateLimit, STAMP_COLUMNS, STAMP_SQL, STAMP_TTL_MS, STAMP_MEMO_MAX, STAMP_MAX_CONCURRENT, STAMP_STATEMENT_TIMEOUT_MS, TENANT_RATE_LIMIT } from "../storefront-cache-version"
 
 let catIds = ["pcat_1"]
@@ -140,16 +141,48 @@ describe("storefront cache version", () => {
     expect(STAMP_SQL).toMatch(/product_variant_product_image/)
   })
 
-  it("the tenant route's per-IP limit is inert until storefront Workers sign the shopper's IP, then 60 a minute", () => {
-    const calls: string[] = []
-    const limiter = (key: string, limit: number) => { calls.push(`${key}/${limit}`); return calls.length > 1 ? { allowed: false, remaining: 0, retryAfterMs: 30_000 } : { allowed: true, remaining: limit - 1 } }
-    expect(tenantRateLimit("203.0.113.7", {}, limiter as any)).toBeNull()
-    expect(tenantRateLimit("203.0.113.7", { SEDRA_STOREFRONT_IP_SECRET: "short" }, limiter as any)).toBeNull()
-    expect(calls).toHaveLength(0)
-    const env = { SEDRA_STOREFRONT_IP_SECRET: "x".repeat(32) }
-    expect(tenantRateLimit("203.0.113.7", env, limiter as any)).toBeNull()
-    expect(tenantRateLimit("203.0.113.7", env, limiter as any)).toEqual({ retryAfterS: 30 })
-    expect(calls).toEqual([`store-tenant:203.0.113.7/${TENANT_RATE_LIMIT}`, `store-tenant:203.0.113.7/${TENANT_RATE_LIMIT}`])
-    expect(tenantRateLimit(null, env, limiter as any)).toBeNull()
+  describe("per-IP limit of GET /store/sedra/tenant", () => {
+    const SECRET = "x".repeat(32)
+    const signed = (ip: string, secret = SECRET, now = Date.now()) => {
+      const ts = String(Math.floor(now / 1000))
+      const sig = crypto.createHmac("sha256", secret).update(`storefront:${ip}.${ts}`).digest("base64url")
+      return { headers: { "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": sig, "x-forwarded-for": "198.51.100.9" } }
+    }
+    // What a Worker without the secret sends: only the platform proxy's x-forwarded-for entry, the Worker's egress address.
+    const unsigned = () => ({ headers: { "x-forwarded-for": "198.51.100.9" } })
+    const counting = () => {
+      const keys: string[] = []
+      const buckets = new Map<string, number>()
+      const limiter = (key: string, limit: number) => { keys.push(key); const n = (buckets.get(key) ?? 0) + 1; buckets.set(key, n); return n > limit ? { allowed: false, remaining: 0, retryAfterMs: 30_000 } : { allowed: true, remaining: limit - n } }
+      return { keys, limiter: limiter as any }
+    }
+
+    it("enforces nothing without the secret on Core, whatever the traffic", () => {
+      const { keys, limiter } = counting()
+      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), {}, limiter)).toBeNull()
+      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), { SEDRA_STOREFRONT_IP_SECRET: "short" }, limiter)).toBeNull()
+      expect(keys).toHaveLength(0)
+    })
+
+    it("with the secret set, unsigned Worker traffic (all shoppers on the Worker's egress address) is never limited", () => {
+      const { keys, limiter } = counting()
+      const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
+      for (let i = 0; i < 500; i++) expect(tenantRateLimit(unsigned(), env, limiter)).toBeNull()
+      // A signature made with another secret, a stale one and a malformed one are unsigned too.
+      expect(tenantRateLimit(signed("203.0.113.7", "y".repeat(32)), env, limiter)).toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.7", SECRET, Date.now() - 120_000), env, limiter)).toBeNull()
+      expect(tenantRateLimit({ headers: {} }, env, limiter)).toBeNull()
+      expect(keys).toHaveLength(0)
+    })
+
+    it(`counts signed requests per shopper IP: ${TENANT_RATE_LIMIT} a minute, each IP its own bucket`, () => {
+      const { keys, limiter } = counting()
+      const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
+      for (let i = 0; i < TENANT_RATE_LIMIT; i++) expect(tenantRateLimit(signed("203.0.113.7"), env, limiter)).toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.7"), env, limiter)).toEqual({ retryAfterS: 30 })
+      // Another shopper (another signed IP) is unaffected.
+      expect(tenantRateLimit(signed("203.0.113.8"), env, limiter)).toBeNull()
+      expect(keys[0]).toBe(`store-tenant:203.0.113.7`)
+    })
   })
 })
