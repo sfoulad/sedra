@@ -30,15 +30,11 @@ import { entitlementCatalog, FEATURE_UNSET_VALUES } from "./entitlement-catalog"
 import {
   CONSTRAINTS,
   DECISIONS_203,
-  DOC_CORRECTIONS_203,
   ENV,
   EXTERNAL,
-  EXTERNAL_ACTIONS_LEGACY,
   JOB_GATES,
   LIMITATIONS,
   NOT_ENV,
-  OWNER_ACTIONS_203,
-  PRODUCTION_STATE_203,
   type Preserved,
 } from "./production-registry-data"
 
@@ -248,8 +244,8 @@ export function renderRegistry(): string {
     "  environment (a production runtime, no variable set), not copied from comments. The environment-variable inventory is",
     "  a scan of the source: a variable that the code reads but this registry does not classify fails the unit test.",
     "- **What it cannot know.** The values that Railway and Cloudflare hold today, and the database settings (platform",
-    "  settings, onboarding policies, plan versions, per-business activations), are not in the code. They appear only in the",
-    "  dated snapshot preserved from #203 (last section), which has not been re-verified.",
+    "  settings, onboarding policies, plan versions, per-business activations), are not in the code. They are held privately,",
+    "  not in this public repository.",
     "- **Who changes what.** Environment variables: the owner (Railway variable on `sedra-backend`, effective on redeploy; Worker",
     "  variables and secrets for the storefront and MCP Workers). Code constants: a pull request with the owner's approval.",
     "  Database settings: a platform administrator in the Sedra app, or the business owner for business settings.",
@@ -301,7 +297,7 @@ export function renderRegistry(): string {
   )
 
   push("## 4. External dependencies", "")
-  push("State is what the code does without credentials; whether Railway or Cloudflare holds them today is in the preserved snapshot (last section).", "")
+  push("State is what the code does without credentials; whether Railway or Cloudflare holds them today is not in the code and is not published here.", "")
   const sandboxNote = (id: string) => {
     const p = PROVIDERS.find((x) => x.id === id)
     return p ? `${p.implementation ?? p.integration}; modes ${p.modes.join(", ")}; refunds ${p.supports.refunds ? "yes" : "no"}${p.checkout_blocked_modes ? `; blocked: ${Object.keys(p.checkout_blocked_modes).join(", ")}` : ""}` : ""
@@ -381,15 +377,12 @@ export function renderRegistry(): string {
 
   push("## 10. Preserved from retired draft PR #203", "")
   push(
-    "PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at `c527c61878` on 2026-12-03 and predates enable by default (#246) and the guest checkout prohibition (2026-12-04). It is closed in favour of this generated registry. Its prose tables are not kept: everything the code can answer is above. What follows is the information that code cannot give, with its source. **Dated snapshot; none of it was re-verified when this registry was generated.** Items marked Superseded are overtaken by current code and are kept for history only.",
+    "PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at `c527c61878` on 2026-12-03 and predates enable by default (#246) and the guest checkout prohibition (2026-12-04). It is closed in favour of this generated registry. Its prose tables are not kept: everything the code can answer is above. What follows is the public part of the information that code cannot give, with its source. Items marked Superseded are overtaken by current code and are kept for history only.",
     ""
   )
   push("### Owner decisions and requirements", "", preservedList(DECISIONS_203), "")
-  push("### Production state read on 2026-12-03 (names only)", "", preservedList(PRODUCTION_STATE_203), "")
-  push("### Ordered owner actions", "", preservedList(OWNER_ACTIONS_203), "")
   push("### Known limitations", "", preservedList(LIMITATIONS), "")
-  push("### Outstanding external actions from the retired readiness and limitations pages", "", preservedList(EXTERNAL_ACTIONS_LEGACY), "")
-  push("### Statuses corrected by #203 in other documents", "", preservedList(DOC_CORRECTIONS_203), "")
+  push("The dated production snapshot (which variables and Worker settings Railway and Cloudflare held), the ordered owner actions and the earlier readiness gaps were read from #203 on 2026-12-03 and are deliberately not published here: this repository is public. They are kept in the private sfoulad/sedra-internal-contracts repository.", "")
 
   return L.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n"
 }

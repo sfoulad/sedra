@@ -10,8 +10,8 @@ what must be true before it is turned on. Where another document gives a differe
   environment (a production runtime, no variable set), not copied from comments. The environment-variable inventory is
   a scan of the source: a variable that the code reads but this registry does not classify fails the unit test.
 - **What it cannot know.** The values that Railway and Cloudflare hold today, and the database settings (platform
-  settings, onboarding policies, plan versions, per-business activations), are not in the code. They appear only in the
-  dated snapshot preserved from #203 (last section), which has not been re-verified.
+  settings, onboarding policies, plan versions, per-business activations), are not in the code. They are held privately,
+  not in this public repository.
 - **Who changes what.** Environment variables: the owner (Railway variable on `sedra-backend`, effective on redeploy; Worker
   variables and secrets for the storefront and MCP Workers). Code constants: a pull request with the owner's approval.
   Database settings: a platform administrator in the Sedra app, or the business owner for business settings.
@@ -107,7 +107,7 @@ Every environment variable that switches behaviour. Default = what the code does
 
 ## 4. External dependencies
 
-State is what the code does without credentials; whether Railway or Cloudflare holds them today is in the preserved snapshot (last section).
+State is what the code does without credentials; whether Railway or Cloudflare holds them today is not in the code and is not published here.
 
 | Dependency | Party | Credentials (names only) | State in code | What must be true |
 | --- | --- | --- | --- | --- |
@@ -1321,7 +1321,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 10. Preserved from retired draft PR #203
 
-PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at `c527c61878` on 2026-12-03 and predates enable by default (#246) and the guest checkout prohibition (2026-12-04). It is closed in favour of this generated registry. Its prose tables are not kept: everything the code can answer is above. What follows is the information that code cannot give, with its source. **Dated snapshot; none of it was re-verified when this registry was generated.** Items marked Superseded are overtaken by current code and are kept for history only.
+PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at `c527c61878` on 2026-12-03 and predates enable by default (#246) and the guest checkout prohibition (2026-12-04). It is closed in favour of this generated registry. Its prose tables are not kept: everything the code can answer is above. What follows is the public part of the information that code cannot give, with its source. Items marked Superseded are overtaken by current code and are kept for history only.
 
 ### Owner decisions and requirements
 
@@ -1332,35 +1332,6 @@ PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at 
 - **D-2026-12-03-guest** Guest checkout is a per-merchant preference; sign-in is required by default under v2. _Source: PR #203 capability-matrix.md section 1._ **Superseded:** Owner decision 2026-12-04: online guest checkout is prohibited for every business; a stored guest setting is ignored (checkout-policy.ts).
 - **D-2026-12-03-ceilings** Default AI ceilings ship in code so ceilings exist before the owner configures any (owner decision 2026-12-03). _Source: PR #203 claude-api-product-intelligence-config.md context._
 
-### Production state read on 2026-12-03 (names only)
-
-- **P-ip-secret** SEDRA_STOREFRONT_IP_SECRET unset on Railway and on the four storefront Workers (sedra-sites, foulad-os-store-foulad, foulad-os-store-market, foulad-os-store-midad). _Source: PR #203 capability-matrix.md sections 1 and 11 step 1._
-- **P-customer-credentials** Customer Google and Apple credentials set on Railway (client id, secret, services id, key, key id, team id, audiences). _Source: PR #203 environment-inventory.md._
-- **P-auth-v2** SEDRA_CUSTOMER_AUTH_V2 recorded as qa in the registry body and as 1 in the environment inventory diff of the same PR: the two disagree and neither was re-verified. _Source: PR #203 capability-matrix.md section 1 versus PR #203 environment-inventory.md._ **Superseded:** Code default is on (customer-auth-v2.ts); what Railway holds today must be read from Railway.
-- **P-google-apple-switches** SEDRA_GOOGLE_PRODUCTION and SEDRA_APPLE_PRODUCTION unset, Google and Apple sign-in awaiting_validation. _Source: PR #203 capability-matrix.md section 1._ **Superseded:** customer-auth-status.ts ignores these switches (enable by default); both methods are production once configured.
-- **P-phone** Shopper phone limited to Firebase test numbers: SEDRA_PHONE_PRODUCTION, SEDRA_STOREFRONT_IP_SECRET, FIREBASE_IOS_API_KEY and SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY unset; SMS capped at 25 a day and 500 a month by Core. _Source: PR #203 capability-matrix.md section 1._
-- **P-email** No email provider configured (RESEND_API_KEY and CLOUDFLARE_EMAIL_* unset); email sign-in codes, recovery and lifecycle notices fail closed. _Source: PR #203 capability-matrix.md sections 1 and 7._
-- **P-domains** CLOUDFLARE_SAAS_ZONE_ID and CLOUDFLARE_SAAS_API_TOKEN unset: custom domains do an ownership check only. _Source: PR #203 capability-matrix.md section 2._
-- **P-live-payments** SEDRA_LIVE_PAYMENTS_ENABLED, SEDRA_LIVE_PAYMENTS_BUSINESSES and SEDRA_LIVE_PAYMENT_MAX unset; live charging also waits for the payment amount mismatch correction (V2). _Source: PR #203 capability-matrix.md section 4._
-- **P-native-ai** SEDRA_NATIVE_AI and ANTHROPIC_API_KEY unset; SEDRA_OWNER_ACTOR_IDS set; real businesses were created only by a super admin approving a waiting-list application. _Source: PR #203 capability-matrix.md sections 6 and 8._ **Superseded:** registration_mode now defaults to public (owner decision 2026-12-05, onboarding/policy.ts).
-- **P-misc** Set in production: APNS_* (all four), EDGE_API_KEY, MEDIA_INGEST_URL and MEDIA_INGEST_TOKEN, BACKUP_*, SEDRA_BUSINESS_WORKSPACE, SEDRA_CAMPAIGNS, SEDRA_LIVING_OFFICE. Unset: SEDRA_BH_LOCATOR and BH_LOCATOR_TOKEN, SEDRA_PAYOUTS_ENABLED, SEDRA_SIGN_IN_REQUIRED_DEFAULT, SEDRA_PHONE_VERIFICATION. _Source: snapshot of 2026-12-03 (foulad/main c527c61878), not re-verified; PR #203 capability-matrix.md sections 6, 7, 8, 9._ **Superseded:** The enable variables are ignored since #246; the others are unchanged in code.
-- **P-qa** QA stores: market.sedra.one showed a 'Demonstration store with sample data' footer from settings.demo_data; the owner was to confirm whether that store is still demonstration data. Storefront edge health probe stayed off (cron and KV commented out in wrangler.jsonc) awaiting owner confirmation. _Source: PR #203 capability-matrix.md section 2._
-
-### Ordered owner actions
-
-- **A1** Signed shopper IP: generate one random 32+ character value and set SEDRA_STOREFRONT_IP_SECRET on Railway (sedra-backend) and as a secret on the four storefront Workers. No spend. _Source: PR #203 capability-matrix.md section 11 step 1._
-- **A2** Google and Apple: one real sign-in each by a person on a QA business, then set the production switches (owner-auth-setup-checklist.md sections 1, 2, 5). _Source: PR #203 capability-matrix.md section 11 step 2._ **Superseded:** The switches are ignored in code; the real sign-in check remains advisable before relying on the methods.
-- **A3** G1 guest-checkout review: confirm for every business with guest checkout enabled that it is the merchant's intended policy. _Source: PR #203 capability-matrix.md section 11 step 3._ **Superseded:** Guest checkout is prohibited (2026-12-04); the stored settings are ignored and listed by the platform admin audit.
-- **A4** Customer authentication v2 everywhere: set SEDRA_CUSTOMER_AUTH_V2=1 after steps 2 and 3. _Source: PR #203 capability-matrix.md section 11 step 4._ **Superseded:** v2 is the code default; only an explicit 0 or qa changes it.
-- **A5** Mobile number: Firebase Blaze with a budget alert, SMS region Bahrain only, Identity Toolkit API removed from every client key, FIREBASE_IOS_API_KEY and SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY set, a real-device test, then SEDRA_PHONE_PRODUCTION=1 and platform SMS activation (owner-auth-setup-checklist-firebase.md). Spends SMS, capped by Core. _Source: PR #203 capability-matrix.md section 11 step 5._
-- **A6** Living Workforce: decide whether to set SEDRA_LIVING_WORKFORCE=1, then apply the defaults to existing businesses in the admin Workforce tab. _Source: PR #203 capability-matrix.md section 11 step 6._ **Superseded:** On by default; use SEDRA_DISABLE_LIVING_WORKFORCE to switch off.
-- **A7** Living Office: Sedra-Apple build confirmation and per-business owner approval. _Source: PR #203 capability-matrix.md section 11 step 7._
-- **A8** Email provider: Cloudflare Email or Resend credentials; spends within the plan allowance. _Source: PR #203 capability-matrix.md section 11 step 8._
-- **A9** Custom domains: CLOUDFLARE_SAAS_ZONE_ID and CLOUDFLARE_SAAS_API_TOKEN. _Source: PR #203 capability-matrix.md section 11 step 9._
-- **A10** Live payments: merchant gateway accounts and keys, the V2 amount-mismatch correction, then the D18 switches. _Source: PR #203 capability-matrix.md section 11 step 10._
-- **A11** Native AI: a Claude Console workspace, ANTHROPIC_API_KEY, verified credits, SEDRA_NATIVE_AI=enabled. _Source: PR #203 capability-matrix.md section 11 step 11._
-- **A12** Public merchant registration: only after A5 and the owner's authorization. _Source: PR #203 capability-matrix.md section 11 step 12._ **Superseded:** registration_mode defaults to public (owner decision 2026-12-05); the phone requirement applies only while real phone verification is available.
-
 ### Known limitations
 
 - **L1** Merchant (non-platform) users cannot use the core Medusa Admin screens; they use the Sedra app and API. _Source: PR #203 capability-matrix.md; docs/limitations.md before this change._
@@ -1370,20 +1341,5 @@ PR #203 (`chore/production-capability-registry`, head `aa300c6fb7`) was read at 
 - **L5** ACP and UCP are not implemented (agentic-commerce.md). _Source: PR #203 capability-matrix.md; docs/limitations.md before this change._
 - **L6** Customer accounts are platform-global; order history is brand-scoped. Price sorting on the storefront happens after retrieval (max 48 per page). workers.dev has no CDN cache; public catalog reads use a 30 s isolate cache until custom domains exist. _Source: docs/limitations.md before this change._
 - **L7** Device integration is simulated; no hardware was tested. _Source: docs/limitations.md before this change._
-- **L8** Developer sign-in on production (FOULAD_DEV_AUTH_SECRET) stays for the automated suites, restricted since 2026-11-29 to reserved test addresses, never platform admin, test businesses only; removing the variable stops the production suites. _Source: docs/limitations.md before this change._
-- **L9** Dependabot: 149 of 150 alerts were in upstream's docs site (www/) and the monorepo yarn.lock, not deployed; the one Foulad alert (ajv) was fixed with an npm override and npm audit --omit=dev reported 0 vulnerabilities for backend, MCP gateway and storefront. _Source: docs/limitations.md before this change._ **Superseded:** Counts date from the original assessment; re-run the audit before relying on them.
 
-### Outstanding external actions from the retired readiness and limitations pages
-
-- **X1** Store a copy of BACKUP_ENCRYPTION_KEY outside Railway; backups cannot be restored without it. _Source: docs/limitations.md before this change._
-- **X2** Payment merchant accounts and sandbox credentials (Tap, MyFatoorah, APS, BENEFIT via bank), and confirmation of the gateways the WooCommerce stores use today. _Source: docs/limitations.md before this change._
-- **X3** R2 API token (S3 credentials) if admin users should upload product images to R2. DNS approval for production custom domains. _Source: docs/limitations.md before this change._
-- **X4** iOS identifiers: bundle id and Apple Team ID (APPLE_AUDIENCES), Google iOS OAuth client id (GOOGLE_AUDIENCES), APNs auth key (.p8) with key id; super-admin login emails for FOULAD_SUPERADMIN_EMAILS (and the relay address if Apple Hide My Email is used). _Source: docs/limitations.md before this change._
-- **X5** Production readiness gaps recorded earlier: HSTS and Cloudflare WAF rules on own zones; Railway Pro PITR or an external uptime monitor and an on-call contact (alert monitors are Pro-only); branch protection requiring foulad-ci before merge; capacity (0.5 vCPU / 0.75 GB single instance: raise CPU, split worker, load test, Redis-backed rate limiting before replicas); MFA for platform admins; privacy policy, terms, PDPL review and VAT invoicing format; WooCommerce migration tooling and dry runs per store. _Source: docs/production-readiness.md before this change._
-- **X6** Backups: nightly encrypted logical backups to R2 with 14-day retention; restore was tested (Railway's own backups are Pro-only). _Source: docs/capability-matrix.md and docs/production-readiness.md before this change._
-
-### Statuses corrected by #203 in other documents
-
-- **C1** living-office-contracts.md and mcp-authorization.md: both features are deployed (gateway Worker foulad-os-mcp, https://mcp.sedra.one; SEDRA_LIVING_OFFICE on). _Source: PR #203 living-office-contracts.md, mcp-authorization.md._
-- **C2** claude-api-product-intelligence-config.md: SEDRA_OWNER_ACTOR_IDS is set in production (do not change it as part of a code change). _Source: PR #203 claude-api-product-intelligence-config.md._
-- **C3** README status: in production for real businesses with offline payments; live payments and other switches are listed in the registry. _Source: PR #203 README.md._
+The dated production snapshot (which variables and Worker settings Railway and Cloudflare held), the ordered owner actions and the earlier readiness gaps were read from #203 on 2026-12-03 and are deliberately not published here: this repository is public. They are kept in the private sfoulad/sedra-internal-contracts repository.
