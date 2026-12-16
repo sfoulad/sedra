@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 313 merchant capabilities; 274 available to AI (50 only as approvals or proposals); 39 people only.
+Totals: 315 merchant capabilities; 276 available to AI (51 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -255,10 +255,12 @@ Totals: 313 merchant capabilities; 274 available to AI (50 only as approvals or 
 | payments | `payments.summary` | yes (`GET payments/summary`) | yes | yes | manager | - | - | payments |
 | platform | `platform.capabilities` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | platform | `platform.whoami` | yes (invoke) | yes | yes | viewer | - | - | app, http:commercial-entitlements |
-| promotions | `promotions.create` | yes (invoke) | yes | yes | manager | AI: approval for creating an active promotion; dry_run + idempotency | - | app, merchant-ai, qa-fixtures |
-| promotions | `promotions.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| promotions | `promotions.create` | yes (invoke) | yes | yes | manager | AI: approval for creating an active promotion; dry_run + idempotency | - | app, merchant-ai, qa-fixtures, http:promotions-lifecycle |
+| promotions | `promotions.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | http:promotions-lifecycle |
+| promotions | `promotions.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:promotions-lifecycle |
 | promotions | `promotions.performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| promotions | `promotions.set_status` | yes (invoke) | yes | yes | manager | AI: approval for activating a promotion; dry_run + idempotency | - | merchant-ai |
+| promotions | `promotions.set_status` | yes (invoke) | yes | yes | manager | AI: approval for activating a promotion; dry_run + idempotency | - | merchant-ai, http:promotions-lifecycle |
+| promotions | `promotions.update` | yes (invoke) | yes | yes | manager | AI: approval for making an active promotion larger or longer; dry_run + idempotency | - | http:promotions-lifecycle |
 | reports | `reports.business_overview` | yes (`GET dashboard`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | reports | `reports.compare_businesses` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, http:commercial-entitlements, http:vendor-seat-isolation |
 | reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app, http:qa-approvals-isolation, http:vendor-seat-isolation |

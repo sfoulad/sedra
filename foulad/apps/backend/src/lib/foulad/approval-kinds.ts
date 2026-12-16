@@ -9,8 +9,8 @@ const KIND: Record<string, string> = {
   "catalog.prices.bulk_update": "price_change", "catalog.variants.update": "price_change", "delivery.options.update": "price_change", "bookings.services.upsert": "price_change",
   // Partly gated for API clients (MCP-S-02 review): publishing, visible creates, activation and hiding paid options.
   "catalog.products.create": "price_change", "catalog.products.update": "price_change", "catalog.variants.create": "price_change",
-  "delivery.options.create": "price_change", "delivery.options.delete": "price_change", "promotions.create": "price_change", "promotions.set_status": "price_change",
-  "catalog.products.delete": "destructive", "catalog.variants.delete": "destructive",
+  "delivery.options.create": "price_change", "delivery.options.delete": "price_change", "promotions.create": "price_change", "promotions.set_status": "price_change", "promotions.update": "price_change",
+  "catalog.products.delete": "destructive", "promotions.delete": "destructive", "catalog.variants.delete": "destructive",
   "orders.refund": "refund", "orders.cancel": "destructive",
   "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
   "inventory.levels.set": "inventory_adjustment", "inventory.levels.bulk_set": "inventory_adjustment", "bookings.cancel_request": "destructive",
