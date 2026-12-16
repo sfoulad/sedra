@@ -3,7 +3,7 @@
 #
 #   bash foulad/tools/cloud/local-qa.sh [--keep]
 #
-# 1. drops and recreates a scratch database (default sedra_qa_run, only names starting "sedra_qa") and flushes a scratch Redis
+# 1. drops and recreates a scratch database (default sedra_qa_run, only names starting "sedra_qa_") and flushes a scratch Redis
 #    database index, so the run never touches a database or cache another session uses;
 # 2. migrates, runs seed:demo and the one-time data scripts, seats the seeded platform administrator (ci-platform-admin-session)
 #    and creates the registered synthetic shoppers (qa-local-shoppers);
@@ -12,7 +12,8 @@
 #
 # Overrides: SEDRA_QA_DB, SEDRA_QA_PORT, SEDRA_QA_REDIS_DB, SEDRA_DEV_ENV. --keep leaves the backend running afterwards.
 # Local only: refuses NODE_ENV=production, Railway deployment variables and any database or Redis that is not on this machine.
-# Secret values are never printed. The seed file foulad/apps/backend/.seed-secrets.json is gitignored and recreated.
+# Secret values are never printed. It writes foulad/apps/backend/.seed-secrets.qa-run.json (gitignored, recreated each run) and
+# never touches .seed-secrets.json. It does not kill other sessions' connections: if the scratch database is in use it stops.
 set -eu
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
@@ -26,7 +27,7 @@ mkdir -p "$LOG_DIR"
 die() { echo "local-qa: $1" >&2; exit 1; }
 step() { local label="$1"; shift; echo "== $label"; "$@" >"$LOG_DIR/$(echo "$label" | tr ' /' '__').log" 2>&1 || { echo "local-qa: '$label' failed; see $LOG_DIR/$(echo "$label" | tr ' /' '__').log" >&2; exit 1; }; }
 
-case "$DB" in sedra_qa*) ;; *) die "SEDRA_QA_DB must start with sedra_qa (got a name that could be another session's database)";; esac
+case "$DB" in sedra_qa_?*) ;; *) die "SEDRA_QA_DB must start with sedra_qa_ (never a plain sedra_qa or another session's database)";; esac
 [ "${NODE_ENV:-development}" = "production" ] && die "NODE_ENV=production; refusing"
 # CLI credentials are not used here and must not reach any child process; deployment variables mean production values.
 unset RAILWAY_TOKEN RAILWAY_API_TOKEN
@@ -50,15 +51,18 @@ ADMIN_URL="$(node -e 'const u=new URL(process.argv[1]);u.pathname="/postgres";co
 export DATABASE_URL="$(node -e 'const u=new URL(process.argv[1]);u.pathname="/"+process.argv[2];console.log(u.toString())' "$DATABASE_URL" "$DB")"
 export REDIS_URL="$(node -e 'const u=new URL(process.argv[1]);u.pathname="/"+process.argv[2];console.log(u.toString())' "$REDIS_BASE" "$RDB")"
 export NODE_ENV=development PORT BASE_URL="http://localhost:$PORT" FOULAD_SUPERADMIN_EMAILS=superadmin@foulad-os.test
-export FOULAD_SEED_OUTPUT="$BACKEND/.seed-secrets.json" SECRETS="$BACKEND/.seed-secrets.json"
+# A run-specific seed file (gitignored by .seed-secrets*.json): never the session backend's own .seed-secrets.json.
+SEED_FILE="$BACKEND/.seed-secrets.qa-run.json"
+export FOULAD_SEED_OUTPUT="$SEED_FILE" SECRETS="$SEED_FILE"
 
 service postgresql start >/dev/null 2>&1 || true
 (service redis-server start >/dev/null 2>&1 || redis-server --daemonize yes >/dev/null 2>&1) || true
 for _ in $(seq 1 30); do pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 curl -s -o /dev/null "http://localhost:$PORT/health" && die "something already listens on port $PORT; set SEDRA_QA_PORT"
 
-step "create scratch database $DB" bash -c "psql '$ADMIN_URL' -v ON_ERROR_STOP=1 -c 'drop database if exists $DB with (force)' -c 'create database $DB' && redis-cli -n $RDB flushdb"
-rm -f "$BACKEND/.seed-secrets.json"
+# Our own previous backend may still be closing its connections: retry a few times, never force other sessions off.
+step "create scratch database $DB" bash -c "for i in 1 2 3 4 5 6 7 8; do psql '$ADMIN_URL' -v ON_ERROR_STOP=1 -c 'drop database if exists $DB' && break; [ \$i = 8 ] && exit 1; sleep 3; done; psql '$ADMIN_URL' -v ON_ERROR_STOP=1 -c 'create database $DB' && redis-cli -n $RDB flushdb"
+rm -f "$SEED_FILE"
 cd "$BACKEND"
 step "migrate" npx medusa db:migrate
 step "seed demo" npm run seed:demo
@@ -80,4 +84,4 @@ curl -sf -o /dev/null "http://localhost:$PORT/health" || die "backend did not be
 step "qa-fixtures" node "$REPO/foulad/tools/e2e/qa-fixtures.mjs"
 echo "== compat-check"
 node "$REPO/foulad/tools/e2e/compat-check.mjs"
-echo "local-qa: done. Backend $([ "$KEEP" = 1 ] && echo "left running on :$PORT" || echo "stopped"); database $DB; seed file $BACKEND/.seed-secrets.json"
+echo "local-qa: done. Backend $([ "$KEEP" = 1 ] && echo "left running on :$PORT" || echo "stopped"); database $DB; seed file $SEED_FILE"
