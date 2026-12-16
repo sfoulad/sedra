@@ -62,7 +62,8 @@ test("BHD formatting with three decimals in English and Arabic", async () => {
   const en = await (await fetch(A + "/products/foulad-store-gan-charger-65w?lang=en")).text()
   const ar = await (await fetch(A + "/products/foulad-store-gan-charger-65w?lang=ar")).text()
   assert.match(en, /BHD\s?12\.500/)
-  assert.match(ar, /١٢٫٥٠٠/)
+  assert.match(ar, /١٢\.٥٠٠/)
+  assert.doesNotMatch(ar, /[\u066B\u066C]/, "Arabic separators U+066B/U+066C have no glyph in Tajawal")
   assert.match(ar, /dir="rtl"/)
 })
 

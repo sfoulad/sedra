@@ -8,7 +8,11 @@ import type {
 } from "@medusajs/framework/types"
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
-import { providerOf } from "../../lib/foulad/payment-providers"
+import { checkoutBlockedFor, providerOf } from "../../lib/foulad/payment-providers"
+import { FouladError } from "../../lib/foulad/errors"
+import { assertNotRealSandbox, assertNotTestLive } from "../../lib/foulad/sandbox-only"
+import { assertLiveAmountWithinCap, auditLiveSession, liveBusinessAllowed } from "../../lib/foulad/live-payments"
+import { TENANT_MODULE } from "../../modules/tenant"
 import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
@@ -54,17 +58,31 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const c = rootContainer()
       const sessionId = (input.context as any)?.idempotency_key as string
       if (!sessionId) throw fail("Missing payment session")
-      if (mode === "live" && !liveAllowed()) throw fail("Live payment collection is not enabled on Sedra")
-      // R2: providers that cannot confirm a payment server-side yet (BENEFIT) are never started at checkout.
-      const blocked = providerOf(gatewayId)?.checkout_blocked
+      // R2: a provider, or one of its modes, that is closed at checkout never starts a payment (BENEFIT live until
+      // approved). Independent of the platform-wide live switch below: both must allow a live payment.
+      const blocked = checkoutBlockedFor(providerOf(gatewayId), mode)
       if (blocked) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `This payment method is not available yet (${blocked})`)
+      if (mode === "live" && !liveAllowed()) throw fail("Live payment collection is not enabled on Sedra")
       const tenantId = await tenantOfSession(c, sessionId)
+      // S4 at the point of use: a test business never starts a live gateway payment (fails closed).
+      await assertNotTestLive(c, tenantId, mode)
+      // D18: live also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES (checked again here, not only at account enable).
+      if (mode === "live" && !liveBusinessAllowed(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId))) {
+        throw new FouladError("forbidden", "Live payment processing is not authorized for this business", { reason: "live_payments_not_authorized" })
+      }
+      // ...and a real business never starts a sandbox gateway payment (a test card would "pay" a real order).
+      await assertNotRealSandbox(c, tenantId, mode)
       const account = await enabledAccount(c, tenantId, gatewayId, mode)
       const returnTo = await assertReturnUrl(c, tenantId, (input.data as any)?.return_url)
       const creds = credentialsOf(account)
       const amount = num(input.amount)
       if (!(amount > 0)) throw fail("Invalid payment amount")
       const currency = String(input.currency_code).toLowerCase()
+      if (mode === "live") {
+        // D18: per-transaction cap (fails closed when unset) and an audit row, both before the gateway is called.
+        const cap = assertLiveAmountWithinCap(amount, currency)
+        await auditLiveSession(c, tenantId, { gateway: gatewayId, amount, currency, cap, session_id: sessionId })
+      }
       const customer: any = (input.context as any)?.customer ?? {}
       const r = await this.gw.createCheckout(creds, mode, {
         reference: sessionId, amount, currency,
@@ -94,6 +112,10 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
       const returnMismatch = gatewayId === "tap" && !!returned?.tap_id && returned.tap_id !== data.provider_ref
       if (returnMismatch || (s as any).detail?.indicator === "mismatch") {
         await recordEventOnce(c, account, "return_mismatch", { session_id: data.reference, provider_ref: data.provider_ref, gateway_status: s.status }, `return:${returned?.tap_id ?? returned?.resultIndicator ?? ""}`).catch(() => {})
+      }
+      // An adapter that already failed closed on a mismatch (e.g. the BENEFIT inquiry) is recorded for review too.
+      if (s.status === "failed" && /MISMATCH$/.test(String(s.raw_status ?? ""))) {
+        await recordEventOnce(c, account, "provider_mismatch", { session_id: data.reference, provider_ref: s.provider_ref, raw_status: s.raw_status, provider: { amount: s.amount ?? null, currency: s.currency ?? null } }, String(s.raw_status)).catch(() => {})
       }
       // The provider must confirm the exact amount and currency of this session.
       // Fail closed: a finite positive amount equal to the session amount (±0.0005) and the same currency.

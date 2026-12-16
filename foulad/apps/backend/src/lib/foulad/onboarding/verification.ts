@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { assertNotPermanentQa, isPermanentQaBusiness, logPermanentQaRefusalOnce } from "./qa-permanent"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { FouladError } from "../errors"
@@ -9,6 +10,7 @@ import { roleIn, type Actor } from "../authz"
 import { countryOf, getPolicy, type CountryConfigT, type Policy } from "./policy"
 import { isTestRegistration, lookupRegistration, officialRegistryUrl, type LookupResult, type RegistryRecord } from "./business-registry"
 import { activePhone } from "./phone"
+import { resolveNotificationActions } from "../notification-meta"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 /**
@@ -60,6 +62,15 @@ async function transition(c: C, v: any, to: string | null, kind: string, who: { 
       status: "success", channel: who.type === "platform_admin" ? "app.admin" : "app", input_redacted: { from: v.status, to: to ?? v.status, reason: reason ?? null } as any, result_summary: null, duration_ms: 0,
     })
   } catch {}
+  // Central business profile: a transition to "verified" records the legal identity it verified (the only way profile
+  // fields become "verified"). Best effort: the profile never blocks verification.
+  if (updated?.status === "verified") {
+    try {
+      await require("../business-profile").recordVerifiedIdentity(c, updated)
+    } catch (e) {
+      c.resolve("logger")?.error?.(`[foulad] business profile verified identity not recorded: ${(e as Error).message}`)
+    }
+  }
   return updated
 }
 
@@ -274,7 +285,7 @@ export async function updateDetails(c: C, actor: Actor, tenantId: string, b: { c
   if (b.licence_type !== undefined || b.registration_number !== undefined || b.branch_number !== undefined) {
     if (!licenceType || !reg) throw new FouladError("invalid_input", "Choose the licence type and enter the registration number", { reason: "licence_details_required" })
     if (isTestRegistration(String(reg)) && !isTestBusiness(ctx.tenant)) throw new FouladError("invalid_input", "Enter the registration number as it appears on the certificate", { reason: "invalid_registration_number" })
-    lookup = await lookupRegistration(c, { country: country.code, licence_type: licenceType, registration_number: reg, branch_number: branch }, actor.id)
+    lookup = await lookupRegistration(c, { country: country.code, licence_type: licenceType, registration_number: reg, branch_number: branch }, actor.id, { noPaid: isTestBusiness(ctx.tenant) })
     Object.assign(patch, { licence_type: licenceType, registration_number: String(reg).trim(), branch_number: branch ? String(branch).trim() : null, registry: lookup, registry_source: lookup.source.provider, registry_checked_at: new Date(lookup.fetched_at) })
     const rec = lookup.outcome === "found" ? lookup.records.find((r) => !branch || r.branch_number === branch) ?? (lookup.records.length === 1 ? lookup.records[0] : null) : null
     if (rec) Object.assign(patch, { legal_name_en: rec.name_en, legal_name_ar: rec.name_ar, legal_entity_type: rec.legal_entity_type, licence_expires_at: rec.expires_at ? new Date(rec.expires_at) : null, branch_number: patch.branch_number ?? rec.branch_number })
@@ -348,6 +359,8 @@ export async function submitVerification(c: C, actor: Actor, tenantId: string) {
   } else {
     await notifyReviewers(c, tenantId, resubmission ? "resubmitted" : "submitted")
   }
+  // The owner answered the information request: that notification no longer requires action (CORE-105).
+  await resolveNotificationActions(c, [`business_verification:${tenantId}`])
   return verificationView(c, tenantId)
 }
 
@@ -405,8 +418,11 @@ export async function reviewQueue(c: C, q: { status?: string[]; country?: string
   }
 }
 
+const DISABLING_DECISIONS = new Set(["suspend", "revoke", "reject"])
 export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean }, tenantId: string, b: { decision: "start_review" | "approve" | "reject" | "request_info" | "suspend" | "revoke" | "reinstate" | "record_registry_evidence"; registry_evidence?: { attested: true; method: "sijilat_portal" | "sijilat_certificate_qr"; reference: string; status: "active" | "expired" | "cancelled" | "suspended" | "inactive"; expires_at?: string | null; supporting_document_id?: string | null }; reason?: string | null; documents?: string[]; message?: string | null; licence_expires_at?: string | null; legal_name_en?: string | null; legal_name_ar?: string | null; document_reviews?: Array<{ id: string; status: "accepted" | "rejected"; note?: string | null }> }) {
   if (!actor.platformAdmin && !actor.qaReviewer) throw new FouladError("forbidden", "Platform Admin only")
+  // Permanent QA businesses: a QA reviewer can never disable them (suspend, revoke, reject). Platform admins decide.
+  if (!actor.platformAdmin && DISABLING_DECISIONS.has(b.decision)) await assertNotPermanentQa(c, await c.resolve(TENANT_MODULE).retrieveTenant(tenantId), `verification.${b.decision}`, `qa_reviewer:${actor.id}`)
   const ctx = await context(c, tenantId)
   if (actor.qaReviewer && !actor.platformAdmin && !isTestBusiness(ctx.tenant)) throw new FouladError("forbidden", "QA reviewers can only review test businesses", { reason: "qa_test_business_only" })
   const { v } = ctx
@@ -478,6 +494,8 @@ export async function adminDecide(c: C, actor: Actor & { qaReviewer?: boolean },
       row = await transition(c, v, v.licence_expires_at && new Date(v.licence_expires_at).getTime() < Date.now() ? "expired" : "verified", "reinstated", who, { decided_by: actor.id, decided_at: new Date(), decision_reason: reason }, reason)
       break
   }
+  // A reviewer decided: the admins' "to review" notifications no longer require action (CORE-105).
+  if (b.decision !== "start_review" && b.decision !== "record_registry_evidence") await resolveNotificationActions(c, [`verification_review:${tenantId}`])
   await notifyVerification(c, tenantId, row.status)
   return verificationView(c, tenantId, { forAdmin: true })
 }
@@ -491,7 +509,7 @@ async function registryAtApproval(c: C, ctx: any, reviewerId: string) {
   const pick = (records: RegistryRecord[] = []) => records.find((r) => !v.branch_number || r.branch_number === v.branch_number) ?? null
   const lapsed = (r: RegistryRecord | null) => !!r && (r.status !== "active" || !r.expires_at || new Date(r.expires_at).getTime() <= now)
   const prior = v.registry?.source?.mode === "authorized_api" && v.registry?.outcome === "found" ? pick(v.registry.records) : null
-  const fresh = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, `reviewer:${reviewerId}`, { fresh: true, live: true })
+  const fresh = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, `reviewer:${reviewerId}`, { fresh: true, live: true, noPaid: isTestBusiness(ctx.tenant) })
   const authoritative = fresh.source.mode === "authorized_api"
   const rec = authoritative && fresh.outcome === "found" ? pick(fresh.records) : null
   const summary = { checked: true, outcome: fresh.outcome, provider: fresh.source.provider, authoritative, status: rec?.status ?? null, expires_at: rec?.expires_at ?? null, fetched_at: fresh.fetched_at, prior_status: prior?.status ?? null }
@@ -516,7 +534,12 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
   const policy = await getPolicy(c)
   const s = svc(c)
   const rows = await s.listBusinessVerifications({ status: ["verified", "expiring_soon", "expired"], licence_expires_at: { $ne: null }, ...(only?.tenantIds ? { tenant_id: only.tenantIds } : {}) }, { take: 5000 })
-  const out = { expiring_soon: 0, expired: 0, renewed: 0, notices: 0 }
+  const out = { expiring_soon: 0, expired: 0, renewed: 0, notices: 0, skipped_permanent_qa: 0 }
+  // Test businesses never trigger paid registry rechecks.
+  const tenantRows = rows.length ? await c.resolve(TENANT_MODULE).listTenants({ id: [...new Set(rows.map((r: any) => r.tenant_id))] }, { take: 5000 }) : []
+  const testIds = new Set<string>(tenantRows.filter((t: any) => isTestBusiness(t)).map((t: any) => t.id))
+  // Permanent QA businesses are never expired (disabled) by this job or the QA expiry path; the refusal is logged.
+  const permanent = new Map<string, any>(tenantRows.filter((t: any) => isPermanentQaBusiness(t)).map((t: any) => [t.id, t]))
   for (const v of rows) {
     const country = countryOf(policy, v.country_code)
     if (!country) continue
@@ -526,7 +549,7 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
       const lt = country.licence_types.find((l) => l.key === v.licence_type)
       if (lt?.registry) {
         try {
-          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true, live: true })
+          const r = await lookupRegistration(c, { country: v.country_code, licence_type: v.licence_type, registration_number: v.registration_number, branch_number: v.branch_number }, null, { fresh: true, live: true, noPaid: testIds.has(v.tenant_id) })
           const rec = r.outcome === "found" && r.source.mode === "authorized_api" ? r.records.find((x) => !v.branch_number || x.branch_number === v.branch_number) : null
           if (rec?.status === "active" && rec.expires_at && new Date(rec.expires_at).getTime() > exp.getTime()) {
             await transition(c, v, "verified", "renewal_confirmed", { type: "system", id: null }, { licence_expires_at: new Date(rec.expires_at), last_verified_at: now, grace_until: null, expiry_notified: null, registry: r, registry_checked_at: now }, "Registry shows the renewed licence.")
@@ -539,6 +562,12 @@ export async function processExpiries(c: C, now = new Date(), only?: { tenantIds
     }
     const daysLeft = Math.ceil((exp.getTime() - now.getTime()) / 864e5)
     if (exp.getTime() <= now.getTime()) {
+      if (v.status !== "expired" && permanent.has(v.tenant_id)) {
+        // Logged once per business and licence date, not on every daily run.
+        await logPermanentQaRefusalOnce(c, permanent.get(v.tenant_id), "verification.expire", "system:verification-expiry", `${v.id}:${exp.toISOString()}`)
+        out.skipped_permanent_qa++
+        continue
+      }
       if (v.status !== "expired") {
         const grace = country.expiry_grace_days > 0 ? new Date(exp.getTime() + country.expiry_grace_days * 864e5) : null
         await transition(c, v, "expired", "licence_expired", { type: "system", id: null }, { grace_until: grace }, grace ? `Licence expired; legal grace period until ${grace.toISOString().slice(0, 10)}.` : "Licence expired.")
@@ -575,7 +604,7 @@ export async function publicVerification(c: C, tenant: any) {
   return {
     verified: true,
     status: "verified",
-    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سدرة" } },
+    badge: { label: { en: "Sedra Verified Business", ar: "نشاط تجاري موثق من سيدرا" } },
     legal_name: { en: v.legal_name_en, ar: v.legal_name_ar },
     licence: { type: lt?.name ?? null, reference: v.registration_number ? `${v.registration_number}${v.branch_number ? `-${v.branch_number}` : ""}` : null },
     country: { code: v.country_code, name: country?.name ?? null },

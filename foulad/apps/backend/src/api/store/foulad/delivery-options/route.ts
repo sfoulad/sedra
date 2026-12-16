@@ -5,13 +5,13 @@ import { listOptions } from "../../../../lib/foulad/capabilities/delivery"
 
 /**
  * GET /store/sedra/delivery-options — the delivery options and pickup points this business offers (enabled ones only),
- * for product pages and checkout: { options: [{ id, kind, name, name_ar, description, amount, currency_code, pickup }] }.
+ * for product pages and checkout (a vending machine's own option is never listed): { options: [{ id, kind, name, name_ar, description, amount, currency_code, pickup }] }.
  * Exact fees are still calculated on the cart at checkout.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenant } = await storeTenant(req)
-    const opts = await listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null })
+    const opts = await listOptions({ container: req.scope, tenantId: tenant.id, vendorId: null, actor: null }, tenant, { shopper: true })
     res.setHeader("Cache-Control", "public, max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
     res.json({ options: opts.filter((o: any) => o.enabled).map(({ enabled: _e, ...o }: any) => o) })

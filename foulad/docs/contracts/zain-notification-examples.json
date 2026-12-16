@@ -1,0 +1,3642 @@
+{
+  "note": "Real output of Zain's skills with synthetic ledger data and placeholder action ids (wfact_example_N). Figures labelled accounting come from the ledger; projection is computed forward from stated assumptions. Production ids are wfact_<ulid>.",
+  "generated_for": "Apple integration of Zain (Finance Intelligence, Round 3)",
+  "examples": [
+    {
+      "skill_key": "finance.vat_return_readiness",
+      "subject": "finance.vat_return:2026-07-01:2026-09-30",
+      "severity": "warning",
+      "title": {
+        "en": "Your VAT return preview is ready",
+        "ar": "معاينة إقرار الضريبة جاهزة"
+      },
+      "body": {
+        "en": "Your VAT return for 2026-07-01 to 2026-09-30 is not ready yet: 1219.500 BHD payable. Why it matters: Open points: The line-by-line breakdown of the NBR form is not available from your books yet; Some sales or purchases have not reached your books yet. Recommended: Review the preview, file the return yourself on the NBR portal, then record the filing reference to close the period in your books. Closing the period does not file the return. Your Finance can help. You can: Open the VAT report. Prepared for you: Add a task to file the return on the NBR portal; Record the filing and close the period (after you have filed)",
+        "ar": "إقرار ضريبة القيمة المضافة من 2026-07-01 إلى 2026-09-30 ليس جاهزًا بعد: 1219.500 BHD مستحق الدفع. لماذا يهم: نقاط مفتوحة: التفصيل سطرًا سطرًا لنموذج الهيئة غير متاح من دفاترك بعد؛ بعض المبيعات أو المشتريات لم تصل إلى دفاترك بعد. التوصية: راجع المعاينة وقدّم الإقرار بنفسك عبر بوابة الهيئة، ثم سجّل مرجع التقديم لإغلاق الفترة في دفاترك. إغلاق الفترة لا يقدّم الإقرار. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير الضريبة. جهّزنا لك: أضف مهمة لتقديم الإقرار عبر بوابة الهيئة؛ سجّل التقديم وأغلق الفترة (بعد أن تقدّم الإقرار)"
+      },
+      "episode_data": {
+        "vat_return_preview": {
+          "kind": "vat_return_preview",
+          "form": "Bahrain NBR VAT return",
+          "period": {
+            "start": "2026-07-01",
+            "end": "2026-09-30"
+          },
+          "currency": "BHD",
+          "filing_supported": false,
+          "not_a_filing": true,
+          "status": "needs_attention",
+          "totals": {
+            "output_vat": 1840,
+            "input_vat": 620.5,
+            "net_payable": 1219.5,
+            "position": "payable"
+          },
+          "lines": null,
+          "missing": [
+            {
+              "code": "nbr_line_breakdown",
+              "label": {
+                "en": "The line-by-line breakdown of the NBR form is not available from your books yet",
+                "ar": "التفصيل سطرًا سطرًا لنموذج الهيئة غير متاح من دفاترك بعد"
+              }
+            }
+          ],
+          "discrepancies": [
+            {
+              "code": "unsynced_pending",
+              "label": {
+                "en": "Some sales or purchases have not reached your books yet",
+                "ar": "بعض المبيعات أو المشتريات لم تصل إلى دفاترك بعد"
+              },
+              "detail": "2"
+            }
+          ],
+          "disclaimer": {
+            "en": "This is a preview from your accounting books. It is not a filed return: Sedra does not submit to the NBR. Closing the period in your books only stops new postings in that period; it does not file the return.",
+            "ar": "هذه معاينة من دفاترك المحاسبية وليست إقرارًا مُقدَّمًا: سيدرا لا تقدّم إلى الهيئة الوطنية للإيرادات. إغلاق الفترة في دفاترك يمنع القيود الجديدة فيها فقط ولا يقدّم الإقرار."
+          },
+          "steps": [
+            {
+              "key": "prepare",
+              "state": "ready",
+              "note": {
+                "en": "Resolve what is missing or different first.",
+                "ar": "عالج النواقص أو الفروقات أولًا."
+              }
+            },
+            {
+              "key": "file",
+              "state": "manual",
+              "note": {
+                "en": "A person files on the NBR portal. Sedra does not file.",
+                "ar": "يقدّم شخص الإقرار عبر بوابة الهيئة. سيدرا لا تقدّم."
+              }
+            },
+            {
+              "key": "close_period",
+              "state": "blocked",
+              "note": {
+                "en": "Only after the return is filed, with its filing reference, as a separate approved step.",
+                "ar": "فقط بعد تقديم الإقرار ومع مرجع التقديم، كخطوة منفصلة معتمدة."
+              }
+            }
+          ]
+        }
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.vat_return_readiness",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Your VAT return for 2026-07-01 to 2026-09-30 is not ready yet: 1219.500 BHD payable.",
+              "ar": "إقرار ضريبة القيمة المضافة من 2026-07-01 إلى 2026-09-30 ليس جاهزًا بعد: 1219.500 BHD مستحق الدفع."
+            },
+            "why": {
+              "en": "Open points: The line-by-line breakdown of the NBR form is not available from your books yet; Some sales or purchases have not reached your books yet.",
+              "ar": "نقاط مفتوحة: التفصيل سطرًا سطرًا لنموذج الهيئة غير متاح من دفاترك بعد؛ بعض المبيعات أو المشتريات لم تصل إلى دفاترك بعد."
+            },
+            "recommend": {
+              "en": "Review the preview, file the return yourself on the NBR portal, then record the filing reference to close the period in your books. Closing the period does not file the return.",
+              "ar": "راجع المعاينة وقدّم الإقرار بنفسك عبر بوابة الهيئة، ثم سجّل مرجع التقديم لإغلاق الفترة في دفاترك. إغلاق الفترة لا يقدّم الإقرار."
+            },
+            "action": {
+              "en": "Open the VAT report.",
+              "ar": "افتح تقرير الضريبة."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Output VAT",
+                  "ar": "ضريبة المخرجات"
+                },
+                "value": "1840.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Input VAT",
+                  "ar": "ضريبة المدخلات"
+                },
+                "value": "620.500 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Net VAT",
+                  "ar": "صافي الضريبة"
+                },
+                "value": "1219.500 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Period",
+                  "ar": "الفترة"
+                },
+                "value": "2026-07-01 - 2026-09-30"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "file_vat_return",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to file the return on the NBR portal",
+                  "ar": "أضف مهمة لتقديم الإقرار عبر بوابة الهيئة"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 7 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "File the VAT return for 2026-07-01 to 2026-09-30",
+                  "detail": "Review the preview, then file on the NBR portal yourself. Net VAT 1219.500 BHD. Afterwards record the filing reference in Sedra to close the period.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-17T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "close_vat_period",
+                "state": "prepared",
+                "label": {
+                  "en": "Record the filing and close the period (after you have filed)",
+                  "ar": "سجّل التقديم وأغلق الفترة (بعد أن تقدّم الإقرار)"
+                },
+                "preview": {
+                  "en": "Only after you have filed on the NBR portal: type the filing reference, then approve. This closes 2026-07-01 to 2026-09-30 in your books so no new entries post into it. It does not file or change the return.",
+                  "ar": "فقط بعد أن تقدّم الإقرار عبر بوابة الهيئة: اكتب مرجع التقديم ثم وافق. هذا يغلق الفترة 2026-07-01 إلى 2026-09-30 في دفاترك فلا تُرحَّل قيود جديدة إليها. لا يقدّم الإقرار ولا يغيّره."
+                },
+                "capability": "finance.vat.close_period",
+                "input": {
+                  "period_start": "2026-07-01",
+                  "period_end": "2026-09-30",
+                  "return_reference": ""
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "return_reference",
+                    "label": {
+                      "en": "NBR filing reference",
+                      "ar": "مرجع التقديم لدى الهيئة"
+                    },
+                    "min": 3,
+                    "max": 64,
+                    "required": true,
+                    "empty": true,
+                    "format": "reference"
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "file_vat_return",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to file the return on the NBR portal",
+              "ar": "أضف مهمة لتقديم الإقرار عبر بوابة الهيئة"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 7 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 7 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "File the VAT return for 2026-07-01 to 2026-09-30",
+              "detail": "Review the preview, then file on the NBR portal yourself. Net VAT 1219.500 BHD. Afterwards record the filing reference in Sedra to close the period.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-17T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "close_vat_period",
+            "state": "prepared",
+            "label": {
+              "en": "Record the filing and close the period (after you have filed)",
+              "ar": "سجّل التقديم وأغلق الفترة (بعد أن تقدّم الإقرار)"
+            },
+            "preview": {
+              "en": "Only after you have filed on the NBR portal: type the filing reference, then approve. This closes 2026-07-01 to 2026-09-30 in your books so no new entries post into it. It does not file or change the return.",
+              "ar": "فقط بعد أن تقدّم الإقرار عبر بوابة الهيئة: اكتب مرجع التقديم ثم وافق. هذا يغلق الفترة 2026-07-01 إلى 2026-09-30 في دفاترك فلا تُرحَّل قيود جديدة إليها. لا يقدّم الإقرار ولا يغيّره."
+            },
+            "capability": "finance.vat.close_period",
+            "input": {
+              "period_start": "2026-07-01",
+              "period_end": "2026-09-30",
+              "return_reference": ""
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "return_reference",
+                "label": {
+                  "en": "NBR filing reference",
+                  "ar": "مرجع التقديم لدى الهيئة"
+                },
+                "min": 3,
+                "max": 64,
+                "required": true,
+                "empty": true,
+                "format": "reference"
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Output VAT",
+              "ar": "ضريبة المخرجات"
+            },
+            "value": "1840.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Input VAT",
+              "ar": "ضريبة المدخلات"
+            },
+            "value": "620.500 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Net VAT",
+              "ar": "صافي الضريبة"
+            },
+            "value": "1219.500 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Period",
+              "ar": "الفترة"
+            },
+            "value": "2026-07-01 - 2026-09-30",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.supplier_bills_due",
+      "subject": "finance.supplier_bill:PINV-0042:2026-12-04",
+      "severity": "warning",
+      "title": {
+        "en": "A supplier bill needs attention",
+        "ar": "فاتورة مورد تحتاج انتباهًا"
+      },
+      "body": {
+        "en": "Gulf Paper Co: bill PINV-0042 of 250.000 BHD is 6 days overdue. Why it matters: Late payment can cost supplier goodwill, late fees or supply. Recommended: Check the cash you have, then pay the bill. Your Finance can help. You can: Open the bill. Prepared for you: Prepare the supplier payment for approval",
+        "ar": "Gulf Paper Co: الفاتورة PINV-0042 بقيمة 250.000 BHD متأخرة 6 يومًا. لماذا يهم: التأخر في الدفع قد يكلّف ثقة المورد أو رسومًا أو انقطاع التوريد. التوصية: تحقق من السيولة لديك ثم ادفع الفاتورة. يمكن لـالمالية المساعدة. يمكنك: افتح الفاتورة. جهّزنا لك: جهّز دفعة المورد للموافقة"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.supplier_bills_due",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Gulf Paper Co: bill PINV-0042 of 250.000 BHD is 6 days overdue.",
+              "ar": "Gulf Paper Co: الفاتورة PINV-0042 بقيمة 250.000 BHD متأخرة 6 يومًا."
+            },
+            "why": {
+              "en": "Late payment can cost supplier goodwill, late fees or supply.",
+              "ar": "التأخر في الدفع قد يكلّف ثقة المورد أو رسومًا أو انقطاع التوريد."
+            },
+            "recommend": {
+              "en": "Check the cash you have, then pay the bill.",
+              "ar": "تحقق من السيولة لديك ثم ادفع الفاتورة."
+            },
+            "action": {
+              "en": "Open the bill.",
+              "ar": "افتح الفاتورة."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Supplier",
+                  "ar": "المورد"
+                },
+                "value": "Gulf Paper Co",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Outstanding",
+                  "ar": "المتبقي"
+                },
+                "value": "250.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Due",
+                  "ar": "الاستحقاق"
+                },
+                "value": "2026-12-04"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "pay_supplier_bill",
+                "state": "prepared",
+                "label": {
+                  "en": "Prepare the supplier payment for approval",
+                  "ar": "جهّز دفعة المورد للموافقة"
+                },
+                "preview": {
+                  "en": "Records a payment of 250.000 BHD to Gulf Paper Co against bill PINV-0042, paid from the bank, dated 2026-12-10. Nothing is paid until you approve.",
+                  "ar": "يسجّل دفعة 250.000 BHD إلى Gulf Paper Co مقابل الفاتورة PINV-0042 من البنك بتاريخ 2026-12-10. لا يُدفع شيء قبل موافقتك."
+                },
+                "capability": "finance.purchases.pay",
+                "input": {
+                  "date": "2026-12-10",
+                  "purchase_event_id": "evt_example_1",
+                  "amount": "250.000",
+                  "paid_from": "bank"
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "pay_supplier_bill",
+            "state": "prepared",
+            "label": {
+              "en": "Prepare the supplier payment for approval",
+              "ar": "جهّز دفعة المورد للموافقة"
+            },
+            "preview": {
+              "en": "Records a payment of 250.000 BHD to Gulf Paper Co against bill PINV-0042, paid from the bank, dated 2026-12-10. Nothing is paid until you approve.",
+              "ar": "يسجّل دفعة 250.000 BHD إلى Gulf Paper Co مقابل الفاتورة PINV-0042 من البنك بتاريخ 2026-12-10. لا يُدفع شيء قبل موافقتك."
+            },
+            "capability": "finance.purchases.pay",
+            "input": {
+              "date": "2026-12-10",
+              "purchase_event_id": "evt_example_1",
+              "amount": "250.000",
+              "paid_from": "bank"
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Supplier",
+              "ar": "المورد"
+            },
+            "value": "Gulf Paper Co",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Outstanding",
+              "ar": "المتبقي"
+            },
+            "value": "250.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Due",
+              "ar": "الاستحقاق"
+            },
+            "value": "2026-12-04",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.payables_ageing",
+      "subject": "finance.payables_ageing:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Supplier balances are getting old",
+        "ar": "أرصدة الموردين تتقادم"
+      },
+      "body": {
+        "en": "You owe suppliers 630.500 BHD; 550.000 BHD (87%) is overdue, the oldest by 71 days. Why it matters: Growing overdue supplier balances risk supply, credit terms and your standing with suppliers. Recommended: Agree a payment plan for the oldest bills and pay them in order of age as cash allows. Your Finance can help. You can: Open the payables report. Prepared for you: Add a task to review supplier payments",
+        "ar": "عليك للموردين 630.500 BHD؛ منها 550.000 BHD (87%) متأخر، وأقدمها 71 يومًا. لماذا يهم: تراكم المستحقات المتأخرة للموردين يهدد التوريد وشروط الائتمان ومكانتك لديهم. التوصية: اتفق على خطة سداد للفواتير الأقدم وادفعها بالترتيب حسب العمر وبقدر السيولة. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير المستحقات. جهّزنا لك: أضف مهمة لمراجعة مدفوعات الموردين"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.payables_ageing",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "You owe suppliers 630.500 BHD; 550.000 BHD (87%) is overdue, the oldest by 71 days.",
+              "ar": "عليك للموردين 630.500 BHD؛ منها 550.000 BHD (87%) متأخر، وأقدمها 71 يومًا."
+            },
+            "why": {
+              "en": "Growing overdue supplier balances risk supply, credit terms and your standing with suppliers.",
+              "ar": "تراكم المستحقات المتأخرة للموردين يهدد التوريد وشروط الائتمان ومكانتك لديهم."
+            },
+            "recommend": {
+              "en": "Agree a payment plan for the oldest bills and pay them in order of age as cash allows.",
+              "ar": "اتفق على خطة سداد للفواتير الأقدم وادفعها بالترتيب حسب العمر وبقدر السيولة."
+            },
+            "action": {
+              "en": "Open the payables report.",
+              "ar": "افتح تقرير المستحقات."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Owed to suppliers",
+                  "ar": "المستحق للموردين"
+                },
+                "value": "630.500 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Overdue",
+                  "ar": "المتأخر"
+                },
+                "value": "550.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Oldest overdue (days)",
+                  "ar": "أقدم تأخر (أيام)"
+                },
+                "value": "71",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_payables",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review supplier payments",
+                  "ar": "أضف مهمة لمراجعة مدفوعات الموردين"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review overdue supplier bills",
+                  "detail": "550.000 BHD overdue of 630.500 BHD owed. Oldest 71 days.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_payables",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review supplier payments",
+              "ar": "أضف مهمة لمراجعة مدفوعات الموردين"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review overdue supplier bills",
+              "detail": "550.000 BHD overdue of 630.500 BHD owed. Oldest 71 days.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Owed to suppliers",
+              "ar": "المستحق للموردين"
+            },
+            "value": "630.500 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Overdue",
+              "ar": "المتأخر"
+            },
+            "value": "550.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Oldest overdue (days)",
+              "ar": "أقدم تأخر (أيام)"
+            },
+            "value": "71",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.bank_reconciliation_gap",
+      "subject": "finance.bank_uncleared:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Bank items are waiting to be matched",
+        "ar": "بنود بنكية تنتظر المطابقة"
+      },
+      "body": {
+        "en": "2 payments in your books (net 74.500 BHD) have not been cleared by the bank for 14 days or more. Why it matters: Unmatched items hide missing deposits, duplicate entries and bank charges, and make the cash balance less reliable. Recommended: Compare your latest bank statement with the oldest items, then clear the ones the bank has cleared. Your Finance can help. You can: Open the bank reconciliation. Prepared for you: Add a task to reconcile with the statement; Prepare clearing the oldest items",
+        "ar": "2 دفعات في دفاترك (صافي 74.500 BHD) لم يطابقها البنك منذ 14 يومًا أو أكثر. لماذا يهم: البنود غير المطابقة قد تخفي إيداعات مفقودة أو قيودًا مكررة أو رسومًا بنكية وتضعف موثوقية رصيد النقد. التوصية: قارن أحدث كشف حساب بالبنود الأقدم ثم طابق ما طابقه البنك. يمكن لـالمالية المساعدة. يمكنك: افتح المطابقة البنكية. جهّزنا لك: أضف مهمة للمطابقة مع الكشف؛ جهّز مطابقة أقدم البنود"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.bank_reconciliation_gap",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "2 payments in your books (net 74.500 BHD) have not been cleared by the bank for 14 days or more.",
+              "ar": "2 دفعات في دفاترك (صافي 74.500 BHD) لم يطابقها البنك منذ 14 يومًا أو أكثر."
+            },
+            "why": {
+              "en": "Unmatched items hide missing deposits, duplicate entries and bank charges, and make the cash balance less reliable.",
+              "ar": "البنود غير المطابقة قد تخفي إيداعات مفقودة أو قيودًا مكررة أو رسومًا بنكية وتضعف موثوقية رصيد النقد."
+            },
+            "recommend": {
+              "en": "Compare your latest bank statement with the oldest items, then clear the ones the bank has cleared.",
+              "ar": "قارن أحدث كشف حساب بالبنود الأقدم ثم طابق ما طابقه البنك."
+            },
+            "action": {
+              "en": "Open the bank reconciliation.",
+              "ar": "افتح المطابقة البنكية."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Not cleared (net)",
+                  "ar": "غير مطابق (صافي)"
+                },
+                "value": "74.500 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Items",
+                  "ar": "البنود"
+                },
+                "value": "2",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Oldest",
+                  "ar": "الأقدم"
+                },
+                "value": "2026-11-02",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Book balance",
+                  "ar": "الرصيد الدفتري"
+                },
+                "value": "2840.250 BHD",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "reconcile_bank",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to reconcile with the statement",
+                  "ar": "أضف مهمة للمطابقة مع الكشف"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Reconcile the bank statement",
+                  "detail": "2 items not cleared for 14+ days (net 74.500 BHD).",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              },
+              {
+                "id": "wfact_example_2",
+                "kind": "clear_bank_items",
+                "state": "prepared",
+                "label": {
+                  "en": "Prepare clearing the oldest items",
+                  "ar": "جهّز مطابقة أقدم البنود"
+                },
+                "preview": {
+                  "en": "Marks the 2 oldest items as cleared by the bank on the statement date you type. Approve only if every one of them appears on your bank statement; the list cannot be changed here.",
+                  "ar": "يضع علامة مطابقة على أقدم 2 بنود بتاريخ الكشف الذي تكتبه. وافق فقط إذا ظهر كل بند منها في كشف حسابك البنكي؛ لا يمكن تعديل القائمة هنا."
+                },
+                "capability": "finance.bank.clear",
+                "input": {
+                  "date": "",
+                  "items": [
+                    "evt_example_2",
+                    "evt_example_3"
+                  ]
+                },
+                "requires_approval": true,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "date",
+                    "label": {
+                      "en": "Bank statement date (YYYY-MM-DD)",
+                      "ar": "تاريخ كشف الحساب البنكي (YYYY-MM-DD)"
+                    },
+                    "min": 10,
+                    "max": 10,
+                    "required": true,
+                    "empty": true,
+                    "format": "date_not_future"
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "reconcile_bank",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to reconcile with the statement",
+              "ar": "أضف مهمة للمطابقة مع الكشف"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Reconcile the bank statement",
+              "detail": "2 items not cleared for 14+ days (net 74.500 BHD).",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          },
+          {
+            "id": "wfact_example_2",
+            "kind": "clear_bank_items",
+            "state": "prepared",
+            "label": {
+              "en": "Prepare clearing the oldest items",
+              "ar": "جهّز مطابقة أقدم البنود"
+            },
+            "preview": {
+              "en": "Marks the 2 oldest items as cleared by the bank on the statement date you type. Approve only if every one of them appears on your bank statement; the list cannot be changed here.",
+              "ar": "يضع علامة مطابقة على أقدم 2 بنود بتاريخ الكشف الذي تكتبه. وافق فقط إذا ظهر كل بند منها في كشف حسابك البنكي؛ لا يمكن تعديل القائمة هنا."
+            },
+            "capability": "finance.bank.clear",
+            "input": {
+              "date": "",
+              "items": [
+                "evt_example_2",
+                "evt_example_3"
+              ]
+            },
+            "requires_approval": true,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "date",
+                "label": {
+                  "en": "Bank statement date (YYYY-MM-DD)",
+                  "ar": "تاريخ كشف الحساب البنكي (YYYY-MM-DD)"
+                },
+                "min": 10,
+                "max": 10,
+                "required": true,
+                "empty": true,
+                "format": "date_not_future"
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Not cleared (net)",
+              "ar": "غير مطابق (صافي)"
+            },
+            "value": "74.500 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Items",
+              "ar": "البنود"
+            },
+            "value": "2",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Oldest",
+              "ar": "الأقدم"
+            },
+            "value": "2026-11-02",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Book balance",
+              "ar": "الرصيد الدفتري"
+            },
+            "value": "2840.250 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.expense_anomalies",
+      "subject": "finance.expense_spike:utilities:2026-12",
+      "severity": "info",
+      "title": {
+        "en": "An expense looks unusual",
+        "ar": "مصروف يبدو غير معتاد"
+      },
+      "body": {
+        "en": "Utilities spending this month is 400.000 BHD, 300% above its usual 100.000 BHD. Why it matters: A one-off bill, a rate change or a mistaken entry all show up as a jump; it is worth knowing which. Recommended: Open the entries in this category and confirm each one is right. Your Finance can help. You can: Review the expenses. Prepared for you: Add a task to review this category",
+        "ar": "إنفاق Utilities هذا الشهر 400.000 BHD، أعلى بنسبة 300% من المعتاد 100.000 BHD. لماذا يهم: فاتورة استثنائية أو تغيّر سعر أو قيد خاطئ كلها تظهر كقفزة؛ ومن المفيد معرفة السبب. التوصية: افتح قيود هذه الفئة وتأكد من صحة كل قيد. يمكن لـالمالية المساعدة. يمكنك: راجع المصروفات. جهّزنا لك: أضف مهمة لمراجعة هذه الفئة"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.expense_anomalies",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Utilities spending this month is 400.000 BHD, 300% above its usual 100.000 BHD.",
+              "ar": "إنفاق Utilities هذا الشهر 400.000 BHD، أعلى بنسبة 300% من المعتاد 100.000 BHD."
+            },
+            "why": {
+              "en": "A one-off bill, a rate change or a mistaken entry all show up as a jump; it is worth knowing which.",
+              "ar": "فاتورة استثنائية أو تغيّر سعر أو قيد خاطئ كلها تظهر كقفزة؛ ومن المفيد معرفة السبب."
+            },
+            "recommend": {
+              "en": "Open the entries in this category and confirm each one is right.",
+              "ar": "افتح قيود هذه الفئة وتأكد من صحة كل قيد."
+            },
+            "action": {
+              "en": "Review the expenses.",
+              "ar": "راجع المصروفات."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "This month",
+                  "ar": "هذا الشهر"
+                },
+                "value": "400.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Monthly average (3 months)",
+                  "ar": "المتوسط الشهري (3 أشهر)"
+                },
+                "value": "100.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Category",
+                  "ar": "الفئة"
+                },
+                "value": "Utilities"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_expense_category",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review this category",
+                  "ar": "أضف مهمة لمراجعة هذه الفئة"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review Utilities expenses",
+                  "detail": "400.000 BHD this month against 100.000 BHD usual.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_expense_category",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review this category",
+              "ar": "أضف مهمة لمراجعة هذه الفئة"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review Utilities expenses",
+              "detail": "400.000 BHD this month against 100.000 BHD usual.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "This month",
+              "ar": "هذا الشهر"
+            },
+            "value": "400.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Monthly average (3 months)",
+              "ar": "المتوسط الشهري (3 أشهر)"
+            },
+            "value": "100.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Category",
+              "ar": "الفئة"
+            },
+            "value": "Utilities",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.cash_runway",
+      "subject": "finance.cash_runway:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Your cash may not last",
+        "ar": "قد لا يكفي نقدك"
+      },
+      "body": {
+        "en": "At the pace of the last 90 days your cash of 450.000 BHD would last about 2.25 months. Why it matters: Cash left after all money in and out, not profit, decides whether you can pay suppliers, rent and staff on time. Recommended: Collect overdue customer balances first, delay non-urgent purchases and check the cash forecast for the weeks ahead. Your Finance can help. You can: Open the cash flow report. Prepared for you: Add a task to review cash",
+        "ar": "بوتيرة الأيام التسعين الأخيرة يكفي نقدك 450.000 BHD نحو 2.25 أشهر. لماذا يهم: النقد المتبقي بعد كل الوارد والصادر، لا الربح، هو ما يحدد قدرتك على الدفع للموردين والإيجار والرواتب في وقتها. التوصية: حصّل أرصدة العملاء المتأخرة أولًا، وأجّل المشتريات غير العاجلة، وراجع توقع النقد للأسابيع القادمة. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير التدفق النقدي. جهّزنا لك: أضف مهمة لمراجعة النقد"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.cash_runway",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "At the pace of the last 90 days your cash of 450.000 BHD would last about 2.25 months.",
+              "ar": "بوتيرة الأيام التسعين الأخيرة يكفي نقدك 450.000 BHD نحو 2.25 أشهر."
+            },
+            "why": {
+              "en": "Cash left after all money in and out, not profit, decides whether you can pay suppliers, rent and staff on time.",
+              "ar": "النقد المتبقي بعد كل الوارد والصادر، لا الربح، هو ما يحدد قدرتك على الدفع للموردين والإيجار والرواتب في وقتها."
+            },
+            "recommend": {
+              "en": "Collect overdue customer balances first, delay non-urgent purchases and check the cash forecast for the weeks ahead.",
+              "ar": "حصّل أرصدة العملاء المتأخرة أولًا، وأجّل المشتريات غير العاجلة، وراجع توقع النقد للأسابيع القادمة."
+            },
+            "action": {
+              "en": "Open the cash flow report.",
+              "ar": "افتح تقرير التدفق النقدي."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Cash and bank today",
+                  "ar": "النقد والبنك اليوم"
+                },
+                "value": "450.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Net cash change, last 90 days",
+                  "ar": "صافي حركة النقد آخر 90 يومًا"
+                },
+                "value": "-600.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Runway at that pace (months)",
+                  "ar": "المدة بهذه الوتيرة (أشهر)"
+                },
+                "value": "2.25",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Assumption",
+                  "ar": "الافتراض"
+                },
+                "value": "The last 90 days repeat; no sales or bills not yet recorded are included"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_cash",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review cash",
+                  "ar": "أضف مهمة لمراجعة النقد"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review cash and collections",
+                  "detail": "Cash 450.000 BHD; net change over 90 days -600.000 BHD.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_cash",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review cash",
+              "ar": "أضف مهمة لمراجعة النقد"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review cash and collections",
+              "detail": "Cash 450.000 BHD; net change over 90 days -600.000 BHD.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Cash and bank today",
+              "ar": "النقد والبنك اليوم"
+            },
+            "value": "450.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Net cash change, last 90 days",
+              "ar": "صافي حركة النقد آخر 90 يومًا"
+            },
+            "value": "-600.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Runway at that pace (months)",
+              "ar": "المدة بهذه الوتيرة (أشهر)"
+            },
+            "value": "2.25",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Assumption",
+              "ar": "الافتراض"
+            },
+            "value": "The last 90 days repeat; no sales or bills not yet recorded are included",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.cost_centre_pl",
+      "subject": "finance.cost_centre:Branch B:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "A cost centre needs a look",
+        "ar": "مركز تكلفة يحتاج نظرة"
+      },
+      "body": {
+        "en": "Branch B lost 700.000 BHD in the last 90 days (income 800.000 BHD, expenses 1500.000 BHD). Why it matters: A department or branch that keeps losing money should be understood early: costs, pricing or volume. Recommended: Review its biggest costs and compare with the previous quarter. Your Finance can help. You can: Open the cost centre report. Prepared for you: Add a task to review this cost centre",
+        "ar": "Branch B خسر 700.000 BHD خلال آخر 90 يومًا (الدخل 800.000 BHD، المصروفات 1500.000 BHD). لماذا يهم: القسم أو الفرع الذي يخسر باستمرار يجب فهم سببه مبكرًا: التكاليف أو الأسعار أو الحجم. التوصية: راجع أكبر تكاليفه وقارنها بالربع السابق. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير مراكز التكلفة. جهّزنا لك: أضف مهمة لمراجعة مركز التكلفة"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.cost_centre_pl",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Branch B lost 700.000 BHD in the last 90 days (income 800.000 BHD, expenses 1500.000 BHD).",
+              "ar": "Branch B خسر 700.000 BHD خلال آخر 90 يومًا (الدخل 800.000 BHD، المصروفات 1500.000 BHD)."
+            },
+            "why": {
+              "en": "A department or branch that keeps losing money should be understood early: costs, pricing or volume.",
+              "ar": "القسم أو الفرع الذي يخسر باستمرار يجب فهم سببه مبكرًا: التكاليف أو الأسعار أو الحجم."
+            },
+            "recommend": {
+              "en": "Review its biggest costs and compare with the previous quarter.",
+              "ar": "راجع أكبر تكاليفه وقارنها بالربع السابق."
+            },
+            "action": {
+              "en": "Open the cost centre report.",
+              "ar": "افتح تقرير مراكز التكلفة."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Income",
+                  "ar": "الدخل"
+                },
+                "value": "800.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Expenses",
+                  "ar": "المصروفات"
+                },
+                "value": "1500.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Result",
+                  "ar": "النتيجة"
+                },
+                "value": "-700.000 BHD",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_cost_centre",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review this cost centre",
+                  "ar": "أضف مهمة لمراجعة مركز التكلفة"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 5 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review Branch B",
+                  "detail": "Loss of 700.000 BHD over 90 days.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-15T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_cost_centre",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review this cost centre",
+              "ar": "أضف مهمة لمراجعة مركز التكلفة"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 5 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review Branch B",
+              "detail": "Loss of 700.000 BHD over 90 days.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-15T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Income",
+              "ar": "الدخل"
+            },
+            "value": "800.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Expenses",
+              "ar": "المصروفات"
+            },
+            "value": "1500.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Result",
+              "ar": "النتيجة"
+            },
+            "value": "-700.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.fixed_assets_watch",
+      "subject": "finance.fixed_assets:2026-12",
+      "severity": "info",
+      "title": {
+        "en": "Check depreciation of your assets",
+        "ar": "راجع إهلاك أصولك"
+      },
+      "body": {
+        "en": "1 assets (cost 1800.000 BHD) show no depreciation since they were bought. Why it matters: If your policy is to depreciate these assets, profit is overstated until depreciation is recorded. If not, nothing needs to change. Recommended: Ask your accountant whether these assets should be depreciated and from which date. Your Finance can help. You can: Open the fixed assets report. Prepared for you: Add a task to confirm depreciation",
+        "ar": "1 أصول (تكلفتها 1800.000 BHD) لا يظهر لها إهلاك منذ شرائها. لماذا يهم: إذا كانت سياستك إهلاك هذه الأصول فإن الربح مبالغ فيه حتى يُسجَّل الإهلاك، وإلا فلا يلزم تغيير. التوصية: اسأل محاسبك هل يجب إهلاك هذه الأصول ومن أي تاريخ. يمكن لـالمالية المساعدة. يمكنك: افتح تقرير الأصول الثابتة. جهّزنا لك: أضف مهمة لتأكيد الإهلاك"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.fixed_assets_watch",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "1 assets (cost 1800.000 BHD) show no depreciation since they were bought.",
+              "ar": "1 أصول (تكلفتها 1800.000 BHD) لا يظهر لها إهلاك منذ شرائها."
+            },
+            "why": {
+              "en": "If your policy is to depreciate these assets, profit is overstated until depreciation is recorded. If not, nothing needs to change.",
+              "ar": "إذا كانت سياستك إهلاك هذه الأصول فإن الربح مبالغ فيه حتى يُسجَّل الإهلاك، وإلا فلا يلزم تغيير."
+            },
+            "recommend": {
+              "en": "Ask your accountant whether these assets should be depreciated and from which date.",
+              "ar": "اسأل محاسبك هل يجب إهلاك هذه الأصول ومن أي تاريخ."
+            },
+            "action": {
+              "en": "Open the fixed assets report.",
+              "ar": "افتح تقرير الأصول الثابتة."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Assets without depreciation",
+                  "ar": "أصول بلا إهلاك"
+                },
+                "value": "1",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Their cost",
+                  "ar": "تكلفتها"
+                },
+                "value": "1800.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Oldest purchase",
+                  "ar": "أقدم شراء"
+                },
+                "value": "2026-08-01",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_depreciation",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to confirm depreciation",
+                  "ar": "أضف مهمة لتأكيد الإهلاك"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 14 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 14 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Confirm depreciation of fixed assets",
+                  "detail": "1 assets show no depreciation. Confirm the policy with your accountant.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-24T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_depreciation",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to confirm depreciation",
+              "ar": "أضف مهمة لتأكيد الإهلاك"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 14 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 14 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Confirm depreciation of fixed assets",
+              "detail": "1 assets show no depreciation. Confirm the policy with your accountant.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-24T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Assets without depreciation",
+              "ar": "أصول بلا إهلاك"
+            },
+            "value": "1",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Their cost",
+              "ar": "تكلفتها"
+            },
+            "value": "1800.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Oldest purchase",
+              "ar": "أقدم شراء"
+            },
+            "value": "2026-08-01",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.quotation_to_invoice",
+      "subject": "finance.quotation_unbilled:quo_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "Won work has not been invoiced",
+        "ar": "عمل مكتسب لم يُفوتَر"
+      },
+      "body": {
+        "en": "Quotation SQTN-0007 became an order 9 days ago but has no invoice. Why it matters: Work that is not invoiced is not collected, and its VAT is not reported. Recommended: Issue the invoice for this order. Your Finance can help. You can: Open the quotation. Prepared for you: Add a task to invoice this order",
+        "ar": "عرض السعر SQTN-0007 تحوّل إلى طلب منذ 9 يومًا دون فاتورة. لماذا يهم: العمل غير المُفوتَر لا يُحصَّل ولا تُصرَّح ضريبته. التوصية: أصدر فاتورة لهذا الطلب. يمكن لـالمالية المساعدة. يمكنك: افتح عرض السعر. جهّزنا لك: أضف مهمة لفوترة هذا الطلب"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.quotation_to_invoice",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Quotation SQTN-0007 became an order 9 days ago but has no invoice.",
+              "ar": "عرض السعر SQTN-0007 تحوّل إلى طلب منذ 9 يومًا دون فاتورة."
+            },
+            "why": {
+              "en": "Work that is not invoiced is not collected, and its VAT is not reported.",
+              "ar": "العمل غير المُفوتَر لا يُحصَّل ولا تُصرَّح ضريبته."
+            },
+            "recommend": {
+              "en": "Issue the invoice for this order.",
+              "ar": "أصدر فاتورة لهذا الطلب."
+            },
+            "action": {
+              "en": "Open the quotation.",
+              "ar": "افتح عرض السعر."
+            },
+            "target": {
+              "screen": "quotations.detail",
+              "id": "quo_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Quotation",
+                  "ar": "عرض السعر"
+                },
+                "value": "SQTN-0007",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Quoted total",
+                  "ar": "الإجمالي المعروض"
+                },
+                "value": "420.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Converted",
+                  "ar": "تاريخ العرض"
+                },
+                "value": "2026-12-01"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "invoice_converted_quotation",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to invoice this order",
+                  "ar": "أضف مهمة لفوترة هذا الطلب"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 1 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Invoice order from quotation SQTN-0007",
+                  "detail": "Quotation SQTN-0007 became an order 9 days ago with no invoice.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-11T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "quotations.detail",
+                  "id": "quo_example_1"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "invoice_converted_quotation",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to invoice this order",
+              "ar": "أضف مهمة لفوترة هذا الطلب"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 1 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 1 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Invoice order from quotation SQTN-0007",
+              "detail": "Quotation SQTN-0007 became an order 9 days ago with no invoice.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-11T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "quotations.detail",
+              "id": "quo_example_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Quotation",
+              "ar": "عرض السعر"
+            },
+            "value": "SQTN-0007",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Quoted total",
+              "ar": "الإجمالي المعروض"
+            },
+            "value": "420.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Converted",
+              "ar": "تاريخ العرض"
+            },
+            "value": "2026-12-01",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "quotations.detail",
+          "id": "quo_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.month_end_close",
+      "subject": "finance.month_end:2026-11",
+      "severity": "info",
+      "title": {
+        "en": "Your month-end checklist is ready",
+        "ar": "قائمة إقفال الشهر جاهزة"
+      },
+      "body": {
+        "en": "Month-end 2026-11: 1 of 4 checks need attention. Why it matters: Fixing differences while the month is fresh is much easier than at year end. These checks are not an audit. Recommended: Clear the items that need attention, then review the month's profit and loss with your accountant. Closing a VAT period is a separate step after you have filed the return. Your Finance can help. You can: Open the reports. Prepared for you: Add a task for the month-end review",
+        "ar": "إقفال 2026-11: 1 من 4 فحوصات تحتاج انتباهًا. لماذا يهم: تصحيح الفروقات والشهر حديث أسهل بكثير من آخر السنة. هذه الفحوصات ليست تدقيقًا. التوصية: عالج البنود التي تحتاج انتباهًا ثم راجع أرباح وخسائر الشهر مع محاسبك. إغلاق فترة الضريبة خطوة منفصلة بعد تقديم الإقرار. يمكن لـالمالية المساعدة. يمكنك: افتح التقارير. جهّزنا لك: أضف مهمة لمراجعة نهاية الشهر"
+      },
+      "episode_data": {
+        "checklist": [
+          {
+            "key": "sync",
+            "state": "ok",
+            "label": {
+              "en": "Every sale and purchase has reached the books",
+              "ar": "كل المبيعات والمشتريات وصلت إلى الدفاتر"
+            }
+          },
+          {
+            "key": "balanced",
+            "state": "ok",
+            "label": {
+              "en": "The balance sheet balances",
+              "ar": "الميزانية متوازنة"
+            }
+          },
+          {
+            "key": "trial_balance",
+            "state": "ok",
+            "label": {
+              "en": "Total debits equal total credits",
+              "ar": "إجمالي المدين يساوي الدائن"
+            }
+          },
+          {
+            "key": "bank",
+            "state": "attention",
+            "label": {
+              "en": "1 bank items from last month are not matched to a statement",
+              "ar": "1 بنود بنكية من الشهر الماضي غير مطابقة لكشف الحساب"
+            }
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.month_end_close",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Month-end 2026-11: 1 of 4 checks need attention.",
+              "ar": "إقفال 2026-11: 1 من 4 فحوصات تحتاج انتباهًا."
+            },
+            "why": {
+              "en": "Fixing differences while the month is fresh is much easier than at year end. These checks are not an audit.",
+              "ar": "تصحيح الفروقات والشهر حديث أسهل بكثير من آخر السنة. هذه الفحوصات ليست تدقيقًا."
+            },
+            "recommend": {
+              "en": "Clear the items that need attention, then review the month's profit and loss with your accountant. Closing a VAT period is a separate step after you have filed the return.",
+              "ar": "عالج البنود التي تحتاج انتباهًا ثم راجع أرباح وخسائر الشهر مع محاسبك. إغلاق فترة الضريبة خطوة منفصلة بعد تقديم الإقرار."
+            },
+            "action": {
+              "en": "Open the reports.",
+              "ar": "افتح التقارير."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Every sale and purchase has reached the books",
+                  "ar": "كل المبيعات والمشتريات وصلت إلى الدفاتر"
+                },
+                "value": "OK",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "The balance sheet balances",
+                  "ar": "الميزانية متوازنة"
+                },
+                "value": "OK",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Total debits equal total credits",
+                  "ar": "إجمالي المدين يساوي الدائن"
+                },
+                "value": "OK",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "1 bank items from last month are not matched to a statement",
+                  "ar": "1 بنود بنكية من الشهر الماضي غير مطابقة لكشف الحساب"
+                },
+                "value": "Needs attention",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "month_end_review",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task for the month-end review",
+                  "ar": "أضف مهمة لمراجعة نهاية الشهر"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 5 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Month-end review 2026-11",
+                  "detail": "1 bank items from last month are not matched to a statement",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-15T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "month_end_review",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task for the month-end review",
+              "ar": "أضف مهمة لمراجعة نهاية الشهر"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 5 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Month-end review 2026-11",
+              "detail": "1 bank items from last month are not matched to a statement",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-15T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Every sale and purchase has reached the books",
+              "ar": "كل المبيعات والمشتريات وصلت إلى الدفاتر"
+            },
+            "value": "OK",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "The balance sheet balances",
+              "ar": "الميزانية متوازنة"
+            },
+            "value": "OK",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Total debits equal total credits",
+              "ar": "إجمالي المدين يساوي الدائن"
+            },
+            "value": "OK",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "1 bank items from last month are not matched to a statement",
+              "ar": "1 بنود بنكية من الشهر الماضي غير مطابقة لكشف الحساب"
+            },
+            "value": "Needs attention",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.customer_credit_risk",
+      "subject": "finance.credit_risk:cus_example_1",
+      "severity": "warning",
+      "title": {
+        "en": "A customer is a credit risk",
+        "ar": "عميل يشكّل خطرًا ائتمانيًا"
+      },
+      "body": {
+        "en": "Acme Trading is a high credit risk: has a balance more than 90 days overdue, 89% of the balance is overdue, usually pays about 40 days late. Owed 900.000 BHD. Why it matters: Rated high when a balance is over 90 days overdue or two warning signs show. More credit to such a customer adds to the loss you may have to write off. Recommended: Hold new credit until the overdue part is paid, set a credit limit and shorter terms, and ask for payment on delivery meanwhile. Sara can prepare the reminder. Your Finance can help. You can: Open the customer. Prepared for you: Add a task to review credit terms",
+        "ar": "Acme Trading عميل عالي المخاطر: لديه رصيد متأخر أكثر من 90 يومًا، 89% من الرصيد متأخر، يتأخر عادة نحو 40 يومًا. المستحق 900.000 BHD. لماذا يهم: يُصنَّف عالي المخاطر عند وجود رصيد متأخر أكثر من 90 يومًا أو ظهور علامتين تحذيريتين. زيادة الائتمان لهذا العميل تزيد الخسارة التي قد تضطر لشطبها. التوصية: أوقف الائتمان الجديد حتى سداد المتأخر، وحدّد سقف ائتمان وشروطًا أقصر، واطلب الدفع عند التسليم في الأثناء. يمكن لسارة تجهيز التذكير. يمكن لـالمالية المساعدة. يمكنك: افتح العميل. جهّزنا لك: أضف مهمة لمراجعة شروط الائتمان"
+      },
+      "episode_data": {
+        "risk_tier": "high",
+        "reasons": [
+          "has a balance more than 90 days overdue",
+          "89% of the balance is overdue",
+          "usually pays about 40 days late"
+        ],
+        "customer_kind": "business"
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.customer_credit_risk",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Acme Trading is a high credit risk: has a balance more than 90 days overdue, 89% of the balance is overdue, usually pays about 40 days late. Owed 900.000 BHD.",
+              "ar": "Acme Trading عميل عالي المخاطر: لديه رصيد متأخر أكثر من 90 يومًا، 89% من الرصيد متأخر، يتأخر عادة نحو 40 يومًا. المستحق 900.000 BHD."
+            },
+            "why": {
+              "en": "Rated high when a balance is over 90 days overdue or two warning signs show. More credit to such a customer adds to the loss you may have to write off.",
+              "ar": "يُصنَّف عالي المخاطر عند وجود رصيد متأخر أكثر من 90 يومًا أو ظهور علامتين تحذيريتين. زيادة الائتمان لهذا العميل تزيد الخسارة التي قد تضطر لشطبها."
+            },
+            "recommend": {
+              "en": "Hold new credit until the overdue part is paid, set a credit limit and shorter terms, and ask for payment on delivery meanwhile. Sara can prepare the reminder.",
+              "ar": "أوقف الائتمان الجديد حتى سداد المتأخر، وحدّد سقف ائتمان وشروطًا أقصر، واطلب الدفع عند التسليم في الأثناء. يمكن لسارة تجهيز التذكير."
+            },
+            "action": {
+              "en": "Open the customer.",
+              "ar": "افتح العميل."
+            },
+            "target": {
+              "screen": "customers.detail",
+              "id": "cus_example_1"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Owed",
+                  "ar": "المستحق"
+                },
+                "value": "900.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Overdue",
+                  "ar": "المتأخر"
+                },
+                "value": "800.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Over 90 days",
+                  "ar": "أكثر من 90 يومًا"
+                },
+                "value": "300.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Customer type",
+                  "ar": "نوع العميل"
+                },
+                "value": "business"
+              },
+              {
+                "label": {
+                  "en": "Agreed terms (days)",
+                  "ar": "الشروط المتفق عليها (أيام)"
+                },
+                "value": "30"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_credit_terms",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review credit terms",
+                  "ar": "أضف مهمة لمراجعة شروط الائتمان"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review credit for Acme Trading",
+                  "detail": "has a balance more than 90 days overdue; 89% of the balance is overdue; usually pays about 40 days late. Owed 900.000 BHD. Decide a credit limit and terms.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "customers.detail",
+                  "id": "cus_example_1"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_credit_terms",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review credit terms",
+              "ar": "أضف مهمة لمراجعة شروط الائتمان"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review credit for Acme Trading",
+              "detail": "has a balance more than 90 days overdue; 89% of the balance is overdue; usually pays about 40 days late. Owed 900.000 BHD. Decide a credit limit and terms.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "customers.detail",
+              "id": "cus_example_1"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Owed",
+              "ar": "المستحق"
+            },
+            "value": "900.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Overdue",
+              "ar": "المتأخر"
+            },
+            "value": "800.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Over 90 days",
+              "ar": "أكثر من 90 يومًا"
+            },
+            "value": "300.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Customer type",
+              "ar": "نوع العميل"
+            },
+            "value": "business",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Agreed terms (days)",
+              "ar": "الشروط المتفق عليها (أيام)"
+            },
+            "value": "30",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "customers.detail",
+          "id": "cus_example_1"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.cash_forecast",
+      "subject": "finance.cash_forecast:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "Your cash may run out",
+        "ar": "قد ينفد نقدك"
+      },
+      "body": {
+        "en": "Projected: your cash goes below zero on 2026-12-20, lowest -300.000 BHD on 2026-12-20. Why it matters: This is a projection from invoices, bills and regular expenses already in your books, not a prediction of sales. Real balances can differ. Recommended: Collect the largest overdue balances, ask suppliers for later dates on bills that can wait, and postpone purchases that are not urgent. Your Finance can help. You can: Open the cash forecast. Prepared for you: Add a task to plan cash for the coming weeks",
+        "ar": "توقع: ينزل نقدك تحت الصفر في 2026-12-20، وأدنى مستوى -300.000 BHD في 2026-12-20. لماذا يهم: هذا توقع مبني على الفواتير والمستحقات والمصروفات المنتظمة الموجودة في دفاترك، لا تنبؤ بالمبيعات. قد تختلف الأرصدة الفعلية. التوصية: حصّل أكبر الأرصدة المتأخرة، واطلب من الموردين مواعيد أبعد للفواتير التي تحتمل التأجيل، وأجّل المشتريات غير العاجلة. يمكن لـالمالية المساعدة. يمكنك: افتح توقع النقد. جهّزنا لك: أضف مهمة لتخطيط النقد للأسابيع القادمة"
+      },
+      "episode_data": {
+        "forecast": {
+          "kind": "projection",
+          "as_of": "2026-12-10",
+          "actual": {
+            "opening_cash": 100
+          },
+          "scenarios": [
+            {
+              "name": "expected",
+              "horizons": [
+                {
+                  "days": 30,
+                  "inflow": 0,
+                  "outflow": 400,
+                  "closing_cash": -300
+                },
+                {
+                  "days": 60,
+                  "inflow": 0,
+                  "outflow": 400,
+                  "closing_cash": -300
+                },
+                {
+                  "days": 90,
+                  "inflow": 500,
+                  "outflow": 400,
+                  "closing_cash": 200
+                }
+              ],
+              "lowest_cash": -300,
+              "lowest_on": "2026-12-20",
+              "first_negative_on": "2026-12-20"
+            },
+            {
+              "name": "delayed_30",
+              "horizons": [
+                {
+                  "days": 30,
+                  "inflow": 0,
+                  "outflow": 400,
+                  "closing_cash": -300
+                },
+                {
+                  "days": 60,
+                  "inflow": 0,
+                  "outflow": 400,
+                  "closing_cash": -300
+                },
+                {
+                  "days": 90,
+                  "inflow": 0,
+                  "outflow": 400,
+                  "closing_cash": -300
+                }
+              ],
+              "lowest_cash": -300,
+              "lowest_on": "2026-12-20",
+              "first_negative_on": "2026-12-20"
+            }
+          ],
+          "excluded": {
+            "overdue_over_stale_days": 0,
+            "stale_overdue_days": 60
+          },
+          "assumptions": [
+            {
+              "en": "Starts from the cash and bank balance in your books today.",
+              "ar": "يبدأ من رصيد النقد والبنك في دفاترك اليوم."
+            },
+            {
+              "en": "Customer invoices are collected on their due date, plus the days that customer usually pays late (only when they have paid late at least twice).",
+              "ar": "تُحصَّل فواتير العملاء في تاريخ استحقاقها، مع الأيام التي يتأخر بها العميل عادة (فقط إذا تأخر مرتين على الأقل)."
+            },
+            {
+              "en": "Invoices and instalments already overdue by 60 days or less are collected in 14 days; older overdue amounts are not counted as collected.",
+              "ar": "الفواتير والأقساط المتأخرة 60 يومًا أو أقل تُحصَّل خلال 14 يومًا؛ المبالغ الأقدم لا تُحتسب محصّلة."
+            },
+            {
+              "en": "Instalment plans use each unpaid instalment's due date.",
+              "ar": "خطط الأقساط تستخدم تاريخ استحقاق كل قسط غير مدفوع."
+            },
+            {
+              "en": "Supplier bills are paid on their due date (overdue bills in 7 days); open purchase orders are paid on their required-by date.",
+              "ar": "تُدفع فواتير الموردين في تاريخ استحقاقها (المتأخرة خلال 7 أيام)؛ وأوامر الشراء المفتوحة في تاريخ الحاجة إليها."
+            },
+            {
+              "en": "Recurring expenses repeat at the interval they have had.",
+              "ar": "المصروفات المتكررة تتكرر بالفاصل الذي كانت عليه."
+            },
+            {
+              "en": "Sales and expenses that have not happened or been recorded yet are not included, so this is not a prediction of your final balance.",
+              "ar": "المبيعات والمصروفات التي لم تحدث أو لم تُسجَّل بعد غير مشمولة، لذا هذا ليس توقعًا لرصيدك النهائي."
+            },
+            {
+              "en": "The delayed scenario moves every customer receipt 30 days later.",
+              "ar": "سيناريو التأخير يؤخر كل مقبوضات العملاء 30 يومًا."
+            }
+          ],
+          "flows": [
+            {
+              "date": "2026-12-20",
+              "amount": -400,
+              "kind": "payable",
+              "ref": "PINV-0042"
+            },
+            {
+              "date": "2027-02-15",
+              "amount": 500,
+              "kind": "receivable",
+              "ref": "SINV-0100"
+            }
+          ]
+        },
+        "missing": [
+          "expenses"
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.cash_forecast",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Projected: your cash goes below zero on 2026-12-20, lowest -300.000 BHD on 2026-12-20.",
+              "ar": "توقع: ينزل نقدك تحت الصفر في 2026-12-20، وأدنى مستوى -300.000 BHD في 2026-12-20."
+            },
+            "why": {
+              "en": "This is a projection from invoices, bills and regular expenses already in your books, not a prediction of sales. Real balances can differ.",
+              "ar": "هذا توقع مبني على الفواتير والمستحقات والمصروفات المنتظمة الموجودة في دفاترك، لا تنبؤ بالمبيعات. قد تختلف الأرصدة الفعلية."
+            },
+            "recommend": {
+              "en": "Collect the largest overdue balances, ask suppliers for later dates on bills that can wait, and postpone purchases that are not urgent.",
+              "ar": "حصّل أكبر الأرصدة المتأخرة، واطلب من الموردين مواعيد أبعد للفواتير التي تحتمل التأجيل، وأجّل المشتريات غير العاجلة."
+            },
+            "action": {
+              "en": "Open the cash forecast.",
+              "ar": "افتح توقع النقد."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Cash and bank today",
+                  "ar": "النقد والبنك اليوم"
+                },
+                "value": "100.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Cash in 30 days",
+                  "ar": "النقد بعد 30 يومًا"
+                },
+                "value": "-300.000 BHD",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Cash in 60 days",
+                  "ar": "النقد بعد 60 يومًا"
+                },
+                "value": "-300.000 BHD",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Cash in 90 days",
+                  "ar": "النقد بعد 90 يومًا"
+                },
+                "value": "200.000 BHD",
+                "source": "projection"
+              },
+              {
+                "label": {
+                  "en": "Scenario",
+                  "ar": "السيناريو"
+                },
+                "value": "Expected"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "plan_cash",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to plan cash for the coming weeks",
+                  "ar": "أضف مهمة لتخطيط النقد للأسابيع القادمة"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Plan cash for the next 90 days",
+                  "detail": "Projected to go below zero on 2026-12-20. Collect overdue balances and review bills.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "plan_cash",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to plan cash for the coming weeks",
+              "ar": "أضف مهمة لتخطيط النقد للأسابيع القادمة"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Plan cash for the next 90 days",
+              "detail": "Projected to go below zero on 2026-12-20. Collect overdue balances and review bills.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Cash and bank today",
+              "ar": "النقد والبنك اليوم"
+            },
+            "value": "100.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Cash in 30 days",
+              "ar": "النقد بعد 30 يومًا"
+            },
+            "value": "-300.000 BHD",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Cash in 60 days",
+              "ar": "النقد بعد 60 يومًا"
+            },
+            "value": "-300.000 BHD",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Cash in 90 days",
+              "ar": "النقد بعد 90 يومًا"
+            },
+            "value": "200.000 BHD",
+            "source": "projection",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Scenario",
+              "ar": "السيناريو"
+            },
+            "value": "Expected",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.financial_ratios",
+      "subject": "finance.ratios:2026-12",
+      "severity": "warning",
+      "title": {
+        "en": "A financial indicator is at risk",
+        "ar": "مؤشر مالي في خطر"
+      },
+      "body": {
+        "en": "2 financial indicators are at risk: Net margin -20%; Days of cash cover 22.5 days. Why it matters: These are guidance thresholds for a typical small business over the last 90 days, not accounting advice; each shows how it was computed. Recommended: Review the indicators at risk with your accountant, starting with collections and costs. Your Finance can help. You can: Open the reports. Prepared for you: Add a task to review the indicators",
+        "ar": "2 من المؤشرات المالية في خطر: هامش صافي الربح -20%؛ أيام تغطية النقد 22.5 يومًا. لماذا يهم: هذه حدود إرشادية لنشاط صغير نموذجي خلال آخر 90 يومًا وليست نصيحة محاسبية؛ ويوضح كل مؤشر طريقة حسابه. التوصية: راجع المؤشرات المعرّضة للخطر مع محاسبك بدءًا بالتحصيل والتكاليف. يمكن لـالمالية المساعدة. يمكنك: افتح التقارير. جهّزنا لك: أضف مهمة لمراجعة المؤشرات"
+      },
+      "episode_data": {
+        "ratios": [
+          {
+            "key": "gross_margin",
+            "value": 30,
+            "unit": "percent",
+            "status": "healthy",
+            "label": {
+              "en": "Gross margin",
+              "ar": "هامش الربح الإجمالي"
+            },
+            "formula": {
+              "en": "(Sales - cost of sales) / sales",
+              "ar": "(المبيعات - تكلفة المبيعات) / المبيعات"
+            },
+            "components": {
+              "sales": 1000,
+              "cost_of_sales": 700
+            },
+            "threshold": {
+              "en": "Watch below 25%, risk below 10%.",
+              "ar": "تنبيه تحت 25% وخطر تحت 10%."
+            }
+          },
+          {
+            "key": "net_margin",
+            "value": -20,
+            "unit": "percent",
+            "status": "risk",
+            "label": {
+              "en": "Net margin",
+              "ar": "هامش صافي الربح"
+            },
+            "formula": {
+              "en": "Net profit / sales",
+              "ar": "صافي الربح / المبيعات"
+            },
+            "components": {
+              "sales": 1000,
+              "net_profit": -200
+            },
+            "threshold": {
+              "en": "Watch below 5%, risk below 0%.",
+              "ar": "تنبيه تحت 5% وخطر تحت 0%."
+            }
+          },
+          {
+            "key": "current_ratio",
+            "value": 2.6,
+            "unit": "ratio",
+            "status": "healthy",
+            "label": {
+              "en": "Short-term cover (named items)",
+              "ar": "تغطية الالتزامات القصيرة (بنود محددة)"
+            },
+            "formula": {
+              "en": "(Cash + customer balances + inventory) / supplier payables",
+              "ar": "(النقد + أرصدة العملاء + المخزون) / مستحقات الموردين"
+            },
+            "components": {
+              "cash": 300,
+              "receivables": 400,
+              "inventory": 600,
+              "payables": 500
+            },
+            "threshold": {
+              "en": "Watch below 1.5, risk below 1. Uses only the items named; other short-term items are not included.",
+              "ar": "تنبيه تحت 1.5 وخطر تحت 1. يستخدم البنود المذكورة فقط."
+            }
+          },
+          {
+            "key": "quick_ratio",
+            "value": 1.4,
+            "unit": "ratio",
+            "status": "healthy",
+            "label": {
+              "en": "Quick cover (without inventory)",
+              "ar": "التغطية السريعة (بدون المخزون)"
+            },
+            "formula": {
+              "en": "(Cash + customer balances) / supplier payables",
+              "ar": "(النقد + أرصدة العملاء) / مستحقات الموردين"
+            },
+            "components": {
+              "cash": 300,
+              "receivables": 400,
+              "payables": 500
+            },
+            "threshold": {
+              "en": "Watch below 1, risk below 0.5.",
+              "ar": "تنبيه تحت 1 وخطر تحت 0.5."
+            }
+          },
+          {
+            "key": "dso",
+            "value": 36,
+            "unit": "days",
+            "status": "healthy",
+            "label": {
+              "en": "Days to collect from customers",
+              "ar": "أيام التحصيل من العملاء"
+            },
+            "formula": {
+              "en": "Customer balances / sales x 90 days",
+              "ar": "أرصدة العملاء / المبيعات × 90 يومًا"
+            },
+            "components": {
+              "receivables": 400,
+              "sales": 1000
+            },
+            "threshold": {
+              "en": "Watch above 45 days, risk above 75.",
+              "ar": "تنبيه فوق 45 يومًا وخطر فوق 75."
+            }
+          },
+          {
+            "key": "dpo",
+            "value": 64.286,
+            "unit": "days",
+            "status": "healthy",
+            "label": {
+              "en": "Days to pay suppliers",
+              "ar": "أيام السداد للموردين"
+            },
+            "formula": {
+              "en": "Supplier payables / cost of sales x 90 days",
+              "ar": "مستحقات الموردين / تكلفة المبيعات × 90 يومًا"
+            },
+            "components": {
+              "payables": 500,
+              "cost_of_sales": 700
+            },
+            "threshold": {
+              "en": "Shown for information; compare with your supplier terms.",
+              "ar": "للمعلومة؛ قارنها بشروط مورديك."
+            }
+          },
+          {
+            "key": "debt_to_equity",
+            "value": 1.125,
+            "unit": "ratio",
+            "status": "healthy",
+            "label": {
+              "en": "Liabilities against owner equity",
+              "ar": "الالتزامات مقابل حقوق الملكية"
+            },
+            "formula": {
+              "en": "Total liabilities / equity (only when equity is positive)",
+              "ar": "إجمالي الالتزامات / حقوق الملكية (عند كون الحقوق موجبة فقط)"
+            },
+            "components": {
+              "liabilities": 900,
+              "equity": 800
+            },
+            "threshold": {
+              "en": "Watch above 2, risk above 4.",
+              "ar": "تنبيه فوق 2 وخطر فوق 4."
+            }
+          },
+          {
+            "key": "cash_cover_days",
+            "value": 22.5,
+            "unit": "days",
+            "status": "risk",
+            "label": {
+              "en": "Days of cash cover",
+              "ar": "أيام تغطية النقد"
+            },
+            "formula": {
+              "en": "Cash / (average daily cost of sales + operating expenses over 90 days)",
+              "ar": "النقد / (متوسط التكلفة اليومية للمبيعات والمصروفات التشغيلية خلال 90 يومًا)"
+            },
+            "components": {
+              "cash": 300,
+              "cost_of_sales": 700,
+              "operating_expenses": 500
+            },
+            "threshold": {
+              "en": "Watch below 60 days, risk below 30.",
+              "ar": "تنبيه تحت 60 يومًا وخطر تحت 30."
+            }
+          }
+        ]
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.financial_ratios",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "2 financial indicators are at risk: Net margin -20%; Days of cash cover 22.5 days.",
+              "ar": "2 من المؤشرات المالية في خطر: هامش صافي الربح -20%؛ أيام تغطية النقد 22.5 يومًا."
+            },
+            "why": {
+              "en": "These are guidance thresholds for a typical small business over the last 90 days, not accounting advice; each shows how it was computed.",
+              "ar": "هذه حدود إرشادية لنشاط صغير نموذجي خلال آخر 90 يومًا وليست نصيحة محاسبية؛ ويوضح كل مؤشر طريقة حسابه."
+            },
+            "recommend": {
+              "en": "Review the indicators at risk with your accountant, starting with collections and costs.",
+              "ar": "راجع المؤشرات المعرّضة للخطر مع محاسبك بدءًا بالتحصيل والتكاليف."
+            },
+            "action": {
+              "en": "Open the reports.",
+              "ar": "افتح التقارير."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Net margin",
+                  "ar": "هامش صافي الربح"
+                },
+                "value": "-20% (risk)",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Days of cash cover",
+                  "ar": "أيام تغطية النقد"
+                },
+                "value": "22.5 days (risk)",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_ratios",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to review the indicators",
+                  "ar": "أضف مهمة لمراجعة المؤشرات"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 5 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Review financial health indicators",
+                  "detail": "Net margin; Days of cash cover",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-15T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_ratios",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to review the indicators",
+              "ar": "أضف مهمة لمراجعة المؤشرات"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 5 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 5 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Review financial health indicators",
+              "detail": "Net margin; Days of cash cover",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-15T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Net margin",
+              "ar": "هامش صافي الربح"
+            },
+            "value": "-20% (risk)",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Days of cash cover",
+              "ar": "أيام تغطية النقد"
+            },
+            "value": "22.5 days (risk)",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.recurring_expenses",
+      "subject": "finance.recurring:s:landlord:2026-10-01",
+      "severity": "info",
+      "title": {
+        "en": "A regular expense needs a look",
+        "ar": "مصروف منتظم يحتاج نظرة"
+      },
+      "body": {
+        "en": "Landlord: a monthly expense of about 500.000 BHD was expected on 2026-10-31 and has not been recorded. Why it matters: Either the bill is still to be recorded, or it was paid and not entered, or it has stopped: your costs and VAT are understated until it is. Recommended: Record the expense if it was paid, or confirm that it has ended. Your Finance can help. You can: Review the expenses. Prepared for you: Add a task to check this expense",
+        "ar": "Landlord: كان متوقعًا مصروف شهري بنحو 500.000 BHD في 2026-10-31 ولم يُسجَّل. لماذا يهم: إما أن الفاتورة لم تُسجَّل بعد أو دُفعت دون تسجيل أو توقفت: التكاليف والضريبة ناقصة حتى تُسجَّل. التوصية: سجّل المصروف إن دُفع أو تأكد من أنه انتهى. يمكن لـالمالية المساعدة. يمكنك: راجع المصروفات. جهّزنا لك: أضف مهمة لفحص هذا المصروف"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.recurring_expenses",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "Landlord: a monthly expense of about 500.000 BHD was expected on 2026-10-31 and has not been recorded.",
+              "ar": "Landlord: كان متوقعًا مصروف شهري بنحو 500.000 BHD في 2026-10-31 ولم يُسجَّل."
+            },
+            "why": {
+              "en": "Either the bill is still to be recorded, or it was paid and not entered, or it has stopped: your costs and VAT are understated until it is.",
+              "ar": "إما أن الفاتورة لم تُسجَّل بعد أو دُفعت دون تسجيل أو توقفت: التكاليف والضريبة ناقصة حتى تُسجَّل."
+            },
+            "recommend": {
+              "en": "Record the expense if it was paid, or confirm that it has ended.",
+              "ar": "سجّل المصروف إن دُفع أو تأكد من أنه انتهى."
+            },
+            "action": {
+              "en": "Review the expenses.",
+              "ar": "راجع المصروفات."
+            },
+            "target": {
+              "screen": "finance.reports"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Usual amount",
+                  "ar": "المبلغ المعتاد"
+                },
+                "value": "500.000 BHD",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Last recorded",
+                  "ar": "آخر تسجيل"
+                },
+                "value": "500.000 BHD on 2026-10-01",
+                "source": "accounting"
+              },
+              {
+                "label": {
+                  "en": "Times seen",
+                  "ar": "مرات الظهور"
+                },
+                "value": "3"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "check_recurring_expense",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to check this expense",
+                  "ar": "أضف مهمة لفحص هذا المصروف"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 3 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Check recurring expense: Landlord",
+                  "detail": "Expected 2026-10-31, not recorded.",
+                  "executor": "person",
+                  "priority": "normal",
+                  "due_at": "2026-12-13T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "finance.reports"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "check_recurring_expense",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to check this expense",
+              "ar": "أضف مهمة لفحص هذا المصروف"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 3 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 3 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Check recurring expense: Landlord",
+              "detail": "Expected 2026-10-31, not recorded.",
+              "executor": "person",
+              "priority": "normal",
+              "due_at": "2026-12-13T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "finance.reports"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Usual amount",
+              "ar": "المبلغ المعتاد"
+            },
+            "value": "500.000 BHD",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Last recorded",
+              "ar": "آخر تسجيل"
+            },
+            "value": "500.000 BHD on 2026-10-01",
+            "source": "accounting",
+            "advice_index": 0
+          },
+          {
+            "label": {
+              "en": "Times seen",
+              "ar": "مرات الظهور"
+            },
+            "value": "3",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "finance.reports"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.data_integrity",
+      "subject": "finance.integrity:held_closed_period",
+      "severity": "warning",
+      "title": {
+        "en": "Your books do not add up",
+        "ar": "دفاترك لا تتطابق"
+      },
+      "body": {
+        "en": "2 entries are held because they fall in a period already closed in your books. Why it matters: They are not in your reports or your VAT return until the period issue is resolved. Recommended: Decide with your accountant whether to reopen the period or post them in the current one. Your Finance can help. You can: Open the accounting status. Prepared for you: Add a task to resolve this",
+        "ar": "2 قيود محجوزة لأنها تقع في فترة مغلقة في دفاترك. لماذا يهم: لا تظهر في تقاريرك أو إقرار الضريبة حتى تُعالَج مشكلة الفترة. التوصية: قرّر مع محاسبك إعادة فتح الفترة أو ترحيلها في الفترة الحالية. يمكن لـالمالية المساعدة. يمكنك: افتح حالة المحاسبة. جهّزنا لك: أضف مهمة لمعالجة هذا"
+      },
+      "episode_data": {},
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.data_integrity",
+        "route": "business.workforce.specialist",
+        "advice": [
+          {
+            "what": {
+              "en": "2 entries are held because they fall in a period already closed in your books.",
+              "ar": "2 قيود محجوزة لأنها تقع في فترة مغلقة في دفاترك."
+            },
+            "why": {
+              "en": "They are not in your reports or your VAT return until the period issue is resolved.",
+              "ar": "لا تظهر في تقاريرك أو إقرار الضريبة حتى تُعالَج مشكلة الفترة."
+            },
+            "recommend": {
+              "en": "Decide with your accountant whether to reopen the period or post them in the current one.",
+              "ar": "قرّر مع محاسبك إعادة فتح الفترة أو ترحيلها في الفترة الحالية."
+            },
+            "action": {
+              "en": "Open the accounting status.",
+              "ar": "افتح حالة المحاسبة."
+            },
+            "target": {
+              "screen": "accounting.status"
+            },
+            "supporting": [
+              {
+                "label": {
+                  "en": "Held entries",
+                  "ar": "قيود محجوزة"
+                },
+                "value": "2",
+                "source": "accounting"
+              }
+            ],
+            "prepared": [
+              {
+                "id": "wfact_example_1",
+                "kind": "review_held_closed_period",
+                "state": "prepared",
+                "label": {
+                  "en": "Add a task to resolve this",
+                  "ar": "أضف مهمة لمعالجة هذا"
+                },
+                "preview": {
+                  "en": "A task is added to your work list, due in 2 days.",
+                  "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+                },
+                "capability": "memory.assignments.save",
+                "input": {
+                  "title": "Books check: held closed period",
+                  "detail": "2 entries are held because they fall in a period already closed in your books.",
+                  "executor": "person",
+                  "priority": "high",
+                  "due_at": "2026-12-12T10:00:00.000Z"
+                },
+                "requires_approval": false,
+                "expires_at": "2026-12-17T10:00:00.000Z",
+                "editable": [
+                  {
+                    "field": "title",
+                    "label": {
+                      "en": "Title",
+                      "ar": "العنوان"
+                    },
+                    "min": 1,
+                    "max": 160
+                  },
+                  {
+                    "field": "detail",
+                    "label": {
+                      "en": "Details",
+                      "ar": "التفاصيل"
+                    },
+                    "min": 0,
+                    "max": 1500
+                  }
+                ],
+                "target": {
+                  "screen": "accounting.status"
+                }
+              }
+            ],
+            "specialist": "finance"
+          }
+        ],
+        "prepared_actions": [
+          {
+            "id": "wfact_example_1",
+            "kind": "review_held_closed_period",
+            "state": "prepared",
+            "label": {
+              "en": "Add a task to resolve this",
+              "ar": "أضف مهمة لمعالجة هذا"
+            },
+            "preview": {
+              "en": "A task is added to your work list, due in 2 days.",
+              "ar": "ستُضاف مهمة إلى قائمة عملك تستحق خلال 2 أيام."
+            },
+            "capability": "memory.assignments.save",
+            "input": {
+              "title": "Books check: held closed period",
+              "detail": "2 entries are held because they fall in a period already closed in your books.",
+              "executor": "person",
+              "priority": "high",
+              "due_at": "2026-12-12T10:00:00.000Z"
+            },
+            "requires_approval": false,
+            "expires_at": "2026-12-17T10:00:00.000Z",
+            "editable": [
+              {
+                "field": "title",
+                "label": {
+                  "en": "Title",
+                  "ar": "العنوان"
+                },
+                "min": 1,
+                "max": 160
+              },
+              {
+                "field": "detail",
+                "label": {
+                  "en": "Details",
+                  "ar": "التفاصيل"
+                },
+                "min": 0,
+                "max": 1500
+              }
+            ],
+            "target": {
+              "screen": "accounting.status"
+            },
+            "advice_index": 0
+          }
+        ],
+        "supporting": [
+          {
+            "label": {
+              "en": "Held entries",
+              "ar": "قيود محجوزة"
+            },
+            "value": "2",
+            "source": "accounting",
+            "advice_index": 0
+          }
+        ],
+        "related_specialist": "finance",
+        "target": {
+          "screen": "accounting.status"
+        }
+      }
+    },
+    {
+      "skill_key": "finance.monthly_briefing",
+      "subject": "scheduled",
+      "severity": "info",
+      "title": {
+        "en": "Monthly financial briefing",
+        "ar": "الملخص المالي الشهري"
+      },
+      "body": {
+        "en": "2026-11 (from your accounting books): income 5200.000 BHD, expenses 3900.500 BHD, profit 1299.500 BHD. Cash and bank today: 2840.250 BHD. Customers owe you 1200.000 BHD, of which 500.000 BHD is overdue. You owe suppliers 940.000 BHD, of which 640.000 BHD is overdue. 4 finance items are still open for you.",
+        "ar": "2026-11 (من دفاترك المحاسبية): الدخل 5200.000 BHD، المصروفات 3900.500 BHD، الربح 1299.500 BHD. النقد والبنك اليوم: 2840.250 BHD. يدين لك العملاء بـ 1200.000 BHD، منها 500.000 BHD متأخر. عليك للموردين 940.000 BHD، منها 640.000 BHD متأخر. 4 بنود مالية ما زالت مفتوحة لك."
+      },
+      "data": {
+        "type": "workforce",
+        "specialist": "finance",
+        "skill_key": "finance.monthly_briefing",
+        "route": "business.workforce.specialist",
+        "briefing": {
+          "month": "2026-11",
+          "currency": "BHD",
+          "income": 5200,
+          "expenses": 3900.5,
+          "net_profit": 1299.5,
+          "source": "accounting"
+        },
+        "target": {
+          "screen": "finance.reports"
+        },
+        "related_specialist": "finance"
+      }
+    }
+  ]
+}

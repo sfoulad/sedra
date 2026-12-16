@@ -1,6 +1,6 @@
 import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
-import { TenantScope, vendorOfProduct } from "../lib/foulad/scope"
+import { TenantScope, vendorsOfProducts } from "../lib/foulad/scope"
 import { TENANT_MODULE } from "../modules/tenant"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
 import { isSedraMarketplace } from "../lib/foulad/architecture"
@@ -29,8 +29,9 @@ export default async function marketplaceOrders({ event, container }: Subscriber
 
   if (event.name === "order.placed") {
     const groups = new Map<string, any[]>()
+    const vendorOf = await vendorsOfProducts(container, (order.items ?? []).map((i: any) => i.product_id))
     for (const item of order.items ?? []) {
-      const vendorId = item.product_id ? await vendorOfProduct(container, item.product_id) : null
+      const vendorId = item.product_id ? vendorOf.get(item.product_id) ?? null : null
       if (!vendorId) continue // operator-owned product
       groups.set(vendorId, [...(groups.get(vendorId) ?? []), item])
     }

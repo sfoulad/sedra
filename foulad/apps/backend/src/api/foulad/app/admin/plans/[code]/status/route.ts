@@ -7,8 +7,8 @@ import { getPolicy } from "../../../../../../../lib/foulad/onboarding/policy"
 
 /**
  * POST /sedra/app/admin/plans/:code/status { status: active|retired, version?, reason } (Platform Admin) — retire or
- * re-activate a plan version (latest by default) without code changes. Businesses already on it keep their stored
- * entitlements; retired versions are no longer offered. Retiring the configured Free or QA plan makes registration
+ * re-activate a plan version (latest by default) without code changes. Businesses pinned to it keep it (plans.ts);
+ * retired versions are no longer offered or assigned. Retiring the configured Free or QA plan makes registration
  * report free_plan_not_configured / qa_plan_not_configured until another plan is set. Audited.
  */
 export const POST = appRoute({ superAdmin: true, limit: 20, body: z.object({ status: z.enum(["active", "retired"]), version: z.number().int().min(1).optional(), reason: z.string().min(2).max(500) }).strict() }, async (req, b, ctx) => {

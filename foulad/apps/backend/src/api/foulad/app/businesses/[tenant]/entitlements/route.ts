@@ -1,5 +1,5 @@
 import { appRoute } from "../../../_route"
-import { tenantFor } from "../../../../../../lib/foulad/tenant-access"
+import { assertNotVendorSeat, tenantFor } from "../../../../../../lib/foulad/tenant-access"
 import { entitlementsOf } from "../../../../../../lib/foulad/business-modules"
 import { explainEntitlements } from "../../../../../../lib/foulad/entitlement-catalog"
 import { BUSINESS_MODULE } from "../../../../../../modules/business"
@@ -11,6 +11,7 @@ import { BUSINESS_MODULE } from "../../../../../../modules/business"
  */
 export const GET = appRoute({}, async (req, _b, ctx) => {
   const t = await tenantFor(req.scope, ctx!.actor, req.params.tenant)
+  assertNotVendorSeat(ctx!.actor, t.id)
   const ent = await entitlementsOf(req.scope, t.id)
   const [plan] = ent.plan ? await (req.scope as any).resolve(BUSINESS_MODULE).listPlans({ code: ent.plan.code, version: ent.plan.version }, { take: 1 }) : []
   return { tenant_id: t.id, ...ent, definitions: explainEntitlements(ent, plan ?? null) }

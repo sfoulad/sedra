@@ -38,3 +38,4 @@
 | `MEDIA_INGEST_URL` | Railway | `https://media.sedra.one/_ingest`: the media worker's write path, which accepts only `media/avatars/...` images. |
 | `MEDIA_INGEST_TOKEN` | Railway, plus the `UPLOAD_TOKEN` secret on the `foulad-os-media` worker | Shared write token of at least 32 characters. Without it, production refuses photo uploads with `media_not_configured`; development stores photos through the Medusa file provider. |
 | `MEDIA_PUBLIC_URL` | Railway (optional) | Public media base URL. The default is `https://media.sedra.one`. |
+| `CATALOG_IMAGES_AUTO` | Railway (optional) | `0` stops the automatic catalog photo sizes (the product subscriber and the hourly repair job). Unset or any other value: on, but only when `MEDIA_INGEST_URL` and a `MEDIA_INGEST_TOKEN` of 32+ characters are set. |

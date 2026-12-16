@@ -10,7 +10,7 @@ import { FouladError } from "../../../../../../../lib/foulad/errors"
  */
 const run = async (req: any, ctx: any, capability: string, input: any, key?: string) => {
   const r: any = await invoke(req.scope, ctx.actor, { capability, tenant: req.params.tenant, input, idempotency_key: key }, { channel: "app" })
-  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details)
+  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details, r.error.user_message)
   return r.data
 }
 export const GET = appRoute({}, async (req, _b, ctx) => run(req, ctx, "payments.offline_methods.get", {}))

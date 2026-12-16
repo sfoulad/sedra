@@ -15,6 +15,17 @@ import { execFileSync } from "node:child_process"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)) { console.error("onboarding-acceptance is local-only (it edits dates in the local database)."); process.exit(2) }
+// SQL goes to DATABASE_URL when set: it must be a local database too.
+if (process.env.DATABASE_URL) {
+  let host = null, override = true
+  try {
+    const u = new URL(process.env.DATABASE_URL)
+    host = u.hostname.replace(/^\[|\]$/g, "")
+    // libpq lets host= / hostaddr= query parameters override the URL host: refuse them.
+    override = [...u.searchParams.keys()].some((k) => ["host", "hostaddr"].includes(k.toLowerCase()))
+  } catch {}
+  if (override || !["localhost", "127.0.0.1", "::1"].includes(host)) { console.error("onboarding-acceptance is local-only: DATABASE_URL must point at localhost, 127.0.0.1 or ::1 (no host= or hostaddr= parameters)."); process.exit(2) }
+}
 const SECRET = process.env.DEV_AUTH_SECRET
 if (!SECRET) { console.error("DEV_AUTH_SECRET is required"); process.exit(2) }
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
@@ -35,7 +46,10 @@ async function http(method, path, { token, body, pk, headers } = {}) {
 }
 const reason = (r) => r.json?.error?.details?.reason ?? r.json?.error?.code
 const show = (r) => `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`
-const sql = (q) => execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", "foulad_os", "-tAc", q], { encoding: "utf8" }).trim()
+// SQL against the local database: psql with DATABASE_URL (cloud VM), else the Postgres container (docker exec).
+const sql = (q) => (process.env.DATABASE_URL
+  ? execFileSync("psql", [process.env.DATABASE_URL, "-tAc", q], { encoding: "utf8" })
+  : execFileSync("docker", ["exec", PG, "psql", "-U", process.env.PG_USER || "foulad", "-d", "foulad_os", "-tAc", q], { encoding: "utf8" })).trim()
 
 async function signIn(email) {
   const r = await http("POST", "/sedra/app/auth/dev", { body: { secret: SECRET, email } })

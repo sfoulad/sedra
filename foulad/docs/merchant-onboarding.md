@@ -3,7 +3,7 @@
 Status: **deployed to production on 2026-11-29** (commit d4d8deaf32, Railway deployment 62c957e6). Production
 acceptance: `tools/e2e/onboarding-prod-acceptance.mjs` 10/10 (test identities only). Full lifecycle, review, expiry and
 commercial lock: `tools/e2e/onboarding-acceptance.mjs` 26/26 (local; needs Platform Admin and date changes).
-Not operational in production: merchant SMS phone verification (Firebase merchant provider off until authorized),
+Not operational in production: merchant SMS phone verification (Core-sent SMS, ADR 0018, off until authorized),
 automatic Sijilat lookups (manual-only), public registration (invitation-only).
 
 Base URL: `https://api.sedra.one/sedra/app`. The legacy `/foulad/app` paths stay valid. Errors use the usual
@@ -43,23 +43,38 @@ Other fields: `phone` (`verified`, `phone_masked`, `country`, `verified_at`, `pr
 
 | Endpoint | Body | Notes |
 | --- | --- | --- |
-| `POST /auth/phone` | `provider: "firebase"`, `id_token`, `device_name?` | Merchant sign-in with a phone number. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `GET /auth/phone/config` | `country?`, `locale?` (query) | Merchant phone `status` (off, test_only, production), countries, reCAPTCHA Enterprise site key, App Check requirement and `app_check.web` (public Firebase web app values for App Check only). No Firebase Auth configuration. Public. |
+| `POST /auth/phone/start` | `phone`, `country?`, `locale?`, `recaptcha: { token, assessment_token, version, client }` + header `X-Firebase-AppCheck` | Core sends the 6-digit code (ADR 0018): the same flow, limits and global SMS budget as shopper phone sign-in. Returns `verification_id`. Public. |
+| `POST /auth/phone/verify` | `verification_id`, `code`, `device_name?` (+ `X-Firebase-AppCheck`) | Merchant sign-in with the code Core sent. The account that owns this verified number signs in. Otherwise a new account is created with the number already verified. |
+| `POST /auth/phone` | `provider: "sedra"` with the `/auth/phone/verify` body; `provider: "dev"` or `"firebase"` for fictional test numbers only | Older form of the same sign-in, kept for existing clients. A Firebase token for a real number gets 409 `phone_flow_required`. |
 | `POST /auth/email/start` | `email`, `locale?` | 6-digit email code for merchant accounts. Its code store is separate from shoppers'. |
 | `POST /auth/email/verify` | `email`, `code`, `device_name?` | Signs in to the account with this verified email, or creates one. |
 | `GET /me/phone` | – | Masked number, history, `required`, `providers`, `test_numbers_only`. |
-| `POST /me/phone` | `provider: "firebase"`, `id_token` | Verifies a number for the signed-in account (Apple, Google or email). The same call changes the number: only the NEW number is verified. A change signs out the account's other sessions, sends a security notification and is audited. |
+| `POST /me/phone` | `provider: "sedra"`, `verification_id`, `code` (+ `X-Firebase-AppCheck`) | Verifies a number for the signed-in account (Apple, Google or email). The same call changes the number: only the NEW number is verified. A change signs out the account's other sessions, sends a security notification and is audited. |
 
-Firebase flow: the app runs Firebase phone authentication (SMS code) and sends the Firebase ID token. Core checks:
-- signature, issuer and audience (the project)
-- `sign_in_provider = phone`
-- a recent sign-in (`auth_time` within 10 minutes)
-- one-time use of each token
+Core-sent SMS (provider `sedra`, ADR 0018). Core checks, in this order:
+- the country allowlist (BH, SA, AE, KW, QA, OM);
+- App Check (web and iOS app ids);
+- its own reCAPTCHA Enterprise assessment;
+- per-number and per-IP limits;
+- the project's ONE SMS budget, shared with shopper phone sign-in.
 
-Firebase enforces SMS sending, resend timing and per-number quotas. Core enforces at most 5 failed attempts per
-account in 15 minutes, at most 5 number changes per day, and per-IP rate limits. Numbers are stored in E.164
-(libphonenumber) and are always masked in responses.
+Core then asks Firebase to send the code. It checks the code with Firebase and verifies the returned token:
+signature, project, a recent confirmation, one-time use, and the number.
 
-Error reasons: `provider_not_configured`, `token_required`, `invalid_token`, `not_phone_token`,
+Provider `firebase` (an ID token the client obtained from Firebase itself) is accepted for fictional test numbers
+only. A real number answers 409 `phone_flow_required`, because a client-side send would skip Core's limits.
+
+Core also enforces:
+- at most 5 failed attempts per account in 15 minutes;
+- at most 5 number changes per day;
+- per-IP rate limits.
+
+Numbers are stored in E.164 (libphonenumber) and are always masked in responses.
+
+Error reasons (plus the phone OTP reasons of ADR 0018 for `sedra`, e.g. `invalid_code`, `code_expired`, `sms_daily_limit_reached`,
+`phone_country_not_supported`, `captcha_failed`, `app_check_required`): `provider_not_configured`, `token_required`,
+`invalid_token`, `not_phone_token`, `phone_flow_required`,
 `verification_too_old`, `token_reused`, `too_many_attempts`, `phone_in_use` (409: the number is verified on
 another account), `too_many_changes`, `invalid_phone`, `not_a_mobile_number`, `test_numbers_only`.
 
@@ -87,7 +102,7 @@ the merchant app with the same verified email (Apple, Google or email code) also
 | `POST /onboarding/registry-lookup` | `{ country, licence_type, registration_number, branch_number? }` (see 5) |
 | `POST /onboarding/provision` | Header `Idempotency-Key` (8-128). Body `{ accept_terms: { version: "2026-11-29", accepted: true }, declarations?: { information_accurate: true }, application_id? }` |
 
-Eligibility reasons: `phone_verification_required`, `registration_invitation_required`,
+Eligibility reasons: `phone_verification_required`, `email_verification_required`, `registration_invitation_required` (invitation_only mode only),
 `free_business_limit_reached`, `free_plan_not_configured`, `free_plan_not_free`, `registration_unavailable`.
 `eligibility.free_businesses { used, limit }` and `free_plan { code, name, card_required: false }` come from the
 subscription catalog.
@@ -105,7 +120,8 @@ Provisioning is idempotent and recoverable step by step. It creates:
 - the stock location and Bahrain shipping
 - owner membership
 - the free plan (`settings.plan_code`) and a complimentary billing account with no card
-- the modules for the chosen activities, only when the plan includes them
+- the modules for the chosen activities, plus every available module the plan includes (marketplace operation only when chosen)
+- cash on delivery, on by default when the business sells physical products; bank transfer stays off until the owner enters bank details
 - the `sedra.one/<address>` website address
 - the verification record, prefilled from the registry when a CR was entered
 - the setup checklist
@@ -123,10 +139,10 @@ Rules:
 
 | key | Default | Meaning |
 | --- | --- | --- |
-| `registration_mode` | `invitation_only` | `public` is refused until `phone_production_ready` is true |
+| `registration_mode` | `public` | Public self-service registration (owner decision 2026-12-05). `invitation_only` needs a registration invitation. |
 | `free_business_limit` | 1 | Free businesses per verified account |
-| `free_plan_code` | null (catalog default plan) | Must be a plan without prices. It is never silently paid. |
-| `phone_requirement` | `onboarding_only` | `off`, `onboarding_only` or `enforced` (all merchant staff) |
+| `free_plan_code` | `start` | The free Start package. Must be an active commercial plan without prices. It is never silently paid. |
+| `phone_requirement` | `onboarding_only` | `off`, `onboarding_only` or `enforced` (all merchant staff). Applies only while real phone numbers can be verified (`phone_production_ready` and a production provider); until then a proven sign-in email (Apple, Google or email) is required instead (`email_verification_required`). |
 | `verification_enforcement` | `new_businesses` | `off`, `new_businesses` (self-service registrations) or `all` |
 | `legacy_verification_deadline` | null | Grace date for existing businesses when enforcement is `all` |
 | `phone_production_ready` | false | Owner confirms real SMS verification works. Needs a production provider. |
@@ -195,7 +211,12 @@ this month, units used, and the provider balance where it is free to check.
 provider happen only for Platform Admin or QA reviewer decisions and the scheduled expiry recheck. Merchants
 (onboarding pre-fill, verification details) get a cached result or `manual_only` with
 `limited_by: ["live_lookups:reviewers_only"]`, so self-service registration never spends provider credits. Setting
-`everyone` needs owner authorization.
+`everyone` needs owner authorization. Test identities and test businesses never make a paid call, not even for reviewer
+decisions or scheduled rechecks: they get a cached result or `manual_only` with
+`limited_by: ["test_identity:no_paid_lookups"]` (additive value).
+
+**Test businesses and payments.** A test business can only use sandbox payment accounts, permanently: a live account
+is refused with 403 `test_business_sandbox_only` (additive reason; checked before `live_payments_not_authorized`).
 
 **Approval re-checks the registry.** When a licence type has a registry, approving runs a fresh, live,
 authoritative lookup:
@@ -367,8 +388,9 @@ Human-only, documented in `mcp-coverage.ts` (`HUMAN_ONLY_ONBOARDING` and route e
    - Add test phone numbers under Authentication > Sign-in method > Phone > "Phone numbers for testing". Give them to Sedra-Apple privately, never in chat.
    - Set Railway variables: `FIREBASE_PROJECT_ID=<project id>` and `SEDRA_PHONE_VERIFICATION=1`.
    - Do not upgrade to Blaze or enable paid SMS without approval.
-2. **Production phone verification** (needed before public registration): once real SMS delivery is approved and
-   tested, set `SEDRA_PHONE_PRODUCTION=1`, then `phone_production_ready = true`, then `registration_mode = public`.
+2. **Production phone verification** (optional for registration since 2026-12-05): once real SMS delivery is approved
+   and tested, set `SEDRA_PHONE_PRODUCTION=1`, then `phone_production_ready = true`. From then on the phone requirement
+   applies; before that, registration uses a proven sign-in email. Registration is public by default.
 3. **Free plan:** make sure the catalog has an active default plan without prices (or set `free_plan_code`).
 4. **Licence grace period:** keep `expiry_grace_days = 0` unless Bahraini law permits trading after CR expiry. Confirm with counsel.
 5. **Sijilat access:** ask MOIC (Sijilat) and/or iGA whether an authorized integration for CR verification by

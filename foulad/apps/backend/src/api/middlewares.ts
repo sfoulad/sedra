@@ -1,13 +1,30 @@
-import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
+import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
+import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartStoreOnline } from "../lib/foulad/website-availability"
+import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
+import { BOOKING_MODULE } from "../modules/booking"
 import { deliveryAddressCheck } from "../lib/foulad/address/delivery"
+import { assertQaBookingPaymentAllowed, assertQaCheckoutAllowed } from "../lib/foulad/qa-customer"
+import { adminInviteEmailGuard } from "../lib/foulad/admin-invite-guard"
+import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
+import { qaContextMiddleware } from "../lib/foulad/qa-context"
+import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
+import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
+import { refuseCustomerCookieSession, storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
+import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
+import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
+import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
+import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
+import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
+import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -90,10 +107,65 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
 async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
-    if (!cartId) return next()
+    if (!cartId) {
+      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start.
+      const providerId = String((req.body as any)?.provider_id ?? "")
+      if (req.path.includes("/payment-sessions") && isSandboxProvider(providerId)) {
+        const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
+        if (b) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+      }
+      return next()
+    }
+    // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
+    await assertCartStoreOnline(req.scope, cartId, { allowPaid: req.path.endsWith("/complete") })
     if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
-    if (req.path.includes("/payment-sessions") && /sandbox/.test(String((req.body as any)?.provider_id ?? ""))) return next()
-    await assertCartCommercial(req.scope, cartId, "checkout")
+    let tenants: string[] | undefined
+    if (req.path.includes("/payment-sessions")) {
+      const providerId = String((req.body as any)?.provider_id ?? "")
+      if (isSandboxProvider(providerId)) {
+        // A real business never takes a sandbox payment (its storefront would fulfil an unpaid order): every business
+        // in the cart must be a test business. Strict lookup, so a failure fails closed. Test-business sandbox
+        // sessions stay outside the commercial lock, as before.
+        await assertSandboxProviderAllowed(req.scope, await tenantsOfCart(req.scope, cartId, { strict: true }), providerId)
+        return next()
+      }
+      if (!testBusinessMayUseProvider(providerId)) {
+        // S4: test businesses never start a live gateway session (sandbox and offline only). Strict: a failed
+        // listings lookup fails closed instead of dropping a merchant; the result is reused for the commercial lock.
+        tenants = await tenantsOfCart(req.scope, cartId, { strict: true })
+        await assertPaymentProviderAllowed(req.scope, tenants, providerId)
+      }
+    }
+    await assertCartCommercial(req.scope, cartId, "checkout", tenants)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
+/**
+ * limits.monthly_orders at checkout (commercial engine): refused before a payment session exists; at completion only
+ * carts without an online payment session are checked, so money is never taken for an order that is then refused.
+ */
+async function orderLimitGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) await assertCartOrderAllowance(req.scope, cartId, { atCompletion: !pc })
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
+/** QA shoppers (QA sign-in, or reserved test emails on production) check out and pay deposits only at test businesses. */
+async function qaCustomerGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) await assertQaCheckoutAllowed(req.scope, cartId)
+    // A booking deposit's collection has no cart: its booking decides.
+    else if (pc) await assertQaBookingPaymentAllowed(req.scope, req.params.id)
     next()
   } catch (e) {
     sendError(res, e)
@@ -116,11 +188,121 @@ async function deliveryAddressGuard(req: MedusaRequest, res: MedusaResponse, nex
   }
 }
 
+/**
+ * Delivery option still usable (exists, enabled, belongs to the cart's business or vendor, right pickup/delivery
+ * kind, not a vending machine's option on a web cart): when one is added to a cart, when a payment session is opened
+ * and when the cart completes (the completion hook checks again for webhook-driven completion). 409 with code
+ * delivery_option_unavailable. Runs after the checkout sign-in guards, so a shopper who must sign in is asked to first. See lib/foulad/delivery-option-guard.ts.
+ */
+async function deliveryOptionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (!cartId) return next()
+    const adding = req.path.endsWith("/shipping-methods")
+    const optionId = adding ? String((req.body as any)?.option_id ?? "") : ""
+    if (adding && !optionId) return next() // the route's own validation answers a missing option_id
+    await assertDeliveryOptionsUsable(req.scope, cartId, adding ? [optionId] : undefined)
+    next()
+  } catch (e) {
+    if (isDeliveryOptionRefusal(e)) return res.status(409).json(deliveryOptionRefusalBody(e))
+    sendError(res, e)
+  }
+}
+
+// Checkout authentication policy guards: lib/foulad/checkout-sign-in-guards.ts (ADR 0016).
+
+/**
+ * Phone sessions on store routes (owner rule 2026-11-30: SMS ownership alone never exposes a previous owner's data;
+ * lib/foulad/step-up.ts). Every customer-authenticated store route that returns or changes account data is listed,
+ * for the /store/sedra and /store/foulad paths and Medusa's stock routes; the route-table test
+ * (phone-session-routes.unit.spec.ts) fails when a new customer route is not covered.
+ */
+const phoneCustomerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })
+const profileChange = (req: any): PhoneGate | null => (["first_name", "last_name", "email", "phone", "metadata"].some((k) => req.body?.[k] !== undefined) ? "phone_strong" : "history")
+export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGate | null)][] = [
+  ...["/store/sedra", "/store/foulad"].flatMap((p) => [
+    [`${p}/account`, ["GET"], "history"],
+    [`${p}/account/data-export`, ["GET"], "phone_strong"],
+    [`${p}/account/delete-request`, ["POST"], "phone_strong"],
+    [`${p}/orders`, ["GET"], "history"],
+    [`${p}/customers/link`, ["POST"], "history"],
+    [`${p}/booking/bookings`, ["GET"], "history"],
+    [`${p}/booking/bookings/:id`, ["GET"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/cancel`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/reschedule`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/confirm`, ["POST"], { table: "foulad_booking", param: "id" }],
+    [`${p}/booking/bookings/:id/payment`, ["POST"], { table: "foulad_booking", param: "id" }],
+    // A saved address of the account: only one created during this session.
+    [`${p}/carts/:id/delivery-address`, ["POST"], { table: "customer_address", body: "address_id" }],
+  ] as [string, string[], PhoneGate][]),
+  // Stock Medusa store routes. Their responses (also of writes) include the whole customer or order.
+  ["/store/orders", ["GET"], "history"],
+  ["/store/orders/:id", ["GET"], { table: "order", param: "id" }],
+  ["/store/orders/:id/transfer/request", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/accept", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/decline", ["POST"], "phone_strong"],
+  ["/store/orders/:id/transfer/cancel", ["POST"], "phone_strong"],
+  ["/store/customers/me", ["GET"], "history"],
+  ["/store/customers/me", ["POST"], profileChange],
+  ["/store/customers/me/addresses", ["GET", "POST"], "history"],
+  ["/store/customers/me/addresses/:address_id", ["GET"], { table: "customer_address", param: "address_id" }],
+  ["/store/customers/me/addresses/:address_id", ["POST", "DELETE"], "history"],
+]
+
+/** Stock cart routes: answered with the customer reduced to its id for a phone session on an older account. */
+export const PHONE_REDACTED: [string, string[]][] = [
+  ["/store/carts", ["POST"]],
+  ["/store/carts/:id", ["GET", "POST"]],
+  ["/store/carts/:id/customer", ["POST"]],
+  ["/store/carts/:id/line-items", ["POST"]],
+  ["/store/carts/:id/line-items/:line_id", ["POST", "DELETE"]],
+  ["/store/carts/:id/promotions", ["POST", "DELETE"]],
+  ["/store/carts/:id/shipping-methods", ["POST"]],
+  ["/store/carts/:id/taxes", ["POST"]],
+  ["/store/carts/:id/complete", ["POST"]],
+]
+
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
     { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
+    // D15 qa mode (SEDRA_CUSTOMER_AUTH_V2=qa): puts store requests of a flagged test business, and central requests with a valid QA link,
+    // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
+    { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
+    { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
+    // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
+    { matcher: "/auth/session", methods: ["POST"], middlewares: [refuseCustomerCookieSession] },
+    ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
+    ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
+    // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
+    // own check), plus RBAC policies when the RBAC module is installed.
+    { matcher: "/admin/sedra/shopper-phone", methods: ["GET"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "read" })] },
+    { matcher: "/admin/sedra/shopper-phone/*", methods: ["POST"], middlewares: [authorize({ resource: "sedra_shopper_phone", operation: "update" })] },
+    // An accepted admin invitation always gets the invitation's email (ADR 0017).
+    { matcher: "/admin/invites/accept", methods: ["POST"], middlewares: [adminInviteEmailGuard] },
+    // Store order responses never carry the merchant's internal note or other staff-only order metadata.
+    { matcher: "/store/orders", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
+    { matcher: "/store/orders/:id", methods: ["GET"], middlewares: [storeOrderMetadataRedaction()] },
+    // Customer authentication v2 (ADR 0019, SEDRA_CUSTOMER_AUTH_V2=1): customer email and password sign-in, registration and
+    // reset are closed at the API, not only hidden in the storefront. Only the "customer" actor type: staff keep
+    // /auth/user/emailpass. No-ops while the flag is off.
+    { matcher: "/auth/customer/emailpass", middlewares: [customerPasswordRoutesClosed] },
+    { matcher: "/auth/customer/emailpass/*", middlewares: [customerPasswordRoutesClosed] },
+    // Shoppers cannot write Sedra's server-owned customer metadata (sedra_* / foulad_*) through stock store routes.
+    // v2: customer self-registration (the password flow's second step) is closed too.
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [customerPasswordRoutesClosed, storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
+    // Central customer session guard: a customer bearer token that predates the customer's "sessions valid after" marker (sign-out, or a
+    // support recovery) is refused 401 session_revoked on every store route (stock and Sedra's) and every customer account route, so a
+    // copied token dies with the sign-out and a store on a custom domain learns it on its next call. Not per route.
+    { matcher: "/store/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/sedra/customer/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/foulad/customer/*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
@@ -135,6 +317,9 @@ export default defineMiddlewares({
     { matcher: "/sedra/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
     { matcher: "/foulad/app/invoke/:capability", methods: ["POST"], bodyParser: { sizeLimit: "4mb" } },
     { matcher: "/foulad/app/businesses/:tenant/media", methods: ["POST"], bodyParser: { sizeLimit: "7mb" } },
+    // Inventory CSV import: at most 512 KB of CSV text (or its base64) per preview.
+    { matcher: "/sedra/app/businesses/:tenant/inventory/import", methods: ["POST"], bodyParser: { sizeLimit: "1mb" } },
+    { matcher: "/foulad/app/businesses/:tenant/inventory/import", methods: ["POST"], bodyParser: { sizeLimit: "1mb" } },
     { matcher: "/foulad/*", middlewares: [legacyPath] },
     { matcher: "/store/foulad/*", middlewares: [legacyPath] },
     { matcher: "/foulad/agent*", middlewares: [agentCors] },
@@ -150,12 +335,18 @@ export default defineMiddlewares({
       { matcher: `${p}/auth/handoff`, methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
     ] as any[]),
     { matcher: "/store/sedra/customers/link", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"])] },
-    // Booking: signed-in customers book as themselves; guests are allowed (token-based access).
+    // Booking: signed-in customers book as themselves. Anonymous requests reach the route only for browsing (services, availability) and, with customer
+    // authentication v2 off (rollback), token-based guest access; with v2 on the routes refuse holds, confirmation and payment without a customer.
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), commercialCartGuard, deliveryAddressGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [commercialCartGuard, deliveryAddressGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
+    // A phone session's own email for a cart (the account's older email never reaches orders or payments).
+    { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
+    { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
+    { matcher: "/store/carts/:id/customer", methods: ["POST"], middlewares: [phoneCustomerAuth, phoneCartTransfer()] },
+    { matcher: "/store/carts/:id/shipping-methods", methods: ["POST"], middlewares: [deliveryOptionGuard] },
     { matcher: "/store/foulad/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/carts/*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
   ],

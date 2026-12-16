@@ -1,6 +1,6 @@
 # Bahrain PoC launch readiness (owner decisions and acceptance)
 
-Prepared 2026-11-29 by Sedra Core. Registration stays **invitation-only** until every gate below is signed off.
+Prepared 2026-11-29 by Sedra Core. Registration was invitation-only until the owner opened public self-service registration on the free Start package (owner decision 2026-12-05, PR 245); the A1–A5 rows below follow that decision.
 
 ## 1. Firebase phone authentication audit (production, read-only)
 
@@ -77,11 +77,11 @@ Skipped Platform Admin tests and the local-only commercial lock tests are **not*
 
 | # | Area | Steps | Expected |
 | --- | --- | --- | --- |
-| A1 | Registration policy | GET `/admin/onboarding/policy` | `registration_mode=invitation_only`, `phone_requirement=onboarding_only`, `verification_enforcement=new_businesses`, history listed |
-| A2 | Public registration guard | POST policy `registration_mode=public` | 409 `phone_verification_not_production_ready` (no change) |
-| A3 | Free plan | Create the approved `free` plan; set `free_plan_code=free`; GET `/onboarding` as the test account | eligibility shows `free_plan.code=free`, `card_required=false`; the development plan is never shown |
-| A4 | Registration invitation | Create an invitation for `qa-launch-1@example.com`; redeem it signed in as a different test account | `wrong_account`; the right account succeeds; a reused code fails with `invitation_already_redeemed` |
-| A5 | Phone requirement | Test account without a phone tries to provision | 403 `phone_verification_required`; after verifying a fictional number, eligible |
+| A1 | Registration policy | GET `/admin/onboarding/policy` | `registration_mode=public`, `phone_requirement=onboarding_only`, `verification_enforcement=new_businesses`, `free_business_limit=1`, history listed |
+| A2 | Registration without production SMS | GET policy `phone_production_ready` | while false, registration asks for a proven sign-in email (`email_verification_required`) instead of a phone; the former guard on `public` was removed in PR 245 |
+| A3 | Free plan | GET policy | `free_plan_code=start` for real identities; QA identities keep `qa_plan_code=qa-test`; the development plan is never shown |
+| A4 | Registration without invitation | GET `/onboarding` as an uninvited test account; redeem an invalid code | no `registration_invitation_required`; an invalid code is still 404 `invalid_code` (invitations remain available when Platform Admin chooses `invitation_only`) |
+| A5 | Phone requirement | Test account without a phone reads eligibility | while production SMS is off: no phone or email reason, eligible; once it is on: `phone_verification_required`, eligible after verifying a fictional number |
 | A6 | Provisioning | Save the draft; provision with an Idempotency-Key; repeat the same call | one business, `replayed=true` on repeat, `is_test_business=true`, owner membership, `free` plan, complimentary billing, sedra.one address, setup checklist |
 | A7 | Free-business limit | Second provision by the same account with limit 1 | 403 `free_business_limit_reached`; no paid plan created |
 | A8 | Commercial lock: orders | `orders.create` via app/MCP on the new unverified business | 403 `business_not_verified` |
@@ -97,6 +97,30 @@ Skipped Platform Admin tests and the local-only commercial lock tests are **not*
 | A18 | Isolation | Second test owner opens the first business's verification, documents and orders | 403/404 for all |
 | A19 | Existing merchants (read-only) | `/admin/onboarding/compatibility` | Real businesses `can_transact_now=true` (`existing_business_transition`) |
 | A20 | Clean-up | Suspend or delete the test businesses and revoke unused invitations | No test records visible publicly |
+
+### 3a. Automated production runs with QA identities
+
+`tools/e2e/onboarding-checklist-production.mjs` runs A1–A20 without Platform Admin: the QA reviewer (policy `qa_reviewers`) issues email-bound invitations for fresh `qa-sedra-*@example.com` identities through `POST /sedra/app/qa/registration-invitations`, and A1–A5 check the public-registration policy of 2026-12-05. These are **automated regression results** on test identities and test businesses; they are not real merchant acceptance.
+
+QA safeguards, checked on every run as S1–S6 (owner rules, 2026-11-30):
+
+| # | Rule | How it is enforced |
+| --- | --- | --- |
+| S1 | Only explicitly authorized QA reviewers issue QA invitations | `qaReviewer()`: a reserved test email listed in `qa_reviewers`; others get `qa_reviewer_only`. Only `qa-sedra-*@example.com` can be invited (`qa_identity_only`) |
+| S2 | Limits cannot be bypassed concurrently | Issuing runs in one database transaction behind an advisory lock: 5 invitations per identity, 50 unused QA invitations in total (`qa_invitation_limit`, `qa_invitation_total_limit`). Invitation use is a single conditional update, so a code or an email-bound invitation is used once |
+| S3 | Test businesses stay isolated | `test_business` (set for test identities): not served publicly, not in the marketplace directory, cannot join real marketplaces, excluded from dashboards, reports and merchant counts |
+| S4 | No real money, no paid services | Test businesses are sandbox-only for payments, permanently (`test_business_sandbox_only`, even after live processing is authorized). Test identities and test businesses never make paid registry calls (Edge): cached results or manual review only (`test_identity:no_paid_lookups`), including reviewer approvals and scheduled rechecks. Phone verification uses the developer provider with fictional numbers only |
+| S5 | Invitation events are auditable | Audit log `onboarding.registration_invitation.{created,used,expired,revoked}` with invitation ids, email and actor (codes are never logged). The daily expiry job marks past-due invitations expired. QA view: `GET /sedra/app/qa/invitation-events?email=` |
+| S6 | Repeated runs do not accumulate data | Each run suspends exactly the QA businesses it created (ids recorded at provisioning; only businesses created by its own `qa-sedra-suite-*` identities, never Sedra-App's `qa-sedra-app-*`) and revokes its own identities' unused invitations (`POST /qa/cleanup { tenant_ids, emails }`; no "all" mode); `--keep` skips this for inspection. Deleting suspended QA businesses is an owner decision |
+
+### 3b. MCP merchant-experience checklist
+
+`tools/e2e/mcp-merchant-acceptance-production.mjs` plays Claude (claude.ai web/iPhone) and the merchant's browser against `https://mcp.sedra.one` on the QA business only, stopping at the redirect to claude.ai. Results are reported in four kinds, never mixed:
+
+- **AUTOMATED PASS/FAIL**: M1 connecting from Claude (discovery, PKCE, pinned callback), M2 connect code, M5 verified/unverified assistant identification, M6 refresh, permission change and revocation, M7 assistant-side revocation.
+- **NOT CONFIGURED**: M3 direct Apple, Google and email sign-in (Worker `GOOGLE_WEB_CLIENT_ID`, `APPLE_SERVICES_ID`, email provider), and so M4 business selection and consent.
+- **NOT AVAILABLE**: M8 scheduled Claude assignments (no contract yet).
+- **MANUAL**: real end-to-end acceptance by the owner in the real Claude app (add the connector, connect, read, change access, revoke; direct sign-in once configured). The script never infers these.
 
 Gaps that need building before this checklist can run end to end in production:
 - (a) A licence expiry date in the near future for A15. The approve call accepts any future date, so no gap.

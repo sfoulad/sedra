@@ -1,12 +1,16 @@
+import crypto from "node:crypto"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { getOrdersListWorkflow } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { websiteUrl } from "./website-address"
-import { listSignInMethods } from "./customer-auth"
+import { listSignInMethods, methodPhoneVerified, identitiesOf } from "./customer-auth"
+import { customerAuthV2 } from "./customer-auth-v2"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
 import { audit } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
+import { customerPreparation } from "./order-preparation"
+import { OPEN_STATUSES, customerView, storedRequests } from "./customer-requests"
 
 /**
  * The customer's own account across every Sedra store ("My Account" on a store, and sedra.one/account).
@@ -142,9 +146,13 @@ const delivery = (o: any) => {
   if (f.length) return "preparing"
   return "received"
 }
+const prepView = (o: any) => {
+  const { implied_by_fulfillment: _i, ...p } = customerPreparation(o)
+  return { preparation_status: p.status, preparation: p }
+}
 const ORDER_FIELDS = ["id", "display_id", "status", "email", "currency_code", "created_at", "sales_channel_id", "customer_id", "total", "subtotal", "shipping_total", "tax_total", "discount_total", "summary.*", "metadata",
   "items.id", "items.title", "items.product_title", "items.variant_title", "items.thumbnail", "items.quantity", "items.unit_price", "items.total", "items.variant_id", "items.product_id",
-  "fulfillments.id", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.labels.tracking_number", "fulfillments.labels.tracking_url",
+  "fulfillments.id", "fulfillments.created_at", "fulfillments.shipped_at", "fulfillments.delivered_at", "fulfillments.canceled_at", "fulfillments.labels.tracking_number", "fulfillments.labels.tracking_url",
   "shipping_methods.name", "shipping_methods.amount", "shipping_address.*", "payment_collections.payments.provider_id", "payment_collections.payments.data"]
 
 export async function listOrders(c: C, customerId: string, o: { tenantId?: string | null; limit?: number; offset?: number } = {}) {
@@ -164,6 +172,8 @@ function summary(o: any, merchant: any) {
     id: o.id, display_id: o.display_id, created_at: o.created_at, currency_code: o.currency_code, status: o.status, merchant: merchant ?? null,
     items_count: (o.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity), 0), first_item: o.items?.[0] ? { title: o.items[0].product_title ?? o.items[0].title, thumbnail: o.items[0].thumbnail } : null,
     ...money(o), delivery_status: delivery(o), payment_status: o.payment_status, fulfillment_status: o.fulfillment_status,
+    // Additive (D8b): the business's preparation step (placed, accepted, preparing, ready, canceled) with its times.
+    ...prepView(o),
   }
 }
 
@@ -181,7 +191,8 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
     instructions = checkoutOfflineMethods(t).find((m) => m.method === method) ?? null
   }
   const m = money(o)
-  const requests = (o.metadata?.customer_requests ?? []) as any[]
+  // Shopper view of their requests: status and times only (no staff, assignment, history or internal notes).
+  const requests = storedRequests(o.metadata).map(customerView)
   return {
     ...summary(o, merchant),
     items: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.product_title ?? i.title, variant_title: i.variant_title, thumbnail: i.thumbnail, quantity: Number(i.quantity), unit_price: Number(i.unit_price), total: Number(i.total), variant_id: i.variant_id, product_id: i.product_id })),
@@ -189,21 +200,36 @@ export async function getOrder(c: C, customerId: string, orderId: string, tenant
     shipping_method: o.shipping_methods?.[0]?.name ?? null, shipping_address: o.shipping_address ? { city: o.shipping_address.city, address_1: o.shipping_address.address_1, address_2: o.shipping_address.address_2, country_code: o.shipping_address.country_code } : null,
     tracking: (o.fulfillments ?? []).flatMap((f: any) => (f.labels ?? []).map((l: any) => ({ number: l.tracking_number || null, url: l.tracking_url || null }))).filter((x: any) => x.number || x.url),
     payment_method: method ? { method, label: (OFFLINE_METHODS as any)[method]?.label ?? null, instructions } : null,
-    requests: requests.map((r) => ({ id: r.id, kind: r.kind, status: r.status, reason: r.reason, at: r.at })),
-    can_request_cancel: o.status !== "canceled" && delivery(o) === "received" && !requests.some((r) => r.kind === "cancel" && r.status === "requested"),
-    can_request_return: delivery(o) === "delivered" && !requests.some((r) => r.kind === "return" && r.status === "requested"),
+    // status: requested (open), in_review, accepted, declined or resolved; updated_at and open are additive.
+    requests,
+    can_request_cancel: o.status !== "canceled" && delivery(o) === "received" && !requests.some((r) => r.kind === "cancel" && r.open),
+    can_request_return: delivery(o) === "delivered" && !requests.some((r) => r.kind === "return" && r.open),
   }
 }
 
-/** A cancellation or return request goes to the business (it decides under its own policy); nothing changes automatically. */
+// The stored request list, treating a missing or malformed (non-array) value as empty so the update never errors.
+const REQS = `(case when jsonb_typeof(metadata->'customer_requests') = 'array' then metadata->'customer_requests' else '[]'::jsonb end)`
+
+/**
+ * A cancellation or return request goes to the business (it decides under its own policy); nothing changes
+ * automatically. The business is notified once (subscribers/customer-requests.ts) and tracks it with the
+ * orders.customer_requests.* capabilities (customer-requests.ts). A new request of a kind is refused while one of
+ * that kind is still open (requested, in review or accepted).
+ */
 export async function requestOnOrder(c: C, customerId: string, orderId: string, kind: "cancel" | "return", reason: string, tenantId?: string | null) {
   const o = await getOrder(c, customerId, orderId, tenantId)
   if (kind === "cancel" && !o.can_request_cancel) throw new FouladError("conflict", "This order can no longer be cancelled online. Contact the store.", { reason: "not_cancellable" })
   if (kind === "return" && !o.can_request_return) throw new FouladError("conflict", "A return can be requested after delivery.", { reason: "not_returnable" })
-  const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: orderId } })
-  const meta = (data[0] as any)?.metadata ?? {}
-  const req = { id: `creq_${Date.now().toString(36)}`, kind, reason: reason.slice(0, 500), status: "requested", at: new Date().toISOString() }
-  await c.resolve(Modules.ORDER).updateOrders(orderId, { metadata: { ...meta, customer_requests: [...(meta.customer_requests ?? []), req] } })
+  const req = { id: `creq_${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`, kind, reason: reason.slice(0, 500), status: "requested", at: new Date().toISOString() }
+  // Atomic "once only": one conditional UPDATE appends the request only while no open request of this kind exists.
+  // Concurrent attempts serialize on the row lock and re-check the condition, so exactly one succeeds; the read
+  // above (which may be cached) is only a fast path for a friendly message.
+  const { rows } = await pg(c).raw(
+    `update "order" set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{customer_requests}', ${REQS} || ?::jsonb)
+      where id = ? and deleted_at is null
+        and not exists (select 1 from jsonb_array_elements(${REQS}) e where e->>'kind' = ? and coalesce(e->>'status', 'requested') = any(?))
+      returning id`, [JSON.stringify([req]), orderId, kind, [...OPEN_STATUSES]])
+  if (!rows.length) throw new FouladError("conflict", kind === "cancel" ? "A cancellation request is already open for this order." : "A return request is already open for this order.", { reason: "request_already_open" })
   if (o.merchant?.tenant_id) await audit(c, who(customerId), o.merchant.tenant_id, `orders.customer_request.${kind}`, "write", { order_id: orderId }, { request_id: req.id })
   try { await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.customer.request", data: { order_id: orderId, tenant_id: o.merchant?.tenant_id, kind, request_id: req.id } }) } catch {}
   return req
@@ -303,14 +329,39 @@ export async function savedCart(c: C, customerId: string, tenantId: string) {
   return { cart_id: cart && !cart.completed_at && cart.customer_id === customerId ? id : null }
 }
 
-/** Attaches past guest orders placed with an email the customer has PROVED (email code or provider-verified). */
+/**
+ * Attaches past guest orders the customer can PROVE are theirs. Never silent: this runs only when the customer asks
+ * (POST claim-orders, behind a strong recent sign-in). Proofs:
+ * - an email PROVEN to Sedra (email code, or a provider authoritative for it): orders placed with that email;
+ * - D15 (flag on): a phone number VERIFIED by SMS in this account's phone method, matched only to orders that carry the same VERIFIED number
+ *   (`metadata.verified_phone_e164`); never a delivery or recipient phone.
+ */
 export async function claimGuestOrders(c: C, customerId: string) {
   const methods = await listSignInMethods(c, customerId)
-  const verified = [...new Set(methods.filter((m) => m.email && m.email_verified).map((m) => String(m.email).toLowerCase()))]
-  if (!verified.length) return { claimed: 0, note: "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
-  const { rows } = await pg(c).raw(
-    `select o.id from "order" o left join customer cu on cu.id = o.customer_id
-      where o.deleted_at is null and lower(o.email) = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [verified, customerId])
-  for (const r of rows) await c.resolve(Modules.ORDER).updateOrders(r.id, { customer_id: customerId })
-  return { claimed: rows.length, emails: verified }
+  // Only an email PROVEN to Sedra (email code, or a provider authoritative for it) claims orders; see identity-policy.ts.
+  const verified = [...new Set(methods.filter((m) => m.email && m.email_authoritative && !/^qa_/.test(m.method)).map((m) => String(m.email).toLowerCase()))]
+  const ids = new Set<string>()
+  if (verified.length) {
+    const { rows } = await pg(c).raw(
+      `select o.id from "order" o left join customer cu on cu.id = o.customer_id
+        where o.deleted_at is null and lower(o.email) = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [verified, customerId])
+    for (const r of rows) ids.add(r.id)
+  }
+  let phones: string[] = []
+  if (customerAuthV2()) {
+    // D15: a phone claims guest orders only when it is a number Core VERIFIED by SMS for this account AND the order carries that same number as
+    // a verified one (`order.metadata.verified_phone_e164`, written by Core, never by the shopper). A delivery or recipient phone typed at
+    // checkout is not a proof (anyone can type any number), so it never matches. Until Core stamps the verified number on orders at checkout,
+    // this path matches nothing: that is the safe default.
+    phones = [...new Set((await identitiesOf(c, customerId)).filter((r) => (methodPhoneVerified(r) || (r.provider === "sedra_phone" && r.user_metadata?.phone_test_number === true)) && r.user_metadata?.phone_e164).map((r) => String(r.user_metadata.phone_e164)))]
+    if (phones.length) {
+      const { rows } = await pg(c).raw(
+        `select o.id from "order" o left join customer cu on cu.id = o.customer_id
+          where o.deleted_at is null and o.metadata->>'verified_phone_e164' = any(?) and (o.customer_id is null or (cu.has_account = false and o.customer_id <> ?)) limit 200`, [phones, customerId])
+      for (const r of rows) ids.add(r.id)
+    }
+  }
+  if (!verified.length && !phones.length) return { claimed: 0, note: customerAuthV2() ? "Sign in with your mobile number, Apple or Google to claim past guest orders." : "Sign in with an email code (or a provider with a verified email) to claim past guest orders." }
+  for (const id of ids) await c.resolve(Modules.ORDER).updateOrders(id, { customer_id: customerId })
+  return { claimed: ids.size, ...(verified.length ? { emails: verified } : {}), ...(phones.length ? { phones: phones.map((p) => p.replace(/\d(?=\d{3})/g, "*")) } : {}) }
 }

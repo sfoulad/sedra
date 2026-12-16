@@ -1,0 +1,72 @@
+import { addDays, erpReport, num } from "./finance-kit"
+import { detectRecurring, type ExpenseRow, type Recurring } from "./finance-recurring"
+import { forecast, type Forecast, type ForecastInput } from "./finance-forecast"
+
+/**
+ * Reads what the forecast and the briefing need from the ledger and Core's own expense records. Every report that cannot be read
+ * leaves its part out and is listed in `missing`, so the result says exactly what it was built from. Nothing is estimated here.
+ */
+export type Loaded = { input: ForecastInput | null; recurring: Recurring[]; missing: string[]; currency: string }
+
+/** Recorded expenses of the last `days` days as detection rows (payee or category as the key), up to 600 rows. */
+export async function loadExpenseRows(ctx: any, days: number): Promise<ExpenseRow[] | null> {
+  const today = ctx.now.toISOString().slice(0, 10)
+  const out: ExpenseRow[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 3; page++) {
+    const r: any = await ctx.tryCall("finance.expenses.list", { from_date: addDays(today, -days), to_date: today, limit: 200, ...(cursor ? { cursor } : {}) })
+    if (!r.ok) return page === 0 ? null : out
+    for (const e of r.data?.expenses ?? []) {
+      const amount = num(e.amount)
+      if (!e.date || !Number.isFinite(amount)) continue
+      const payee = String(e.supplier ?? "").trim()
+      out.push({ date: String(e.date).slice(0, 10), amount, key: payee ? `s:${payee.toLowerCase()}` : `c:${e.category}`, label: payee || String(e.category_label ?? e.category) })
+    }
+    cursor = r.data?.next_cursor ?? undefined
+    if (!cursor) break
+  }
+  return out
+}
+
+export async function loadForecastInputs(ctx: any): Promise<Loaded> {
+  const today = ctx.now.toISOString().slice(0, 10)
+  const missing: string[] = []
+  const cf = await erpReport(ctx, "cash_flow", { from: addDays(today, -89), to: today })
+  const currency = cf?.currency ?? String(ctx.tenant.currency ?? "").toUpperCase()
+  const opening = cf ? num(cf.data.closing_cash) : NaN
+  if (!Number.isFinite(opening)) missing.push("cash_flow")
+  const rec = await erpReport(ctx, "receivables", { period: "today" })
+  if (!rec) missing.push("receivables")
+  const ageing = await erpReport(ctx, "receivables_ageing", { period: "today" })
+  const beh = await erpReport(ctx, "customer_payment_behaviour", { from: addDays(today, -364), to: today })
+  const plans = await erpReport(ctx, "payment_plans", { period: "today" })
+  if (!plans) missing.push("payment_plans")
+  const pay = await erpReport(ctx, "payables", { period: "today" })
+  if (!pay) missing.push("payables")
+  const com = await erpReport(ctx, "commitments", { period: "today" })
+  if (!com) missing.push("commitments")
+  // The behaviour report is keyed by customer id and the receivables rows carry the name: the ageing report joins them.
+  const nameOf = new Map<string, string>()
+  for (const c of ageing?.data.customers ?? []) if (c.customer_id) nameOf.set(String(c.customer_id), String(c.customer))
+  const late: Record<string, number> = {}
+  for (const c of beh?.data.customers ?? []) { const n = nameOf.get(String(c.customer_id)); if (n && num(c.late_payments) >= 2 && Number.isFinite(num(c.avg_days_late))) late[n] = num(c.avg_days_late) }
+  const rows = await loadExpenseRows(ctx, 190)
+  if (rows === null) missing.push("expenses")
+  const recurring = rows ? detectRecurring(rows, today) : []
+  if (!Number.isFinite(opening)) return { input: null, recurring, missing, currency }
+  const input: ForecastInput = {
+    today, opening_cash: opening, stale_overdue_days: Number(ctx.params?.stale_overdue_days) || undefined,
+    receivables: (rec?.data.rows ?? []).filter((r: any) => num(r.outstanding) > 0 && !r.credit_note && r.due_date).map((r: any) => ({ invoice: String(r.invoice), customer: String(r.customer), due_date: String(r.due_date).slice(0, 10), outstanding: num(r.outstanding) })),
+    late_days: late,
+    instalments: (plans?.data.plans ?? []).flatMap((p: any) => (p.instalments ?? []).filter((i: any) => i.status !== "paid" && i.due_date).map((i: any) => ({ invoice: String(p.invoice), customer: String(p.customer), due_date: String(i.due_date).slice(0, 10), remaining: num(i.amount) - (num(i.paid) || 0) })).filter((i: any) => i.remaining > 0)),
+    payables: (pay?.data.invoices ?? []).filter((b: any) => num(b.outstanding) > 0 && b.due_date).map((b: any) => ({ invoice: String(b.invoice), supplier: String(b.supplier), due_date: String(b.due_date).slice(0, 10), outstanding: num(b.outstanding) })),
+    purchase_orders: (com?.data.open_purchase_orders ?? []).filter((o: any) => num(o.open_balance) > 0 && o.required_by).map((o: any) => ({ order: String(o.order), supplier: String(o.supplier), required_by: String(o.required_by).slice(0, 10), open_balance: num(o.open_balance) })),
+    recurring: recurring.map((r) => ({ key: r.key, label: r.label, next_expected: r.next_expected, amount: r.amount, interval_days: r.interval_days })),
+  }
+  return { input, recurring, missing, currency }
+}
+
+export async function loadForecast(ctx: any): Promise<{ forecast: Forecast | null; loaded: Loaded }> {
+  const loaded = await loadForecastInputs(ctx)
+  return { forecast: loaded.input ? forecast(loaded.input) : null, loaded }
+}

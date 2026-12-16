@@ -5,6 +5,7 @@ import { ADDRESS_MODULE } from "../../../modules/address"
 import { FouladError } from "../errors"
 import { schemaFor, type AddressSchemaT } from "./schema"
 import { BH_BLOCKS } from "./bh-blocks.data"
+import { isLocalDevelopment } from "../runtime-env"
 
 /**
  * Sedra Address Intelligence (country-independent core).
@@ -321,7 +322,7 @@ export function sedraAddressOf(row: any): SedraAddress | null {
 function signingKey(): Buffer | null {
   const base = [process.env.SEDRA_ADDRESS_SIGNING_KEY, process.env.COOKIE_SECRET, process.env.JWT_SECRET].find((v) => v && v !== "supersecret")
   if (base) return crypto.createHmac("sha256", base).update("sedra-address-signature-v1").digest()
-  if (process.env.NODE_ENV !== "production") return crypto.createHash("sha256").update("sedra-address-development-only").digest()
+  if (isLocalDevelopment()) return crypto.createHash("sha256").update("sedra-address-development-only").digest()
   return null
 }
 

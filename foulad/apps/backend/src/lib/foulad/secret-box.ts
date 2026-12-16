@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import { FouladError } from "./errors"
+import { isLocalDevelopment } from "./runtime-env"
 
 /**
  * Envelope for merchant payment secrets: AES-256-GCM, a random 96-bit IV per value, and associated data
@@ -24,7 +25,7 @@ function keys(): { current: Key | null; all: Map<string, Key> } {
   let current: Key | null = null
   if (process.env.SEDRA_SECRETS_KEY) {
     current = parse(process.env.SEDRA_SECRETS_KEY_ID || "k1", process.env.SEDRA_SECRETS_KEY)
-  } else if (process.env.NODE_ENV !== "production") {
+  } else if (isLocalDevelopment()) {
     current = { id: "dev", key: crypto.createHash("sha256").update("sedra-development-only-secret-key").digest() }
   }
   if (current) all.set(current.id, current)

@@ -1,0 +1,1 @@
+Accounting: businesses can add departments and bank accounts, import bank statements and close a filed VAT period through the ERP outbox (`finance.departments.upsert`, `finance.bank_accounts.upsert`, `finance.bank_statements.import`, `finance.vat.close_period`). New permission `departments.manage`. Beta; people approve, assistants propose.

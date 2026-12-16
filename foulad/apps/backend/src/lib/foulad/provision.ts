@@ -10,10 +10,14 @@ import {
   linkSalesChannelsToApiKeyWorkflow,
   linkSalesChannelsToStockLocationWorkflow,
   updateStoresWorkflow,
+  updateTaxRegionsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
 import { ensureAddress } from "./website-address"
+import { FouladError } from "./errors"
+import { isReservedBusinessHandle } from "./reserved-handles"
+import { applyDefaultsToNewBusiness } from "./workforce/defaults"
 
 type Container = any
 
@@ -21,6 +25,24 @@ export const SANDBOX_PROVIDER_ID = "pp_sedra_sandbox"
 /** Earlier id of the same sandbox provider; still registered for existing data. */
 export const LEGACY_SANDBOX_PROVIDER_ID = "pp_foulad-sandbox_foulad-sandbox"
 export const BAHRAIN_VAT_RATE = 10 // Bahrain standard VAT rate (%) since 1 Jan 2022.
+/**
+ * Sedra tax provider: applies the rate only to VAT-registered businesses (src/modules/tax-sedra, lib/foulad/vat.ts).
+ * Registered one release before the Bahrain tax region was switched to it, so no serving build meets a region whose
+ * provider it does not know. New regions are created on it; an existing region is only ever switched by the migration
+ * script switch-bahrain-tax-region-to-sedra-vat, never here, so a manual revert to tp_system (rollback runbook) sticks.
+ */
+export const SEDRA_TAX_PROVIDER_ID = "tp_sedra_vat"
+
+/** Switches the Bahrain tax region to the Sedra VAT provider (idempotent). Used only by the migration script. */
+export async function switchBahrainToSedraVat(container: Container) {
+  const taxSvc = container.resolve(Modules.TAX)
+  const regions = await taxSvc.listTaxRegions({ country_code: "bh", parent_id: null } as any)
+  const stale = (regions as any[]).filter((r) => r.provider_id !== SEDRA_TAX_PROVIDER_ID)
+  if (stale.length) {
+    await updateTaxRegionsWorkflow(container).run({ input: stale.map((r) => ({ id: r.id, provider_id: SEDRA_TAX_PROVIDER_ID })) as any })
+  }
+  return stale.map((r) => ({ id: r.id, from: r.provider_id ?? null }))
+}
 
 /** Idempotently prepares platform-wide defaults: BHD store currency, Bahrain region, VAT, shipping profile. */
 export async function ensurePlatformBase(container: Container) {
@@ -48,7 +70,7 @@ export async function ensurePlatformBase(container: Container) {
   const taxRegions = await taxSvc.listTaxRegions({ country_code: "bh" })
   if (!taxRegions.length) {
     await createTaxRegionsWorkflow(container).run({
-      input: [{ country_code: "bh", provider_id: "tp_system", default_tax_rate: { name: "Bahrain VAT", rate: BAHRAIN_VAT_RATE, code: "VAT" } }] as any,
+      input: [{ country_code: "bh", provider_id: SEDRA_TAX_PROVIDER_ID, default_tax_rate: { name: "Bahrain VAT", rate: BAHRAIN_VAT_RATE, code: "VAT" } }] as any,
     })
   }
   let [profile] = await fulfillment.listShippingProfiles({ type: "default" })
@@ -81,6 +103,8 @@ export type TenantSpec = {
  * all linked to the tenant. Re-running with an existing handle is a no-op.
  */
 export async function provisionTenant(container: Container, spec: TenantSpec) {
+  // Reserved handles (reserved-handles.ts) can never be created, whatever the path.
+  if (isReservedBusinessHandle(spec.handle)) throw new FouladError("invalid_input", "This business handle is reserved", { reason: "handle_reserved" })
   const tenants = container.resolve(TENANT_MODULE)
   const link = container.resolve(ContainerRegistrationKeys.LINK)
   const fulfillment = container.resolve(Modules.FULFILLMENT)
@@ -155,6 +179,12 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
     await ensureAddress(container, tenant.id)
   } catch (e: any) {
     container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${e?.message ?? e}`)
+  }
+  // Default Living Workforce skills (owner decision 2026-12-03): the safe ones start on, no per-business setup. Never blocks provisioning.
+  try {
+    await applyDefaultsToNewBusiness(container, tenant.id)
+  } catch (e: any) {
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${e?.message ?? e}`)
   }
   return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
 }

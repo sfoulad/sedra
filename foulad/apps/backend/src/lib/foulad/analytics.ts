@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { platformRevenue } from "./billing"
 import { testBusinessSql } from "./test-business"
+import { operationsSplit } from "./production-metrics"
 
 /**
  * Platform analytics as single aggregate SQL queries (no per-business loops). Money comes from the
@@ -103,11 +104,18 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
   }
 }
 
-/** One query for the whole platform's 24-hour operation counts by channel and status. */
-export async function operationsByChannel(c: Container, since: Date) {
-  const { rows } = await pg(c).raw(
-    `select channel, status, count(*)::int as calls from foulad_audit_log where deleted_at is null and created_at >= ? group by 1, 2`,
-    [since.toISOString()]
-  )
-  return rows
+/**
+ * One query for the whole platform's 24-hour operation counts by channel and status. QA traffic is not platform
+ * activity: rows attributed to QA by authoritative flags (production-metrics.ts: ".qa" channel, test-business flag,
+ * flagged test identity or QA credential, including rows without a business) are left out unless `includeTest`.
+ */
+export async function operationsByChannel(c: Container, since: Date, o: { includeTest?: boolean } = {}) {
+  const split = await operationsSplit(c, since)
+  if (!o.includeTest) return split.production
+  const m = new Map<string, any>()
+  for (const r of [...split.production, ...split.qa]) {
+    const k = `${r.channel}|${r.status}`
+    m.set(k, { ...r, calls: (m.get(k)?.calls ?? 0) + r.calls })
+  }
+  return [...m.values()]
 }

@@ -40,8 +40,13 @@ A business can hold any combination of these roles:
 
 1. Apply: the owner, or a platform admin on the owner's behalf, calls `POST /sedra/app/businesses/{merchant}/marketplace/participations {marketplace}`.
 2. Decide: the operator, or a platform admin, calls `POST /sedra/app/businesses/{marketplace}/marketplace/operator/participants/{id}/decide {approve, commission_rate}`.
+   Every application is also filed as an approval request on the marketplace (capability `marketplace.participants.approve`, valid 30 days), so it appears in the operator's and platform admins' Approvals list. Approving it admits the business at its commission rate, as the approving person. Rejecting it rejects the application. Deciding or withdrawing the application by another path closes the request.
 3. List items: `POST /sedra/app/businesses/{merchant}/marketplace/listings {participation_id, kind, item_id}` creates a listing with status `pending_review`. The operator then moderates it, which publishes or rejects it.
 4. Unpublish: `POST /sedra/app/businesses/{merchant}/marketplace/listings/{id}/unpublish`. To leave the marketplace, withdraw the participation.
+
+Automatic listing of products: once a participation is approved, every published product of the merchant is listed in the marketplace without a submission or moderation step (same product, same stock; the product is linked to the marketplace sales channel and the merchant's vendor). Listings are written with status `published` and `decided_by` `system:auto_listing`. It runs on approval and on `product.created`, `product.updated` and `product.deleted`: a newly published product is listed, a product that is no longer published (or is deleted) is unpublished.
+- Operator decisions win: a rejected listing, or one unpublished by a person (operator or merchant), is never relisted automatically. A listing unpublished by the system (product no longer published, or participation withdrawn/suspended, recorded as `decided_by` `system:participation`, note `participation_<status>`) is relisted when the product is published or the participation is approved again.
+- Services are not automatic: they still go through `POST .../marketplace/listings` and moderation. Manual product submission remains possible. No new routes or contract fields.
 
 Platform directory: `GET /sedra/app/admin/marketplace/participations`.
 
@@ -59,7 +64,7 @@ Because these values are stored on the share, changing a commission rate later n
 
 The commercial businesses are **Foulad Store**, **Midad Store** and the **Sedra Marketplace**. Automated tests never write to them.
 
-Test businesses (`is_test_business: true`): `qa-shop`, `qa-market` (the QA marketplace the suites use for vendors, orders and participations), `noqat`, `arab-backup`, and businesses the suites create through applications, which are approved with `test_business: true`. A platform admin sets the flag with `POST /sedra/app/admin/tenants/{id} {test_business}`, which is audited. A `qa-` handle can never be unflagged, and the Sedra Marketplace can never be flagged.
+Test businesses (`is_test_business: true`): the permanent QA businesses `qa-shop`, `qa-market` (the QA marketplace the suites use for vendors, orders and participations) and `qa-sedra-app-1` (Sedra-App's QA business), and businesses the suites create through applications or onboarding, which are created as test businesses. `noqat` and `arab-backup` are real Foulad businesses that are not migrating to Sedra and are not test businesses (owner decision 2026-11-30): automated tests never use them, and their external websites and services are unaffected. A platform admin sets the flag with `POST /sedra/app/admin/tenants/{id} {test_business}`, which is audited. A `qa-` handle can never be unflagged, and the Sedra Marketplace can never be flagged.
 
 Test businesses:
 - are excluded from production reports, dashboards and merchant counts;

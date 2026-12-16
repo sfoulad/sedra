@@ -1,0 +1,1 @@
+The in-band backend unit script (`npm run test:unit`) now sets the same 6 GB heap as the HTTP integration script. Without it the single-process run exhausts the default Node heap on the full suite; CI uses `test:unit:ci` (parallel workers) and is unaffected.

@@ -128,13 +128,44 @@ export function loginStateCookie(publicUrl: string, current: string[], s: string
 export const browserOpened = (request: Request, publicUrl: string, s: string | null | undefined) => !!s && loginStates(request, publicUrl).includes(s)
 export const googleLoginUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, "")}/authorize/google`
 
-/** The `nonce` claim of a Google ID token, read WITHOUT verification only to find the authorization; Core verifies. */
+/**
+ * The public provider ids, validated (null when unset, empty or malformed, so the button is hidden: fail closed).
+ * - Google: an OAuth "Web application" client id, <digits>-<id>.apps.googleusercontent.com.
+ * - Apple: a Services ID in reverse-DNS form. The App ID of the iOS app (com.sedra.app) is NOT a Services ID: Apple
+ *   refuses web sign-in for it, so it is rejected here rather than rendering a button that cannot work.
+ */
+export const APPLE_APP_IDS = ["com.sedra.app"]
+export function googleWebClientId(v?: string | null): string | null {
+  const s = String(v ?? "").trim()
+  return /^[0-9]{6,20}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$/.test(s) ? s : null
+}
+export function appleServicesId(v?: string | null): string | null {
+  const s = String(v ?? "").trim()
+  if (!/^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){1,6}$/.test(s) || s.length > 150) return null
+  return APPLE_APP_IDS.includes(s.toLowerCase()) ? null : s
+}
+
+/**
+ * Referrer policy of a page. Google Identity Services checks the page origin of its button iframe against the
+ * client's Authorized JavaScript origins and recommends strict-origin-when-cross-origin; with no-referrer the button
+ * can fail with "origin not allowed". Cross-origin requests then carry only the origin (https://mcp.sedra.one),
+ * never the path or query (which holds the authorization's client_id, redirect_uri and state). Every other page
+ * sends the referrer only to itself (same-origin), so its own form posts keep their Origin.
+ */
+// "same-origin", not "no-referrer": with no-referrer, browsers send `Origin: null` on a page's own form posts (Fetch
+// standard), so isSameOriginPost refused the consent page's Allow button. same-origin still sends nothing cross-origin.
+export const referrerPolicy = (scripts: PageScripts) => (scripts === "google" || scripts === "google_apple" ? "strict-origin-when-cross-origin" : "same-origin")
+
+/**
+ * The `nonce` claim of a Google ID token (the commitment SHA-256 hex of the raw nonce), read WITHOUT verification only to
+ * find the authorization; Core verifies the token against the raw nonce.
+ */
 export function unverifiedIdTokenNonce(idToken: string): string | null {
   const part = idToken.split(".")[1]
   if (!part || part.length > 8000) return null
   try {
     const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")))
-    return typeof claims?.nonce === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(claims.nonce) ? claims.nonce : null
+    return typeof claims?.nonce === "string" && /^[0-9a-f]{64}$/.test(claims.nonce) ? claims.nonce : null
   } catch {
     return null
   }
@@ -169,27 +200,42 @@ export function isSameOriginPost(request: Request, origin: string) {
 
 export type PageScripts = "none" | "google" | "apple" | "google_apple" | "phone"
 export const FIREBASE_VERSION = "10.14.1"
-export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth-compat.js`]
-const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
-const APPLE_JS = "https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js"
+/**
+ * Phone page (ADR 0018): Core sends the SMS, so no Firebase Auth. Only the Firebase app and App Check builds (for the
+ * App Check token) and Google's reCAPTCHA Enterprise loader.
+ */
+export const FIREBASE_SCRIPTS = [`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`, `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-check-compat.js`]
+export const GOOGLE_GSI = "https://accounts.google.com/gsi/client"
+
+/** Page languages of the authorization pages. */
+export type Locale = "en" | "ar"
+/**
+ * Sign in with Apple JS is published per locale (the button label follows the file), so the page loads the file of
+ * its own language and the CSP lists exactly that one URL. Google's button takes the language from data-locale.
+ */
+export const APPLE_JS_LOCALES: Record<Locale, string> = { en: "en_US", ar: "ar_SA" }
+export const appleJsUrl = (locale: Locale = "en") => `https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/${APPLE_JS_LOCALES[locale] ?? "en_US"}/appleid.auth.js`
 
 /** Exact script URLs per page (path-prefixes only where a provider loads further files, such as reCAPTCHA). */
-export function csp(scripts: PageScripts, origin: string) {
+export function csp(scripts: PageScripts, origin: string, locale: Locale = "en") {
   const google = scripts === "google" || scripts === "google_apple"
   const apple = scripts === "apple" || scripts === "google_apple"
   const phone = scripts === "phone"
   const src = [
     ...(google ? [GOOGLE_GSI] : []),
-    ...(apple ? [APPLE_JS] : []),
-    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/", "https://apis.google.com/js/api.js"] : []),
+    ...(apple ? [appleJsUrl(locale)] : []),
+    ...(phone ? [...FIREBASE_SCRIPTS, `${origin}/authorize/phone.js`, "https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"] : []),
   ]
-  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/", "https://*.firebaseapp.com/__/auth/"] : [])]
-  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://www.googleapis.com"] : [])]
+  const frames = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"] : [])]
+  // App Check web SDK (@firebase/app-check 0.8.8, firebase 10.14.1) exchanges tokens at content-firebaseappcheck.
+  const connect = [...(google ? ["https://accounts.google.com/gsi/"] : []), ...(phone ? ["https://content-firebaseappcheck.googleapis.com", "https://www.google.com/recaptcha/"] : [])]
   return [
     "default-src 'none'",
     "img-src https://media.sedra.one https://*.gstatic.com https://*.googleusercontent.com data:",
     `style-src 'unsafe-inline' https://fonts.bunny.net${google ? " https://accounts.google.com/gsi/style" : ""}`,
-    "font-src https://fonts.bunny.net",
+    // Sign in with Apple JS draws its label with fonts embedded as data: URIs (Apple's button typeface); without
+    // them the label falls back to a serif. Only pages that load Apple JS allow data: fonts.
+    `font-src https://fonts.bunny.net${apple ? " data:" : ""}`,
     src.length ? `script-src ${src.join(" ")}` : "script-src 'none'",
     frames.length ? `frame-src ${frames.join(" ")}` : "frame-src 'none'",
     `connect-src 'self'${connect.length ? ` ${connect.join(" ")}` : ""}`,
@@ -197,6 +243,32 @@ export function csp(scripts: PageScripts, origin: string) {
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ].join("; ")
+}
+
+/* ------------------------------------------------------------ access levels */
+
+/**
+ * The permissions a consent form may ask for under an access level. Read only keeps only reading permissions
+ * (Sedra Core's READ_ONLY_SCOPES are exactly the ":read" scopes), whatever the browser posted: the page greys the
+ * write permissions out with CSS only, so their checkboxes are still submitted. Sedra Core intersects again
+ * (intersect_scopes) and gives read-only connections the viewer role.
+ */
+export function scopesForAccess(access: string, scopes: string[]): string[] {
+  const unique = scopes.filter((s, i, a) => typeof s === "string" && s.length > 0 && a.indexOf(s) === i)
+  return access === "assistant" ? unique : unique.filter((s) => s.endsWith(":read"))
+}
+
+/* ------------------------------------------------------------ error references */
+
+const REF_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford base32: no I, L, O, U
+/**
+ * A random reference for an error page (80 bits, crypto.getRandomValues), shown to the person and logged with the
+ * reason, so support can find the log line. It is not derived from any state, token or request value.
+ */
+export function errorRef(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  const c = [...b].map((x) => REF_ALPHABET[x & 31]).join("")
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8, 12)}-${c.slice(12, 16)}`
 }
 
 /* ------------------------------------------------------------ crypto */
@@ -239,6 +311,16 @@ export async function signedClientIpHeaders(ip: string | null, secret?: string, 
   if (!ip || !secret || secret.length < 32) return {}
   const ts = String(Math.floor(now / 1000))
   return { "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": await hmac(secret, `${ip}.${ts}`) }
+}
+
+/**
+ * Headers of the gateway's request to release (disconnect) Sedra connection `id` whose OAuth grant it lost, signed with
+ * MCP_GATEWAY_SHARED_SECRET over "release:<id>.<unix seconds>" (verified by Core's verifiedGatewayRelease).
+ */
+export async function signedReleaseHeaders(id: string, secret?: string, now = Date.now()): Promise<Record<string, string> | null> {
+  if (!id || !secret || secret.length < 32) return null
+  const ts = String(Math.floor(now / 1000))
+  return { "x-sedra-release-ts": ts, "x-sedra-release-sig": await hmac(secret, `release:${id}.${ts}`) }
 }
 
 /**

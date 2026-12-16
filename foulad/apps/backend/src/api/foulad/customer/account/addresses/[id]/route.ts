@@ -15,5 +15,5 @@ const Addr = z.object({
   location: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), source: z.enum(["pin", "device_gps"]).optional(), confirmed: z.boolean().optional() }).strict().nullable().optional(),
 }).strict()
 /** POST (update) / DELETE /sedra/customer/account/addresses/:id. */
-export const POST = route({ limit: 30, body: Addr.partial() }, async (req, b, id) => ({ address: await A.updateAddress(req.scope, id!, req.params.id, b as any) }))
-export const DELETE = route({ limit: 30 }, async (req, _b, id) => A.removeAddress(req.scope, id!, req.params.id))
+export const POST = route({ limit: 30, stepUp: { table: "customer_address", param: "id" }, body: Addr.partial() }, async (req, b, id) => ({ address: await A.updateAddress(req.scope, id!, req.params.id, b as any) }))
+export const DELETE = route({ limit: 30, stepUp: { table: "customer_address", param: "id" } }, async (req, _b, id) => A.removeAddress(req.scope, id!, req.params.id))

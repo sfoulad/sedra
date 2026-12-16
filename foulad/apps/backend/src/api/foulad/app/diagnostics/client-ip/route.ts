@@ -5,9 +5,11 @@ import { rateLimit } from "../../../../../lib/foulad/rate-limit"
 
 /**
  * GET /sedra/app/diagnostics/client-ip — reserved test path. Shows how Core sees THIS request's client IP, to prove the
- * trust order in production (send a forged X-Real-IP or X-Forwarded-For and compare).
+ * trust order (send a forged X-Real-IP or X-Forwarded-For and compare). Development only: the development secret
+ * (FOULAD_DEV_AUTH_SECRET) is accepted only in local development and tests (qa-auth.ts), and the QA secret is not
+ * accepted here, so on production this route never answers.
  *
- * Without the developer secret (FOULAD_DEV_AUTH_SECRET unset, header missing or wrong) the route does not answer at
+ * Without the development secret (unset, not local, header missing or wrong) the route does not answer at
  * all: it passes the request on, so the framework's own 404 for an unknown route is returned, byte for byte the same
  * as for a path that does not exist. The secret goes in the `x-sedra-dev-secret` header, never in the URL. Rate-limited
  * after the secret check (a 429 would otherwise reveal the route). Returns only the caller's own request view;

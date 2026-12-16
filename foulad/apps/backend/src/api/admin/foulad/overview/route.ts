@@ -26,7 +26,7 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
         role: actor.platformAdmin ? "platform_admin" : actor.memberships[t.id],
         domains: t.domains?.hosts ?? [], primary_color: t.theme?.colors?.primary ?? null,
         sales_30d: sales.ok ? sales.data : null,
-        inventory: inv.ok ? { low_stock: (inv.data as any).low_stock.length, out_of_stock: (inv.data as any).out_of_stock, units: (inv.data as any).total_units_stocked } : null,
+        inventory: inv.ok ? { low_stock: ((inv.data as any).low_stock_variants ?? (inv.data as any).low_stock).length, out_of_stock: (inv.data as any).out_of_stock, units: (inv.data as any).total_units_stocked } : null,
         products: (await TenantScope.productIds(req.scope, t.id)).length,
         customers: (await TenantScope.customerIds(req.scope, t.id)).length,
         pending_approvals: pending.length ? (await gov.listAndCountApprovalRequests({ tenant_id: t.id, status: "pending" }))[1] : 0,

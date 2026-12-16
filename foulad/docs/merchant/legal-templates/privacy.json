@@ -1,0 +1,129 @@
+{
+  "slug": "privacy",
+  "title": {
+    "en": "Privacy Policy",
+    "ar": "سياسة الخصوصية"
+  },
+  "seo": {
+    "title": {
+      "en": "Privacy Policy",
+      "ar": "سياسة الخصوصية"
+    },
+    "description": {
+      "en": "How {{trading_name}} collects, uses and protects your personal data, and your rights.",
+      "ar": "كيف يجمع {{trading_name}} بياناتك الشخصية ويستخدمها ويحميها، وما حقوقك بشأنها."
+    }
+  },
+  "sections": [
+    {
+      "type": "text",
+      "title": {
+        "en": "Who is responsible for your data",
+        "ar": "المسؤول عن بياناتك"
+      },
+      "body": {
+        "en": "{{legal_name}} (commercial registration {{cr_number}}, {{registered_address}}) operates {{trading_name}} and is responsible, as data controller, for the personal data you give us when you shop with us, including your orders. We process personal data in line with the Personal Data Protection Law of the Kingdom of Bahrain (Law No. 30 of 2018).\n\nOur store runs on Sedra, a commerce platform. Sedra processes order data on our behalf, as our service provider, to run the website, checkout and order management. If you create a customer account, signing in to it is provided through Sedra.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "يدير {{legal_name}} (السجل التجاري رقم {{cr_number}}، العنوان: {{registered_address}}) متجر {{trading_name}}، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سيدرا للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سيدرا.\n\nآخر تحديث: [EFFECTIVE DATE]."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "What we collect",
+        "ar": "البيانات التي نجمعها"
+      },
+      "body": {
+        "en": "• Your name, phone number and email address.\n• Your delivery address, including your map location if you choose to share it.\n• Your orders: products, amounts, delivery or pickup choice, payment method and order history.\n• Messages you send us, for example about an order or a return.\n• Your sign-in details: your mobile number and, if you sign in with Apple or Google, the name, email address and account identifier they share with us, and your saved addresses.\n• For orders our staff take in person or by phone: the phone number or email address you give them, so we can contact you about the order.\n• Basic technical information the website needs to work, such as cookies for your cart, language and sign-in.\n\nWe do not collect card details. When online payment becomes available, card details are entered on the payment provider's page and are not stored by us.",
+        "ar": "• اسمك ورقم هاتفك وبريدك الإلكتروني.\n• عنوان التوصيل، بما في ذلك موقعك على الخريطة إذا اخترت مشاركته.\n• بيانات طلباتك: المنتجات والمبالغ وطريقة التوصيل أو الاستلام وطريقة الدفع وسجل الطلبات.\n• الرسائل التي ترسلها إلينا، كالاستفسار عن طلب أو طلب إرجاع.\n• بيانات تسجيل الدخول: رقم هاتفك المحمول، وإذا سجّلت الدخول بحساب Apple أو Google، فالاسم والبريد الإلكتروني ومعرّف الحساب التي يشاركونها معنا، والعناوين المحفوظة.\n• للطلبات التي يسجلها موظفونا شخصيًا أو هاتفيًا: رقم الهاتف أو البريد الإلكتروني الذي تقدمه لهم لنتواصل معك بشأن الطلب.\n• معلومات تقنية أساسية يحتاجها الموقع ليعمل، مثل ملفات تعريف الارتباط الخاصة بالسلة واللغة وتسجيل الدخول.\n\nلا نجمع بيانات البطاقات المصرفية. وعند إتاحة الدفع الإلكتروني، تُدخَل بيانات البطاقة في صفحة مزوّد خدمة الدفع، ولا نحتفظ بها."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Why we use your data",
+        "ar": "لماذا نستخدم بياناتك"
+      },
+      "body": {
+        "en": "• To let you sign in securely and to protect your account.\n• To process, prepare, deliver or hand over your order, and to contact you about it.\n• To record payments and make refunds.\n• To provide customer service and handle returns.\n• To keep the records the law requires, such as accounting and tax records.\n• To prevent fraud and misuse of the store.\n\nWe use your data to perform our contract with you, to meet our legal obligations, for our legitimate interest in running the store safely, or with your consent where the law requires it. If we send you marketing messages, we do so only with your consent where the law requires it, and you can stop them at any time.",
+        "ar": "• لتمكينك من تسجيل الدخول بأمان وحماية حسابك.\n• لتنفيذ طلبك وتجهيزه وتوصيله أو تسليمه، والتواصل معك بشأنه.\n• لتسجيل المدفوعات وردّ المبالغ المستحقة.\n• لتقديم خدمة العملاء ومعالجة طلبات الإرجاع.\n• للاحتفاظ بالسجلات التي يفرضها القانون، كالسجلات المحاسبية والضريبية.\n• لمنع الاحتيال وإساءة استخدام المتجر.\n\nنعالج بياناتك لتنفيذ العقد المبرم معك، أو للوفاء بالتزاماتنا القانونية، أو لمصلحتنا المشروعة في تشغيل المتجر بأمان، أو بموافقتك حين يشترط القانون ذلك. وإذا أرسلنا إليك رسائل تسويقية، فلن نفعل ذلك إلا بموافقتك حيثما يشترطها القانون، ويمكنك إيقافها في أي وقت."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Who we share it with",
+        "ar": "مع من نشارك بياناتك"
+      },
+      "body": {
+        "en": "• Sedra, our platform provider, which hosts the store and processes order data on our behalf. Sedra may keep the map location of a building, without your name or order details, to make deliveries to addresses more accurate.\n• Apple or Google, if you choose to sign in with them, to confirm your sign-in. One-time sign-in codes are sent by text message through Sedra's messaging provider.\n• Our delivery staff or delivery companies, who receive your name, phone number and delivery address (and your map location, if you shared it) to deliver your order.\n• Payment providers, when online payment is available and you choose it.\n• Public authorities, where the law requires it.\n\nWe do not sell your personal data.",
+        "ar": "• سيدرا، مزوّد المنصة، التي تستضيف المتجر وتعالج بيانات الطلبات نيابةً عنا. وقد تحتفظ سيدرا بموقع المبنى على الخريطة، دون اسمك أو تفاصيل طلبك، لتحسين دقة التوصيل إلى العناوين.\n• Apple أو Google، إذا اخترت تسجيل الدخول بحسابك لديهما، لتأكيد تسجيل دخولك. وتُرسَل رموز تسجيل الدخول لمرة واحدة في رسائل نصية عبر مزوّد الرسائل الذي تستخدمه سيدرا.\n• موظفو التوصيل لدينا أو شركات التوصيل، الذين يحصلون على اسمك ورقم هاتفك وعنوان التوصيل (وموقعك على الخريطة إن شاركته) لتوصيل طلبك.\n• مزوّدو خدمات الدفع، عند إتاحة الدفع الإلكتروني واختيارك له.\n• الجهات الرسمية، حين يُلزمنا القانون بذلك.\n\nلا نبيع بياناتك الشخصية."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "How long we keep it",
+        "ar": "مدة الاحتفاظ بالبيانات"
+      },
+      "body": {
+        "en": "We keep order records for [RETENTION PERIOD], or longer where the law requires it (for example for accounting and tax purposes). We keep account data while your account is active. We close an account that has not been used to sign in for 24 months, after telling you 30 days before; order and payment records are kept as the law requires. We keep sign-in security records (such as masked phone numbers and sign-in attempts) for 12 months. When we no longer need data, we delete it or make it anonymous.",
+        "ar": "نحتفظ بسجلات الطلبات لمدة [RETENTION PERIOD]، أو لمدة أطول إذا اشترط القانون ذلك (كالأغراض المحاسبية والضريبية). ونحتفظ ببيانات الحساب ما دام حسابك قائمًا. ونغلق الحساب الذي لم يُستخدم لتسجيل الدخول مدة 24 شهرًا بعد إبلاغك قبل 30 يومًا؛ وتبقى سجلات الطلبات والمدفوعات كما يقتضي القانون. ونحتفظ بسجلات أمان تسجيل الدخول (كأرقام الهاتف المقنّعة ومحاولات الدخول) مدة 12 شهرًا. وعند انتفاء الحاجة إلى البيانات، نحذفها أو نجعلها مجهولة الهوية."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Your rights",
+        "ar": "حقوقك"
+      },
+      "body": {
+        "en": "Under the Personal Data Protection Law, you can:\n• ask for access to the personal data we hold about you;\n• ask us to correct data that is inaccurate or incomplete;\n• ask us to delete your data, unless the law requires us to keep it;\n• object to the use of your data for direct marketing, and withdraw any consent you have given at any time.\n\nTo make a request, contact us at {{contact_email}} or {{contact_phone}}. We may ask you to confirm your identity first. If you are not satisfied with our response, you can complain to the competent personal data protection authority in the Kingdom of Bahrain.",
+        "ar": "وفقًا لقانون حماية البيانات الشخصية، يحق لك:\n• طلب الاطلاع على بياناتك الشخصية التي نحتفظ بها؛\n• طلب تصحيح بياناتك غير الدقيقة أو غير المكتملة؛\n• طلب حذف بياناتك، ما لم يُلزمنا القانون بالاحتفاظ بها؛\n• الاعتراض على استخدام بياناتك لأغراض التسويق المباشر، وسحب أي موافقة سبق أن منحتها في أي وقت.\n\nلتقديم طلب، تواصل معنا على {{contact_email}} أو {{contact_phone}}، وقد نطلب منك التحقق من هويتك أولًا. وإذا لم تكن راضيًا عن ردّنا، يمكنك تقديم شكوى إلى الجهة المختصة بحماية البيانات الشخصية في مملكة البحرين."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Security",
+        "ar": "أمن البيانات"
+      },
+      "body": {
+        "en": "We and Sedra use technical and organisational measures to protect your data, including encrypted connections and access limited to authorised staff. No system is completely secure; if a breach affects you, we will take the steps the law requires.",
+        "ar": "نتّخذ نحن وسيدرا تدابير تقنية وتنظيمية لحماية بياناتك، منها الاتصالات المشفّرة وقصر الوصول على الموظفين المصرَّح لهم. ولا يوجد نظام آمن تمامًا، وفي حال وقوع اختراق يمسّك، سنتّخذ الإجراءات التي يفرضها القانون."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Cookies",
+        "ar": "ملفات تعريف الارتباط"
+      },
+      "body": {
+        "en": "This website uses only the cookies it needs to work: to keep your cart, remember your language, keep you signed in (up to 30 days after your last visit, and never more than 90 days), show products you viewed recently and show your last order confirmation. It does not use advertising cookies.",
+        "ar": "لا يستخدم هذا الموقع إلا ملفات تعريف الارتباط اللازمة لعمله: للاحتفاظ بسلة التسوق، وتذكّر لغتك، وإبقائك مسجَّل الدخول (حتى 30 يومًا بعد آخر زيارة، وبما لا يزيد على 90 يومًا)، وعرض المنتجات التي شاهدتها مؤخرًا، وعرض تأكيد طلبك الأخير. ولا يستخدم ملفات تعريف ارتباط إعلانية."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Changes to this policy",
+        "ar": "تحديث هذه السياسة"
+      },
+      "body": {
+        "en": "We may update this policy from time to time. We publish the updated version on this page with the date of the last update.",
+        "ar": "قد نحدّث هذه السياسة من وقت لآخر، وننشر النسخة المحدّثة في هذه الصفحة مع تاريخ آخر تحديث."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Contact us",
+        "ar": "تواصل معنا"
+      },
+      "body": {
+        "en": "For any question about this policy or your data:\n{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "لأي استفسار بشأن هذه السياسة أو بياناتك:\n{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+      }
+    }
+  ]
+}

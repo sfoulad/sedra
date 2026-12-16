@@ -1,0 +1,563 @@
+{
+  "pages": [
+    {
+      "slug": "terms",
+      "title": {
+        "en": "Terms and Conditions",
+        "ar": "الشروط والأحكام"
+      },
+      "seo": {
+        "title": {
+          "en": "Terms and Conditions",
+          "ar": "الشروط والأحكام"
+        },
+        "description": {
+          "en": "The terms that apply when you shop at {{trading_name}}.",
+          "ar": "الشروط التي تنطبق عند التسوق من {{trading_name}}."
+        }
+      },
+      "sections": [
+        {
+          "type": "text",
+          "title": {
+            "en": "About these terms",
+            "ar": "حول هذه الشروط"
+          },
+          "body": {
+            "en": "These terms apply when you browse this website or place an order with {{trading_name}}. Please read them before you order. By placing an order, you agree to these terms.\n\nLast updated: [EFFECTIVE DATE].",
+            "ar": "تنطبق هذه الشروط عند تصفحك هذا الموقع أو تقديمك طلبًا لدى {{trading_name}}. يُرجى قراءتها قبل الطلب، إذ يُعدّ تقديم الطلب موافقةً منك عليها.\n\nآخر تحديث: [EFFECTIVE DATE]."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Who we are",
+            "ar": "من نحن"
+          },
+          "body": {
+            "en": "This online store is operated by {{legal_name}}, registered in the Kingdom of Bahrain under commercial registration number {{cr_number}}, with its address at {{registered_address}}. VAT registration number: [VAT NUMBER, if registered].\n\n{{legal_name}} is the seller of every product on this website. In these terms, \"we\", \"us\" and \"our\" mean {{legal_name}}, and \"you\" means the customer.\n\nThis website runs on Sedra, a commerce platform that provides the technology for the store, checkout and order management. Sedra is not the seller and is not a party to your purchase.",
+            "ar": "يدير هذا المتجر الإلكتروني {{legal_name}}، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم {{cr_number}}، وعنوانه {{registered_address}}. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n{{legal_name}} هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط {{legal_name}}، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سيدرا للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسيدرا ليست البائع، وليست طرفًا في عملية الشراء."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Your account and signing in",
+            "ar": "حسابك وتسجيل الدخول"
+          },
+          "body": {
+            "en": "You need to sign in to place an order. You can sign in with your mobile number, using a one-time code we send you by text message, or with your Apple or Google account. If you do not have an account yet, one is created the first time you sign in.\n\nYour account is a Sedra customer account, so you can use the same sign-in at other stores that run on Sedra. Please keep access to your mobile number and to your Apple or Google account secure, and tell us if you think someone else has used your account. You are responsible for the accuracy of the contact and delivery details you give us.\n\nYour sign-in methods are linked to your account only when you prove both of them (for example by confirming the new method while signed in). We never merge accounts automatically. You stay signed in for up to 30 days after your last visit, and never longer than 90 days after you signed in.",
+            "ar": "يلزم تسجيل الدخول لتقديم الطلب. يمكنك تسجيل الدخول برقم هاتفك المحمول باستخدام رمز لمرة واحدة نرسله إليك في رسالة نصية، أو بحسابك في Apple أو Google. وإذا لم يكن لديك حساب بعد، يُنشأ لك حساب عند أول تسجيل دخول.\n\nحسابك هو حساب عميل في سيدرا، لذا يمكنك استخدام بيانات الدخول نفسها في المتاجر الأخرى التي تعمل على منصة سيدرا. يُرجى الحفاظ على أمان رقم هاتفك المحمول وحسابك في Apple أو Google، وإبلاغنا إذا اعتقدت أن شخصًا آخر استخدم حسابك. وأنت مسؤول عن صحة بيانات التواصل والتوصيل التي تقدّمها لنا.\n\nلا تُربط طرق تسجيل الدخول بحسابك إلا بعد إثبات ملكيتك لكل منها (كتأكيد الطريقة الجديدة وأنت مسجّل الدخول). ولا ندمج الحسابات تلقائيًا أبدًا. وتبقى مسجّل الدخول حتى 30 يومًا بعد آخر زيارة، وبما لا يزيد على 90 يومًا من تاريخ تسجيل دخولك."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Orders",
+            "ar": "الطلبات"
+          },
+          "body": {
+            "en": "When you place an order, you see an order confirmation with your order number. The confirmation means we have received your order; it does not yet guarantee that we can supply it.\n\nWe may decline or cancel an order, in whole or in part, for example if a product is out of stock, if a price or description was clearly wrong, if we cannot deliver to your address, or if we cannot reach you to confirm the order. If we cancel an order you have already paid for, we refund the amount you paid for the cancelled items.\n\nIf you want to change or cancel your order, contact us as soon as possible at {{contact_phone}} or {{contact_email}}. We can usually change an order only before it has been prepared for delivery or pickup.",
+            "ar": "عند تقديم طلبك، تظهر لك صفحة تأكيد الطلب مع رقمه. ويعني هذا التأكيد أننا استلمنا طلبك، ولا يعني بعدُ ضمان قدرتنا على تنفيذه.\n\nيحق لنا رفض الطلب أو إلغاؤه كليًا أو جزئيًا، ومن ذلك مثلًا نفاد المنتج من المخزون، أو وجود خطأ واضح في السعر أو الوصف، أو تعذّر التوصيل إلى عنوانك، أو تعذّر التواصل معك لتأكيد الطلب. وإذا ألغينا طلبًا سبق أن دفعت قيمته، رددنا إليك المبلغ المدفوع عن المنتجات الملغاة.\n\nإذا رغبت في تعديل طلبك أو إلغائه، فتواصل معنا في أقرب وقت على {{contact_phone}} أو {{contact_email}}. ولا يمكن عادةً تعديل الطلب إلا قبل تجهيزه للتوصيل أو الاستلام."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Prices, VAT and product information",
+            "ar": "الأسعار وضريبة القيمة المضافة وبيانات المنتجات"
+          },
+          "body": {
+            "en": "Prices are shown in Bahraini dinars (BHD). Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order.\n\nIf {{legal_name}} is registered for VAT in the Kingdom of Bahrain, VAT is charged at the applicable rate and shown at checkout. If we are not registered for VAT, no VAT is charged.\n\nWe work to keep prices and product details accurate. If we find an error in the price of a product you have ordered, we will contact you before we process the order, and you may cancel it. Colours may look slightly different on your screen, and handmade or natural products may vary slightly.",
+            "ar": "تُعرض الأسعار بالدينار البحريني. وتختلف رسوم التوصيل بحسب خيار التوصيل الذي تختاره، وتظهر لك عند إتمام الطلب وقبل تأكيده.\n\nإذا كان {{legal_name}} مسجَّلًا في ضريبة القيمة المضافة في مملكة البحرين، تُحتسب الضريبة بالنسبة المعمول بها وتظهر عند إتمام الطلب. أما إذا لم نكن مسجَّلين، فلا تُحتسب أي ضريبة.\n\nنحرص على دقة الأسعار وبيانات المنتجات. وإذا تبيّن لنا خطأ في سعر منتج طلبته، تواصلنا معك قبل تنفيذ الطلب، ولك أن تلغيه. وقد تختلف الألوان قليلًا عمّا يظهر على شاشتك، وقد تتفاوت المنتجات اليدوية أو الطبيعية تفاوتًا بسيطًا."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Payment",
+            "ar": "الدفع"
+          },
+          "body": {
+            "en": "You can pay in cash on delivery or in cash at pickup, depending on how you choose to receive your order. Please have the amount ready when you receive it. Any other payment method we offer is shown at checkout.\n\nOnline payment by card or BENEFIT will be offered when available. It appears at checkout only once it is available.",
+            "ar": "يمكنك الدفع نقدًا عند التوصيل أو نقدًا عند الاستلام، بحسب الطريقة التي تختارها لتسلّم طلبك. ويُرجى تجهيز المبلغ عند التسليم. وتظهر عند إتمام الطلب أي طرق دفع أخرى نوفّرها.\n\nسيُتاح الدفع الإلكتروني بالبطاقة أو عبر بنفت (BENEFIT) عند توفّره، ولن يظهر عند إتمام الطلب إلا بعد إتاحته."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Delivery and pickup",
+            "ar": "التوصيل والاستلام"
+          },
+          "body": {
+            "en": "We deliver to [DELIVERY AREAS]. If pickup is offered at checkout, you can also collect your order from [PICKUP ADDRESS AND HOURS]. Delivery options, fees and estimated times are shown at checkout and described in our Delivery Policy at /pages/delivery.\n\nOwnership of the products, and responsibility for them, pass to you when they are handed to you or to the person who receives them at your address.",
+            "ar": "نوصل الطلبات إلى [DELIVERY AREAS]. وإذا كان الاستلام متاحًا عند إتمام الطلب، يمكنك أيضًا استلام طلبك من [PICKUP ADDRESS AND HOURS]. وتظهر خيارات التوصيل ورسومه ومواعيده التقديرية عند إتمام الطلب، وتجد تفاصيلها في سياسة التوصيل على الرابط /pages/delivery.\n\nتنتقل إليك ملكية المنتجات والمسؤولية عنها عند تسليمها إليك أو إلى من يستلمها في عنوانك."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Returns and refunds",
+            "ar": "الإرجاع والاسترداد"
+          },
+          "body": {
+            "en": "You can return products in line with our Returns and Refunds Policy at /pages/returns-refunds, which forms part of these terms. Nothing in these terms affects your rights under the consumer protection laws of the Kingdom of Bahrain.",
+            "ar": "يمكنك إرجاع المنتجات وفق سياسة الإرجاع والاسترداد المنشورة على الرابط /pages/returns-refunds، وهي جزء لا يتجزأ من هذه الشروط. ولا يمسّ أي بند في هذه الشروط بحقوقك المقررة بموجب قوانين حماية المستهلك في مملكة البحرين."
+          }
+        },
+        {
+          "type": "cta_band",
+          "style": {
+            "spacing": "compact"
+          },
+          "title": {
+            "en": "Returns and Refunds Policy",
+            "ar": "سياسة الإرجاع والاسترداد"
+          },
+          "text": {
+            "en": "Return window, condition of returned products and how refunds work.",
+            "ar": "مدة الإرجاع، وحالة المنتجات المرتجعة، وطريقة استرداد المبلغ."
+          },
+          "cta": {
+            "label": {
+              "en": "Read the policy",
+              "ar": "اقرأ السياسة"
+            },
+            "href": "/pages/returns-refunds"
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Liability",
+            "ar": "حدود المسؤولية"
+          },
+          "body": {
+            "en": "We are responsible for supplying products as described, and for any foreseeable loss that results from our breach of these terms or our negligence. We are not responsible for losses that were not foreseeable, for delays or failures caused by events outside our reasonable control, or for business losses. Nothing in these terms limits any liability that cannot be limited under the laws of the Kingdom of Bahrain.",
+            "ar": "نحن مسؤولون عن توريد المنتجات كما هي موصوفة، وعن أي ضرر متوقَّع ينتج عن إخلالنا بهذه الشروط أو عن إهمالنا. ولا نتحمّل المسؤولية عن الأضرار غير المتوقعة، أو عن التأخير أو الإخفاق الناتج عن ظروف خارجة عن سيطرتنا المعقولة، أو عن الخسائر التجارية. ولا يحدّ أي بند في هذه الشروط من مسؤولية لا يجوز تحديدها بموجب قوانين مملكة البحرين."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Use of this website",
+            "ar": "استخدام الموقع"
+          },
+          "body": {
+            "en": "Please do not misuse this website, for example by placing false orders, interfering with how it works or copying its content without our permission. Product images, texts and the store name belong to {{legal_name}} or its licensors.",
+            "ar": "يُرجى عدم إساءة استخدام هذا الموقع، كتقديم طلبات وهمية أو التدخل في عمله أو نسخ محتواه دون إذن منا. وتعود ملكية صور المنتجات ونصوصها واسم المتجر إلى {{legal_name}} أو إلى الجهات المرخِّصة له."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Privacy",
+            "ar": "الخصوصية"
+          },
+          "body": {
+            "en": "We handle your personal data as described in our Privacy Policy at /pages/privacy.",
+            "ar": "نتعامل مع بياناتك الشخصية وفق سياسة الخصوصية المنشورة على الرابط /pages/privacy."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Changes to these terms",
+            "ar": "تعديل الشروط"
+          },
+          "body": {
+            "en": "We may update these terms from time to time. The version published on this page when you place an order applies to that order.",
+            "ar": "قد نحدّث هذه الشروط من وقت لآخر، وتسري على كل طلب النسخة المنشورة في هذه الصفحة وقت تقديمه."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Governing law",
+            "ar": "القانون الواجب التطبيق"
+          },
+          "body": {
+            "en": "These terms are governed by the laws of the Kingdom of Bahrain. Any dispute that we cannot resolve together is subject to the jurisdiction of the competent courts of the Kingdom of Bahrain.",
+            "ar": "تخضع هذه الشروط لقوانين مملكة البحرين، وتختص المحاكم المختصة في مملكة البحرين بالنظر في أي نزاع يتعذّر علينا حلّه وديًا."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Contact us",
+            "ar": "تواصل معنا"
+          },
+          "body": {
+            "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+            "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+          }
+        }
+      ]
+    },
+    {
+      "slug": "privacy",
+      "title": {
+        "en": "Privacy Policy",
+        "ar": "سياسة الخصوصية"
+      },
+      "seo": {
+        "title": {
+          "en": "Privacy Policy",
+          "ar": "سياسة الخصوصية"
+        },
+        "description": {
+          "en": "How {{trading_name}} collects, uses and protects your personal data, and your rights.",
+          "ar": "كيف يجمع {{trading_name}} بياناتك الشخصية ويستخدمها ويحميها، وما حقوقك بشأنها."
+        }
+      },
+      "sections": [
+        {
+          "type": "text",
+          "title": {
+            "en": "Who is responsible for your data",
+            "ar": "المسؤول عن بياناتك"
+          },
+          "body": {
+            "en": "{{legal_name}} (commercial registration {{cr_number}}, {{registered_address}}) operates {{trading_name}} and is responsible, as data controller, for the personal data you give us when you shop with us, including your orders. We process personal data in line with the Personal Data Protection Law of the Kingdom of Bahrain (Law No. 30 of 2018).\n\nOur store runs on Sedra, a commerce platform. Sedra processes order data on our behalf, as our service provider, to run the website, checkout and order management. If you create a customer account, signing in to it is provided through Sedra.\n\nLast updated: [EFFECTIVE DATE].",
+            "ar": "يدير {{legal_name}} (السجل التجاري رقم {{cr_number}}، العنوان: {{registered_address}}) متجر {{trading_name}}، وهو المسؤول عن البيانات الشخصية التي تقدّمها لنا عند التسوق، بما فيها بيانات طلباتك. ونعالج البيانات الشخصية وفقًا لقانون حماية البيانات الشخصية في مملكة البحرين (القانون رقم 30 لسنة 2018).\n\nيعمل متجرنا على منصة سيدرا للتجارة، التي تعالج بيانات الطلبات نيابةً عنا بصفتها مزوّد خدمة، لتشغيل الموقع وإتمام الطلبات وإدارتها. وإذا أنشأت حساب عميل، فإن تسجيل الدخول إليه يتم عبر سيدرا.\n\nآخر تحديث: [EFFECTIVE DATE]."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "What we collect",
+            "ar": "البيانات التي نجمعها"
+          },
+          "body": {
+            "en": "• Your name, phone number and email address.\n• Your delivery address, including your map location if you choose to share it.\n• Your orders: products, amounts, delivery or pickup choice, payment method and order history.\n• Messages you send us, for example about an order or a return.\n• Your sign-in details: your mobile number and, if you sign in with Apple or Google, the name, email address and account identifier they share with us, and your saved addresses.\n• For orders our staff take in person or by phone: the phone number or email address you give them, so we can contact you about the order.\n• Basic technical information the website needs to work, such as cookies for your cart, language and sign-in.\n\nWe do not collect card details. When online payment becomes available, card details are entered on the payment provider's page and are not stored by us.",
+            "ar": "• اسمك ورقم هاتفك وبريدك الإلكتروني.\n• عنوان التوصيل، بما في ذلك موقعك على الخريطة إذا اخترت مشاركته.\n• بيانات طلباتك: المنتجات والمبالغ وطريقة التوصيل أو الاستلام وطريقة الدفع وسجل الطلبات.\n• الرسائل التي ترسلها إلينا، كالاستفسار عن طلب أو طلب إرجاع.\n• بيانات تسجيل الدخول: رقم هاتفك المحمول، وإذا سجّلت الدخول بحساب Apple أو Google، فالاسم والبريد الإلكتروني ومعرّف الحساب التي يشاركونها معنا، والعناوين المحفوظة.\n• للطلبات التي يسجلها موظفونا شخصيًا أو هاتفيًا: رقم الهاتف أو البريد الإلكتروني الذي تقدمه لهم لنتواصل معك بشأن الطلب.\n• معلومات تقنية أساسية يحتاجها الموقع ليعمل، مثل ملفات تعريف الارتباط الخاصة بالسلة واللغة وتسجيل الدخول.\n\nلا نجمع بيانات البطاقات المصرفية. وعند إتاحة الدفع الإلكتروني، تُدخَل بيانات البطاقة في صفحة مزوّد خدمة الدفع، ولا نحتفظ بها."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Why we use your data",
+            "ar": "لماذا نستخدم بياناتك"
+          },
+          "body": {
+            "en": "• To let you sign in securely and to protect your account.\n• To process, prepare, deliver or hand over your order, and to contact you about it.\n• To record payments and make refunds.\n• To provide customer service and handle returns.\n• To keep the records the law requires, such as accounting and tax records.\n• To prevent fraud and misuse of the store.\n\nWe use your data to perform our contract with you, to meet our legal obligations, for our legitimate interest in running the store safely, or with your consent where the law requires it. If we send you marketing messages, we do so only with your consent where the law requires it, and you can stop them at any time.",
+            "ar": "• لتمكينك من تسجيل الدخول بأمان وحماية حسابك.\n• لتنفيذ طلبك وتجهيزه وتوصيله أو تسليمه، والتواصل معك بشأنه.\n• لتسجيل المدفوعات وردّ المبالغ المستحقة.\n• لتقديم خدمة العملاء ومعالجة طلبات الإرجاع.\n• للاحتفاظ بالسجلات التي يفرضها القانون، كالسجلات المحاسبية والضريبية.\n• لمنع الاحتيال وإساءة استخدام المتجر.\n\nنعالج بياناتك لتنفيذ العقد المبرم معك، أو للوفاء بالتزاماتنا القانونية، أو لمصلحتنا المشروعة في تشغيل المتجر بأمان، أو بموافقتك حين يشترط القانون ذلك. وإذا أرسلنا إليك رسائل تسويقية، فلن نفعل ذلك إلا بموافقتك حيثما يشترطها القانون، ويمكنك إيقافها في أي وقت."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Who we share it with",
+            "ar": "مع من نشارك بياناتك"
+          },
+          "body": {
+            "en": "• Sedra, our platform provider, which hosts the store and processes order data on our behalf. Sedra may keep the map location of a building, without your name or order details, to make deliveries to addresses more accurate.\n• Apple or Google, if you choose to sign in with them, to confirm your sign-in. One-time sign-in codes are sent by text message through Sedra's messaging provider.\n• Our delivery staff or delivery companies, who receive your name, phone number and delivery address (and your map location, if you shared it) to deliver your order.\n• Payment providers, when online payment is available and you choose it.\n• Public authorities, where the law requires it.\n\nWe do not sell your personal data.",
+            "ar": "• سيدرا، مزوّد المنصة، التي تستضيف المتجر وتعالج بيانات الطلبات نيابةً عنا. وقد تحتفظ سيدرا بموقع المبنى على الخريطة، دون اسمك أو تفاصيل طلبك، لتحسين دقة التوصيل إلى العناوين.\n• Apple أو Google، إذا اخترت تسجيل الدخول بحسابك لديهما، لتأكيد تسجيل دخولك. وتُرسَل رموز تسجيل الدخول لمرة واحدة في رسائل نصية عبر مزوّد الرسائل الذي تستخدمه سيدرا.\n• موظفو التوصيل لدينا أو شركات التوصيل، الذين يحصلون على اسمك ورقم هاتفك وعنوان التوصيل (وموقعك على الخريطة إن شاركته) لتوصيل طلبك.\n• مزوّدو خدمات الدفع، عند إتاحة الدفع الإلكتروني واختيارك له.\n• الجهات الرسمية، حين يُلزمنا القانون بذلك.\n\nلا نبيع بياناتك الشخصية."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "How long we keep it",
+            "ar": "مدة الاحتفاظ بالبيانات"
+          },
+          "body": {
+            "en": "We keep order records for [RETENTION PERIOD], or longer where the law requires it (for example for accounting and tax purposes). We keep account data while your account is active. We close an account that has not been used to sign in for 24 months, after telling you 30 days before; order and payment records are kept as the law requires. We keep sign-in security records (such as masked phone numbers and sign-in attempts) for 12 months. When we no longer need data, we delete it or make it anonymous.",
+            "ar": "نحتفظ بسجلات الطلبات لمدة [RETENTION PERIOD]، أو لمدة أطول إذا اشترط القانون ذلك (كالأغراض المحاسبية والضريبية). ونحتفظ ببيانات الحساب ما دام حسابك قائمًا. ونغلق الحساب الذي لم يُستخدم لتسجيل الدخول مدة 24 شهرًا بعد إبلاغك قبل 30 يومًا؛ وتبقى سجلات الطلبات والمدفوعات كما يقتضي القانون. ونحتفظ بسجلات أمان تسجيل الدخول (كأرقام الهاتف المقنّعة ومحاولات الدخول) مدة 12 شهرًا. وعند انتفاء الحاجة إلى البيانات، نحذفها أو نجعلها مجهولة الهوية."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Your rights",
+            "ar": "حقوقك"
+          },
+          "body": {
+            "en": "Under the Personal Data Protection Law, you can:\n• ask for access to the personal data we hold about you;\n• ask us to correct data that is inaccurate or incomplete;\n• ask us to delete your data, unless the law requires us to keep it;\n• object to the use of your data for direct marketing, and withdraw any consent you have given at any time.\n\nTo make a request, contact us at {{contact_email}} or {{contact_phone}}. We may ask you to confirm your identity first. If you are not satisfied with our response, you can complain to the competent personal data protection authority in the Kingdom of Bahrain.",
+            "ar": "وفقًا لقانون حماية البيانات الشخصية، يحق لك:\n• طلب الاطلاع على بياناتك الشخصية التي نحتفظ بها؛\n• طلب تصحيح بياناتك غير الدقيقة أو غير المكتملة؛\n• طلب حذف بياناتك، ما لم يُلزمنا القانون بالاحتفاظ بها؛\n• الاعتراض على استخدام بياناتك لأغراض التسويق المباشر، وسحب أي موافقة سبق أن منحتها في أي وقت.\n\nلتقديم طلب، تواصل معنا على {{contact_email}} أو {{contact_phone}}، وقد نطلب منك التحقق من هويتك أولًا. وإذا لم تكن راضيًا عن ردّنا، يمكنك تقديم شكوى إلى الجهة المختصة بحماية البيانات الشخصية في مملكة البحرين."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Security",
+            "ar": "أمن البيانات"
+          },
+          "body": {
+            "en": "We and Sedra use technical and organisational measures to protect your data, including encrypted connections and access limited to authorised staff. No system is completely secure; if a breach affects you, we will take the steps the law requires.",
+            "ar": "نتّخذ نحن وسيدرا تدابير تقنية وتنظيمية لحماية بياناتك، منها الاتصالات المشفّرة وقصر الوصول على الموظفين المصرَّح لهم. ولا يوجد نظام آمن تمامًا، وفي حال وقوع اختراق يمسّك، سنتّخذ الإجراءات التي يفرضها القانون."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Cookies",
+            "ar": "ملفات تعريف الارتباط"
+          },
+          "body": {
+            "en": "This website uses only the cookies it needs to work: to keep your cart, remember your language, keep you signed in (up to 30 days after your last visit, and never more than 90 days), show products you viewed recently and show your last order confirmation. It does not use advertising cookies.",
+            "ar": "لا يستخدم هذا الموقع إلا ملفات تعريف الارتباط اللازمة لعمله: للاحتفاظ بسلة التسوق، وتذكّر لغتك، وإبقائك مسجَّل الدخول (حتى 30 يومًا بعد آخر زيارة، وبما لا يزيد على 90 يومًا)، وعرض المنتجات التي شاهدتها مؤخرًا، وعرض تأكيد طلبك الأخير. ولا يستخدم ملفات تعريف ارتباط إعلانية."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Changes to this policy",
+            "ar": "تحديث هذه السياسة"
+          },
+          "body": {
+            "en": "We may update this policy from time to time. We publish the updated version on this page with the date of the last update.",
+            "ar": "قد نحدّث هذه السياسة من وقت لآخر، وننشر النسخة المحدّثة في هذه الصفحة مع تاريخ آخر تحديث."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Contact us",
+            "ar": "تواصل معنا"
+          },
+          "body": {
+            "en": "For any question about this policy or your data:\n{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+            "ar": "لأي استفسار بشأن هذه السياسة أو بياناتك:\n{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+          }
+        }
+      ]
+    },
+    {
+      "slug": "returns-refunds",
+      "title": {
+        "en": "Returns and Refunds Policy",
+        "ar": "سياسة الإرجاع والاسترداد"
+      },
+      "seo": {
+        "title": {
+          "en": "Returns and Refunds Policy",
+          "ar": "سياسة الإرجاع والاسترداد"
+        },
+        "description": {
+          "en": "How to return products bought from {{trading_name}} and how refunds work.",
+          "ar": "كيفية إرجاع المنتجات المشتراة من {{trading_name}} واسترداد قيمتها."
+        }
+      },
+      "sections": [
+        {
+          "type": "text",
+          "title": {
+            "en": "Overview",
+            "ar": "نظرة عامة"
+          },
+          "body": {
+            "en": "This policy explains how to return products bought from {{trading_name}}, operated by {{legal_name}}, and how refunds work. It does not affect your rights under the consumer protection laws of the Kingdom of Bahrain, including the Consumer Protection Law (Law No. 35 of 2012).\n\nLast updated: [EFFECTIVE DATE].",
+            "ar": "توضّح هذه السياسة كيفية إرجاع المنتجات المشتراة من {{trading_name}}، التابع لـ {{legal_name}}، وكيفية استرداد قيمتها. ولا تمسّ هذه السياسة بحقوقك المقررة بموجب قوانين حماية المستهلك في مملكة البحرين، ومنها قانون حماية المستهلك (القانون رقم 35 لسنة 2012).\n\nآخر تحديث: [EFFECTIVE DATE]."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Return window",
+            "ar": "مدة الإرجاع"
+          },
+          "body": {
+            "en": "You can return most products within [RETURN WINDOW DAYS] days of receiving them. To start a return, contact us at {{contact_phone}} or {{contact_email}} with your order number and the reason for the return.",
+            "ar": "يمكنك إرجاع معظم المنتجات خلال [RETURN WINDOW DAYS] يومًا من تاريخ استلامها. ولبدء الإرجاع، تواصل معنا على {{contact_phone}} أو {{contact_email}}، مع ذكر رقم الطلب وسبب الإرجاع."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Condition of returned products",
+            "ar": "حالة المنتجات المرتجعة"
+          },
+          "body": {
+            "en": "Returned products must be unused, in the condition you received them, in their original packaging with all labels and accessories, and with proof of purchase (your order number).",
+            "ar": "يجب أن يكون المنتج المرتجع غير مستخدم، وبالحالة التي استلمته بها، وفي عبوته الأصلية مع جميع الملصقات والملحقات، مع إثبات الشراء (رقم الطلب)."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Products that cannot be returned",
+            "ar": "منتجات لا يمكن إرجاعها"
+          },
+          "body": {
+            "en": "For reasons of hygiene, safety or freshness, the following products cannot be returned unless they are damaged, defective or not what you ordered: [NON-RETURNABLE ITEMS].",
+            "ar": "لأسباب تتعلق بالنظافة أو السلامة أو صلاحية المنتج، لا يمكن إرجاع المنتجات التالية إلا إذا كانت تالفة أو معيبة أو مختلفة عمّا طلبته: [NON-RETURNABLE ITEMS]."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Damaged, defective or wrong items",
+            "ar": "المنتجات التالفة أو المعيبة أو غير المطابقة"
+          },
+          "body": {
+            "en": "Please check your order when you receive it. If a product is damaged, defective or not what you ordered, contact us within [DAMAGE REPORT HOURS] hours of delivery or pickup, with your order number and a photo if you can. We will replace the product or refund it in full, including the delivery fee where one applies, at no extra cost to you.\n\nIf a defect appears later, contact us and we will deal with it in line with your rights under Bahraini law.",
+            "ar": "يُرجى فحص طلبك عند استلامه. وإذا كان المنتج تالفًا أو معيبًا أو مختلفًا عمّا طلبته، فتواصل معنا خلال [DAMAGE REPORT HOURS] ساعة من التوصيل أو الاستلام، مع رقم الطلب وصورة للمنتج إن أمكن. وسنستبدل المنتج أو نردّ قيمته كاملة، بما في ذلك رسوم التوصيل إن وُجدت، دون أي تكلفة إضافية عليك.\n\nوإذا ظهر عيب في وقت لاحق، فتواصل معنا وسنعالجه وفق حقوقك المقررة في القانون البحريني."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "How to return a product",
+            "ar": "طريقة الإرجاع"
+          },
+          "body": {
+            "en": "Once we agree the return, we will arrange to collect the product from your address or ask you to bring it to [PICKUP ADDRESS AND HOURS]. For returns that are not due to our error, we may ask you to pay the cost of collecting the product; we will tell you the amount before you return it.",
+            "ar": "بعد الموافقة على الإرجاع، نرتّب استلام المنتج من عنوانك أو نطلب منك إحضاره إلى [PICKUP ADDRESS AND HOURS]. وفي حالات الإرجاع التي لا تعود إلى خطأ منا، قد نطلب منك تحمّل تكلفة استلام المنتج، وسنبلغك بالمبلغ قبل الإرجاع."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Refunds",
+            "ar": "استرداد المبلغ"
+          },
+          "body": {
+            "en": "Once we have received and checked the returned product, we will refund you within [REFUND DAYS] days.\n• If you paid in cash, we refund you in cash or by bank transfer to an account in your name, as agreed with you.\n• If you paid online (when available), we refund you to the same card or account you used.\n\nThe original delivery fee is refunded only if the product was damaged, defective or not what you ordered, or where the law requires it.",
+            "ar": "بعد استلام المنتج المرتجع وفحصه، نردّ إليك المبلغ خلال [REFUND DAYS] يومًا.\n• إذا دفعت نقدًا، نردّ المبلغ نقدًا أو بتحويل بنكي إلى حساب باسمك، بحسب ما نتفق عليه معك.\n• إذا دفعت إلكترونيًا (عند إتاحة ذلك)، نردّ المبلغ إلى البطاقة أو الحساب نفسه الذي استخدمته.\n\nلا تُردّ رسوم التوصيل الأصلية إلا إذا كان المنتج تالفًا أو معيبًا أو مختلفًا عمّا طلبته، أو إذا اشترط القانون ذلك."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Exchanges",
+            "ar": "الاستبدال"
+          },
+          "body": {
+            "en": "If you would like a different size or product, contact us. We will exchange it if it is in stock; otherwise we will refund you as described above.",
+            "ar": "إذا رغبت في مقاس أو منتج آخر، فتواصل معنا. وسنستبدله إن كان متوفرًا، وإلا رددنا إليك المبلغ كما هو موضّح أعلاه."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Contact us",
+            "ar": "تواصل معنا"
+          },
+          "body": {
+            "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+            "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+          }
+        }
+      ]
+    },
+    {
+      "slug": "delivery",
+      "title": {
+        "en": "Delivery Policy",
+        "ar": "سياسة التوصيل"
+      },
+      "seo": {
+        "title": {
+          "en": "Delivery Policy",
+          "ar": "سياسة التوصيل"
+        },
+        "description": {
+          "en": "Delivery areas, times and fees, and store pickup at {{trading_name}}.",
+          "ar": "مناطق التوصيل ومواعيده ورسومه، والاستلام من المتجر لدى {{trading_name}}."
+        }
+      },
+      "sections": [
+        {
+          "type": "text",
+          "title": {
+            "en": "Overview",
+            "ar": "نظرة عامة"
+          },
+          "body": {
+            "en": "This policy explains how {{trading_name}}, operated by {{legal_name}}, delivers orders and how store pickup works.\n\nLast updated: [EFFECTIVE DATE].",
+            "ar": "توضّح هذه السياسة كيفية توصيل طلبات {{trading_name}}، التابع لـ {{legal_name}}، وكيفية الاستلام من المتجر.\n\nآخر تحديث: [EFFECTIVE DATE]."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Delivery areas",
+            "ar": "مناطق التوصيل"
+          },
+          "body": {
+            "en": "We deliver to [DELIVERY AREAS] in the Kingdom of Bahrain. At checkout, you choose from the delivery options available for your address. If we cannot deliver to your address, you can choose store pickup instead, where it is offered.",
+            "ar": "نوصل الطلبات إلى [DELIVERY AREAS] في مملكة البحرين. وعند إتمام الطلب، تختار من خيارات التوصيل المتاحة لعنوانك. وإذا تعذّر التوصيل إلى عنوانك، يمكنك اختيار الاستلام من المتجر بدلًا من ذلك، إن كان متاحًا."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Delivery times",
+            "ar": "مواعيد التوصيل"
+          },
+          "body": {
+            "en": "[DELIVERY TIMES]\n\nDelivery times are estimates and start once your order is confirmed. Delivery may take longer on public holidays, at busy times or in bad weather. We will contact you if your order is delayed.",
+            "ar": "[DELIVERY TIMES]\n\nمواعيد التوصيل تقديرية، وتبدأ من تأكيد طلبك. وقد يستغرق التوصيل وقتًا أطول خلال العطل الرسمية وأوقات الذروة أو في الأحوال الجوية السيئة، وسنتواصل معك إذا تأخّر طلبك."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Delivery fees",
+            "ar": "رسوم التوصيل"
+          },
+          "body": {
+            "en": "Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order. Some options may be free. The fee shown at checkout is the fee you pay.",
+            "ar": "تختلف رسوم التوصيل بحسب الخيار الذي تختاره، وتظهر عند إتمام الطلب وقبل تأكيده، وقد تكون بعض الخيارات مجانية. والرسوم التي تظهر عند إتمام الطلب هي الرسوم التي تدفعها."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Your delivery address",
+            "ar": "عنوان التوصيل"
+          },
+          "body": {
+            "en": "Please give a complete and accurate address (for example house or building, road, block and area) and a phone number we can reach you on. You can also share your map location to help the driver find you. We are not responsible for delays caused by an incomplete or incorrect address.",
+            "ar": "يُرجى إدخال عنوان كامل ودقيق (مثل رقم المنزل أو المبنى والطريق والمجمّع والمنطقة) ورقم هاتف يمكننا التواصل معك عليه. ويمكنك أيضًا مشاركة موقعك على الخريطة لمساعدة السائق في الوصول إليك. ولا نتحمّل مسؤولية التأخير الناتج عن عنوان غير مكتمل أو غير صحيح."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Receiving your order and paying",
+            "ar": "استلام الطلب والدفع"
+          },
+          "body": {
+            "en": "The driver may call you on arrival. Please check your order when you receive it and tell us straight away about any damaged or missing items (see our Returns and Refunds Policy at /pages/returns-refunds).\n\nIf you chose cash on delivery, please pay the driver the amount shown in your order when it is handed over. Having the amount ready helps.",
+            "ar": "قد يتصل بك السائق عند وصوله. يُرجى فحص طلبك عند استلامه، وإبلاغنا فورًا بأي منتج تالف أو ناقص (راجع سياسة الإرجاع والاسترداد على الرابط /pages/returns-refunds).\n\nإذا اخترت الدفع نقدًا عند التوصيل، فيُرجى دفع المبلغ المبيّن في طلبك للسائق عند تسليمه، ويُفضَّل تجهيز المبلغ مسبقًا."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "If we cannot deliver",
+            "ar": "تعذّر التوصيل"
+          },
+          "body": {
+            "en": "If we cannot deliver because no one is available to receive the order, we cannot reach you by phone or the address is incorrect, we will try to contact you to arrange another delivery, and an additional delivery fee may apply. If we still cannot reach you after [FAILED DELIVERY ATTEMPTS] attempts, we may cancel the order. If you have already paid, we refund the amount you paid, less any delivery fees we are allowed to keep under the law.",
+            "ar": "إذا تعذّر التوصيل لعدم وجود من يستلم الطلب، أو لتعذّر الاتصال بك هاتفيًا، أو لعدم صحة العنوان، فسنحاول التواصل معك لترتيب موعد آخر، وقد تُطبَّق رسوم توصيل إضافية. وإذا لم نتمكن من الوصول إليك بعد [FAILED DELIVERY ATTEMPTS] محاولات، يحق لنا إلغاء الطلب. وإذا كنت قد دفعت قيمته، رددنا إليك المبلغ المدفوع بعد خصم رسوم التوصيل التي يجيز لنا القانون الاحتفاظ بها."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Store pickup",
+            "ar": "الاستلام من المتجر"
+          },
+          "body": {
+            "en": "If pickup is offered at checkout, you can collect your order from [PICKUP ADDRESS AND HOURS]. Any pickup fee is shown at checkout. Please come once we have told you that your order is ready, and bring your order number. If you chose cash at pickup, you pay when you collect the order. We hold orders for pickup for [PICKUP HOLD DAYS] days; after that we may cancel the order.",
+            "ar": "إذا كان الاستلام متاحًا عند إتمام الطلب، يمكنك استلام طلبك من [PICKUP ADDRESS AND HOURS]. وتظهر رسوم الاستلام، إن وُجدت، عند إتمام الطلب. يُرجى الحضور بعد أن نبلغك بجاهزية طلبك، مع رقم الطلب. وإذا اخترت الدفع نقدًا عند الاستلام، فتدفع المبلغ عند استلام الطلب. ونحتفظ بالطلبات المعدّة للاستلام لمدة [PICKUP HOLD DAYS] يومًا، ويحق لنا بعدها إلغاء الطلب."
+          }
+        },
+        {
+          "type": "text",
+          "title": {
+            "en": "Contact us",
+            "ar": "تواصل معنا"
+          },
+          "body": {
+            "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+            "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+          }
+        }
+      ]
+    }
+  ]
+}

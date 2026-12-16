@@ -43,7 +43,7 @@ read automatically; field names below follow the documented form.
 
 1. **Approve deployment** of branch `feat/mcp-oauth-login`: backend through `foulad/main`, and the gateway Worker (`npm run deploy` in `foulad/apps/mcp-gateway`).
 2. **At least one production sign-in method for reviewers and merchants.** Free options:
-   - **Google web client** (Google Cloud console, no cost). JavaScript origin `https://mcp.sedra.one`, authorized redirect URI exactly `https://mcp.sedra.one/authorize/google`. Add its client id to Core `GOOGLE_AUDIENCES` and set gateway `GOOGLE_WEB_CLIENT_ID`.
+   - **Google web client** (Google Cloud console, no cost). JavaScript origin `https://mcp.sedra.one`, authorized redirect URI exactly `https://mcp.sedra.one/authorize/google`. Add its client id to Core `GOOGLE_AUDIENCES` (Core always requires the hashed nonce for the Sedra MCP web client; a different web client id also goes in `GOOGLE_WEB_AUDIENCES`), and set gateway `GOOGLE_WEB_CLIENT_ID`.
    - **Sign in with Apple Services ID** (existing Apple Developer account). Domain `mcp.sedra.one`, return URL `https://mcp.sedra.one/authorize/apple`. Add to Core `APPLE_AUDIENCES` and set gateway `APPLE_SERVICES_ID`.
    - **Email codes** need an email sender (`RESEND_API_KEY`, `SEDRA_EMAIL_FROM`). This is an external service: approve it explicitly, even on a free tier.
 3. **Support contact** (above).

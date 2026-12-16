@@ -1,0 +1,5 @@
+finance: ERP-backed quotations (Beta), thin wrapper
+
+- Quotations from the business's ERP: create and edit drafts, send, mark lost, convert to a Sedra order (a link, never a second invoice), list, get and the PDF. Routes under `/sedra/app` and `/foulad/app` `businesses/{tenant}/finance/quotations`, capabilities `finance.quotations.*` and matching MCP tools. Sending is a sensitive capability (AI proposes, a person approves).
+- Core builds no numbering, totals or VAT: it validates and queues `quotation.upserted | sent | lost | converted` through the ERP outbox and shows the decimal strings ERP returns. No new model: the outbox is the index.
+- Additive. Businesses without an active ERP binding get `200 { available:false, reason:"erp_not_active", status:"beta" }` on reads and `409 erp_not_active` on writes; an ERP without quotation support gives `erp_capability_missing`. The plan feature `quotations` gates writes. Includes one migration (outbox type enum). Needs the sedra-erp quotations contract (proposal, not merged). Contract: `docs/contracts/erp-quotations.md`.
