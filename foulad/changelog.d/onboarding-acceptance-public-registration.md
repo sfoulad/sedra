@@ -1,0 +1,3 @@
+qa: local onboarding acceptance follows public self-service registration (PR 245)
+
+- Test-only. `tools/e2e/onboarding-acceptance.mjs` still expected the pre-PR 245 behaviour in five checks: the phone is required to register (routing and reasons), public registration is refused until phone verification is production-ready, enforced staff phones block merchant access, a new business has no services applicable, and a customer who becomes a merchant is routed to verify a phone. They now expect the current policy: the phone applies only where real phone verification works, `registration_mode = public` is accepted, and a new business gets every module its plan includes. No product behaviour or contract changes.
