@@ -1,6 +1,6 @@
 # ADR 0013: Native AI execution and the Living Office contract
 Status: accepted (2026-11-30, owner decision). Answers open question 7 of the AI Business Partner proposal
-(branch `feat/ai-business-partner-architecture`, `foulad/docs/ai-business-partner.md`).
+([ai-business-partner.md](../ai-business-partner.md)).
 
 **Decision 1: native AI execution (Q7: yes).** Sedra supports **server-side native AI execution** alongside
 external MCP assistants and deterministic workflows, initially **for authorized internal test businesses only**.
