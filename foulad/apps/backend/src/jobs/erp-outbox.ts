@@ -4,7 +4,7 @@ import { deliverDue, erpSyncEnabled } from "../lib/foulad/erp/outbox"
 import { provisionPass } from "../lib/foulad/erp/provision"
 
 /**
- * Provisions and delivers the Core to ERP event outbox (ADR 0021). Off unless SEDRA_ERP_SYNC is set; without the gateway
+ * Provisions and delivers the Core to ERP event outbox (ADR 0021). On by default (kill switch SEDRA_DISABLE_ERP_SYNC, feature-flags.ts); without the gateway
  * variables rows simply wait. One pass moves each requested business one provisioning step, then delivers due events of
  * businesses that are ready. The heartbeat (jobs.status, platform admins) carries the pass counts, dead letters included.
  */
