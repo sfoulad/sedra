@@ -80,8 +80,11 @@ export function evaluatePolicies(policies: any[], facts: Facts): Violation[] {
   return out
 }
 
+/** Most active policies one read returns. The enforcement gate treats a result of this size as possibly truncated (fail closed). */
+export const POLICY_READ_CAP = 200
+
 export async function activePolicies(container: any, tenantId: string) {
-  return container.resolve(BUSINESS_MEMORY_MODULE).listBusinessPolicies({ tenant_id: tenantId, status: "active" }, { take: 200 })
+  return container.resolve(BUSINESS_MEMORY_MODULE).listBusinessPolicies({ tenant_id: tenantId, status: "active" }, { take: POLICY_READ_CAP })
 }
 
 /** Checks a capability call against the business's active policies. Returns null when the capability is not checked. */

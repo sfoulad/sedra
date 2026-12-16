@@ -43,6 +43,7 @@ activated policy applies at once. If the policy evaluation cannot complete for a
 | Policy read fails or times out, nothing known (cold process, or the last read is older than 5 minutes) | Refused (residual case: a policy might apply) |
 | Read worked, adapter errors or times out | Refused |
 | An applicable policy is malformed (invalid params), or a policy row has an unknown rule type | Refused |
+| The read returns 200 active policies (the read cap, so the set may be truncated) | Refused (`policy_malformed`), warning logged. Silently ignoring policy 201 onward would fail open |
 
 A refusal is 403 `forbidden`, `details.reason = policy_check_unavailable`, `details.cause` one of `store_unavailable`, `store_timeout`,
 `adapter_error`, `adapter_timeout`, `policy_malformed`. People and approved executions are not refused by an evaluation failure (the gate
@@ -52,11 +53,16 @@ never refuses them); the failure is logged.
 
 - Whole deployment: `SEDRA_DISABLE_POLICY_GATE=1` (Railway variable, redeploy), like every release switch (`feature-flags.ts`). When a
   running process first sees the switch changed it writes one audit row (`policy.gate.global_disabled` / `policy.gate.global_enabled`,
-  actor `system:policy-gate`). The change itself is an infrastructure change and cannot be audited in the app.
+  actor `system:policy-gate`), and a process that starts with the switch set logs a warning at boot
+  (`[business-policy] policy gate DISABLED at boot ...`, `src/loaders/policy-gate-boot.ts`). The change itself is an infrastructure
+  change and cannot be audited in the app: the Railway variable history is the evidence of when it was changed or reverted, and a
+  re-enable is not otherwise audited (each instance writes at most one audit row at its first checked write after a restart).
 - One business: `POST /sedra/app/admin/policy-gate { tenant, disabled, reason }`, platform administrators only, never offered to MCP,
   merchants or assistants. Sets the business setting `policy_gate_disabled`. Idempotent (repeating the state returns `changed: false`
   and writes nothing). Every call is audited (`policy.gate.disable` / `policy.gate.enable`, with the reason). `GET ?tenant=` shows both
   switches. A switched-off gate also ends fail-closed refusals for that business.
+  The audit row is written first and a failed audit write fails the call, so a change cannot succeed unaudited. The route needs the
+  database: during a database outage the only escape is the global environment variable (a restart).
 
 ## Audit
 
@@ -65,7 +71,8 @@ Every refusal is a `denied` audit row of the capability with `error` (`forbidden
 
 ## Overhead (measured, in-memory store; excludes the database query)
 
-Gate cost per checked write: no policy 3 us, one policy 6 us, 200 policies (the read cap) 207 us. Non-checked capabilities and reads: zero
+Gate cost per checked write: no policy 3 us, one policy 6 us, 200 policies (the read cap) 207 us. These figures are CPU only and
+exclude the indexed database read that every checked write adds; that read is not measured here. Non-checked capabilities and reads: zero
 (no store read). The single added database read is the indexed `foulad_business_policy` lookup by tenant and status (limit 200) that
 `memory.policies.check` already performs. Lists are capped at 200 active policies.
 
@@ -73,5 +80,11 @@ Gate cost per checked write: no policy 3 us, one policy 6 us, 200 policies (the 
 
 - The independent R3 security review is still required before merge.
 - The global switch is an environment variable; its change is audited only when a process observes it.
-- The last-known state is per process memory.
-- A business with more than 200 active policies is evaluated against the first 200.
+- The last-known state is per process memory: every restart or new instance starts cold, so during a store outage a cold process
+  refuses assistants on checked writes (`promotions.create`, `catalog.prices.bulk_update`) until a read succeeds.
+- During an outage a business whose last read (same process) showed no applicable policy is allowed for up to 5 minutes
+  (`STALE_OK_MS`); a policy activated inside that window is not enforced until the store is back.
+- The per-business disable route needs the database. In a database outage the only escape is `SEDRA_DISABLE_POLICY_GATE=1` (restart).
+- A business with 200 or more active policies is refused for assistants (see Fail closed) until policies are reduced or the gate is
+  switched off for it.
+- Approval previews carry `policy_warnings` when a warning applies, so the approver sees them next to the proposal.

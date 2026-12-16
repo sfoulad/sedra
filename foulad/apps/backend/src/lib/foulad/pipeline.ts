@@ -260,7 +260,8 @@ export async function invoke(
         vendor_id: vendorId,
         capability: cap.name,
         input: input as any,
-        preview: redactDeep(preview),
+        // Policy warnings are shown to the approver next to the preview (people and approved runs are warned, not refused).
+        preview: redactDeep(gate?.warnings.length ? { ...(preview ?? {}), policy_warnings: gate.warnings } : preview),
         reason: req.reason ?? null,
         // Confined requesters stay confined when the approved action runs (see decideApproval).
         requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type === "user" && actor.actingAs ? "user.act_as" : actor.type,

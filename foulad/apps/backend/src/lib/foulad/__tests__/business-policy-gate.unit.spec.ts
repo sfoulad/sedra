@@ -5,7 +5,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { defineCapability, getCapability } from "../registry"
 import { invoke } from "../pipeline"
 import { RULE_TYPES, evaluatePolicies, registerPolicyAdapter } from "../business-policy"
-import { policyGate, resetPolicyGateState } from "../business-policy-gate"
+import { policyGate, resetPolicyGateState, logGateBootState } from "../business-policy-gate"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -105,6 +105,53 @@ describe("policy gate: allow, refuse, warn (default on)", () => {
       const w = world({ policies: [policy()] })
       const r = await call(w, { ...ai, type, id: `${type}_1` }, 30)
       expect(r.error?.details).toMatchObject({ reason: "policy_violation" })
+    }
+  })
+})
+
+describe("policy gate: read cap, boot line, per-business state, approval preview", () => {
+  it("refuses an assistant (policy_malformed) and warns in the log when the read hits the 200 cap, but only warns a person", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => policy({ id: `pol_${i}`, rule_type: "guideline", params: {} }))
+    const w = world({ policies: many })
+    const r: any = await call(w, ai, 5)
+    expect(r.error.details).toMatchObject({ reason: "policy_check_unavailable", cause: "policy_malformed" })
+    expect(w.warn).toHaveBeenCalledWith(expect.stringContaining("read cap 200"))
+    expect(handler).not.toHaveBeenCalled()
+    expect((await call(w, person, 5)).status).toBe("success")
+    const w2 = world({ policies: many.slice(0, 199) })
+    expect((await call(w2, ai, 5)).status).toBe("success")
+  })
+
+  it("logs a boot line: warn when the global switch is set, info otherwise", () => {
+    const logger = { info: jest.fn(), warn: jest.fn() }
+    logGateBootState(logger, { SEDRA_DISABLE_POLICY_GATE: "1" } as any)
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("DISABLED at boot by SEDRA_DISABLE_POLICY_GATE"))
+    logGateBootState(logger, {} as any)
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("enabled at boot"))
+  })
+
+  it("last-known state is kept per business: a read that showed a policy for A does not decide B's outage", async () => {
+    const w = world({ policies: [policy()] })
+    const ctx = (tenantId: string): any => ({ container: w.c, tenantId, actor: ai, vendorId: null, channel: "mcp", requestId: "r" })
+    await policyGate(ctx("ten_a"), "zz_gate.write", { pct: 5 }) // A: applicable policy
+    w.policies = []
+    await policyGate(ctx("ten_b"), "zz_gate.write", { pct: 5 }) // B: no applicable policy
+    w.storeError = new Error("db down")
+    expect(await policyGate(ctx("ten_a"), "zz_gate.write", { pct: 5 })).toMatchObject({ unavailable: "store_unavailable" })
+    expect(await policyGate(ctx("ten_b"), "zz_gate.write", { pct: 5 })).toBeNull()
+  })
+
+  it("shows the policy warning in the approval preview", async () => {
+    defineCapability({ name: "zz_gate.sens", title: "T", description: "Sensitive checked test write.", action: "sensitive", scope: "catalog:write", minRole: "operator", tenantScoped: true, input: z.object({ pct: z.number() }).strict(), handler, preview: async () => ({ would: "x" }) } as any)
+    ;(RULE_TYPES as any).max_discount_percent.checks.push("zz_gate.sens")
+    registerPolicyAdapter("zz_gate.sens", async (_c, i) => ({ discount_percent: i.pct }))
+    try {
+      const w = world({ policies: [policy({ enforcement: "warn" })] })
+      const r: any = await call(w, ai, 30, { cap: "zz_gate.sens" })
+      expect(r.status).toBe("pending_approval")
+      expect(w.gov.createApprovalRequests).toHaveBeenCalledWith(expect.objectContaining({ preview: expect.objectContaining({ would: "x", policy_warnings: [expect.objectContaining({ policy_id: "pol_1" })] }) }))
+    } finally {
+      const c = (RULE_TYPES as any).max_discount_percent.checks; c.splice(c.indexOf("zz_gate.sens"), 1)
     }
   })
 })
