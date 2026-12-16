@@ -12,3 +12,13 @@ returned to pending by the sweep. A claim that started but has no recorded outco
 `failed` with `result.execution = "uncertain"`, an audit row `approval_execution_uncertain` (visible in `operations.failed`) is
 written, and it is never run again automatically. A claim can be released to pending only while no execution has started.
 Stored outcomes: `executed` = completed, `failed` = failed (`result.execution: "failed"`) or uncertain (`result.execution: "uncertain"`).
+
+Hardening (R3 review): the `result.execution = "started"` marker is one conditional write (still approved, same approver,
+no result yet); if it matches no row (a stalled process whose claim was released and taken by someone else) the capability is
+not invoked and the replay-or-conflict outcome is returned. If the execution or the recording of its outcome throws, the row is
+recorded as failed + uncertain at once instead of staying approved. Every expiry (decision path, `foulad-expire-approvals`,
+`foulad-expire-test-approvals`) is a SQL update guarded by `status = 'pending'`, and the claim refuses an expired request, so
+expiry can never overwrite a claimed approval. The sweep ages a running execution from `result.started_at` and records
+uncertain only for rows whose `result.execution` is `started`. A rejection whose reject hook did not finish (crash after the
+claim) is finished by a retry of the same rejection by the same approver (hooks must be idempotent; marker `result.reject_hook`).
+The sweep does not run reject hooks (they need the approver); those rows are completed by the approver's retry.

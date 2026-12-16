@@ -2,7 +2,8 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { z } from "zod"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { defineCapability } from "../../src/lib/foulad/registry"
-import { decideApproval, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
+import { decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
+import expireApprovals from "../../src/jobs/expire-approvals"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import "../../src/lib/foulad/capabilities"
 
@@ -27,7 +28,24 @@ defineCapability({
     return { done: input.marker }
   },
   onReject: async (_c, _a, input) => {
+    if (input.marker.startsWith("boom")) throw new Error("reject hook failed")
     rejectHook.push(input.marker)
+  },
+} as any)
+// Proposed by an AI client (not human-approval): the requester is rebuilt from the client at decision time.
+defineCapability({
+  name: "test.approval_probe_client",
+  title: "Approval probe (client requester)",
+  description: "Integration-test capability: its requester is rebuilt from the proposing API client.",
+  action: "sensitive",
+  scope: "write",
+  minRole: "manager",
+  tenantScoped: true,
+  mcpExempt: "integration test only",
+  input: z.object({ marker: z.string() }),
+  handler: async (_ctx, input) => {
+    executions.push(input.marker)
+    return { done: input.marker }
   },
 } as any)
 
@@ -45,17 +63,18 @@ medusaIntegrationTestRunner({
       let n = 0
       const person = (id: string) => ({ type: "user" as const, id, scopes: "*" as const, platformAdmin: false, memberships: { [biz.tenant.id]: "owner" as const } })
 
-      const proposal = async () => {
+      const proposal = async (o: any = {}, input: any = {}) => {
         n += 1
         const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
         const marker = `m${n}`
         const apr = await gov.createApprovalRequests({
           tenant_id: biz.tenant.id,
           capability: "test.approval_probe",
-          input: { marker },
+          input: { marker, ...input },
           requested_by_type: "api_client",
           requested_by_id: "apic_it",
           expires_at: new Date(Date.now() + 3600_000),
+          ...o,
         })
         return { id: apr.id as string, marker }
       }
@@ -121,7 +140,9 @@ medusaIntegrationTestRunner({
         const neverStarted = await mk(null)
         const crashed = await mk({ execution: "started", started_at: old.toISOString() })
         const out = await sweepInterruptedApprovals(c())
-        expect(out).toEqual({ released: 1, uncertain: 1 })
+        // Other approved rows (none expected here) must not break the assertion: it is about these two rows.
+        expect(out.released).toBeGreaterThanOrEqual(1)
+        expect(out.uncertain).toBeGreaterThanOrEqual(1)
         // Nothing ran: back to pending, decidable again.
         expect((await statusOf(neverStarted)).status).toBe("pending")
         // An effect may have happened: failed + uncertain, audited, visible in operations.failed, not re-run.
@@ -136,7 +157,9 @@ medusaIntegrationTestRunner({
         await expect(decideApproval(c(), person("user_b"), crashed, "approve")).rejects.toMatchObject({ code: "conflict" })
         expect(executions).toEqual([])
         // A second sweep changes nothing.
-        expect(await sweepInterruptedApprovals(c())).toEqual({ released: 0, uncertain: 0 })
+        await sweepInterruptedApprovals(c())
+        expect((await statusOf(crashed)).result).toMatchObject({ execution: "uncertain" })
+        expect((await statusOf(neverStarted)).status).toBe("pending")
       })
 
       it("a claim is never released to pending once execution has started", async () => {
@@ -150,10 +173,73 @@ medusaIntegrationTestRunner({
       it("an in-flight approval is a conflict (approval_in_progress) for a second decision", async () => {
         const { id } = await proposal()
         const running = decideApproval(c(), person("user_a"), id, "approve")
-        await new Promise((r) => setTimeout(r, 60))
+        // Wait until the claim is visible (status approved) instead of sleeping a fixed time.
+        for (let i = 0; i < 200 && (await statusOf(id)).status !== "approved"; i += 1) await new Promise((r) => setTimeout(r, 10))
+        expect((await statusOf(id)).status).toBe("approved")
         await expect(decideApproval(c(), person("user_a"), id, "approve")).rejects.toMatchObject({ code: "conflict", details: { reason: "approval_in_progress" } })
         await running
         expect(executions).toHaveLength(1)
+      })
+
+      it("the same approver deciding twice at the same moment runs the capability once", async () => {
+        const { id, marker } = await proposal()
+        const res = await Promise.allSettled([decideApproval(c(), person("user_a"), id, "approve"), decideApproval(c(), person("user_a"), id, "approve")])
+        expect(executions).toEqual([marker])
+        expect(res.filter((r) => r.status === "fulfilled" && !(r.value as any).replayed)).toHaveLength(1)
+        for (const r of res) if (r.status === "rejected") expect((r.reason as any).code).toBe("conflict")
+        expect((await statusOf(id)).status).toBe("executed")
+      })
+
+      it("the execution marker is written only by the claimant and only once; otherwise nothing is invoked", async () => {
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        const { id } = await proposal()
+        await gov.updateApprovalRequests({ id, status: "approved", decided_by: "user_b", decided_at: new Date() })
+        // A stalled process of user_a lost the claim (released and taken by user_b): its marker write matches no row.
+        expect(await markExecutionStarted(c(), id, "user_a")).toBe(false)
+        expect(await markExecutionStarted(c(), id, "user_b")).toBe(true)
+        expect(await markExecutionStarted(c(), id, "user_b")).toBe(false)
+        expect((await statusOf(id)).result).toMatchObject({ execution: "started" })
+        expect(executions).toEqual([])
+      })
+
+      it("an expired request is never decided, and the expiry never overwrites a claimed one", async () => {
+        const expired = await proposal({ expires_at: new Date(Date.now() - 1000) })
+        await expect(decideApproval(c(), person("user_a"), expired.id, "approve")).rejects.toMatchObject({ code: "conflict" })
+        expect((await statusOf(expired.id)).status).toBe("expired")
+        // Claimed (approved) with a past expiry, as if the claim won the race against the list: the job leaves it alone.
+        const claimed = await proposal({ expires_at: new Date(Date.now() - 1000) })
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        await gov.updateApprovalRequests({ id: claimed.id, status: "approved", decided_by: "user_a", decided_at: new Date() })
+        const pending = await proposal({ expires_at: new Date(Date.now() - 1000) })
+        await (expireApprovals as any)(c())
+        expect((await statusOf(claimed.id)).status).toBe("approved")
+        expect((await statusOf(pending.id)).status).toBe("expired")
+        expect(executions).toEqual([])
+      })
+
+      it("release paths: a failing requester check or reject hook returns the claim to pending and nothing runs", async () => {
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        const ai = await gov.createApprovalRequests({ tenant_id: biz.tenant.id, capability: "test.approval_probe_client", input: { marker: "gone" }, requested_by_type: "api_client", requested_by_id: "apic_missing", expires_at: new Date(Date.now() + 3600_000) })
+        await expect(decideApproval(c(), person("user_a"), ai.id, "approve")).rejects.toMatchObject({ code: "forbidden" })
+        expect(await statusOf(ai.id)).toMatchObject({ status: "pending", decided_by: null })
+        const boom = await proposal({}, { marker: "boom" })
+        await expect(decideApproval(c(), person("user_a"), boom.id, "reject")).rejects.toThrow(/reject hook failed/)
+        expect(await statusOf(boom.id)).toMatchObject({ status: "pending", decided_by: null })
+        expect(executions).toEqual([])
+      })
+
+      it("a retried rejection finishes a reject hook that never ran, once", async () => {
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        const { id, marker } = await proposal()
+        // Crash after the rejected claim, before the hook: rejected, no hook marker.
+        await gov.updateApprovalRequests({ id, status: "rejected", decided_by: "user_a", decided_at: new Date(Date.now() - 3600_000) })
+        const retry: any = await decideApproval(c(), person("user_a"), id, "reject")
+        expect(retry).toMatchObject({ status: "rejected", replayed: true })
+        expect(rejectHook).toEqual([marker])
+        await decideApproval(c(), person("user_a"), id, "reject")
+        expect(rejectHook).toEqual([marker])
+        expect((await statusOf(id)).result).toMatchObject({ reject_hook: "done" })
+        expect(executions).toEqual([])
       })
     })
   },

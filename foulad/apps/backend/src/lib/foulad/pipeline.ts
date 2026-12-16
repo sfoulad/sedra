@@ -326,21 +326,19 @@ export async function decideApproval(
   const decidedStatus = decision === "approve" ? "approved" : "rejected"
   if (apr.status !== "pending") {
     await resolved()
-    return replayOrConflict(apr, approver.id, decision)
+    return replayDecision(container, apr, approver, decision)
   }
-  if (new Date(apr.expires_at).getTime() < Date.now()) {
-    await gov.updateApprovalRequests({ id: apr.id, status: "expired" })
-    await resolved()
-    throw new FouladError("conflict", "Approval request expired")
-  }
+  if (new Date(apr.expires_at).getTime() < Date.now()) return expiredConflict(container, apr, approver, decision, resolved)
   const decided = { decided_by: approver.id, decided_at: new Date() }
   // Single conditional update: of two simultaneous decisions exactly one wins the claim; the loser gets a conflict
   // (or, for an identical retry by the same approver, the stored outcome) and nothing runs twice.
   const claimed = await claimApproval(container, apr.id, decidedStatus, decided)
   if (!claimed) {
     const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+    // Still pending: the claim was refused by the SQL expiry guard (the request expired since it was read).
+    if (latest?.status === "pending") return expiredConflict(container, latest, approver, decision, resolved)
     await resolved()
-    return replayOrConflict(latest ?? apr, approver.id, decision)
+    return replayDecision(container, latest ?? apr, approver, decision)
   }
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
@@ -353,7 +351,8 @@ export async function decideApproval(
         throw e
       }
     }
-    if (why) await gov.updateApprovalRequests({ id: apr.id, result: { decision_reason: why } })
+    const hookResult = { ...(why ? { decision_reason: why } : {}), ...(onReject ? { reject_hook: "done" } : {}) }
+    if (Object.keys(hookResult).length) await gov.updateApprovalRequests({ id: apr.id, result: hookResult })
     await resolved()
     await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })
     return { id: apr.id, status: "rejected" }
@@ -368,18 +367,62 @@ export async function decideApproval(
   }
   await resolved()
   // From here on a side effect may happen: the claim can no longer be released to pending (see releaseApprovalClaim).
-  await gov.updateApprovalRequests({ id: apr.id, result: { execution: "started", started_at: new Date().toISOString() } })
-  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
-  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
-  return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+  // The marker is one conditional write: if the claim was released and taken by someone else meanwhile (a stalled
+  // process), 0 rows match and the capability is NOT invoked.
+  if (!(await markExecutionStarted(container, apr.id, approver.id))) {
+    const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+    return replayOrConflict(latest ?? apr, approver.id, decision)
+  }
+  try {
+    const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
+    await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
+    return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+  } catch (e) {
+    // The effect may or may not have happened: never leave the row approved. Record it as uncertain (never repeated).
+    await markExecutionUncertain(container, apr.id, "The execution or the recording of its outcome failed. It was not repeated. Check the result in the business records before deciding anything.")
+    throw e
+  }
 }
 
+/** Expires a pending approval (only while it is still pending) and reports the conflict; if it was decided meanwhile, the stored outcome wins. */
+async function expiredConflict(container: Container, apr: any, approver: Actor, decision: "approve" | "reject", resolved: () => Promise<unknown>) {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const res = await pg.raw("update foulad_approval_request set status = 'expired', updated_at = now() where id = ? and status = 'pending' and deleted_at is null returning id", [apr.id])
+  await resolved()
+  if (!(res?.rows?.length ?? 0)) {
+    const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
+    const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+    return replayDecision(container, latest ?? apr, approver, decision)
+  }
+  throw new FouladError("conflict", "Approval request expired")
+}
+
+/** Marks execution started in one conditional write; false when this process no longer holds the claim. */
+export async function markExecutionStarted(container: Container, id: string, approverId: string): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const res = await pg.raw(
+    "update foulad_approval_request set result = ?::jsonb, updated_at = now() where id = ? and status = 'approved' and decided_by = ? and result is null returning id",
+    [JSON.stringify({ execution: "started", started_at: new Date().toISOString() }), id, approverId]
+  )
+  return (res?.rows?.length ?? 0) > 0
+}
+
+/** Best effort: records a started execution whose outcome could not be stored as failed + uncertain. Never throws. */
+async function markExecutionUncertain(container: Container, id: string, message: string) {
+  try {
+    const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+    const outcome = { ok: false, execution: "uncertain", detected_at: new Date().toISOString(), message }
+    await pg.raw("update foulad_approval_request set status = 'failed', result = ?::jsonb || jsonb_build_object('started_at', result->'started_at'), updated_at = now() where id = ? and status = 'approved' and result->>'execution' = 'started'", [JSON.stringify(outcome), id])
+  } catch {
+    // The sweep (expire-approvals job) still finds a started, approved row and records it as uncertain.
+  }
+}
 
 /** Atomically moves a pending approval to its decided status. Returns false when another decision already won. */
 async function claimApproval(container: Container, id: string, status: "approved" | "rejected", decided: { decided_by: string; decided_at: Date }): Promise<boolean> {
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
   const res = await pg.raw(
-    "update foulad_approval_request set status = ?, decided_by = ?, decided_at = ?, updated_at = now() where id = ? and status = 'pending' and deleted_at is null returning id",
+    "update foulad_approval_request set status = ?, decided_by = ?, decided_at = ?, updated_at = now() where id = ? and status = 'pending' and deleted_at is null and (expires_at is null or expires_at > now()) returning id",
     [status, decided.decided_by, decided.decided_at, id]
   )
   return (res?.rows?.length ?? 0) > 0
@@ -404,6 +447,7 @@ export async function sweepInterruptedApprovals(container: Container, o: { grace
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
   const cutoff = new Date((o.now ?? new Date()).getTime() - (o.graceMs ?? 30 * 60_000))
   const stuck = await gov.listApprovalRequests({ status: "approved", decided_at: { $lt: cutoff } }, { take: 200 })
+  const startedAt = (a: any) => { const t = Date.parse(a.result?.started_at ?? ""); return Number.isNaN(t) ? null : t }
   let released = 0
   let uncertain = 0
   for (const a of stuck) {
@@ -412,14 +456,36 @@ export async function sweepInterruptedApprovals(container: Container, o: { grace
       released += 1
       continue
     }
+    // Age a running execution from when it started (not from the decision): a long capability is not uncertain yet.
+    const t = startedAt(a)
+    if (t !== null && t >= cutoff.getTime()) continue
     const outcome = { ok: false, execution: "uncertain", started_at: a.result.started_at ?? null, detected_at: new Date().toISOString(), message: "Execution was interrupted before its outcome was recorded. It was not repeated. Check the result in the business records before deciding anything." }
-    const res = await pg.raw("update foulad_approval_request set status = 'failed', result = ?::jsonb, updated_at = now() where id = ? and status = 'approved'", [JSON.stringify(outcome), a.id])
+    const res = await pg.raw("update foulad_approval_request set status = 'failed', result = ?::jsonb, updated_at = now() where id = ? and status = 'approved' and result->>'execution' = 'started'", [JSON.stringify(outcome), a.id])
     if (!(res?.rowCount ?? 1)) continue
     uncertain += 1
     await writeAudit(container, { actor_type: "system", actor_id: "approval-recovery", tenant_id: a.tenant_id, capability: a.capability, action_class: "sensitive", status: "failed", channel: "admin", error: "approval_execution_uncertain", result_summary: { approval_id: a.id, execution: "uncertain" } })
     await resolveNotificationActions(container, [`approval:${a.id}`])
   }
   return { released, uncertain }
+}
+
+/** A rejected row younger than this may still have its first reject hook running: a retry does not run it concurrently. */
+const REJECT_HOOK_GRACE_MS = 60_000
+
+/**
+ * A retry of a decision. For a rejection by the same approver whose reject hook never finished (a crash between the
+ * rejected claim and the hook), the hook runs again: reject hooks must be idempotent (they check the current state).
+ */
+async function replayDecision(container: Container, apr: any, approver: Actor, decision: "approve" | "reject") {
+  if (decision === "reject" && apr.status === "rejected" && apr.decided_by === approver.id && apr.result?.reject_hook !== "done" && Date.now() - new Date(apr.decided_at ?? 0).getTime() > REJECT_HOOK_GRACE_MS) {
+    const onReject = getCapability(apr.capability)?.onReject
+    if (onReject) {
+      await onReject(container, approver, apr.input, apr.result?.decision_reason ?? null)
+      const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
+      await gov.updateApprovalRequests({ id: apr.id, result: { ...(apr.result ?? {}), reject_hook: "done" } })
+    }
+  }
+  return replayOrConflict(apr, approver.id, decision)
 }
 
 /** The outcome as the first decision returned it: the internal execution markers are dropped, except "uncertain". */
