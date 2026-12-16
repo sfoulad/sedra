@@ -374,20 +374,23 @@ export async function rescheduleBooking(c: Ctx, bookingId: string, actor: string
   // Hold the new time; the booking being moved does not block it (its time is released below).
   const held = await createHold(c, { serviceId: b.service_id, locationId: b.location_id, staffId: o.staffId, startsAt: o.startsAt, customerId: b.customer_id, guest: b.guest ? { name: b.guest.name, email: b.guest.email, phone: b.guest.phone } : null, staffRecorded: isStaffRecorded(b), channel: o.channel, createdBy: actor, excludeBookingId: b.id })
   const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  await knex.transaction(async (trx: any) => {
-    const old = (await trx.raw(`select status from foulad_booking where id = ? for update`, [b.id])).rows[0]
+  // The paid amount and payment status are copied to the new booking, so they are read under the booking's advisory key (the one
+  // every writer of a reservation's paid amount takes: recordPayment, recordRefund, reversePayment, cancelBooking) and not from the
+  // earlier read, which a payment or refund on another instance may have changed meanwhile.
+  await withRefundLock(c.container, bookingRefundKeys(b.id), () => knex.transaction(async (trx: any) => {
+    const old = (await trx.raw(`select status, paid_amount::text as paid_amount, payment_status, payment_mode, payment_collection_id from foulad_booking where id = ? for update`, [b.id])).rows[0]
     if (!["confirmed", "pending_confirmation"].includes(old.status)) throw new FouladError("conflict", "Booking changed while rescheduling")
     // Carry over payment and policy; the new booking takes the old one's status.
     await trx("foulad_booking").where({ id: held.booking.id }).update({
       status: old.status, hold_expires_at: null, rescheduled_from_id: b.id,
-      paid_amount: String(b.paid_amount), raw_paid_amount: raw(b.paid_amount), payment_status: b.payment_status, payment_mode: b.payment_mode,
-      payment_collection_id: b.payment_collection_id, policy_snapshot: JSON.stringify(b.policy_snapshot), guest: b.guest ? JSON.stringify(b.guest) : null,
+      paid_amount: String(old.paid_amount), raw_paid_amount: raw(old.paid_amount), payment_status: old.payment_status, payment_mode: old.payment_mode,
+      payment_collection_id: old.payment_collection_id, policy_snapshot: JSON.stringify(b.policy_snapshot), guest: b.guest ? JSON.stringify(b.guest) : null,
     })
     await trx("foulad_booking").where({ id: b.id }).update({ status: "rescheduled", rescheduled_to_id: held.booking.id, updated_at: new Date() })
     await trx("foulad_booking_allocation").where({ booking_id: b.id, active: true }).update({ active: false, updated_at: new Date() })
     await event(trx, { tenant_id: c.tenantId, booking_id: b.id, type: "status", from_status: old.status, to_status: "rescheduled", actor, data: { to_booking_id: held.booking.id, starts_at: o.startsAt.toISOString() } })
     await event(trx, { tenant_id: c.tenantId, booking_id: held.booking.id, type: "rescheduled_from", to_status: old.status, actor, data: { from_booking_id: b.id } })
-  })
+  }))
   const [nb] = await svc.listBookings({ id: held.booking.id }, { take: 1 })
   await emitStatus(c, b.id, b.status, "rescheduled")
   return { booking: nb, previous_booking_id: b.id }
