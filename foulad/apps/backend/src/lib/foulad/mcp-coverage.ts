@@ -81,6 +81,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "PATCH finance/expenses/[id]": { capability: "finance.expenses.update" }, "POST finance/expenses/[id]": { capability: "finance.expenses.update" },
   "DELETE finance/expenses/[id]": { capability: "finance.expenses.delete" }, "GET finance/expenses/[id]/attachment": { exempt: EX.receipt },
   "POST finance/purchases": { capability: "finance.purchases.invoice" }, "POST finance/purchases/payments": { capability: "finance.purchases.pay" },
+  "POST finance/purchases/returns": { capability: "finance.purchases.return" }, "POST finance/purchases/refunds": { capability: "finance.purchases.refund" }, "POST finance/purchasing/suppliers": { capability: "finance.purchases.suppliers.upsert" },
   "GET finance/invoices": { capability: "finance.invoices.list" }, "GET finance/invoices/[id]": { capability: "finance.invoices.get" }, "GET finance/invoices/[id]/document": { capability: "finance.invoices.document_link" },
   "POST finance/departments": { capability: "finance.departments.upsert" }, "POST finance/cost-centers": { capability: "finance.cost_centers.upsert" }, "POST finance/assets": { capability: "finance.assets.acquire" }, "POST finance/budgets": { capability: "finance.budgets.set" }, "POST finance/bank-accounts": { capability: "finance.bank_accounts.upsert" },
   "POST finance/bank-statements": { capability: "finance.bank_statements.import" }, "POST finance/vat/periods": { capability: "finance.vat.close_period" }, "POST finance/opening-receivables": { capability: "finance.opening_receivables.import" },
@@ -148,6 +149,27 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "office.personalisation.set": "Specialists' names and looks are the merchant's own choice, made in the Sedra app.",
   "website.themes.favourite": "Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get.",
   "office.ai_run.start": "Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app.",
+}
+
+/**
+ * Hand-written "Limitation / exemption" notes for capabilities that are offered to AI (people-only ones carry
+ * `mcpExempt` on the capability or an entry above). The generated docs/mcp-coverage.md prints these; it is never edited
+ * by hand (__tests__/mcp-coverage-doc.unit.spec.ts). Keys must be registered capabilities (checked by the same test).
+ */
+export const COVERAGE_NOTES: Record<string, string> = {
+  "accounting.setup_configure": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
+  "accounting.opening_balances.capture": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
+  "accounting.opening_balances.list": "Release flag erp_sync; opening balances are business data (references are untrusted content)",
+  "finance.bank.clear": "Beta; needs an active ERP binding",
+  "finance.purchases.invoice": "Beta; needs an active ERP binding",
+  "finance.purchases.pay": "Beta; needs an active ERP binding",
+  "finance.purchases.status": "Beta; empty state without an ERP binding",
+  "finance.purchases.suppliers": "Beta; supplier ids for the supplier statement; names are untrusted content",
+  "finance.bank.clearable": "Beta; empty state without an ERP binding; party names are untrusted content",
+  "support.conversations.list": "AI assistants read (machine access).",
+  "support.messages.send": "An AI assistant's call only creates a draft a person sends.",
+  "finance.quotations.pdf": "Assistants read the download link; the PDF download route itself needs manager or owner.",
+  "tax.registration.get": "The registration number is a format check, not verified by the authority.",
 }
 
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */
