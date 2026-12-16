@@ -19,7 +19,7 @@ export default async function () {
     const exempt = CAPABILITY_EXEMPT[c.name] ?? c.mcpExempt
     const mcp = c.humanOnly ? "no (exempt)" : c.humanApproval ? "proposal" : c.action === "sensitive" ? "approval" : "yes"
     const role = `${c.minRole}${c.permission ? ` + ${c.permission} (default ${PERMISSIONS[c.permission].default_min_role})` : ""}`
-    const approval = c.humanApproval ? "AI: approval, runs as the approving person" : c.action === "sensitive" ? "AI: approval" : c.action === "read" ? "-" : "dry_run + idempotency"
+    const approval = c.humanApproval ? "AI: approval, runs as the approving person" : c.action === "sensitive" ? "AI: approval" : c.apiClientApproval ? `AI: approval for ${c.apiClientApproval.reason}; dry_run + idempotency` : c.action === "read" ? "-" : "dry_run + idempotency"
     const tests = suites.filter(([, src]) => src.includes(`"${c.name}"`) || src.includes(`/${c.name}`)).map(([n]) => n)
     const r = routesFor(c.name)
     return `| ${c.name.split(".")[0]} | \`${c.name}\` | yes${r.length ? ` (${r.map((x) => `\`${x}\``).join(", ")})` : " (invoke)"} | yes | ${mcp} | ${role} | ${approval} | ${exempt ?? (c.humanOnly ? "people only" : "-")} | ${tests.join(", ") || "-"} |`

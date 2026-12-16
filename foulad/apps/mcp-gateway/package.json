@@ -9,7 +9,8 @@
     "dev": "wrangler dev --port 8790 --var FOULAD_API_URL:http://localhost:9000 --var PUBLIC_URL:http://localhost:8790",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:unit": "node --test $(ls test/*.test.mjs | grep -v -E '/(mcp-e2e|oauth-flow)\\.test\\.mjs$')"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.4.0",
@@ -23,5 +24,8 @@
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "wrangler": "4.169.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }

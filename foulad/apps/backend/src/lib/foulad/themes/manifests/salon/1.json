@@ -1,0 +1,76 @@
+{
+  "id": "salon",
+  "version": 1,
+  "name": {
+    "en": "Salon and wellness",
+    "ar": "صالون وعناية"
+  },
+  "description": {
+    "en": "Soft editorial look for salons, spas and wellness studios.",
+    "ar": "مظهر ناعم للصالونات والمنتجعات واستوديوهات العناية."
+  },
+  "layout": "editorial",
+  "modules": [
+    "reservations"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "service_list",
+    "booking_cta",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#6B4E3D",
+      "accent": "#C8A27A",
+      "background": "#FBF7F3",
+      "surface": "#FFFFFF",
+      "text": "#2E2420",
+      "muted": "#8A7A70"
+    },
+    "radius": "16px",
+    "font_latin": "Figtree",
+    "font_arabic": "Tajawal"
+  },
+  "variants": {
+    "header": "classic",
+    "hero": "classic",
+    "product_card": "classic",
+    "product_collection": "classic",
+    "category_grid": "classic",
+    "features": "classic",
+    "announcement": "classic"
+  },
+  "limits": {
+    "default_sections_max": 6,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [],
+  "tags": {
+    "industries": [
+      "beauty_salon",
+      "barber",
+      "spa_wellness"
+    ],
+    "collections": [
+      "classic"
+    ]
+  },
+  "min_storefront_variants": 1,
+  "released_at": "2026-11-29"
+}

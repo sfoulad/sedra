@@ -1,0 +1,1 @@
+The platform admin business list (`GET /sedra/app/admin/tenants`) now includes `demo_data` on every row (true for a demonstration business, false once converted), so Sedra HQ can offer demo conversion without opening each business. Additive.

@@ -8,9 +8,13 @@ import { buildDashboard } from "../dashboard"
 import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
 import { findOrderIds } from "../order-queries"
 import { reconcile } from "../reconciliation"
+import { offsetFrom } from "../paging"
 import { getSite, publicSite } from "../website"
+import { availabilityView } from "../website-availability"
+import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
 import { decimalsOf } from "../offline-payments"
+import { withExpenses } from "../expenses"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -70,8 +74,12 @@ function compareByCurrency(cur: any[], prev: any[]) {
 }
 const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
 
-async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units") {
-  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment: "production" }, 2000, 0)
+/**
+ * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
+ * campaign-opportunity job (D6) passes "sandbox" only for test businesses, whose orders are all sandbox orders.
+ */
+export async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units", environment: "production" | "sandbox" = "production") {
+  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, 2000, 0)
   const by = new Map<string, any>()
   const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   for (let i = 0; i < ids.length; i += 200) {
@@ -91,13 +99,24 @@ async function productPerformance(ctx: any, from: Date, to: Date, limit: number,
   return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
 }
 
-async function websiteStatus(c: any, tenantId: string) {
+/** website.status (also read by the campaign-opportunity job for readiness). */
+export async function websiteStatus(c: any, tenantId: string) {
   const site = await getSite(c, tenantId)
   const pub = await publicSite(c, tenantId).catch(() => null)
-  const drafted = JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
+  // The theme customers see is the published version's, not the draft's (site.theme_id is the draft's selection).
+  const [live] = site.published_version ? await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 }) : []
+  const publishedTheme: string | null = live?.theme_id ?? null
+  const themeChanged = !!publishedTheme && publishedTheme !== site.theme_id
+  const drafted = themeChanged || JSON.stringify(site.draft ?? null) !== JSON.stringify(site.published ?? null)
   return {
-    published: !!site.published, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
-    draft_has_unpublished_changes: drafted, theme_id: site.theme_id, url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
+    // published: customers see the website now (false while it is taken offline; published_version is kept).
+    published: !!site.published && !site.unpublished_at, published_version: site.published_version ?? null, published_at: site.published_at ?? null,
+    // theme_id is the DRAFT's theme (kept for existing clients). Additive: published_theme_id is what customers see;
+    // draft_theme_id equals theme_id; theme_change_unpublished is true while the selected theme is not live yet.
+    draft_has_unpublished_changes: drafted, theme_id: site.theme_id, draft_theme_id: site.theme_id, published_theme_id: publishedTheme, theme_change_unpublished: themeChanged,
+    url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
+    // Additive (website.unpublish): live | unpublished (taken offline; the version is kept) | never_published.
+    ...availabilityView(site),
   }
 }
 
@@ -114,7 +133,7 @@ defineCapability({
     const dash = await buildDashboard(ctx.container, ctx.actor, t, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz })
     if (ctx.vendorId) return { period: { ...r, timezone: tz }, attention: dash.attention, counts: dash.counts, note: "Marketplace vendor seats see their own items only." }
     const f = await parseFilters(ctx.container, { from: r.from.toISOString(), to: r.to.toISOString(), timezone: tz }, t.id)
-    const cur = await salesReport(ctx.container, f)
+    const cur = await withExpenses(ctx.container, ctx.actor, t, f, await salesReport(ctx.container, f))
     let previous: any = null
     if (i.compare) {
       const len = r.to.getTime() - r.from.getTime()
@@ -126,6 +145,7 @@ defineCapability({
       period: { label: r.label, from: r.from, to: r.to },
       sales: withAov(cur.summary.by_currency), previous_period: previous,
       by_channel: cur.breakdowns?.by_channel ?? [], by_payment_method: cur.breakdowns?.by_payment_method ?? [], by_category: cur.breakdowns?.by_category ?? [],
+      expenses: cur.expenses,
       top_products: (await productPerformance(ctx, r.from, r.to, 5, "revenue")).products,
       today: dash.today, counts: dash.counts, attention: dash.attention,
       website: await websiteStatus(ctx.container, t.id),
@@ -167,16 +187,20 @@ defineCapability({
   description: "Merchant sales for a period: gross, discounts, refunds, net, shipping, taxes, total, paid and outstanding per currency, a time series (interval), and breakdowns by category, channel, payment method (cash_on_delivery, bank_transfer, tap, …) and payment status. Filters: currency, channel, payment_method, payment_status, category, environment. Same definitions as the Sedra app; merchant money, not Sedra revenue.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
   input: z.object(FinanceFilters).strict(),
-  handler: async (ctx, i) => salesReport(ctx.container, await filtersOf(ctx, i)),
+  handler: async (ctx, i) => {
+    const f = await filtersOf(ctx, i)
+    // Additive: expenses_total and net_before_tax (managers and above; see expenses.ts withExpenses).
+    return withExpenses(ctx.container, ctx.actor, await tenantOf(ctx), f, await salesReport(ctx.container, f))
+  },
 })
 
 defineCapability({
   name: "finance.transactions",
   title: "Sales transactions",
-  description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure.",
+  description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure. Canceled orders and reservations are left out of unpaid filters (not_paid, partially_paid) unless include_canceled is true.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
-  input: z.object({ ...FinanceFilters, limit: z.number().int().min(1).max(200).default(50), sort: z.enum(["created_at", "-created_at", "total", "-total"]).default("-created_at"), cursor: z.string().max(40).optional() }).strict(),
-  handler: async (ctx, i) => salesTransactions(ctx.container, await filtersOf(ctx, i)),
+  input: z.object({ ...FinanceFilters, limit: z.number().int().min(1).max(200).default(50), sort: z.enum(["created_at", "-created_at", "total", "-total"]).default("-created_at"), cursor: z.string().max(40).optional(), include_canceled: z.boolean().optional() }).strict(),
+  handler: async (ctx, i) => salesTransactions(ctx.container, await filtersOf(ctx, i), { includeCanceled: i.include_canceled }),
 })
 
 defineCapability({
@@ -212,12 +236,12 @@ defineCapability({
 defineCapability({
   name: "finance.reconciliation",
   title: "Gateway reconciliation",
-  description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention. Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
+  description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention, newest first. Paged: count is every gateway payment in the period; pass next_cursor back as cursor for the next page (null on the last page). Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
-  input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(40).optional().describe("next_cursor from the previous page") }).strict(),
   handler: async (ctx, i) => {
     const to = i.to ? new Date(i.to) : new Date(), from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
-    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit })
+    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit, offset: offsetFrom(i) })
   },
 })
 
@@ -237,7 +261,7 @@ defineCapability({
 defineCapability({
   name: "website.status",
   title: "Website status",
-  description: "Whether the website is published, its address, theme, last publication and whether the draft has unpublished changes.",
+  description: "Whether the website is published, its address, the theme customers see (published_theme_id) and the draft's theme (theme_id, draft_theme_id; theme_change_unpublished when they differ), last publication, whether the draft has unpublished changes (a theme switch counts), and published_state (live, unpublished = taken offline, never_published).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => websiteStatus(ctx.container, ctx.tenantId!),

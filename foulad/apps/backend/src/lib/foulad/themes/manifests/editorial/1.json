@@ -1,0 +1,116 @@
+{
+  "id": "editorial",
+  "version": 1,
+  "name": {
+    "en": "Editorial",
+    "ar": "تحريري"
+  },
+  "description": {
+    "en": "The product is the story: one tall image, then a rail of products. For abayas, perfume and jewellery.",
+    "ar": "المنتج هو القصة: صورة طولية واحدة ثم شريط منتجات. للعبايات والعطور والمجوهرات."
+  },
+  "layout": "editorial",
+  "modules": [
+    "commerce.physical"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#1F1A1C",
+      "accent": "#6D2E46",
+      "background": "#F6F5F2",
+      "surface": "#FFFFFF",
+      "text": "#1F1A1C",
+      "muted": "#6B6466"
+    },
+    "radius": "0px",
+    "font_latin": "Figtree",
+    "font_arabic": "IBM Plex Sans Arabic",
+    "heading_font": "Fraunces",
+    "heading_font_arabic": "Noto Naskh Arabic",
+    "button_style": "square",
+    "type_scale": "large",
+    "motion": "subtle"
+  },
+  "variants": {
+    "header": "centered",
+    "hero": "image_4x5",
+    "product_card": "editorial",
+    "product_collection": "rail_peek",
+    "category_grid": "rail",
+    "features": "list",
+    "announcement": "slim"
+  },
+  "limits": {
+    "default_sections_max": 5,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [
+    {
+      "type": "hero",
+      "title": {
+        "en": "New collection",
+        "ar": "المجموعة الجديدة"
+      },
+      "layout": "split"
+    },
+    {
+      "type": "product_collection",
+      "limit": 8,
+      "layout": "carousel"
+    },
+    {
+      "type": "split",
+      "title": {
+        "en": "Our story",
+        "ar": "قصتنا"
+      },
+      "image_url": "https://media.sedra.one/placeholder.jpg",
+      "image_side": "start"
+    },
+    {
+      "type": "category_grid",
+      "limit": 8
+    },
+    {
+      "type": "contact",
+      "anchor": "contact",
+      "title": {
+        "en": "Visit or contact us",
+        "ar": "زورونا أو تواصلوا معنا"
+      }
+    }
+  ],
+  "tags": {
+    "industries": [
+      "fashion",
+      "beauty_salon",
+      "spa_wellness",
+      "general_retail"
+    ],
+    "collections": [
+      "new_releases",
+      "editorial"
+    ]
+  },
+  "min_storefront_variants": 2,
+  "released_at": "2026-12-08"
+}

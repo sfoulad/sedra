@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { writeTenantSettingKeys } from "./tenant-settings"
 import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
 import { capturePaymentWorkflow, createOrderPaymentCollectionWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
@@ -6,6 +7,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
+import { currencyDecimals, hasAtMostDecimals } from "./money-precision"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -34,8 +36,7 @@ export const OFFLINE_METHOD_IDS = Object.keys(OFFLINE_METHODS) as OfflineMethod[
 
 type C = any
 const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
-const DEC3 = new Set(["bhd", "kwd", "omr", "jod", "tnd", "lyd", "iqd"])
-export const decimalsOf = (cur: string) => (DEC3.has(cur.toLowerCase()) ? 3 : 2)
+export const decimalsOf = currencyDecimals
 const round = (n: number, cur: string) => Number(n.toFixed(decimalsOf(cur)))
 const EPS = 0.0005
 
@@ -93,8 +94,7 @@ export async function setOfflineMethods(c: C, tenantId: string, patch: Partial<R
     if (m === "cash_in_store" && merged.offer_at_checkout) throw new FouladError("invalid_input", "Cash in store is recorded at the shop, not offered at website checkout")
     next[m] = merged
   }
-  const settings = { ...settingsOf(t), offline_payments: next }
-  await tenants.updateTenants({ id: tenantId, settings })
+  const settings = await writeTenantSettingKeys(c, t.id, { offline_payments: next })
   return offlineMethodsView({ ...t, settings })
 }
 
@@ -140,17 +140,20 @@ export async function assertCheckoutMethod(c: C, tenantId: string, method: strin
 export type Target = { type: "order" | "booking"; id: string }
 type OrderPayment = { id: string; provider_id: string; amount: number; captured: number; refunded: number; canceled: boolean; method: string | null }
 
-async function orderOf(ctx: any, id: string) {
+const ORDER_BALANCE_FIELDS = ["id", "display_id", "status", "currency_code", "total", "sales_channel_id", "is_draft_order", "summary.*",
+  "payment_collections.id", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id",
+  "payment_collections.payments.data", "payment_collections.payments.canceled_at", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount"]
+
+/** The business's own (non-draft) orders among `ids`, in one query. Orders of other businesses are left out. */
+async function ordersOf(ctx: any, ids: string[]) {
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
-  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({
-    entity: "order",
-    fields: ["id", "display_id", "status", "currency_code", "total", "sales_channel_id", "is_draft_order", "summary.*",
-      "payment_collections.id", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.provider_id",
-      "payment_collections.payments.data", "payment_collections.payments.canceled_at", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount"],
-    filters: { id },
-  })
-  const o = data[0] as any
-  if (!o || o.is_draft_order || !scIds.includes(o.sales_channel_id)) throw new FouladError("not_found", "Order not found in this business")
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ORDER_BALANCE_FIELDS, filters: { id: ids } })
+  return (data as any[]).filter((o) => o && !o.is_draft_order && scIds.includes(o.sales_channel_id))
+}
+
+async function orderOf(ctx: any, id: string) {
+  const [o] = await ordersOf(ctx, [id])
+  if (!o) throw new FouladError("not_found", "Order not found in this business")
   return o
 }
 
@@ -165,28 +168,49 @@ async function ledger(c: C, tenantId: string, target: Target) {
   return svc(c).listPaymentRecords({ tenant_id: tenantId, target_type: target.type, target_id: target.id }, { take: 500, order: { created_at: "ASC" } })
 }
 
+/** Balance of an order from the order (with ORDER_BALANCE_FIELDS) and its ledger records (oldest first). */
+function orderBalance(o: any, rec: any[]) {
+  const target: Target = { type: "order", id: o.id }
+  const reversed = rec.filter((r: any) => r.kind === "reversal").reduce((s: number, r: any) => s + Number(r.amount), 0)
+  const offlineRefunds = rec.filter((r: any) => r.kind === "refund").reduce((s: number, r: any) => s + Number(r.amount), 0)
+  const pays = paymentsOf(o)
+  const cur = o.currency_code
+  // Medusa's order summary: current total (after refunds, which lower the order value), money captured,
+  // refunded and still owed. Reversals are corrections: excluded from paid and from refunds.
+  const sm = o.summary ?? {}
+  const v = (k: string) => Number(sm[`raw_${k}`]?.value ?? sm[k] ?? 0)
+  const total = v("current_order_total"), paid = round(v("paid_total") - reversed, cur), refunded = round(v("refunded_total") - reversed, cur)
+  const offline = pays.filter((p) => p.provider_id === OFFLINE_PROVIDER_ID && !p.canceled)
+  return {
+    target, currency_code: cur, total, original_total: v("original_order_total"), paid, refunded,
+    outstanding: Math.max(0, round(v("pending_difference"), cur)), canceled: o.status === "canceled", order: o, payments: pays,
+    awaiting_offline_method: offline.find((p) => p.method)?.method ?? null, records: rec, offline_refunds: offlineRefunds,
+  }
+}
+
+/**
+ * payment_summary (balanceView) for many orders of the business in two queries (orders, then ledger records), the
+ * same figures balanceOf gives one order. Orders not in this business are absent from the map.
+ */
+export async function orderPaymentSummaries(ctx: any, ids: string[]) {
+  const out = new Map<string, ReturnType<typeof balanceView>>()
+  const unique = [...new Set(ids)]
+  if (!unique.length) return out
+  const orders = await ordersOf(ctx, unique)
+  if (!orders.length) return out
+  const rec = await svc(ctx.container).listPaymentRecords({ tenant_id: ctx.tenantId, target_type: "order", target_id: orders.map((o) => o.id) }, { take: null, order: { created_at: "ASC" } })
+  const byOrder = new Map<string, any[]>()
+  for (const r of rec) byOrder.set(r.target_id, [...(byOrder.get(r.target_id) ?? []), r])
+  for (const o of orders) out.set(o.id, balanceView(orderBalance(o, byOrder.get(o.id) ?? [])))
+  return out
+}
+
 /** Balance of an order or reservation: what is due, what was received (net of reversals), and what is outstanding. */
 export async function balanceOf(ctx: any, target: Target) {
   const c = ctx.container
   const rec = await ledger(c, ctx.tenantId, target)
-  const reversed = rec.filter((r: any) => r.kind === "reversal").reduce((s: number, r: any) => s + Number(r.amount), 0)
   const offlineRefunds = rec.filter((r: any) => r.kind === "refund").reduce((s: number, r: any) => s + Number(r.amount), 0)
-  if (target.type === "order") {
-    const o = await orderOf(ctx, target.id)
-    const pays = paymentsOf(o)
-    const cur = o.currency_code
-    // Medusa's order summary: current total (after refunds, which lower the order value), money captured,
-    // refunded and still owed. Reversals are corrections: excluded from paid and from refunds.
-    const sm = o.summary ?? {}
-    const v = (k: string) => Number(sm[`raw_${k}`]?.value ?? sm[k] ?? 0)
-    const total = v("current_order_total"), paid = round(v("paid_total") - reversed, cur), refunded = round(v("refunded_total") - reversed, cur)
-    const offline = pays.filter((p) => p.provider_id === OFFLINE_PROVIDER_ID && !p.canceled)
-    return {
-      target, currency_code: cur, total, original_total: v("original_order_total"), paid, refunded,
-      outstanding: Math.max(0, round(v("pending_difference"), cur)), canceled: o.status === "canceled", order: o, payments: pays,
-      awaiting_offline_method: offline.find((p) => p.method)?.method ?? null, records: rec, offline_refunds: offlineRefunds,
-    }
-  }
+  if (target.type === "order") return { ...orderBalance(await orderOf(ctx, target.id), rec), booking: undefined }
   const [b] = await c.resolve(BOOKING_MODULE).listBookings({ id: target.id, tenant_id: ctx.tenantId }, { take: 1 })
   if (!b) throw new FouladError("not_found", "Reservation not found in this business")
   const cur = b.currency_code, total = Number(b.price), paid = Number(b.paid_amount)
@@ -261,10 +285,10 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   try { return await run } finally { if (locks.get(key) === run) locks.delete(key) }
 }
 
-function assertAmount(amount: number, cur: string) {
+export function assertAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0)) throw new FouladError("invalid_input", "The amount must be more than zero")
-  if (Math.abs(Number(amount.toFixed(d)) - amount) > 1e-9) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
+  if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
 }
 
 async function actorName(c: C, actor: any) {

@@ -1,3 +1,4 @@
+import { reconcileProductListing } from "../participation"
 import crypto from "crypto"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -5,6 +6,7 @@ import {
   createInventoryLevelsWorkflow,
   createProductCategoriesWorkflow,
   createProductsWorkflow,
+  updateProductCategoriesWorkflow,
   deleteProductsWorkflow,
   updateProductsWorkflow,
   updateProductVariantsWorkflow,
@@ -14,15 +16,19 @@ import { TenantScope, tenantCategoryIds, scopedProductIds, assertScopedProduct }
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { assertChangedCurrencyPrecision, assertCurrencyPrecision, moneyInput } from "../money-precision"
 import { listingStatus, stockState, variantStock } from "../catalog-extras"
+import { assertUsage, withUsageLock } from "../usage-limits"
+import { assertIdentifiersUnique, assertNoDuplicateWithinRequest, identifierShape, splitIdentifiers, variantIdentifierView, variantsHoldingCode, withIdentifierLock } from "../variant-identifiers"
 
 const money = z.number().nonnegative().max(1_000_000).describe("Amount in major units, e.g. 12.5 = 12.500 BHD")
 const handle = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(120)
 
 const PRODUCT_FIELDS = [
-  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "created_at", "updated_at",
+  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "created_at", "updated_at", "metadata",
   "categories.id", "categories.name",
   "variants.id", "variants.title", "variants.sku", "variants.manage_inventory",
+  "variants.metadata", "variants.barcode", "variants.ean", "variants.upc", "variants.weight", "variants.length", "variants.width", "variants.height", "variants.hs_code", "variants.origin_country", "variants.thumbnail",
   "variants.prices.amount", "variants.prices.currency_code",
   "images.id", "images.url", "images.rank", "options.id", "options.title", "options.values.id", "options.values.value",
   "variants.options.id", "variants.options.value", "variants.options.option.title",
@@ -54,13 +60,26 @@ async function enrich(ctx: any, rows: any[]) {
   })
 }
 
+function productThumbnailUrl(p: any): string | null {
+  if (typeof p.thumbnail === "string" && p.thumbnail) return p.thumbnail
+  const first = [...(p.images ?? [])].sort((a: any, b: any) => (a.rank ?? 0) - (b.rank ?? 0)).find((i: any) => typeof i.url === "string" && i.url)
+  return first?.url ?? null
+}
+
 function view(p: any) {
   return {
     id: p.id, title: p.title, subtitle: p.subtitle, handle: p.handle, status: p.status,
     description: p.description, thumbnail: p.thumbnail,
+    // Additive: a stable image for lists. The product thumbnail, else its first image (by rank), else null.
+    thumbnail_url: productThumbnailUrl(p),
+    // Additive: the Arabic texts the business saved (null when none).
+    title_ar: typeof p.metadata?.title_ar === "string" && p.metadata.title_ar.trim() ? p.metadata.title_ar : null, description_ar: typeof p.metadata?.description_ar === "string" && p.metadata.description_ar.trim() ? p.metadata.description_ar : null,
     categories: (p.categories ?? []).map((c: any) => ({ id: c.id, name: c.name })),
     variants: (p.variants ?? []).map((v: any) => ({
       id: v.id, title: v.title, sku: v.sku, manage_inventory: v.manage_inventory,
+      ...variantIdentifierView(v),
+      // Additive: the variant's own image when it has one, else the product's stable thumbnail_url.
+      thumbnail_url: v.thumbnail || productThumbnailUrl(p),
       prices: (v.prices ?? []).map((pr: any) => ({ amount: Number(pr.amount), currency_code: pr.currency_code })),
     })),
     updated_at: p.updated_at,
@@ -94,6 +113,7 @@ defineCapability({
     category_id: z.string().optional(),
     stock: z.enum(["in_stock", "low_stock", "out_of_stock"]).optional().describe("low_stock = 1 to 5 left in some variant, or any variant out"),
     channel: z.enum(["website", "marketplace"]).optional().describe("marketplace = products published in a marketplace"),
+    barcode: z.string().trim().min(1).max(64).optional().describe("Find the product and variant with this scanned code (barcode, EAN or UPC, exact match, this business only)"),
     limit: z.number().int().min(1).max(100).default(20),
     offset: z.number().int().min(0).default(0),
   }).strict(),
@@ -105,16 +125,28 @@ defineCapability({
       ids = ids.filter((id) => l.get(id)?.status === "published")
       if (!ids.length) return { products: [], count: 0 }
     }
+    let matched: Map<string, { variant_id: string; field: string }[]> | null = null
+    if (input.barcode) {
+      const own = new Set(ids)
+      matched = new Map()
+      for (const h of await variantsHoldingCode(ctx.container, input.barcode)) {
+        if (!own.has(h.product_id)) continue
+        matched.set(h.product_id, [...(matched.get(h.product_id) ?? []), { variant_id: h.id, field: h.field }])
+      }
+      ids = [...matched.keys()]
+      if (!ids.length) return { products: [], count: 0 }
+    }
+    const withMatches = (rows: any[]) => (matched ? rows.map((p) => ({ ...p, matched_variants: matched!.get(p.id) ?? [] })) : rows)
     const query = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
     const filters = { id: ids, ...(input.q ? { q: input.q } : {}), ...(input.status ? { status: input.status } : {}), ...(input.category_id ? { categories: { id: input.category_id } } : {}) } as any
     if (input.stock) {
       // Stock is computed per business location, so this filter is applied after loading (up to 500 products).
       const { data } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters, pagination: { take: 500, skip: 0, order: { updated_at: "DESC" } } })
       const all = (await enrich(ctx, data)).filter((p: any) => p.stock_state === input.stock || (input.stock === "low_stock" && p.stock_state === "low_stock"))
-      return { products: all.slice(input.offset, input.offset + input.limit), count: all.length }
+      return { products: withMatches(all.slice(input.offset, input.offset + input.limit)), count: all.length }
     }
     const { data, metadata } = await query.graph({ entity: "product", fields: PRODUCT_FIELDS, filters, pagination: { take: input.limit, skip: input.offset, order: { updated_at: "DESC" } } })
-    return { products: await enrich(ctx, data), count: metadata?.count ?? data.length }
+    return { products: withMatches(await enrich(ctx, data)), count: metadata?.count ?? data.length }
   },
 })
 
@@ -155,6 +187,7 @@ const createInput = z.object({
     sku: z.string().max(64).optional(),
     price: money,
     initial_stock: z.number().int().min(0).max(1_000_000).default(0),
+    ...identifierShape,
   })).min(1).max(50),
 }).strict()
 
@@ -162,17 +195,27 @@ defineCapability({
   name: "catalog.products.create",
   vendorAware: true,
   title: "Create a product",
-  description: "Creates a product in the selected business with one or more variants priced in the business currency, attaches it to the business's sales channel and seeds stock at the business's stock locations. Supports dry_run. Defaults to draft.",
+  description: "Creates a product in the selected business with one or more variants priced in the business currency, attaches it to the business's sales channel and seeds stock at the business's stock locations. Supports dry_run. Defaults to draft. Creating it as published by an AI assistant or integration only creates an approval request for a manager or owner.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
   tenantScoped: true,
   input: createInput,
-  preview: async (ctx, input) => ({
-    will_create: { title: input.title, status: input.status, variants: input.variants.map((v) => ({ title: v.title, sku: v.sku, price: v.price, currency: "tenant default" })) },
-    sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
-  }),
-  handler: async (ctx, input) => {
+  // Publishing makes its prices visible to customers at once (create-then-swap, MCP-S-02 review). Drafts stay free.
+  apiClientApproval: { reason: "creating a product as published", when: (_ctx, i) => i.status === "published" },
+  preview: async (ctx, input) => {
+    const currency = await tenantCurrency(ctx.container, ctx.tenantId!)
+    for (const v of input.variants) assertCurrencyPrecision(v.price, currency, "price")
+    return {
+      will_create: { title: input.title, status: input.status, variants: input.variants.map((v) => ({ title: v.title, sku: v.sku, price: v.price, currency: "tenant default" })) },
+      sales_channels: await TenantScope.salesChannelIds(ctx.container, ctx.tenantId!),
+    }
+  },
+  // limits.products: checked and created under one per-business lock, so concurrent creates cannot pass the limit.
+  handler: async (ctx, input) => withUsageLock(ctx.container, ctx.tenantId!, "products", () => withIdentifierLock(ctx.container, ctx.tenantId!, async () => {
+    await assertUsage(ctx.container, ctx.tenantId!, "products")
+    assertNoDuplicateWithinRequest(input.variants)
+    for (const v of input.variants) await assertIdentifiersUnique(ctx.container, ctx.tenantId!, v, undefined, !!ctx.vendorId)
     const c = ctx.container
     const [scIds, locIds, catIds, currency] = await Promise.all([
       TenantScope.salesChannelIds(c, ctx.tenantId!),
@@ -180,6 +223,7 @@ defineCapability({
       tenantCategoryIds(c, ctx.tenantId!),
       tenantCurrency(c, ctx.tenantId!),
     ])
+    for (const v of input.variants) assertCurrencyPrecision(v.price, currency, "price")
     for (const id of input.category_ids) if (!catIds.includes(id)) throw new FouladError("not_found", `Category ${id} not found in this business`)
     const fulfillment = c.resolve(Modules.FULFILLMENT)
     const [profile] = await fulfillment.listShippingProfiles({ type: "default" }, { take: 1 })
@@ -212,6 +256,7 @@ defineCapability({
             title: v.title,
             sku: v.sku,
             manage_inventory: true,
+            ...(({ native, metadata }) => ({ ...native, ...(metadata ? { metadata } : {}) }))(splitIdentifiers(v)),
             options: { Variant: v.title },
             prices: [{ amount: v.price, currency_code: currency }],
           })),
@@ -235,15 +280,18 @@ defineCapability({
       locIds.forEach((loc, i) => levels.push({ inventory_item_id: item, location_id: loc, stocked_quantity: i === 0 ? spec?.initial_stock ?? 0 : 0 }))
     }
     if (levels.length) await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: levels } })
+    // product.created fires before the tenant link exists, so an approved marketplace participant's new published
+    // product is listed here (the subscriber covers later changes). Never fails the create.
+    if (product.status === "published") await reconcileProductListing(c, product.id, ctx.tenantId).catch(() => undefined)
     return { id: product.id, handle: product.handle, status: product.status, variants: vars.map((v: any) => ({ id: v.id, title: v.title })) }
-  },
+  })),
 })
 
 defineCapability({
   name: "catalog.products.update",
   vendorAware: true,
   title: "Update a product",
-  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update.",
+  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update. Publishing a draft by an AI assistant or integration only creates an approval request for a manager or owner.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
@@ -255,10 +303,17 @@ defineCapability({
     description: z.string().max(5000).optional(),
     description_ar: z.string().max(5000).optional(),
     status: z.enum(["draft", "published"]).optional(),
-    thumbnail: z.url().optional(),
+    thumbnail: z.url().nullable().optional().describe("null removes the thumbnail"),
     images: z.array(z.url().refine((u) => u.startsWith("https://"), "Only https URLs")).max(20).optional().describe("Full ordered image list (replaces the current images); upload with POST /businesses/{t}/media"),
     category_ids: z.array(z.string()).max(10).optional(),
   }).strict(),
+  // Publishing a draft shows its prices to customers (create-then-swap, MCP-S-02 review).
+  apiClientApproval: { reason: "publishing a product", when: async (ctx, i) => {
+    if (i.status !== "published") return false
+    await assertScopedProduct(ctx, i.id)
+    const [p] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: i.id }, { select: ["id", "status"], take: 1 })
+    return p?.status !== "published"
+  } },
   preview: async (ctx, input) => {
     await assertScopedProduct(ctx, input.id)
     return { will_update: input }
@@ -302,7 +357,7 @@ defineCapability({
 })
 
 const priceChanges = z.object({
-  changes: z.array(z.object({ variant_id: z.string(), amount: money })).min(1).max(500),
+  changes: z.array(z.object({ variant_id: z.string(), amount: z.union([money, z.string().trim().min(1).max(40)]).describe("Amount in major units: a JSON number or an exact decimal string such as \"12.345\"") })).min(1).max(500),
 }).strict()
 
 async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
@@ -314,7 +369,12 @@ async function priceDiff(ctx: any, input: z.infer<typeof priceChanges>) {
     const v = data.find((d: any) => d.id === ch.variant_id)
     if (!v || !productIds.includes(v.product_id)) throw new FouladError("not_found", `Variant ${ch.variant_id} not found in this business`)
     const old = v.prices?.find((p: any) => p.currency_code === currency)
-    return { variant_id: v.id, product: v.product?.title, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: ch.amount, prices: v.prices }
+    // Only a changed amount is checked; a stored price that exceeds the precision is shown as it is, never rewritten.
+    // A decimal string is parsed exactly (too_many_decimals, never rounded).
+    const amount = typeof ch.amount === "string" ? moneyInput(ch.amount, currency, "amount", { allowZero: true })! : ch.amount
+    if (typeof amount === "number" && amount > 1_000_000) throw new FouladError("invalid_input", "The amount is too large", { reason: "amount_too_large", field: "amount" })
+    assertChangedCurrencyPrecision(amount, old ? Number(old.amount) : null, currency, "amount")
+    return { variant_id: v.id, product: v.product?.title, variant: v.title, currency_code: currency, old_amount: old ? Number(old.amount) : null, new_amount: amount, prices: v.prices }
   })
 }
 
@@ -387,5 +447,39 @@ defineCapability({
     })
     await linkToTenant(c, t.id, Modules.PRODUCT, "product_category_id", [result[0].id])
     return { id: result[0].id, name: result[0].name, handle: result[0].handle }
+  },
+})
+
+defineCapability({
+  name: "catalog.categories.update",
+  title: "Update a category",
+  description: "Renames a product category of the selected business, sets its Arabic name, or shows or hides it. The handle and parent stay as they are. Other keys in the category's metadata are kept.",
+  action: "write",
+  scope: "catalog:write",
+  minRole: "operator",
+  tenantScoped: true,
+  input: z.object({
+    id: z.string(),
+    name: z.string().min(1).max(120).optional(),
+    name_ar: z.string().max(120).nullable().optional(),
+    is_active: z.boolean().optional(),
+  }).strict().refine((i) => i.name !== undefined || i.name_ar !== undefined || i.is_active !== undefined, { message: "Nothing to update" }),
+  handler: async (ctx, input) => {
+    const c = ctx.container
+    if (!(await tenantCategoryIds(c, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Category not found in this business")
+    const [cur] = await c.resolve(Modules.PRODUCT).listProductCategories({ id: [input.id] }, { take: 1 })
+    if (!cur) throw new FouladError("not_found", "Category not found in this business")
+    const update: Record<string, any> = {}
+    if (input.name !== undefined) update.name = input.name
+    if (input.is_active !== undefined) update.is_active = input.is_active
+    if (input.name_ar !== undefined) {
+      const metadata = { ...((cur as any).metadata ?? {}) }
+      if (input.name_ar === null || input.name_ar === "") delete metadata.name_ar
+      else metadata.name_ar = input.name_ar
+      update.metadata = metadata
+    }
+    const { result } = await updateProductCategoriesWorkflow(c).run({ input: { selector: { id: input.id }, update } as any })
+    const r: any = Array.isArray(result) ? result[0] : result
+    return { id: input.id, name: r?.name ?? update.name ?? (cur as any).name, name_ar: r?.metadata?.name_ar ?? update.metadata?.name_ar ?? (cur as any).metadata?.name_ar ?? null, is_active: r?.is_active ?? update.is_active ?? (cur as any).is_active }
   },
 })

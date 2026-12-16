@@ -1,3 +1,4 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { memberPermissions } from "../permissions"
@@ -12,8 +13,9 @@ import { maskEmail } from "../redact"
 import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
-import { salesByChannel } from "../participation"
+import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
+import { assertQaActorMayAct } from "../qa-scope"
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
@@ -60,6 +62,48 @@ defineCapability({
     }))
   },
 })
+
+/**
+ * Admitting a business that applied to the marketplace, from the Approvals list. Every application files one approval
+ * request on the marketplace (participation.ts fileParticipationApproval); approving it runs this as the approving
+ * person (an operator manager or a platform administrator), rejecting it rejects the application. People only.
+ */
+defineCapability({
+  name: PARTICIPATION_APPROVAL_CAPABILITY,
+  title: "Admit a business to the marketplace (approval)",
+  description: "Admits a business that applied to sell in this marketplace. Its published products are then listed automatically. Decided by a person in the Sedra app.",
+  action: "sensitive",
+  scope: "catalog:write",
+  minRole: "manager",
+  tenantScoped: true,
+  humanOnly: true,
+  humanApproval: true,
+  mcpExempt: "Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app.",
+  input: z.object({ participation_id: z.string().min(1).max(64), commission_rate: z.number().min(0).max(50).optional() }).strict(),
+  preview: async (ctx, input) => {
+    const p = await participationOfMarketplace(ctx, input.participation_id)
+    const [m] = await ctx.container.resolve(TENANT_MODULE).listTenants({ id: p.merchant_tenant_id }, { take: 1 })
+    return { participation_id: p.id, business: m ? { id: m.id, handle: m.handle, name: m.name } : null, status: p.status, commission_rate: input.commission_rate ?? p.commission_rate ?? 10 }
+  },
+  handler: async (ctx, input) => {
+    await assertMarketplace(ctx)
+    const p = await participationOfMarketplace(ctx, input.participation_id)
+    const r = await decideParticipation(ctx.container, ctx.actor, p.id, { approve: true, commission_rate: input.commission_rate ?? (p.commission_rate != null ? Number(p.commission_rate) : undefined) })
+    return { participation_id: r.id, status: r.status, vendor_id: r.vendor_id, commission_rate: r.commission_rate }
+  },
+  onReject: async (container, approver, input, reason) => {
+    const [p] = await container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: input.participation_id }, { take: 1 })
+    // Already decided or withdrawn some other way: nothing left to reject.
+    if (!p || p.status !== "pending") return
+    await decideParticipation(container, approver, p.id, { approve: false, ...(reason ? { note: reason } : {}) })
+  },
+})
+
+async function participationOfMarketplace(ctx: any, id: string) {
+  const [p] = await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id, marketplace_tenant_id: ctx.tenantId }, { take: 1 })
+  if (!p) throw new FouladError("not_found", "Application not found in this marketplace")
+  return p
+}
 
 defineCapability({
   name: "marketplace.vendors.set_status",
@@ -197,6 +241,8 @@ defineCapability({
     if (!vendorId && input.vendor_id) vendorId = (await vendorOfTenant(ctx, input.vendor_id)).id
     if (ctx.vendorId && input.vendor_id && input.vendor_id !== ctx.vendorId) throw new FouladError("forbidden", "You can only invite into your own vendor")
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    // QA scope (qa-scope.ts): a QA session or test identity invites only into a QA business.
+    await assertQaActorMayAct(ctx.container, ctx.actor, t, "invitations.create")
     // Plan limit (limits.staff): business team members plus pending invitations. Vendor seats belong to vendors.
     if (!vendorId) { const u = await staffUsage(ctx.container, t.id); await assertWithinLimit(ctx.container, t.id, "staff", u.members + u.pending) }
     const { code, hash } = generateInviteCode()
@@ -204,6 +250,8 @@ defineCapability({
       code_hash: hash, email: input.email?.toLowerCase() ?? null, tenant_id: t.id, vendor_id: vendorId, role: input.role,
       expires_at: new Date(Date.now() + 7 * 864e5), invited_by: ctx.actor.id,
     })
+    // A signed-in invitee picks this up on their next /me or session refresh, not after the "none" cache expires.
+    await require("../app-auth").forgetNoPendingInvitations(ctx.container, inv.email)
     return {
       invitation_id: inv.id, code, expires_at: inv.expires_at, business: t.name, role: input.role, vendor_id: vendorId,
       share_text: { en: `You're invited to ${t.name} on Sedra. Open the Sedra app, sign in with Apple or Google and enter code ${code}.`, ar: `تمت دعوتك إلى ${t.name} على سيدرا. افتح تطبيق سيدرا وسجّل الدخول عبر Apple أو Google ثم أدخل الرمز ${code}.` },
@@ -268,7 +316,7 @@ defineCapability({
     await svc.deleteTenantMembers(m.id)
     // AI connections this person authorized for the business stop with their access.
     const { revokeConnectionsAuthorizedBy } = require("../ai-connections")
-    const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed")
+    const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed", ctx.actor)
     return { removed: m.id, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
@@ -298,7 +346,7 @@ defineCapability({
     await svc.updateTenantMembers({ id: m.id, role: input.role })
     // Only owners may connect AI assistants: a former owner's connections for this business stop.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("../ai-connections")
-    const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed") : { revoked: [], detached: [] }
+    const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed", ctx.actor) : { revoked: [], detached: [] }
     return { member_id: m.id, role: input.role, previous_role: previousRole, changed: true, ai_connections_disconnected: ai.revoked.length + ai.detached.length }
   },
 })
@@ -332,7 +380,7 @@ defineCapability({
     const toFulfill = open.filter((o: any) => o.status !== "canceled" && ["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status))
     const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })
     const gov = ctx.container.resolve("foulad_agent_governance")
-    const [, pending] = await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 })
+    const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
     const top: Record<string, number> = {}
     for (const o of yesterday.rows) for (const i of o.items ?? []) top[i.title] = (top[i.title] ?? 0) + Number(i.quantity)
     const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null)

@@ -115,12 +115,16 @@ export async function resolveAddress(c: C, raw: string) {
   return { tenantId: o.site.tenant_id as string, address: o.site.address as string, redirect_to: o.alias ? o.site.address : null }
 }
 
-/** The business's public website URL: its primary active custom domain, else its sedra.one address. */
-export async function websiteUrl(c: C, tenantId: string) {
+/**
+ * The business's public website URL: its primary active custom domain, else its sedra.one address.
+ * Pass `tenant` when the caller has already loaded the tenant row in this request, to avoid reading it again.
+ */
+export async function websiteUrl(c: C, tenantId: string, tenant?: any) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [primary] = await svc.listDomains({ tenant_id: tenantId, is_primary: true, status: "active" }, { take: 1 })
   if (primary) return `https://${primary.hostname}`
-  if (isSedraMarketplace(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId))) return SEDRA_MARKETPLACE_URL
+  const t = tenant && tenant.id === tenantId ? tenant : await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+  if (isSedraMarketplace(t)) return SEDRA_MARKETPLACE_URL
   const [site] = await svc.listWebsites({ tenant_id: tenantId }, { take: 1 })
   return site?.address ? addressUrl(site.address) : null
 }

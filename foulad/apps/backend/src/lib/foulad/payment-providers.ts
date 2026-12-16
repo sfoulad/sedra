@@ -9,6 +9,8 @@
  *                 confirms it (requirements lists what is outstanding).
  * No gateway is assumed to support split payments; marketplace payouts are reported, not split.
  */
+import { benefitCheckoutBlocked } from "./gateways/benefit"
+
 export type ProviderField = {
   key: string
   label: { en: string; ar: string }
@@ -31,8 +33,12 @@ export type ProviderDef = {
   /** Medusa provider ids per mode for gateway integrations. */
   medusa_provider_ids?: { sandbox: string; live: string }
   implementation?: "available" | "implemented_pending_verification"
-  /** Additive: set while checkout must not offer this provider (credentials can still be saved and verified). */
+  /** Additive: set while checkout must not offer this provider in ANY mode (credentials can still be saved and verified). */
   checkout_blocked?: string
+  /** Additive: per-mode checkout gate (reason code) for providers open in one mode only. */
+  checkout_blocked_modes?: Partial<Record<"sandbox" | "live", string>>
+  /** Additive: configuration state shown with sandbox accounts (e.g. what the provider still has to confirm). */
+  sandbox_state?: { code: string; message: { en: string; ar: string } }
   requirements?: { en: string; ar: string }[]
   supports: { refunds: boolean; partial_refunds: boolean; webhooks: boolean; saved_cards: boolean; split_payments: false }
   fields: ProviderField[]
@@ -66,10 +72,18 @@ export const PROVIDERS: ProviderDef[] = [
     id: "benefit", name: "BENEFIT Payment Gateway", country: ["BH"], currencies: ["BHD"], methods: ["debit_card"], integration: "planned",
     modes: ["sandbox", "live"], needs_account: true, medusa_provider_id: null,
     medusa_provider_ids: { sandbox: "pp_benefit-sandbox_sedra", live: "pp_benefit_sedra" }, implementation: "implemented_pending_verification",
-    // No server-side payment confirmation yet (security review B1), so checkout never offers BENEFIT.
-    checkout_blocked: "benefit_server_confirmation_pending",
-    requirements: [{ en: "BENEFIT merchant kit and test terminal (tranportal id, password, resource key) to confirm the message format", ar: "حزمة التاجر ومحطة الاختبار من BENEFIT لتأكيد صيغة الرسائل" }, { en: "Server-side payment confirmation (BENEFIT inquiry) before BENEFIT can be offered at checkout", ar: "تأكيد الدفع من الخادم (استعلام BENEFIT) قبل عرض BENEFIT عند الدفع" },{ en: "BENEFIT approval for live payments", ar: "موافقة BENEFIT على الدفع الفعلي" }],
-    supports: { refunds: true, partial_refunds: true, webhooks: false, saved_cards: false, split_payments: false },
+    // Per-mode gates from the adapter (BENEFIT_CHECKOUT): sandbox open for authorized testing, live closed.
+    checkout_blocked_modes: Object.fromEntries((["sandbox", "live"] as const).map((m) => [m, benefitCheckoutBlocked(m)]).filter(([, r]) => r)),
+    sandbox_state: {
+      code: "awaiting_benefit_test_terminal_confirmation",
+      message: {
+        en: "Sandbox checkout is enabled for testing. Payments are confirmed only by Sedra's server-side inquiry to BENEFIT, whose format still awaits confirmation on BENEFIT's test terminal.",
+        ar: "الدفع التجريبي مفعّل للاختبار. لا يُؤكَّد الدفع إلا باستعلام خادم Sedra لدى BENEFIT، وما زالت صيغة الاستعلام بانتظار التأكيد على محطة الاختبار لدى BENEFIT.",
+      },
+    },
+    requirements: [{ en: "Confirmation of the payment inquiry (action 8) on BENEFIT's test terminal", ar: "تأكيد استعلام الدفع (الإجراء 8) على محطة الاختبار لدى BENEFIT" }, { en: "Owner approval and BENEFIT approval for live payments", ar: "موافقة المالك وموافقة BENEFIT على الدفع الفعلي" }],
+    // Refunds go through BENEFIT's merchant portal for now (API refunds are a separate BENEFIT certification).
+    supports: { refunds: false, partial_refunds: false, webhooks: false, saved_cards: false, split_payments: false },
     fields: [
       f("tranportal_id", "Tranportal ID", "معرف ترانسبورتال", false, true, { pattern: "^[A-Za-z0-9]{3,40}$" }),
       f("tranportal_password", "Tranportal password", "كلمة مرور ترانسبورتال", true),
@@ -95,6 +109,10 @@ export const PROVIDERS: ProviderDef[] = [
 ]
 
 export const providerOf = (id: string) => PROVIDERS.find((p) => p.id === id)
+
+/** Why checkout may not offer this provider in this mode, or null when it may. */
+export const checkoutBlockedFor = (def: ProviderDef | undefined, mode: string): string | null =>
+  def?.checkout_blocked ?? def?.checkout_blocked_modes?.[mode as "sandbox" | "live"] ?? null
 
 /** Public form metadata (no internal fields). */
 export const catalog = () =>

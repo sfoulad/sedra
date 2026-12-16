@@ -1,0 +1,1 @@
+Accounting: businesses can import opening receivables for orders placed before their books started (`finance.opening_receivables.import`, dry run first), and refunds and chargebacks of such orders inside the books are now sent to accounting instead of waiting for reconciliation. Beta.

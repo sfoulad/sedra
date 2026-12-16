@@ -69,25 +69,20 @@ export const DEMO_TENANTS = [
     promo: { code: "KHATT15", type: "percentage" as const, value: 15 },
   },
   {
-    handle: "noqat",
-    name: "Noqat",
-    default_locale: "ar" as const,
-    domains: [],
-    theme: { colors: { primary: "#5B2A86", accent: "#F25F5C", background: "#FFFFFF", surface: "#F7F3FB", text: "#1B1B1B", muted: "#6B6B6B" } },
-    content: {},
-    categories: [{ key: "gift", name: "Gift Cards", name_ar: "بطاقات الهدايا" }],
-    products: [{ handle: "noqat-gift-10", title: "Gift Card 10 BHD", title_ar: "بطاقة هدية ١٠ د.ب", cat: "gift", price: 10, stock: 100, color: "#5B2A86", description: "Demo product.", description_ar: "منتج تجريبي." }],
-    promo: null,
-  },
-  {
-    handle: "arab-backup",
-    name: "Arab Backup",
+    // The second single-mode permanent QA business (owner decision 2026-11-30). In production it belongs to Sedra-App;
+    // locally it is synthetic and serves as the suites' isolation partner. noqat and arab-backup are real Foulad
+    // businesses: never seeded or used by suites.
+    handle: "qa-sedra-app-1",
+    name: "QA Sedra App One (automated tests)",
     default_locale: "en" as const,
     domains: [],
     theme: { colors: { primary: "#0E7C66", accent: "#FFB703", background: "#FFFFFF", surface: "#F1F7F5", text: "#102A26", muted: "#5E7A74" } },
     content: {},
-    categories: [{ key: "plans", name: "Backup Plans", name_ar: "خطط النسخ الاحتياطي" }],
-    products: [{ handle: "backup-100gb", title: "Cloud Backup 100 GB / month", title_ar: "نسخ احتياطي سحابي ١٠٠ جيجابايت / شهر", cat: "plans", price: 1.9, stock: 1000, color: "#0E7C66", description: "Demo product.", description_ar: "منتج تجريبي." }],
+    categories: [{ key: "books", name: "Books", name_ar: "كتب" }, { key: "gifts", name: "Gifts", name_ar: "هدايا" }],
+    products: [
+      { handle: "test-notebook", title: "Test Notebook", title_ar: "دفتر اختبار", cat: "books", price: 2.5, stock: 20, color: "#0E7C66", description: "Test fixture product.", description_ar: "منتج اختبار." },
+      { handle: "test-gift-box", title: "Test Gift Box", title_ar: "علبة هدايا اختبار", cat: "gifts", price: 7.0, stock: 20, color: "#FFB703", description: "Test fixture product.", description_ar: "منتج اختبار." },
+    ],
     promo: null,
   },
 ]
@@ -98,7 +93,7 @@ export const DEMO_MARKETPLACE = {
   name: "Sedra Marketplace",
   default_locale: "en" as const,
   domains: [],
-  theme: { colors: { primary: "#7A1F3D", accent: "#E8B04B", background: "#FFFDF9", surface: "#FFFFFF", text: "#24111A", muted: "#7B6670" }, layout: "grid", logo_text: { en: "Sedra Marketplace", ar: "سوق سدرة" } },
+  theme: { colors: { primary: "#7A1F3D", accent: "#E8B04B", background: "#FFFDF9", surface: "#FFFFFF", text: "#24111A", muted: "#7B6670" }, layout: "grid", logo_text: { en: "Sedra Marketplace", ar: "سوق سيدرا" } },
   content: { hero_title: { en: "Local makers, one basket", ar: "صنّاع محليون في سلة واحدة" } },
   vendors: [
     {
@@ -148,4 +143,4 @@ export const QA_MARKETPLACE = {
 }
 
 /** Businesses that exist only for automated tests and demonstrations (flagged settings.test_business). */
-export const TEST_BUSINESS_HANDLES = ["qa-shop", "qa-market", "noqat", "arab-backup"]
+export const TEST_BUSINESS_HANDLES = ["qa-shop", "qa-market", "qa-sedra-app-1"]

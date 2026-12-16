@@ -1,0 +1,168 @@
+{
+  "tool": "axe-core via @axe-core/playwright 4.10.2",
+  "device": "iPhone 13",
+  "pages": [
+    {
+      "page": "home",
+      "lang": "en",
+      "url": "/",
+      "status": 200,
+      "violations": [],
+      "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "list",
+      "lang": "en",
+      "url": "/products",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "category",
+      "lang": "en",
+      "url": "/products?category=pcat_a",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "product-in-stock",
+      "lang": "en",
+      "url": "/products/item-00",
+      "status": 200,
+      "violations": [],
+      "passes": 47,
+      "consoleErrors": []
+    },
+    {
+      "page": "product-sold-out",
+      "lang": "en",
+      "url": "/products/item-03",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "search",
+      "lang": "en",
+      "url": "/products?q=tea",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "no-results",
+      "lang": "en",
+      "url": "/products?q=zzzz",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "content-page",
+      "lang": "en",
+      "url": "/pages/about",
+      "status": 200,
+      "violations": [],
+      "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "search-landing",
+      "lang": "en",
+      "url": "/search",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "home",
+      "lang": "ar",
+      "url": "/",
+      "status": 200,
+      "violations": [],
+      "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "list",
+      "lang": "ar",
+      "url": "/products",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "category",
+      "lang": "ar",
+      "url": "/products?category=pcat_a",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "product-in-stock",
+      "lang": "ar",
+      "url": "/products/item-00",
+      "status": 200,
+      "violations": [],
+      "passes": 47,
+      "consoleErrors": []
+    },
+    {
+      "page": "product-sold-out",
+      "lang": "ar",
+      "url": "/products/item-03",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "search",
+      "lang": "ar",
+      "url": "/products?q=tea",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "no-results",
+      "lang": "ar",
+      "url": "/products?q=zzzz",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    },
+    {
+      "page": "content-page",
+      "lang": "ar",
+      "url": "/pages/about",
+      "status": 200,
+      "violations": [],
+      "passes": 37,
+      "consoleErrors": []
+    },
+    {
+      "page": "search-landing",
+      "lang": "ar",
+      "url": "/search",
+      "status": 200,
+      "violations": [],
+      "passes": 43,
+      "consoleErrors": []
+    }
+  ]
+}

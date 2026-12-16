@@ -1,0 +1,4519 @@
+{
+ "note": "MCP tools/list per access level, recorded by mcp-acceptance.mjs --write-baseline. Only widen; removals and new required arguments break connected assistants.",
+ "profiles": {
+  "assistant": {
+   "address_resolve": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "country_code"
+    ],
+    "properties": {
+     "block": {
+      "type": "string"
+     },
+     "building": {
+      "type": "string"
+     },
+     "country_code": {
+      "type": "string"
+     },
+     "road": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "approvals_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "approved",
+       "executed",
+       "expired",
+       "failed",
+       "pending",
+       "rejected"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "billing_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_approve": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_assign": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key",
+     "staff_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_availability_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "location_id",
+     "service_id"
+    ],
+    "properties": {
+     "days": {
+      "type": "integer"
+     },
+     "from_date": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "service_id": {
+      "type": "string"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_calendar": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "date"
+    ],
+    "properties": {
+     "date": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "view": {
+      "type": "string",
+      "enum": [
+       "day",
+       "month",
+       "week"
+      ]
+     }
+    }
+   },
+   "bookings_cancel_request": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key",
+     "reason"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_check_in": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_complete": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_confirm": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "accept_policy": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_exceptions_add": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "ends_at",
+     "idempotency_key",
+     "kind",
+     "owner_id",
+     "owner_type",
+     "starts_at"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "ends_at": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "extra_availability",
+       "holiday",
+       "maintenance",
+       "time_off"
+      ]
+     },
+     "owner_id": {
+      "type": "string"
+     },
+     "owner_type": {
+      "type": "string",
+      "enum": [
+       "location",
+       "resource",
+       "staff"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     },
+     "starts_at": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_exceptions_remove": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_hold": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "location_id",
+     "service_id",
+     "starts_at"
+    ],
+    "properties": {
+     "contact": {
+      "type": "object"
+     },
+     "customer_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "guest": {
+      "type": "object"
+     },
+     "hold_minutes": {
+      "type": "integer"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "service_id": {
+      "type": "string"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "starts_at": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "array<string>"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_locations_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_locations_upsert": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "name"
+    ],
+    "properties": {
+     "address": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_ar": {
+      "type": "string"
+     },
+     "phone": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive"
+      ]
+     },
+     "structured_address": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_no_show": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_note": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key",
+     "note"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_report": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_reschedule": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key",
+     "starts_at"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "staff_id": {
+      "type": "string"
+     },
+     "starts_at": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_resources_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "location_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_resources_upsert": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "location_id",
+     "name",
+     "type"
+    ],
+    "properties": {
+     "capacity": {
+      "type": "integer"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive",
+       "maintenance"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_schedule_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "owner_id",
+     "owner_type"
+    ],
+    "properties": {
+     "owner_id": {
+      "type": "string"
+     },
+     "owner_type": {
+      "type": "string",
+      "enum": [
+       "location",
+       "resource",
+       "staff"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_schedule_set": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "hours",
+     "idempotency_key",
+     "owner_id",
+     "owner_type"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "hours": {
+      "type": "array<object>"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "owner_id": {
+      "type": "string"
+     },
+     "owner_type": {
+      "type": "string",
+      "enum": [
+       "location",
+       "resource",
+       "staff"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_services_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "location_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_services_upsert": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "duration_min",
+     "idempotency_key",
+     "location_ids",
+     "name",
+     "price"
+    ],
+    "properties": {
+     "buffer_min": {
+      "type": "integer"
+     },
+     "cancellation_policy": {
+      "type": "object"
+     },
+     "category": {
+      "type": "string"
+     },
+     "cleanup_min": {
+      "type": "integer"
+     },
+     "currency_code": {
+      "type": "string",
+      "enum": [
+       "aed",
+       "bhd",
+       "kwd",
+       "omr",
+       "qar",
+       "sar",
+       "usd"
+      ]
+     },
+     "deposit": {
+      "type": "object"
+     },
+     "description": {
+      "type": "string"
+     },
+     "description_ar": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "duration_min": {
+      "type": "integer"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array<string>"
+     },
+     "location_ids": {
+      "type": "array<string>"
+     },
+     "marketplace_visible": {
+      "type": "boolean"
+     },
+     "max_advance_days": {
+      "type": "integer"
+     },
+     "min_notice_min": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_ar": {
+      "type": "string"
+     },
+     "online_bookable": {
+      "type": "boolean"
+     },
+     "prep_min": {
+      "type": "integer"
+     },
+     "price": {
+      "type": "number|string"
+     },
+     "requires_confirmation": {
+      "type": "boolean"
+     },
+     "reschedule_policy": {
+      "type": "object"
+     },
+     "resource_requirements": {
+      "type": "array<object>"
+     },
+     "slot_interval_min": {
+      "type": "integer"
+     },
+     "staff_ids": {
+      "type": "array<string>|null"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive"
+      ]
+     },
+     "tax_inclusive": {
+      "type": "boolean"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_staff_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "location_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "bookings_staff_upsert": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "display_name",
+     "idempotency_key",
+     "location_ids"
+    ],
+    "properties": {
+     "bio": {
+      "type": "string"
+     },
+     "bookable": {
+      "type": "boolean"
+     },
+     "display_name": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_ids": {
+      "type": "array<string>"
+     },
+     "specialties": {
+      "type": "array<string>"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "user_id": {
+      "type": "null|string"
+     }
+    }
+   },
+   "bookings_start": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_modules_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_sales_channels": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_setup_status": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_usage": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_verification_status": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_categories_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "name"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "handle": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_ar": {
+      "type": "string"
+     },
+     "parent_category_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_categories_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_prices_bulk_update": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "changes",
+     "idempotency_key"
+    ],
+    "properties": {
+     "changes": {
+      "type": "array<object>"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "title",
+     "variants"
+    ],
+    "properties": {
+     "category_ids": {
+      "type": "array<string>"
+     },
+     "description": {
+      "type": "string"
+     },
+     "description_ar": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "external_id": {
+      "type": "string"
+     },
+     "handle": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array<string>"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "published"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "thumbnail": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "title_ar": {
+      "type": "string"
+     },
+     "variants": {
+      "type": "array<object>"
+     }
+    }
+   },
+   "catalog_products_delete": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "ids"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "ids": {
+      "type": "array<string>"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "handle": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category_id": {
+      "type": "string"
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "website"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "proposed",
+       "published",
+       "rejected"
+      ]
+     },
+     "stock": {
+      "type": "string",
+      "enum": [
+       "in_stock",
+       "low_stock",
+       "out_of_stock"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "category_ids": {
+      "type": "array<string>"
+     },
+     "description": {
+      "type": "string"
+     },
+     "description_ar": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array<string>"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "published"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "thumbnail": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "title_ar": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_variants_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "price",
+     "product_id",
+     "title"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "initial_stock": {
+      "type": "integer"
+     },
+     "manage_inventory": {
+      "type": "boolean"
+     },
+     "options": {
+      "type": "object"
+     },
+     "price": {
+      "type": "number"
+     },
+     "product_id": {
+      "type": "string"
+     },
+     "sku": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_variants_delete": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_variants_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "manage_inventory": {
+      "type": "boolean"
+     },
+     "price": {
+      "type": "number"
+     },
+     "sku": {
+      "type": "null|string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     }
+    }
+   },
+   "current_business": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "customers_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "customer_id"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "customers_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "customers_notes_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "customer_id",
+     "idempotency_key",
+     "notes"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "notes": {
+      "type": "null|string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "customers_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "sort": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "delivery_options_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "kind",
+     "name"
+    ],
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "description": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "delivery",
+       "pickup"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_ar": {
+      "type": "string"
+     },
+     "pickup": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "delivery_options_delete": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "delivery_options_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "delivery_options_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "description": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_ar": {
+      "type": "null|string"
+     },
+     "pickup": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "devices_config_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "device_id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "device_id": {
+      "type": "string"
+     },
+     "display_message": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "maintenance_mode": {
+      "type": "boolean"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "devices_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "devices_vends_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "cancelled",
+       "created",
+       "dispense_failed",
+       "dispensed",
+       "paid",
+       "refund_requested",
+       "refunded"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "domains_check": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "domain_id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "domain_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "domains_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_marketplace": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_offline_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_reconciliation": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_sales_report": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category": {
+      "type": "string",
+      "enum": [
+       "product",
+       "reservation"
+      ]
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "currency": {
+      "type": "string"
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "interval": {
+      "type": "string",
+      "enum": [
+       "day",
+       "month",
+       "week"
+      ]
+     },
+     "payment_method": {
+      "type": "string"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "not_paid",
+       "paid",
+       "partially_paid",
+       "partially_refunded",
+       "refunded"
+      ]
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_transactions": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category": {
+      "type": "string",
+      "enum": [
+       "product",
+       "reservation"
+      ]
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "currency": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "interval": {
+      "type": "string",
+      "enum": [
+       "day",
+       "month",
+       "week"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "payment_method": {
+      "type": "string"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "not_paid",
+       "paid",
+       "partially_paid",
+       "partially_refunded",
+       "refunded"
+      ]
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "sort": {
+      "type": "string",
+      "enum": [
+       "-created_at",
+       "-total",
+       "created_at",
+       "total"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "inventory_levels_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "low_stock_threshold": {
+      "type": "integer"
+     },
+     "product_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "inventory_levels_set": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "location_id",
+     "variant_id"
+    ],
+    "properties": {
+     "adjust_by": {
+      "type": "integer"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "stocked_quantity": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "variant_id": {
+      "type": "string"
+     }
+    }
+   },
+   "inventory_stock_locations_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "locations_address_set": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "address",
+     "idempotency_key",
+     "location_id"
+    ],
+    "properties": {
+     "address": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_payouts_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_vendor_orders_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "canceled",
+       "fulfilled",
+       "open"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "vendor_id": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_vendors_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "suspended"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_vendors_set_status": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "status",
+     "vendor_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "suspended"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "vendor_id": {
+      "type": "string"
+     }
+    }
+   },
+   "media_delete": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_import_url": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "url"
+    ],
+    "properties": {
+     "ai_generated": {
+      "type": "boolean"
+     },
+     "alt": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tags": {
+      "type": "array<string>"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     }
+    }
+   },
+   "media_replace_in_draft": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "from_url",
+     "idempotency_key",
+     "to_asset_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "from_url": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to_asset_id": {
+      "type": "string"
+     }
+    }
+   },
+   "media_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "missing_alt": {
+      "type": "boolean"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "ai",
+       "import",
+       "upload"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_unused": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "id",
+     "idempotency_key"
+    ],
+    "properties": {
+     "alt": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tags": {
+      "type": "array<string>"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "title": {
+      "type": "null|string"
+     }
+    }
+   },
+   "media_upload_url_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_usage": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "office_personalisation_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "lang": {
+      "type": "string",
+      "enum": [
+       "ar",
+       "en"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "operations_audit_log": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "actor_id": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "operations_failed": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_accept": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_cancel": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "order_id",
+     "reason"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "items"
+    ],
+    "properties": {
+     "customer_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "guest": {
+      "type": "object"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "items": {
+      "type": "array<object>"
+     },
+     "note": {
+      "type": "string"
+     },
+     "shipping_address": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_delivery_location_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "order_id"
+    ],
+    "properties": {
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_delivery_mark_delivered": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "fulfillment_id",
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "fulfillment_id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_fulfillment_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "items": {
+      "type": "array<object>"
+     },
+     "location_id": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "channel": {
+      "type": "string",
+      "enum": [
+       "manual",
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "fulfillment_status": {
+      "type": "string",
+      "enum": [
+       "canceled",
+       "delivered",
+       "fulfilled",
+       "not_fulfilled",
+       "partially_delivered",
+       "partially_fulfilled",
+       "partially_shipped",
+       "shipped"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "authorized",
+       "awaiting",
+       "canceled",
+       "captured",
+       "not_paid",
+       "partially_authorized",
+       "partially_captured",
+       "partially_refunded",
+       "refunded",
+       "requires_action"
+      ]
+     },
+     "preparation_status": {
+      "type": "string",
+      "enum": [
+       "accepted",
+       "canceled",
+       "placed",
+       "preparing",
+       "ready"
+      ]
+     },
+     "q": {
+      "type": "string"
+     },
+     "since": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "archived",
+       "canceled",
+       "completed",
+       "draft",
+       "pending",
+       "requires_action"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_note_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "note",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "null|string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_prepare": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_ready": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "ready_for": {
+      "type": "string",
+      "enum": [
+       "dispatch",
+       "pickup"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_shipment_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "fulfillment_id",
+     "idempotency_key",
+     "order_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "fulfillment_id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "tracking_number": {
+      "type": "string"
+     },
+     "tracking_url": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_listings_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "status": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_listings_submit": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "item_id",
+     "kind",
+     "participation_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "item_id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "product",
+       "service"
+      ]
+     },
+     "participation_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_listings_unpublish": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "listing_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "listing_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_marketplaces_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "payments_accounts_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_confirm": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "record_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "record_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_offline_methods_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_record": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "amount",
+     "idempotency_key",
+     "method"
+    ],
+    "properties": {
+     "allow_duplicate": {
+      "type": "boolean"
+     },
+     "amount": {
+      "type": "number"
+     },
+     "attachment": {
+      "type": "object"
+     },
+     "booking_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "bank_transfer",
+       "card_terminal",
+       "cash_at_pickup",
+       "cash_in_store",
+       "cash_on_delivery"
+      ]
+     },
+     "note": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "received_at": {
+      "type": "string"
+     },
+     "reference": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_records_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "booking_id": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "payment",
+       "refund",
+       "reversal"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "bank_transfer",
+       "card_terminal",
+       "cash_at_pickup",
+       "cash_in_store",
+       "cash_on_delivery"
+      ]
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "unconfirmed": {
+      "type": "boolean"
+     }
+    }
+   },
+   "payments_refund_record": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "amount",
+     "idempotency_key",
+     "method",
+     "note"
+    ],
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "booking_id": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "bank_transfer",
+       "card_terminal",
+       "cash_at_pickup",
+       "cash_in_store",
+       "cash_on_delivery"
+      ]
+     },
+     "note": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "received_at": {
+      "type": "string"
+     },
+     "reference": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_reverse": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "reason",
+     "record_id"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "record_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "platform_capabilities": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "platform_whoami": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "promotions_create": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "code",
+     "idempotency_key",
+     "type",
+     "value"
+    ],
+    "properties": {
+     "activate": {
+      "type": "boolean"
+     },
+     "code": {
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "fixed",
+       "percentage"
+      ]
+     },
+     "value": {
+      "type": "number"
+     }
+    }
+   },
+   "promotions_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "promotions_performance": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "promotions_set_status": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "id",
+     "idempotency_key",
+     "status"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "draft",
+       "inactive"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_business_overview": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "compare": {
+      "type": "boolean"
+     },
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_compare_businesses": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_daily_briefing": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "low_stock_threshold": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_inventory": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "low_stock_threshold": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_product_performance": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "sort": {
+      "type": "string",
+      "enum": [
+       "revenue",
+       "units"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_sales_by_channel": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_sales_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "select_business": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "tenant"
+    ],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "storefront_content_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "storefront_content_update": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "announcement": {
+      "type": "object"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "hero_subtitle": {
+      "type": "object"
+     },
+     "hero_title": {
+      "type": "object"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "seo_description": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "theme_tokens": {
+      "type": "object"
+     }
+    }
+   },
+   "tenant_config_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "tenants_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "website_apply_template": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "if_revision": {
+      "type": "string"
+     },
+     "industry": {
+      "type": "string"
+     },
+     "keep_colors": {
+      "type": "boolean"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "replace",
+       "switch"
+      ]
+     },
+     "motion": {
+      "type": "string",
+      "enum": [
+       "expressive",
+       "none",
+       "subtle"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "theme_id": {
+      "type": "string"
+     }
+    }
+   },
+   "website_diff": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_discard_draft": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_preview_link": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_publish": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_rollback": {
+    "read_only": false,
+    "destructive": true,
+    "required": [
+     "idempotency_key",
+     "version"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     }
+    }
+   },
+   "website_schema": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "part": {
+      "type": "string",
+      "enum": [
+       "all",
+       "config",
+       "contract",
+       "sections",
+       "studio",
+       "themes"
+      ]
+     }
+    }
+   },
+   "website_status": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_update_draft": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "idempotency_key",
+     "patch"
+    ],
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string"
+     },
+     "if_revision": {
+      "type": "string"
+     },
+     "patch": {
+      "type": "object"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "theme_id": {
+      "type": "string"
+     }
+    }
+   },
+   "website_versions_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "read_only": {
+   "address_resolve": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "country_code"
+    ],
+    "properties": {
+     "block": {
+      "type": "string"
+     },
+     "building": {
+      "type": "string"
+     },
+     "country_code": {
+      "type": "string"
+     },
+     "road": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_modules_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_sales_channels": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "business_usage": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_categories_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "handle": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "catalog_products_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category_id": {
+      "type": "string"
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "website"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "proposed",
+       "published",
+       "rejected"
+      ]
+     },
+     "stock": {
+      "type": "string",
+      "enum": [
+       "in_stock",
+       "low_stock",
+       "out_of_stock"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "current_business": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "devices_vends_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "cancelled",
+       "created",
+       "dispense_failed",
+       "dispensed",
+       "paid",
+       "refund_requested",
+       "refunded"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "domains_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_offline_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_sales_report": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category": {
+      "type": "string",
+      "enum": [
+       "product",
+       "reservation"
+      ]
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "currency": {
+      "type": "string"
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "interval": {
+      "type": "string",
+      "enum": [
+       "day",
+       "month",
+       "week"
+      ]
+     },
+     "payment_method": {
+      "type": "string"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "not_paid",
+       "paid",
+       "partially_paid",
+       "partially_refunded",
+       "refunded"
+      ]
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "finance_transactions": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "category": {
+      "type": "string",
+      "enum": [
+       "product",
+       "reservation"
+      ]
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "currency": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "interval": {
+      "type": "string",
+      "enum": [
+       "day",
+       "month",
+       "week"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "payment_method": {
+      "type": "string"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "not_paid",
+       "paid",
+       "partially_paid",
+       "partially_refunded",
+       "refunded"
+      ]
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "sort": {
+      "type": "string",
+      "enum": [
+       "-created_at",
+       "-total",
+       "created_at",
+       "total"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_payouts_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "marketplace_vendor_orders_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "canceled",
+       "fulfilled",
+       "open"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "vendor_id": {
+      "type": "string"
+     }
+    }
+   },
+   "media_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_search": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "missing_alt": {
+      "type": "boolean"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "q": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "ai",
+       "import",
+       "upload"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_unused": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "media_usage": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "office_personalisation_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "lang": {
+      "type": "string",
+      "enum": [
+       "ar",
+       "en"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "orders_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "channel": {
+      "type": "string",
+      "enum": [
+       "manual",
+       "marketplace",
+       "vending",
+       "website"
+      ]
+     },
+     "environment": {
+      "type": "string",
+      "enum": [
+       "production",
+       "sandbox"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "fulfillment_status": {
+      "type": "string",
+      "enum": [
+       "canceled",
+       "delivered",
+       "fulfilled",
+       "not_fulfilled",
+       "partially_delivered",
+       "partially_fulfilled",
+       "partially_shipped",
+       "shipped"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "authorized",
+       "awaiting",
+       "canceled",
+       "captured",
+       "not_paid",
+       "partially_authorized",
+       "partially_captured",
+       "partially_refunded",
+       "refunded",
+       "requires_action"
+      ]
+     },
+     "preparation_status": {
+      "type": "string",
+      "enum": [
+       "accepted",
+       "canceled",
+       "placed",
+       "preparing",
+       "ready"
+      ]
+     },
+     "q": {
+      "type": "string"
+     },
+     "since": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "archived",
+       "canceled",
+       "completed",
+       "draft",
+       "pending",
+       "requires_action"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_listings_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "status": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "participation_marketplaces_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "payments_offline_methods_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "payments_records_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "booking_id": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "payment",
+       "refund",
+       "reversal"
+      ]
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "bank_transfer",
+       "card_terminal",
+       "cash_at_pickup",
+       "cash_in_store",
+       "cash_on_delivery"
+      ]
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "unconfirmed": {
+      "type": "boolean"
+     }
+    }
+   },
+   "platform_capabilities": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "platform_whoami": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "reports_business_overview": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "compare": {
+      "type": "boolean"
+     },
+     "from": {
+      "type": "string"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_compare_businesses": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_daily_briefing": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "low_stock_threshold": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_inventory": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "low_stock_threshold": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_product_performance": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "period": {
+      "type": "string",
+      "enum": [
+       "last_30_days",
+       "last_7_days",
+       "last_month",
+       "this_month",
+       "this_week",
+       "this_year",
+       "today"
+      ]
+     },
+     "sort": {
+      "type": "string",
+      "enum": [
+       "revenue",
+       "units"
+      ]
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_sales_by_channel": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "reports_sales_summary": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    }
+   },
+   "select_business": {
+    "read_only": false,
+    "destructive": false,
+    "required": [
+     "tenant"
+    ],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "storefront_content_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "tenant_config_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "tenants_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {}
+   },
+   "website_diff": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_get": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_schema": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "part": {
+      "type": "string",
+      "enum": [
+       "all",
+       "config",
+       "contract",
+       "sections",
+       "studio",
+       "themes"
+      ]
+     }
+    }
+   },
+   "website_status": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "tenant": {
+      "type": "string"
+     }
+    }
+   },
+   "website_versions_list": {
+    "read_only": true,
+    "destructive": false,
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "tenant": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

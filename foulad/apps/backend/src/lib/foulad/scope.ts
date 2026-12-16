@@ -32,6 +32,15 @@ export const TenantScope = {
   async customerIds(c: Container, tenantId: string): Promise<string[]> {
     return (await linkIds(c, TenantCustomerLink, { foulad_tenant_id: tenantId }, "customer_id")).map((r) => r.customer_id)
   },
+  /**
+   * Whether the customer is linked to the tenant. Filters the link on both ids instead of loading every
+   * customer of the tenant, so the cost does not grow with the size of the customer base.
+   */
+  async hasCustomer(c: Container, tenantId: string, customerId: string): Promise<boolean> {
+    if (!tenantId || !customerId) return false
+    const rows = await linkIds(c, TenantCustomerLink, { foulad_tenant_id: tenantId, customer_id: customerId }, "customer_id")
+    return rows.some((r) => r.foulad_tenant_id === tenantId && r.customer_id === customerId)
+  },
   async promotionIds(c: Container, tenantId: string): Promise<string[]> {
     return (await linkIds(c, TenantPromotionLink, { foulad_tenant_id: tenantId }, "promotion_id")).map((r) => r.promotion_id)
   },
@@ -92,6 +101,20 @@ export async function vendorOfProduct(c: Container, productId: string): Promise<
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
   const { data } = await query.graph({ entity: VendorProductLink.entryPoint, fields: ["foulad_vendor_id"], filters: { product_id: productId } })
   return (data as any[])[0]?.foulad_vendor_id ?? null
+}
+
+/** product_id -> vendor id for the given products, in one link query (products without a vendor are absent). */
+export async function vendorsOfProducts(c: Container, productIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(productIds.filter(Boolean))]
+  const out = new Map<string, string>()
+  if (!ids.length) return out
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data } = await query.graph({ entity: VendorProductLink.entryPoint, fields: ["product_id", "foulad_vendor_id"], filters: { product_id: ids } })
+  for (const r of data as any[]) {
+    // First row wins, as in vendorOfProduct (a product has at most one vendor).
+    if (r?.product_id && r.foulad_vendor_id && !out.has(r.product_id)) out.set(r.product_id, r.foulad_vendor_id)
+  }
+  return out
 }
 
 /** Products the caller may see: the tenant's, narrowed to the caller's vendor when it holds a vendor seat. */

@@ -3,6 +3,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { decideApproval } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(180 * 1000)
 
@@ -13,6 +14,7 @@ medusaIntegrationTestRunner({
       let tokenA: string
       let pkA: string
       let pkB: string
+      let tenantA: string
 
       beforeEach(async () => {
         const c = getContainer()
@@ -20,6 +22,7 @@ medusaIntegrationTestRunner({
         const b = await provisionTenant(c, { handle: "beta", name: "Beta" })
         pkA = (a as any).publishable_key
         pkB = (b as any).publishable_key
+        tenantA = a.tenant.id
         const svc: any = c.resolve(TENANT_MODULE)
         const s = generateSecret("fos_ai")
         const client = await svc.createApiClients({ name: "alpha-agent", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes: ALL_SCOPES.filter((x) => x !== "payments:sensitive") } })
@@ -30,13 +33,25 @@ medusaIntegrationTestRunner({
       const invoke = (cap: string, body: any) =>
         api.post(`/foulad/agent/invoke/${cap}`, body, { headers: { authorization: `Bearer ${tokenA}` }, validateStatus: () => true })
 
-      it("creates a product in its own tenant and sees it in that storefront only", async () => {
-        const created = await invoke("catalog.products.create", { tenant: "alpha", idempotency_key: "it-create-1", input: { title: "Alpha Mug", status: "published", variants: [{ price: 3.5, initial_stock: 5 }] } })
+      it("creates a product in its own tenant and sees it in that storefront only (publishing is approved by a person)", async () => {
+        // An API client prepares the product as a draft; publishing it is a proposal (MCP-S-02) a person approves.
+        const created = await invoke("catalog.products.create", { tenant: "alpha", idempotency_key: "it-create-1", input: { title: "Alpha Mug", status: "draft", variants: [{ price: 3.5, initial_stock: 5 }] } })
         expect(created.status).toBe(200)
+        const id = created.data.data.id
+        const asPublished = await invoke("catalog.products.create", { tenant: "alpha", idempotency_key: "it-create-2", input: { title: "Alpha Bowl", status: "published", variants: [{ price: 0.001 }] } })
+        expect(asPublished.status).toBe(202)
+        expect(asPublished.data.status).toBe("pending_approval")
+        const publish = await invoke("catalog.products.update", { tenant: "alpha", idempotency_key: "it-publish-1", input: { id, status: "published" } })
+        expect(publish.status).toBe(202)
+        const hidden = await api.get("/store/products", { headers: { "x-publishable-api-key": pkA } })
+        expect(hidden.data.products.map((p: any) => p.id)).not.toContain(id)
+        const owner = { type: "user" as const, id: "user_it_owner", scopes: "*" as const, platformAdmin: false, memberships: { [tenantA]: "owner" as const } }
+        const decided = await decideApproval(getContainer(), owner, publish.data.approval_id, "approve")
+        expect(decided.status).toBe("executed")
         const a = await api.get("/store/products", { headers: { "x-publishable-api-key": pkA } })
         const b = await api.get("/store/products", { headers: { "x-publishable-api-key": pkB } })
-        expect(a.data.products.map((p: any) => p.id)).toContain(created.data.data.id)
-        expect(b.data.products.map((p: any) => p.id)).not.toContain(created.data.data.id)
+        expect(a.data.products.map((p: any) => p.id)).toContain(id)
+        expect(b.data.products.map((p: any) => p.id)).not.toContain(id)
       })
 
       it("denies access to another tenant", async () => {

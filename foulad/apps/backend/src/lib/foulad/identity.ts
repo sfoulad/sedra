@@ -15,6 +15,12 @@ export type VerifiedIdentity = {
   email: string | null
   /** Only provider-verified emails are used to link to an existing account. */
   emailVerified: boolean
+  /**
+   * Whether the provider is authoritative for `email`: it proves the person controls that address NOW, not only that
+   * it was verified once. Only an authoritative email may link a new sign-in to an EXISTING account automatically;
+   * otherwise the person links it from inside their signed-in account. Missing means not authoritative.
+   */
+  emailAuthoritative?: boolean
   privateRelay: boolean
   name?: string | null
   /** Developer-style sign-in only: which test credential proved it ("qa" is always restricted, see qa-auth.ts). */

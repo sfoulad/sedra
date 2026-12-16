@@ -4,12 +4,12 @@
  * real money or credentials are used: Tap and CrediMax run as local stand-ins, and BENEFIT's classic tranportal result
  * is posted back encrypted with a test resource key exactly as BENEFIT does.
  * For every provider: success, declined, cancelled, expired (no payment), duplicate completion and replayed results.
- * BENEFIT: browser-delivered results are unauthenticated (security review B1), so until the server-to-server inquiry
- * is implemented and verified, BENEFIT accounts can be saved, verified and enabled but are never offered at checkout
- * and no BENEFIT payment session can start (re-review R2). Those cases are checked here; the forgery, replay and
- * error-text cases are unit tests.
+ * BENEFIT: browser-delivered results are unauthenticated (security review B1); a capture comes only from Sedra's
+ * server-to-server inquiry (action 8), answered here by a stand-in tranPipe on :9315. Sandbox checkout is open for
+ * authorized testing; live stays closed until the owner approves (BENEFIT_CHECKOUT in lib/foulad/gateways/benefit.ts).
  * Also: secrets are never echoed, live accounts are refused, and refunds need human approval.
- * Backend: TAP_API_URL=http://localhost:9311, CREDIMAX_API_BASE=http://localhost:9313, SEDRA_PUBLIC_API_URL=http://localhost:9000.
+ * Backend: TAP_API_URL=http://localhost:9311, CREDIMAX_API_BASE=http://localhost:9313,
+ *   BENEFIT_SANDBOX_HOST=http://localhost:9315, SEDRA_PUBLIC_API_URL=http://localhost:9000 (overrides ignored in production).
  *   DEV_AUTH_SECRET=... node gateways-sandbox-acceptance.mjs
  */
 import http from "node:http"
@@ -56,6 +56,22 @@ const mpgsSrv = http.createServer(async (req, res) => {
   send(res, 404, {})
 }).listen(9313)
 
+/* ---------------- stand-in BENEFIT tranPipe (server-to-server inquiry, action 8) ---------------- */
+// What BENEFIT "knows" per track id: { result, amt }. Absent = IPAY0100263 transaction not found.
+const benefitTxns = new Map(), benefitInquiries = []
+const xmlTags = (s) => Object.fromEntries([...s.matchAll(/<([A-Za-z0-9_]+)>([^<]*)<\/\1>/g)].map((m) => [m[1], m[2]]))
+const bSrv = http.createServer(async (req, res) => {
+  const b = await body(req)
+  res.writeHead(200, { "content-type": "application/xml" })
+  if (req.method !== "POST" || !req.url.startsWith("/payment/tranPipe.htm")) return res.end("<error_code_tag>IPAY0100013</error_code_tag>")
+  const f = xmlTags(b)
+  benefitInquiries.push(f)
+  if (f.action !== "8" || f.id !== "qatranportal01" || f.password !== "qa-tranportal-pw") return res.end("<error_code_tag>IPAY0100015</error_code_tag><error_text>Invalid tranportal password</error_text>")
+  const t = benefitTxns.get(f.trackid)
+  if (!t) return res.end("<error_code_tag>IPAY0100263</error_code_tag><error_text>Transaction not found</error_text>")
+  res.end(`<result>${t.result}</result><trackid>${f.trackid}</trackid><amt>${t.amt}</amt><tranid>TRN${rid()}</tranid><paymentid>PID${rid()}</paymentid><udf1>${t.udf1 ?? ""}</udf1>`)
+}).listen(9315)
+
 /* ---------------- BENEFIT test terminal key (fictional) ---------------- */
 const BENEFIT_KEY = "QATESTRESOURCEKEY0123456789ABCDE".slice(0, 32)
 const bEnc = (text) => { const c = crypto.createCipheriv("aes-256-cbc", Buffer.from(BENEFIT_KEY), Buffer.from("PGKEYENCDECIVSPC")); return Buffer.concat([c.update(text, "utf8"), c.final()]).toString("hex") }
@@ -80,6 +96,7 @@ const PROVIDERS = {
   benefit: { id: "pp_benefit-sandbox_sedra", config: { tranportal_id: "qatranportal01", tranportal_password: "qa-tranportal-pw", resource_key: BENEFIT_KEY }, secret: "qa-tranportal-pw" },
 }
 console.log(`Gateway sandbox acceptance against ${BASE}`)
+let BENEFIT_OPEN = false
 
 await check("accounts: live refused, sandbox connected, verified and enabled; secrets never echoed", async () => {
   const list = (await call("GET", T, { token: admin })).json
@@ -99,8 +116,9 @@ await check("accounts: live refused, sandbox connected, verified and enabled; se
   const pp = await call("GET", "/store/sedra/payment-providers", { pk: PK })
   for (const [p, cfg] of Object.entries(PROVIDERS)) {
     const offered = pp.json.payment_providers.some((x) => x.id === cfg.id)
-    // BENEFIT can be saved, verified and enabled, but is never offered at checkout until server-side confirmation exists.
-    assert(p === "benefit" ? !offered : offered, `${cfg.id} offered=${offered}`)
+    // BENEFIT can be saved, verified and enabled; it is offered only once the owner has approved it (code switch).
+    if (p === "benefit") BENEFIT_OPEN = offered
+    else assert(offered, `${cfg.id} offered=${offered}`)
   }
   const ai = await call("POST", "/sedra/agent/invoke/payments.accounts.list", { token: S.api_clients.operator.token, body: { tenant: QA, input: {} } })
   for (const cfg of Object.values(PROVIDERS)) assert(!JSON.stringify(ai.json).includes(cfg.secret), "secret visible to AI")
@@ -154,15 +172,40 @@ async function provider(p, sess, outcome, opts = {}) {
 }
 const complete = (c) => call("POST", `/store/carts/${c.id}/complete`, { pk: PK })
 
-// BENEFIT: checkout is closed until server-side confirmation exists (security review B1, re-review R2). Its
-// browser-result handling (forgery, replay, error text) is covered by the unit tests benefit-forgery.unit.spec.ts
-// and gateways.unit.spec.ts, since no BENEFIT session can be started here any more.
-await check("benefit: a payment session cannot be started (server confirmation pending); no BENEFIT call", async () => {
-  const { pc } = await cart()
-  const s = await call("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: PROVIDERS.benefit.id, data: { return_url: RETURN } } })
-  const sess = s.json?.payment_collection?.payment_sessions?.find((x) => x.provider_id === PROVIDERS.benefit.id)
-  assert(!sess && s.status >= 400, `benefit session ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
+// BENEFIT: sandbox checkout is open for authorized testing (gate BENEFIT_CHECKOUT.sandbox), live is closed until the
+// owner approves (BENEFIT_CHECKOUT.live; live accounts are refused above anyway). The whole flow runs against the
+// stand-in tranPipe above (backend env BENEFIT_SANDBOX_HOST=http://localhost:9315). Forgery, replay and error-text
+// handling are also unit-tested.
+await check("benefit: sandbox is offered at checkout (owner policy: sandbox modes enabled for testing)", async () => {
+  assert(BENEFIT_OPEN, "BENEFIT sandbox not offered")
 })
+if (BENEFIT_OPEN) {
+  const sentOf = (sess) => new URLSearchParams(bDec(new URL(sess.data.redirect_url).searchParams.get("trandata")))
+  await check("benefit: a genuine-looking CAPTURED browser result never completes without BENEFIT's inquiry", async () => {
+    const { cart: c, sess } = await session("benefit")
+    const back = await provider("benefit", sess, "captured")
+    assert(back.status === 303, `return ${back.status}`)
+    assert((await complete(c)).json?.type !== "order", "completed from browser data")
+    assert(benefitInquiries.length > 0 && benefitInquiries.every((q) => !JSON.stringify(q).includes(sess._trandata)), "inquiry carried browser data")
+  })
+  await check("benefit: completes only after the server inquiry confirms CAPTURED for the same track id and amount", async () => {
+    const { cart: c, sess } = await session("benefit")
+    const sent = sentOf(sess)
+    benefitTxns.set(sess.data.provider_ref, { result: "CAPTURED", amt: sent.get("amt"), udf1: sess.id })
+    const done = await complete(c)
+    assert(done.json?.type === "order", `complete ${JSON.stringify(done.json).slice(0, 200)}`)
+    const again = await complete(c)
+    assert(again.json?.type === "order" ? (again.json.order?.id ?? again.json.id) === done.json.order.id : again.status >= 400, "duplicate order")
+  })
+  await check("benefit: an inquiry for another amount, a decline, or another track id never completes", async () => {
+    for (const t of [{ amt: "0.001" }, { result: "NOT CAPTURED" }, { result: "CAPTURED", other: true }]) {
+      const { cart: c, sess } = await session("benefit")
+      const ref = t.other ? `X${sess.data.provider_ref}` : sess.data.provider_ref
+      benefitTxns.set(ref, { result: t.result ?? "CAPTURED", amt: t.amt ?? sentOf(sess).get("amt"), udf1: sess.id })
+      assert((await complete(c)).json?.type !== "order", `completed: ${JSON.stringify(t)}`)
+    }
+  })
+}
 
 for (const p of ["credimax", "tap"]) {
   await check(`${p}: hosted redirect points at the provider's test environment`, async () => {
@@ -220,14 +263,12 @@ await check("credimax: refund needs human approval, then reaches the gateway", a
   assert(d.status === 200 && mpgsRefunds.some((x) => x.apiOperation === "REFUND" && x.transaction.amount === "0.500"), `refund ${d.status} ${JSON.stringify(mpgsRefunds)}`)
 })
 await check("gateway events are recorded without secrets (audit history)", async () => {
-  for (const p of ["tap", "credimax"]) {
+  for (const p of ["tap", "credimax", "benefit"]) {
     const ev = await call("GET", `${T}/${PROVIDERS[p].account}/events`, { token: admin })
     const t = JSON.stringify(ev.json)
     assert(ev.status === 200 && /checkout_created/.test(t) && /gateway_return/.test(t) && /payment_checked/.test(t) && !t.includes(PROVIDERS[p].secret), `${p} events`)
+    if (p === "benefit") assert(!t.includes(BENEFIT_KEY) && /provider_mismatch/.test(t), "benefit events (key or mismatch record)")
   }
-  const ev = await call("GET", `${T}/${PROVIDERS.benefit.account}/events`, { token: admin })
-  const t = JSON.stringify(ev.json)
-  assert(ev.status === 200 && !t.includes("qa-tranportal-pw") && !t.includes(BENEFIT_KEY) && !/checkout_created/.test(t), "benefit events")
 })
 await check("cleanup: sandbox accounts removed", async () => {
   for (const cfg of Object.values(PROVIDERS)) await call("POST", `${T}/${cfg.account}/remove`, { token: admin })
@@ -235,6 +276,6 @@ await check("cleanup: sandbox accounts removed", async () => {
   assert(!Object.values(PROVIDERS).some((cfg) => pp.json.payment_providers.some((x) => x.id === cfg.id)), "still offered")
 })
 
-tapSrv.close(); mpgsSrv.close()
+tapSrv.close(); mpgsSrv.close(); bSrv.close()
 console.log(`\n${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

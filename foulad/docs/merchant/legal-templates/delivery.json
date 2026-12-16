@@ -1,0 +1,118 @@
+{
+  "slug": "delivery",
+  "title": {
+    "en": "Delivery Policy",
+    "ar": "سياسة التوصيل"
+  },
+  "seo": {
+    "title": {
+      "en": "Delivery Policy",
+      "ar": "سياسة التوصيل"
+    },
+    "description": {
+      "en": "Delivery areas, times and fees, and store pickup at {{trading_name}}.",
+      "ar": "مناطق التوصيل ومواعيده ورسومه، والاستلام من المتجر لدى {{trading_name}}."
+    }
+  },
+  "sections": [
+    {
+      "type": "text",
+      "title": {
+        "en": "Overview",
+        "ar": "نظرة عامة"
+      },
+      "body": {
+        "en": "This policy explains how {{trading_name}}, operated by {{legal_name}}, delivers orders and how store pickup works.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "توضّح هذه السياسة كيفية توصيل طلبات {{trading_name}}، التابع لـ {{legal_name}}، وكيفية الاستلام من المتجر.\n\nآخر تحديث: [EFFECTIVE DATE]."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Delivery areas",
+        "ar": "مناطق التوصيل"
+      },
+      "body": {
+        "en": "We deliver to [DELIVERY AREAS] in the Kingdom of Bahrain. At checkout, you choose from the delivery options available for your address. If we cannot deliver to your address, you can choose store pickup instead, where it is offered.",
+        "ar": "نوصل الطلبات إلى [DELIVERY AREAS] في مملكة البحرين. وعند إتمام الطلب، تختار من خيارات التوصيل المتاحة لعنوانك. وإذا تعذّر التوصيل إلى عنوانك، يمكنك اختيار الاستلام من المتجر بدلًا من ذلك، إن كان متاحًا."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Delivery times",
+        "ar": "مواعيد التوصيل"
+      },
+      "body": {
+        "en": "[DELIVERY TIMES]\n\nDelivery times are estimates and start once your order is confirmed. Delivery may take longer on public holidays, at busy times or in bad weather. We will contact you if your order is delayed.",
+        "ar": "[DELIVERY TIMES]\n\nمواعيد التوصيل تقديرية، وتبدأ من تأكيد طلبك. وقد يستغرق التوصيل وقتًا أطول خلال العطل الرسمية وأوقات الذروة أو في الأحوال الجوية السيئة، وسنتواصل معك إذا تأخّر طلبك."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Delivery fees",
+        "ar": "رسوم التوصيل"
+      },
+      "body": {
+        "en": "Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order. Some options may be free. The fee shown at checkout is the fee you pay.",
+        "ar": "تختلف رسوم التوصيل بحسب الخيار الذي تختاره، وتظهر عند إتمام الطلب وقبل تأكيده، وقد تكون بعض الخيارات مجانية. والرسوم التي تظهر عند إتمام الطلب هي الرسوم التي تدفعها."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Your delivery address",
+        "ar": "عنوان التوصيل"
+      },
+      "body": {
+        "en": "Please give a complete and accurate address (for example house or building, road, block and area) and a phone number we can reach you on. You can also share your map location to help the driver find you. We are not responsible for delays caused by an incomplete or incorrect address.",
+        "ar": "يُرجى إدخال عنوان كامل ودقيق (مثل رقم المنزل أو المبنى والطريق والمجمّع والمنطقة) ورقم هاتف يمكننا التواصل معك عليه. ويمكنك أيضًا مشاركة موقعك على الخريطة لمساعدة السائق في الوصول إليك. ولا نتحمّل مسؤولية التأخير الناتج عن عنوان غير مكتمل أو غير صحيح."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Receiving your order and paying",
+        "ar": "استلام الطلب والدفع"
+      },
+      "body": {
+        "en": "The driver may call you on arrival. Please check your order when you receive it and tell us straight away about any damaged or missing items (see our Returns and Refunds Policy at /pages/returns-refunds).\n\nIf you chose cash on delivery, please pay the driver the amount shown in your order when it is handed over. Having the amount ready helps.",
+        "ar": "قد يتصل بك السائق عند وصوله. يُرجى فحص طلبك عند استلامه، وإبلاغنا فورًا بأي منتج تالف أو ناقص (راجع سياسة الإرجاع والاسترداد على الرابط /pages/returns-refunds).\n\nإذا اخترت الدفع نقدًا عند التوصيل، فيُرجى دفع المبلغ المبيّن في طلبك للسائق عند تسليمه، ويُفضَّل تجهيز المبلغ مسبقًا."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "If we cannot deliver",
+        "ar": "تعذّر التوصيل"
+      },
+      "body": {
+        "en": "If we cannot deliver because no one is available to receive the order, we cannot reach you by phone or the address is incorrect, we will try to contact you to arrange another delivery, and an additional delivery fee may apply. If we still cannot reach you after [FAILED DELIVERY ATTEMPTS] attempts, we may cancel the order. If you have already paid, we refund the amount you paid, less any delivery fees we are allowed to keep under the law.",
+        "ar": "إذا تعذّر التوصيل لعدم وجود من يستلم الطلب، أو لتعذّر الاتصال بك هاتفيًا، أو لعدم صحة العنوان، فسنحاول التواصل معك لترتيب موعد آخر، وقد تُطبَّق رسوم توصيل إضافية. وإذا لم نتمكن من الوصول إليك بعد [FAILED DELIVERY ATTEMPTS] محاولات، يحق لنا إلغاء الطلب. وإذا كنت قد دفعت قيمته، رددنا إليك المبلغ المدفوع بعد خصم رسوم التوصيل التي يجيز لنا القانون الاحتفاظ بها."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Store pickup",
+        "ar": "الاستلام من المتجر"
+      },
+      "body": {
+        "en": "If pickup is offered at checkout, you can collect your order from [PICKUP ADDRESS AND HOURS]. Any pickup fee is shown at checkout. Please come once we have told you that your order is ready, and bring your order number. If you chose cash at pickup, you pay when you collect the order. We hold orders for pickup for [PICKUP HOLD DAYS] days; after that we may cancel the order.",
+        "ar": "إذا كان الاستلام متاحًا عند إتمام الطلب، يمكنك استلام طلبك من [PICKUP ADDRESS AND HOURS]. وتظهر رسوم الاستلام، إن وُجدت، عند إتمام الطلب. يُرجى الحضور بعد أن نبلغك بجاهزية طلبك، مع رقم الطلب. وإذا اخترت الدفع نقدًا عند الاستلام، فتدفع المبلغ عند استلام الطلب. ونحتفظ بالطلبات المعدّة للاستلام لمدة [PICKUP HOLD DAYS] يومًا، ويحق لنا بعدها إلغاء الطلب."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Contact us",
+        "ar": "تواصل معنا"
+      },
+      "body": {
+        "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+      }
+    }
+  ]
+}
