@@ -270,6 +270,10 @@ export async function reconcileCustomerKinds(c: any, actor: Actor, tenantId: str
 
 const PHONE_RE = /^\+?[0-9 ()-]{6,24}$/
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/
+/** Digits and a leading +, the form a verified phone is stored in (spaces, hyphens and brackets are display only). */
+export const normalizePhone = (v: string) => v.replace(/[\s()-]/g, "")
+/** Postgres unique_violation (23505), however deep the driver wrapped it, or the MedusaError the customer module turns it into (invalid_data, "... already exists": it carries no driver code, verified against real Postgres in customer-contact-edit.spec.ts). */
+const isUniqueViolation = (e: any): boolean => { if (e?.__isMedusaError && (e.type === "duplicate_error" || (e.type === "invalid_data" && /already exists/i.test(String(e.message))))) return true; for (let x = e, n = 0; x && n < 5; x = x.cause ?? x.original ?? x.driverError, n++) if (x.code === "23505") return true; return false }
 const CONTACT_UNAVAILABLE = "This email or phone cannot be used for this customer"
 const PLACEHOLDER_EMAIL = /@customers\.sedra\.invalid$/
 
@@ -306,7 +310,8 @@ export async function updateBusinessCustomerContact(c: any, actor: Actor, tenant
   if (p.phone !== undefined) {
     const phone = clean(p.phone, 24)
     if (phone && !PHONE_RE.test(phone)) throw new FouladError("invalid_input", "Enter a valid phone number", { reason: "invalid_phone", field: "phone" })
-    update.phone = phone
+    if (phone && !/^\+?[0-9]{6,15}$/.test(normalizePhone(phone))) throw new FouladError("invalid_input", "Enter a valid phone number", { reason: "invalid_phone", field: "phone" })
+    update.phone = phone ? normalizePhone(phone) : null
   }
   // No other customer of this business may carry the same contact (no duplicate record to merge later). Email and phone are BOTH
   // checked (Medusa has no phone uniqueness), the email case-insensitively. The answer is generic and only ever about this
@@ -315,7 +320,8 @@ export async function updateBusinessCustomerContact(c: any, actor: Actor, tenant
   if (ids.length) {
     const probes: Record<string, unknown>[] = []
     if (update.email && !PLACEHOLDER_EMAIL.test(String(update.email))) probes.push({ email: { $ilike: String(update.email).replace(/[\\%_]/g, "\\$&") } })
-    if (update.phone) probes.push({ phone: update.phone })
+    // The normalized form, and the formatted spelling the caller typed (older records were stored as typed).
+    if (update.phone) probes.push({ phone: [...new Set([String(update.phone), (p.phone ?? "").trim()].filter(Boolean))] })
     for (const f of probes) {
       if ((await customers.listCustomers({ id: ids, ...f } as any, { take: 1 })).length) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
     }
@@ -326,7 +332,7 @@ export async function updateBusinessCustomerContact(c: any, actor: Actor, tenant
   try {
     await updateCustomersWorkflow(c).run({ input: { selector: { id: customerId }, update: Object.fromEntries(changed.map((k) => [k, update[k]])) } as any })
   } catch (e: any) {
-    if (/unique|duplicate|already exists/i.test(String(e?.message))) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
+    if (isUniqueViolation(e)) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
     throw e
   }
   await audit(c, actor, tenantId, "customers.contact.update", "write", { customer_id: customerId, fields: changed }, { changed: true })

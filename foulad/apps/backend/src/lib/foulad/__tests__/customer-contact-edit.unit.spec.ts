@@ -14,7 +14,7 @@ const operator = { type: "user", id: "u2", platformAdmin: false, memberships: { 
 const own = (o: any = {}) => ({ id: "cus_1", first_name: "Sara", last_name: "Ali", email: "sara@example.com", phone: "+97335550100", has_account: false, metadata: { sedra_created_by_business: "ten_1" }, ...o })
 
 function container(cus: any, others: any[] = []) {
-  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email.toLowerCase() === String(f.email.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase()) || (f.phone && o.phone === f.phone))))
+  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email.toLowerCase() === String(f.email.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase()) || (f.phone && [].concat(f.phone).includes(o.phone)))))
   const store: any = { [Modules.CUSTOMER]: { listCustomers: list } }
   G.__ccScope.hasCustomer.mockResolvedValue(true)
   G.__ccScope.tenantsOfCustomer.mockResolvedValue(["ten_1"])
@@ -26,8 +26,8 @@ beforeEach(() => { G.__ccWf.mockClear(); G.__ccAudit.mockClear() })
 describe("updateBusinessCustomerContact", () => {
   it("updates only the changed fields through the native workflow and audits field names, not values", async () => {
     const out = await updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { first_name: "Sarah", phone: "+973 3555 0100", email: "Sara@Example.com" })
-    expect(out).toMatchObject({ changed: true, fields: ["first_name", "phone"] })
-    expect(G.__ccWf.mock.calls[0][0].input).toEqual({ selector: { id: "cus_1" }, update: { first_name: "Sarah", phone: "+973 3555 0100" } })
+    expect(out).toMatchObject({ changed: true, fields: ["first_name"] })
+    expect(G.__ccWf.mock.calls[0][0].input).toEqual({ selector: { id: "cus_1" }, update: { first_name: "Sarah" } })
     const a = G.__ccAudit.mock.calls[0]
     expect(a[3]).toBe("customers.contact.update")
     expect(JSON.stringify(a)).not.toContain("example.com")
@@ -79,8 +79,21 @@ describe("updateBusinessCustomerContact", () => {
     await updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { email: null })
     expect(G.__ccWf.mock.calls[0][0].input.update.email).toMatch(/^business\.[0-9a-f]{16}@customers\.sedra\.invalid$/)
   })
+  it("stores and compares phones as digits and a leading +; a formatted spelling of the same number collides", async () => {
+    const c = container(own(), [{ id: "cus_2", email: "o@example.com", phone: "+97336000000" }])
+    await expect(updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { phone: "+973 3600 0000" })).rejects.toMatchObject({ details: { reason: "contact_in_use" } })
+    await updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { phone: "+973 (3711) 1111" })
+    expect(G.__ccWf.mock.calls.at(-1)[0].input.update.phone).toBe("+97337111111")
+    await expect(updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { phone: "12345" })).rejects.toMatchObject({ details: { reason: "invalid_phone" } })
+  })
+  it("maps the customer module's duplicate_error (it names the email) to the same generic contact_in_use", async () => {
+    G.__ccWf.mockRejectedValueOnce(Object.assign(new Error("Customer with email: x@y.com, has_account: false, already exists."), { __isMedusaError: true, type: "invalid_data" }))
+    const e: any = await updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { email: "x@y.com" }).catch((x) => x)
+    expect(e.details.reason).toBe("contact_in_use")
+    expect(e.message).not.toMatch(/exists|x@y\.com/)
+  })
   it("maps a database uniqueness error to contact_in_use", async () => {
-    G.__ccWf.mockRejectedValueOnce(new Error("duplicate key value violates unique constraint"))
+    G.__ccWf.mockRejectedValueOnce(Object.assign(new Error("insert failed"), { cause: { code: "23505" } }))
     await expect(updateBusinessCustomerContact(container(own()), manager, "ten_1", "cus_1", { phone: "+97337000000" })).rejects.toMatchObject({ details: { reason: "contact_in_use" } })
   })
 })

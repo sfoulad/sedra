@@ -29,3 +29,5 @@ Added 2026-12-16 (additive; capability invoke and MCP tool `customers_contact_up
 
 Decision, audit: `customers.contact.update` records the field names changed, never the old or new values (privacy: contact data does not enter the audit log). There is deliberately no before/after diff; the change history of the values is not kept by Core.
 Clearing an email that is already the reserved placeholder is a no-op (`changed: false`).
+
+Phones are stored and compared as digits with a leading `+` (spaces, hyphens and brackets are dropped), so `+973 3555 0100` and `+97335550100` are the same number. A database uniqueness refusal (another business's record holds the email) is answered with the same generic `contact_in_use`; the underlying error names the email and is never returned. `dry_run` only previews the field names and queries nothing, so it cannot reveal another business's contacts. Integration proof: `integration-tests/http/customer-contact-edit.spec.ts`.
