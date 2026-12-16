@@ -14,7 +14,7 @@ const operator = { type: "user", id: "u2", platformAdmin: false, memberships: { 
 const own = (o: any = {}) => ({ id: "cus_1", first_name: "Sara", last_name: "Ali", email: "sara@example.com", phone: "+97335550100", has_account: false, metadata: { sedra_created_by_business: "ten_1" }, ...o })
 
 function container(cus: any, others: any[] = []) {
-  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email === f.email) || (f.phone && o.phone === f.phone))))
+  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email.toLowerCase() === String(f.email.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase()) || (f.phone && o.phone === f.phone))))
   const store: any = { [Modules.CUSTOMER]: { listCustomers: list } }
   G.__ccScope.hasCustomer.mockResolvedValue(true)
   G.__ccScope.tenantsOfCustomer.mockResolvedValue(["ten_1"])
@@ -57,6 +57,22 @@ describe("updateBusinessCustomerContact", () => {
     const c = container(own(), [{ id: "cus_2", email: "other@example.com", phone: "+97336000000" }])
     await expect(updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { email: "other@example.com" })).rejects.toMatchObject({ details: { reason: "contact_in_use" } })
     await expect(updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { phone: "+97336000000" })).rejects.toMatchObject({ details: { reason: "contact_in_use" } })
+    expect(G.__ccWf).not.toHaveBeenCalled()
+  })
+  it("checks email AND phone when both change together, the email case-insensitively, with one generic message", async () => {
+    const c = container(own(), [{ id: "cus_2", email: "other@example.com", phone: "+97336000000" }])
+    const e1: any = await updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { email: "fresh@example.com", phone: "+97336000000" }).catch((x) => x)
+    expect(e1.details.reason).toBe("contact_in_use")
+    const e2: any = await updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { email: "OTHER@Example.com", phone: "+97337111111" }).catch((x) => x)
+    expect(e2.details.reason).toBe("contact_in_use")
+    expect(e1.message).toBe(e2.message)
+    expect(e1.message).not.toMatch(/another|already|exists|business has/i)
+    const ok = await updateBusinessCustomerContact(c, manager, "ten_1", "cus_1", { email: "fresh@example.com", phone: "+97337111111" })
+    expect(ok).toMatchObject({ changed: true })
+  })
+  it("clearing an email that is already the placeholder is a no-op", async () => {
+    const out = await updateBusinessCustomerContact(container(own({ email: "business.0123456789abcdef@customers.sedra.invalid" })), manager, "ten_1", "cus_1", { email: null })
+    expect(out).toEqual({ customer_id: "cus_1", changed: false })
     expect(G.__ccWf).not.toHaveBeenCalled()
   })
   it("clearing the email keeps a reserved placeholder so the record can never collide with a person", async () => {

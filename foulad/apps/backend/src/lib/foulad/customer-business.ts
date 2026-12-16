@@ -270,6 +270,7 @@ export async function reconcileCustomerKinds(c: any, actor: Actor, tenantId: str
 
 const PHONE_RE = /^\+?[0-9 ()-]{6,24}$/
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/
+const CONTACT_UNAVAILABLE = "This email or phone cannot be used for this customer"
 const PLACEHOLDER_EMAIL = /@customers\.sedra\.invalid$/
 
 export type ContactPatch = { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null }
@@ -299,18 +300,25 @@ export async function updateBusinessCustomerContact(c: any, actor: Actor, tenant
     const email = p.email === null ? null : p.email.trim().toLowerCase()
     if (email && (!EMAIL_RE.test(email) || email.length > 190)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email", field: "email" })
     if (email && PLACEHOLDER_EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email", field: "email" })
-    update.email = email ?? `business.${require("crypto").randomBytes(8).toString("hex")}@customers.sedra.invalid`
+    // Clearing an email that is already the reserved placeholder changes nothing (idempotent, no new random address).
+    if (email || !PLACEHOLDER_EMAIL.test(String(cu.email ?? ""))) update.email = email ?? `business.${require("crypto").randomBytes(8).toString("hex")}@customers.sedra.invalid`
   }
   if (p.phone !== undefined) {
     const phone = clean(p.phone, 24)
     if (phone && !PHONE_RE.test(phone)) throw new FouladError("invalid_input", "Enter a valid phone number", { reason: "invalid_phone", field: "phone" })
     update.phone = phone
   }
-  // No other customer of this business may carry the same contact (no duplicate record to merge later).
+  // No other customer of this business may carry the same contact (no duplicate record to merge later). Email and phone are BOTH
+  // checked (Medusa has no phone uniqueness), the email case-insensitively. The answer is generic and only ever about this
+  // business's own customers, so it cannot reveal that a contact exists elsewhere on the platform.
   const ids = (await TenantScope.customerIds(c, tenantId)).filter((id: string) => id !== customerId)
-  if (ids.length && (update.email || update.phone)) {
-    const clash = await customers.listCustomers({ id: ids, ...(update.email && !PLACEHOLDER_EMAIL.test(String(update.email)) ? { email: update.email } : { phone: update.phone }) } as any, { take: 1 })
-    if (clash.length) throw new FouladError("conflict", "Another customer of this business already has this contact", { reason: "contact_in_use" })
+  if (ids.length) {
+    const probes: Record<string, unknown>[] = []
+    if (update.email && !PLACEHOLDER_EMAIL.test(String(update.email))) probes.push({ email: { $ilike: String(update.email).replace(/[\\%_]/g, "\\$&") } })
+    if (update.phone) probes.push({ phone: update.phone })
+    for (const f of probes) {
+      if ((await customers.listCustomers({ id: ids, ...f } as any, { take: 1 })).length) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
+    }
   }
   const changed = Object.keys(update).filter((k) => (cu as any)[k] !== update[k])
   if (!changed.length) return { customer_id: customerId, changed: false }
@@ -318,7 +326,7 @@ export async function updateBusinessCustomerContact(c: any, actor: Actor, tenant
   try {
     await updateCustomersWorkflow(c).run({ input: { selector: { id: customerId }, update: Object.fromEntries(changed.map((k) => [k, update[k]])) } as any })
   } catch (e: any) {
-    if (/unique|duplicate|already exists/i.test(String(e?.message))) throw new FouladError("conflict", "Another customer already has this contact", { reason: "contact_in_use" })
+    if (/unique|duplicate|already exists/i.test(String(e?.message))) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
     throw e
   }
   await audit(c, actor, tenantId, "customers.contact.update", "write", { customer_id: customerId, fields: changed }, { changed: true })
