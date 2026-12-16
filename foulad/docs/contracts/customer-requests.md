@@ -107,3 +107,11 @@ The stock store order routes (`GET /store/orders`, `/store/orders/{id}`) strip t
 - Order metadata, two keys: `customer_requests` (the shopper's records, unchanged shape plus `updated_at`) and `sedra_customer_requests` (staff only: assignment, history, notes, notification claim). Each write is one compare-and-swap UPDATE of both keys, so concurrent reviews, notes, decisions and new requests never overwrite each other or other metadata keys. No migration.
 - Requests stored before this change appear as `requested`, assigned by kind, with `legacy_record: true`. Their record is never rewritten; the first transition adds the staff entry. They were not notified retroactively.
 - Audit rows: `orders.customer_request.<kind>` (filed), `orders.customer_request.<status>` (each transition), `orders.customer_request.note`, plus the pipeline's row for each capability call.
+
+## Additional reasons (additive, documented 2026-12-16 from the implementation)
+
+| HTTP | code | `details.reason` | When |
+|---|---|---|---|
+| 403 | `forbidden` | `person_required` | `orders.customer_requests.decide` called by something other than a signed-in person |
+| 409 | `conflict` | `concurrent_update` | the request was changed by someone else while this call ran; retry |
+| 409 | `conflict` | `note_limit` | the request already holds 50 internal notes |

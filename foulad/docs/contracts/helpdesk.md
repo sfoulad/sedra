@@ -447,6 +447,21 @@ Errors (standard envelope `{ error: { code, message, user_message, details } }`)
 
 `user_message` is localized (en/ar) by `Accept-Language`.
 
+Additional reasons returned by the shipped code (additive; clients match on `details.reason`; documented 2026-12-16 from the
+implementation):
+
+| HTTP | code | details.reason | When |
+|---|---|---|---|
+| 400 | `invalid_input` | `invalid_kind` | the `kind` filter or body field is not `business_sedra`, `customer_business` or `all` |
+| 400 | `invalid_input` | `invalid_ai_state` | the `ai_state` filter is not `active`, `handoff_requested` or `paused` |
+| 400 | `invalid_input` | `invalid_ai_mode` | the settings `ai` value is not `off`, `draft` or `auto` |
+| 400 | `invalid_input` | `invalid_tag` | a tag is not in the fixed list of `GET /sedra/app/helpdesk/catalog`, or `tags` is not a list |
+| 400 | `invalid_input` | `too_many_tags` | more than 8 tags |
+| 400 | `invalid_input` | `invalid_updated_since` | `updated_since` is not an ISO time |
+| 400 | `invalid_input` | `order_required` | a business-started `customer_business` conversation names no order |
+| 422 | `unprocessable` | `no_customer` | the named order has no customer account to write to |
+| 422 | `unprocessable` | `already_sent` | the attachment already belongs to a sent message |
+
 **Q14.2** Rate limits per person: 30 messages per minute, 20 uploads per hour, 10 new conversations per hour, 30 username
 lookups per hour.
 

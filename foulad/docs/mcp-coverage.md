@@ -8,13 +8,16 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or proposals); 27 people only.
+Totals: 312 merchant capabilities; 283 available to AI (49 only as approvals or proposals); 29 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | accounting | `accounting.retry_failed` | yes (invoke) | yes | approval | manager | AI: approval | - | - |
 | accounting | `accounting.setup_status` | yes (`GET accounting/setup`) | yes | yes | manager | - | - | erp-auto-provisioning |
 | accounting | `accounting.sync_status` | yes (invoke) | yes | yes | manager | - | - | - |
+| accounting | `accounting.opening_balances.capture` | yes (`POST accounting/setup/opening-balances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| accounting | `accounting.opening_balances.list` | yes (`GET accounting/setup/opening-balances`) | yes | yes | manager | - | - | - |
+| accounting | `accounting.setup_configure` | yes (`POST accounting/setup/settings`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
 | ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
@@ -128,6 +131,24 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai |
+| finance | `finance.assets.acquire` | yes (`POST finance/assets`) | yes | proposal | viewer + assets.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.bank_accounts.upsert` | yes (`POST finance/bank-accounts`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.bank_statements.import` | yes (`POST finance/bank-statements`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.budgets.set` | yes (`POST finance/budgets`) | yes | proposal | viewer + budgets.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.cost_centers.upsert` | yes (`POST finance/cost-centers`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.departments.upsert` | yes (`POST finance/departments`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.invoices.document_link` | yes (`GET finance/invoices/[id]/document`) | yes | yes | manager | - | - | - |
+| finance | `finance.invoices.get` | yes (`GET finance/invoices/[id]`) | yes | yes | manager | - | - | - |
+| finance | `finance.invoices.list` | yes (`GET finance/invoices`) | yes | yes | manager | - | - | - |
+| finance | `finance.opening_receivables.import` | yes (`POST finance/opening-receivables`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.get` | yes (`GET finance/quotations/[id]`) | yes | yes | operator | - | - | - |
+| finance | `finance.quotations.list` | yes (`GET finance/quotations`) | yes | yes | operator | - | - | - |
+| finance | `finance.quotations.lost` | yes (`POST finance/quotations/[id]/lost`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.pdf` | yes (`GET finance/quotations/[id]/pdf`) | yes | yes | operator | - | - | - |
+| finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
+| finance | `finance.vat.close_period` | yes (`POST finance/vat/periods`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | - |
 | inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
 | inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production |
@@ -149,6 +170,8 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | media | `media.update` | yes (`PATCH media/[id]`, `POST media/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | media | `media.upload_url.create` | yes (`POST media`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
 | media | `media.usage` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| media | `media.library.get` | yes (invoke) | yes | yes | viewer | - | - | - |
+| media | `media.library.search` | yes (invoke) | yes | yes | viewer | - | - | - |
 | memory | `memory.activity.list` | yes (invoke) | yes | yes | viewer | - | - | - |
 | memory | `memory.assignments.list` | yes (invoke) | yes | yes | viewer | - | - | - |
 | memory | `memory.assignments.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
@@ -306,6 +329,7 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 
 | Route | Reason |
 | --- | --- |
+| `POST helpdesk/conversations/[id]/read` | Marks a conversation read for the signed-in person (their own inbox state); not a business operation. |
 | `GET ai/connections` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST ai/connections` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
 | `POST ai/connections/[id]/revoke` | Issuing, connecting or revoking credentials and AI assistants is done by the owner in the Sedra app. |
