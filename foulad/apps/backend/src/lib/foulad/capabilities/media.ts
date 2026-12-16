@@ -2,6 +2,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
+import { getPlatformMedia, searchPlatformMedia } from "../platform-media"
 import { assetView, createUploadToken, deleteUnusedAsset, fetchExternalImage, ingestImage, MAX_INPUT_BYTES, mediaUsage, replaceInDraft, unusedAssets } from "../media-library"
 
 /**
@@ -120,4 +121,24 @@ defineCapability({
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
     return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)), to_url: a.url }
   },
+})
+
+/* ------------------------------------------------------------ platform licensed media library */
+
+defineCapability({
+  name: "media.library.search",
+  title: "Search the licensed image library",
+  description: "Lists licensed images curated by Sedra that any business may use on its website at no storage cost (use the url or srcset in the website draft). Each image shows its licence; when attribution_required is true, show attribution_text on the site. Filter by text, tag or collection.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ q: z.string().max(80).optional(), collection: z.string().max(60).optional(), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
+  handler: async (ctx, i) => searchPlatformMedia(ctx.container, i),
+})
+
+defineCapability({
+  name: "media.library.get",
+  title: "Licensed image details",
+  description: "One image from the licensed library with its variants and full licence record.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ id: z.string().min(3).max(64) }).strict(),
+  handler: async (ctx, i) => getPlatformMedia(ctx.container, i.id),
 })

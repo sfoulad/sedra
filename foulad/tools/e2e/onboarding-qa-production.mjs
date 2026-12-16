@@ -8,14 +8,17 @@
  * free allowance (cached, key never exposed), multiple businesses per identity, tenant isolation and safe cleanup.
  * Every business it creates is a test business: hidden from the public, excluded from statistics, sandbox only.
  *   BASE_URL=https://api.sedra.one SECRETS=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node onboarding-qa-production.mjs [--cleanup]
- * Run once per set of invitations (they are single use). --cleanup suspends the QA businesses it created.
+ * Fresh owner identities every run, in the suites' own reserved range (qa-sedra-suite-*; never Sedra-App's
+ * qa-sedra-app-*), with email-bound invitations issued by the QA reviewer. --cleanup suspends exactly the QA
+ * businesses this run created (ids recorded as they are provisioned, lib/qa-suite.mjs).
  */
 import fs from "node:fs"
 import crypto from "node:crypto"
+import { suiteEmail, runRecord } from "./lib/qa-suite.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
-if (!/localhost|127\.0\.0\.1/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 (test identities and QA businesses only)."); process.exit(2) }
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error("Set ALLOW_DEMO_MUTATIONS=1 (test identities and QA businesses only)."); process.exit(2) }
 const SECRET = process.env.DEV_AUTH_SECRET
 const CLEANUP = process.argv.includes("--cleanup")
 const rid = () => crypto.randomBytes(4).toString("hex")
@@ -41,6 +44,9 @@ const invoke = (t, cap, tenant, input) => http("POST", `/sedra/app/invoke/${cap}
 const TERMS = { version: "2026-11-29", accepted: true }
 const pdf = Buffer.from("%PDF-1.4\n% Sedra QA test document (not a real licence)\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n").toString("base64")
 const ctx = {}
+const run = runRecord()
+const RUN = rid()
+const OWNER1 = run.identity(suiteEmail("owner", RUN, "1")), OWNER2 = run.identity(suiteEmail("owner", RUN, "2"))
 
 async function owner(email) {
   const t = await signIn(email)
@@ -54,15 +60,21 @@ async function provision(o, name, activities) {
   assert(d.status === 200, `draft ${show(d)}`)
   const p = await o.a.post("/onboarding/provision", { accept_terms: TERMS, declarations: { information_accurate: true } }, { "idempotency-key": `qa-${rid()}` })
   assert(p.json?.status === "provisioned", `provision ${show(p)}`)
-  return p.json.business
+  return run.record(p.json.business)
 }
 
 console.log(`Production QA acceptance (isolated QA businesses) against ${BASE}`)
 
 await check("QA owner: phone required, email-bound invitation applies, internal QA plan (never the commercial Free plan)", async () => {
-  const t = await signIn("qa-sedra-owner-1@example.com")
+  // The QA reviewer issues this run's email-bound registration invitations (owner 1 provisions two businesses).
+  ctx.rv = app(await signIn("qa-sedra-reviewer@example.com"))
+  for (const [email, count] of [[OWNER1, 2], [OWNER2, 1]]) {
+    const r = await ctx.rv.post("/qa/registration-invitations", { email, count })
+    assert(r.status === 200 && r.json.issued === count, `invitations for ${email} ${show(r)}`)
+  }
+  const t = await signIn(OWNER1)
   const before = await app(t).get("/onboarding")
-  ctx.o1 = await owner("qa-sedra-owner-1@example.com")
+  ctx.o1 = await owner(OWNER1)
   const e = await ctx.o1.a.get("/onboarding")
   assert(e.json.eligibility.eligible === true && e.json.eligibility.qa_identity === true, `eligible ${JSON.stringify(e.json.eligibility.reasons)}`)
   assert(e.json.eligibility.free_plan?.code === "qa-test" && e.json.eligibility.free_plan.card_required === false, JSON.stringify(e.json.eligibility.free_plan))
@@ -92,7 +104,7 @@ await check("commercial lock before verification: manual orders, storefront chec
 })
 
 await check("employee invitation: accepted on sign-in, scoped to the business; staff limit enforced (QA plan: 3)", async () => {
-  const empEmail = `qa-sedra-employee-${rid()}@example.com`
+  const empEmail = suiteEmail("employee", rid())
   const inv = await invoke(ctx.o1.t, "team.invitations.create", ctx.A.tenant_id, { email: empEmail, role: "operator" })
   assert(inv.status === 200, `invite ${show(inv)}`)
   ctx.emp = await owner(empEmail)
@@ -103,7 +115,7 @@ await check("employee invitation: accepted on sign-in, scoped to the business; s
   const ver = await ctx.emp.a.post(`/businesses/${ctx.A.tenant_id}/verification/submit`)
   assert(ver.status === 403, `employees cannot submit verification ${show(ver)}`)
   let refused = null
-  for (let i = 0; i < 3 && !refused; i++) { const r = await invoke(ctx.o1.t, "team.invitations.create", ctx.A.tenant_id, { email: `qa-sedra-employee-${rid()}@example.com`, role: "viewer" }); if (r.status !== 200) refused = r }
+  for (let i = 0; i < 3 && !refused; i++) { const r = await invoke(ctx.o1.t, "team.invitations.create", ctx.A.tenant_id, { email: suiteEmail("employee", rid()), role: "viewer" }); if (r.status !== 200) refused = r }
   assert(refused && JSON.stringify(refused.json).includes("plan_limit_reached"), `staff limit ${refused ? show(refused) : "never refused"}`)
 })
 
@@ -129,7 +141,6 @@ await check("manual verification: fictional licence, private documents, reviewer
   }
   const s = await ctx.o1.a.post(`/businesses/${t}/verification/submit`)
   assert(s.json?.status === "submitted", `submit ${show(s)}`)
-  ctx.rv = app(await signIn("qa-sedra-reviewer@example.com"))
   const view = await ctx.rv.get(`/qa/verifications/${t}`)
   assert(view.status === 200 && view.json.status === "submitted", `reviewer view ${show(view)}`)
   const link = await ctx.rv.post(`/qa/verifications/${t}/documents/${view.json.documents[0].id}/link`)
@@ -175,7 +186,7 @@ await check("multiple businesses per identity and tenant isolation", async () =>
   ctx.B = await provision(ctx.o1, `QA Sedra Second ${rid()}`, ["retail_goods"])
   const vb = await ctx.o1.a.get(`/businesses/${ctx.B.tenant_id}/verification`)
   assert(vb.json.status === "not_started" && vb.json.commercial.can_transact === false, "independent verification and lock")
-  ctx.o2 = await owner("qa-sedra-owner-2@example.com")
+  ctx.o2 = await owner(OWNER2)
   ctx.C = await provision(ctx.o2, `QA Sedra Other ${rid()}`, ["retail_goods"])
   for (const p of [`/businesses/${ctx.A.tenant_id}/verification`, `/businesses/${ctx.A.tenant_id}/dashboard`, `/businesses/${ctx.A.tenant_id}/billing`]) {
     const r = await ctx.o2.a.get(p)
@@ -183,19 +194,20 @@ await check("multiple businesses per identity and tenant isolation", async () =>
   }
   const ord = await invoke(ctx.o2.t, "orders.list", ctx.A.tenant_id, {})
   assert(ord.status >= 400, "other owner cannot list orders")
-  const real = await ctx.rv.get("/qa/verifications/foulad-store")
+  const real = await ctx.rv.get("/qa/verifications/qa-isolation-probe") // reserved probe handle, never a real business
   assert(real.status === 404, "QA reviewer cannot see a real business")
   const admin = await ctx.rv.get("/admin/verifications")
   assert(admin.status === 403, "QA reviewer is not Platform Admin")
   evidence.businesses = [ctx.A, ctx.B, ctx.C].map((b) => ({ tenant_id: b.tenant_id, handle: b.handle }))
 })
 
-await check("cleanup path: dry run lists only QA businesses created by test identities", async () => {
-  const r = await ctx.rv.post("/qa/cleanup", { dry_run: true, tenant_ids: [ctx.A.tenant_id, ctx.B.tenant_id, ctx.C.tenant_id] })
-  assert(r.status === 200 && r.json.businesses.length === 3 && r.json.businesses.every((b) => [ctx.A, ctx.B, ctx.C].some((x) => x.tenant_id === b.tenant_id)), show(r))
+await check("cleanup path: lists exactly the QA businesses this run created (nothing else)", async () => {
+  assert(run.tenantIds.length === 3, `recorded ${run.tenantIds.length} businesses`)
+  const r = await ctx.rv.post("/qa/cleanup", run.cleanupBody(true))
+  assert(r.status === 200 && r.json.businesses.length === 3 && !(r.json.refused ?? []).length && r.json.businesses.every((b) => run.tenantIds.includes(b.tenant_id)), show(r))
   if (CLEANUP) {
-    const c = await ctx.rv.post("/qa/cleanup", { tenant_ids: [ctx.A.tenant_id, ctx.B.tenant_id, ctx.C.tenant_id] })
-    assert(c.json.businesses.every((b) => b.status === "suspended"), show(c))
+    const c = await ctx.rv.post("/qa/cleanup", run.cleanupBody(false))
+    assert(c.json.businesses.length === 3 && c.json.businesses.every((b) => b.status === "suspended"), show(c))
     evidence.cleanup = "suspended"
   }
 })

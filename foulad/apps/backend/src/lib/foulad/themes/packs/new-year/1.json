@@ -1,0 +1,20 @@
+{
+  "id": "new-year",
+  "version": 1,
+  "event_keys": ["new_year"],
+  "name": { "en": "New Year", "ar": "رأس السنة الميلادية" },
+  "description": { "en": "A calm new-year touch: a short greeting, a deep navy or gold accent and your best sellers that are in stock.", "ar": "لمسة هادئة للعام الجديد: تهنئة قصيرة ولون كحلي أو ذهبي وأكثر منتجاتك مبيعًا المتوفرة." },
+  "locale_first": "en",
+  "overlay": {
+    "announcement": { "en": "Happy New Year from all of us", "ar": "كل عام وأنتم بخير، عام جديد سعيد" },
+    "banner": {
+      "title": { "en": "Welcome the new year", "ar": "أهلًا بالعام الجديد" },
+      "subtitle": { "en": "Favourites to start the year", "ar": "مفضلات لبداية العام" },
+      "cta": { "label": { "en": "Shop now", "ar": "تسوّق الآن" }, "href": "/products" }
+    },
+    "accent": "#1B2A4A",
+    "featured": { "title": { "en": "Start the year with these", "ar": "ابدأ العام بهذه" }, "source": "newest_in_stock", "product_ids": [] }
+  },
+  "accent_options": ["#1B2A4A", "#C9A227"],
+  "notes": "Gold #C9A227 is used with dark text (on-accent #111111). Packs contain no prices, discounts or claims."
+}

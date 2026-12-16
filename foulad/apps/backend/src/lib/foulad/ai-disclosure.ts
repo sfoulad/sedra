@@ -24,6 +24,8 @@ export const BUSINESS_OWNED = new Set([
   "items", "items_detail", "item", "product", "products", "variant", "variants", "shipping_methods", "shipping_method", "sales_channel", "sales_channels",
   "business", "businesses", "tenant", "location", "locations", "service", "services", "staff", "resource", "resources", "vendor", "vendors",
   "discounts", "promotion", "promotions", "categories", "collection", "collections", "options", "option", "region", "store",
+  // The specialist a customer request is assigned to (the business's own team member name, not the customer's).
+  "assigned_to",
 ])
 
 const present = (x: unknown) => typeof x === "string" ? x.trim() !== "" : x !== null && x !== undefined

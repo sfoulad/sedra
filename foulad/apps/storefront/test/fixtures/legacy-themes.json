@@ -1,0 +1,121 @@
+[
+ {
+  "id": "retail",
+  "layout": "grid",
+  "defaults": {
+   "colors": {
+    "primary": "#111111",
+    "accent": "#C9A227",
+    "background": "#FFFFFF",
+    "surface": "#F5F5F7",
+    "text": "#1D1D1F",
+    "muted": "#6E6E73"
+   },
+   "radius": "8px",
+   "font_latin": "Figtree",
+   "font_arabic": "Tajawal"
+  }
+ },
+ {
+  "id": "services",
+  "layout": "editorial",
+  "defaults": {
+   "colors": {
+    "primary": "#1E3A5F",
+    "accent": "#2E86AB",
+    "background": "#FFFFFF",
+    "surface": "#F4F7FA",
+    "text": "#14213D",
+    "muted": "#5C6B7A"
+   },
+   "radius": "12px",
+   "font_latin": "Figtree",
+   "font_arabic": "Tajawal"
+  }
+ },
+ {
+  "id": "salon",
+  "layout": "editorial",
+  "defaults": {
+   "colors": {
+    "primary": "#6B4E3D",
+    "accent": "#C8A27A",
+    "background": "#FBF7F3",
+    "surface": "#FFFFFF",
+    "text": "#2E2420",
+    "muted": "#8A7A70"
+   },
+   "radius": "16px",
+   "font_latin": "Figtree",
+   "font_arabic": "Tajawal"
+  }
+ },
+ {
+  "id": "boutique",
+  "layout": "editorial",
+  "defaults": {
+   "colors": {
+    "primary": "#1C1917",
+    "accent": "#B08D57",
+    "background": "#FAF8F5",
+    "surface": "#FFFFFF",
+    "text": "#1C1917",
+    "muted": "#78716C"
+   },
+   "radius": "4px",
+   "font_latin": "Playfair Display",
+   "font_arabic": "Amiri"
+  }
+ },
+ {
+  "id": "cafe",
+  "layout": "grid",
+  "defaults": {
+   "colors": {
+    "primary": "#3F2A1D",
+    "accent": "#E0A458",
+    "background": "#FFFBF5",
+    "surface": "#F7EFE5",
+    "text": "#2B1D14",
+    "muted": "#7A6A5D"
+   },
+   "radius": "14px",
+   "font_latin": "DM Sans",
+   "font_arabic": "Tajawal"
+  }
+ },
+ {
+  "id": "noir",
+  "layout": "editorial",
+  "defaults": {
+   "colors": {
+    "primary": "#0B0B0C",
+    "accent": "#D4AF37",
+    "background": "#111113",
+    "surface": "#1A1A1D",
+    "text": "#F4F1EA",
+    "muted": "#A9A39A"
+   },
+   "radius": "2px",
+   "font_latin": "Figtree",
+   "font_arabic": "Noto Kufi Arabic"
+  }
+ },
+ {
+  "id": "hybrid",
+  "layout": "grid",
+  "defaults": {
+   "colors": {
+    "primary": "#000000",
+    "accent": "#5E5CE6",
+    "background": "#FFFFFF",
+    "surface": "#F5F5F7",
+    "text": "#1D1D1F",
+    "muted": "#6E6E73"
+   },
+   "radius": "10px",
+   "font_latin": "Figtree",
+   "font_arabic": "Tajawal"
+  }
+ }
+]

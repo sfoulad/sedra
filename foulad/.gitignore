@@ -1,0 +1,9 @@
+# Local secrets never belong in the repository (development secrets live in /root/.config/sedra/dev.env).
+.env
+.env.*
+!.env.template
+!.env.test
+.dev.vars
+dev.env
+*.dev.env
+.seed-secrets*.json

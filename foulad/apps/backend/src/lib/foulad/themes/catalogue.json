@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "note": "Theme Store collections and industries (display data). Recommended themes are computed deterministically in theme-store.ts.",
+  "collections": [
+    {
+      "id": "new_releases",
+      "kind": "release",
+      "name": {
+        "en": "New releases",
+        "ar": "إصدارات جديدة"
+      }
+    },
+    {
+      "id": "essentials",
+      "kind": "style",
+      "name": {
+        "en": "Fast and simple",
+        "ar": "سريع وبسيط"
+      }
+    },
+    {
+      "id": "editorial",
+      "kind": "style",
+      "name": {
+        "en": "Editorial",
+        "ar": "تحريري"
+      }
+    },
+    {
+      "id": "market",
+      "kind": "style",
+      "name": {
+        "en": "Large catalogues",
+        "ar": "كتالوجات كبيرة"
+      }
+    },
+    {
+      "id": "classic",
+      "kind": "style",
+      "name": {
+        "en": "Classic",
+        "ar": "كلاسيكي"
+      }
+    }
+  ],
+  "new_days": 45
+}

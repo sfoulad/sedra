@@ -4,7 +4,8 @@ import { audit } from "../../../../../lib/foulad/admin-audit"
 
 /**
  * GET /sedra/app/admin/customers — platform customer directory (super admin, audited).
- * Query: q (email, name or phone contains), account=registered (default) | guest | all, limit (1-100), cursor.
+ * Query: q (email, name or phone contains), account=registered (default) | guest | all, limit (1-100), cursor,
+ * include_test=1 (also list QA test identities, labelled is_test_identity; totals always exclude them).
  * totals separates unique registered customers from business relationships.
  */
 export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req, _b, ctx) => {

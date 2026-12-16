@@ -3,6 +3,7 @@ import { appRoute } from "../../_route"
 import { limitOf, nextOffsetCursor, offsetFrom, sortOf } from "../../../../../lib/foulad/paging"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
 import { APP_ACCESS_MODULE } from "../../../../../modules/app-access"
+import { isTestEmail } from "../../../../../lib/foulad/test-accounts"
 
 /**
  * GET /sedra/app/admin/users?q=&limit=&cursor=&sort=email|created_at (prefix - for descending)
@@ -27,6 +28,8 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
         id: u.id, email: /@users\.(sedra|foulad-os)\.invalid$/.test(u.email) ? null : u.email,
         name: [u.first_name, u.last_name].filter(Boolean).join(" ") || ids_.find((i: any) => i.display_name)?.display_name || null,
         platform_admin: admins.some((a: any) => a.user_id === u.id),
+        // QA identities (reserved test emails) are labelled so the apps never count them as people.
+        is_test_account: isTestEmail(u.email),
         sign_in: ids_.map((i: any) => ({ provider: i.provider, email: i.email, last_login_at: i.last_login_at })),
         memberships: members.filter((m: any) => m.actor_id === u.id).length,
         created_at: u.created_at,

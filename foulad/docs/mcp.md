@@ -45,6 +45,11 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first.
 4. Sensitive tools (refunds, deletions, bulk price changes) return
    `pending_approval`; a human approves in Medusa Admin → Sedra → Approvals.
+5. Business identity: `business_profile_get` returns the central business profile (trading and legal name, CR,
+   registered address, public contact, opening hours, logo, social links) with each field's verification status and
+   source. `business_profile_update` with contact, brand, name or legal fields is only a proposal a person approves
+   (legal identity: the owner); nothing an assistant proposes is ever marked verified. See
+   [contracts/business-profile.md](contracts/business-profile.md).
 
 ## Guarantees
 
@@ -53,6 +58,23 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 - Results containing business- or customer-authored text are marked untrusted, with
   a notice telling the model not to follow embedded instructions.
 - Rate limits: 120 tool calls per minute per identity at the edge, plus backend per-class limits.
+
+## Regression suite
+
+`foulad/tools/e2e/mcp-acceptance.mjs` checks the MCP surface on every release: OAuth discovery metadata,
+DCR and CIMD clients through PKCE (QA email code with consent, and a connect code), the `tools/list`
+compatibility baseline (`mcp-tools-baseline.json`, per access level), one read per domain, idempotent
+writes that clean up after themselves, scope and role enforcement, tenant isolation, human-only and
+approval-required tools, untrusted-content markers, gentle rate limiting and revocation.
+
+- CI: the `foulad-ci` backend job runs it against a local `wrangler dev` gateway in front of the
+  production-mode server, with the per-run QA secret.
+- Production: on test businesses only (`qa-*`, confirmed by Core), with the QA secret and
+  `ALLOW_DEMO_MUTATIONS=1`, paced at 700 ms per MCP call; every connection, approval and draft
+  product it creates is removed. `--discovery-only` needs no credential and makes no writes.
+- A removed tool, removed argument, changed type or new required argument fails the run. Re-record
+  the baseline only as a deliberate, reviewed change: `node mcp-acceptance.mjs --write-baseline`
+  against a local stack.
 
 ## Honest limits
 

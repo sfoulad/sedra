@@ -6,4 +6,4 @@ import { FouladError } from "../../../../../../lib/foulad/errors"
 void z; void A; void Auth; void FouladError
 
 /** DELETE /sedra/customer/account/wishlist/:id (wishlist item id or product id). */
-export const DELETE = route({ limit: 60 }, async (req, _b, id) => A.removeFromWishlist(req.scope, id!, req.params.id))
+export const DELETE = route({ limit: 60, stepUp: "history" }, async (req, _b, id) => A.removeFromWishlist(req.scope, id!, req.params.id))

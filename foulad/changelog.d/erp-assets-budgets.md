@@ -1,0 +1,1 @@
+Accounting: cost centers, fixed assets and yearly budgets over ERP's existing events (`POST finance/cost-centers`, `finance/assets`, `finance/budgets`; capabilities `finance.cost_centers.upsert`, `finance.assets.acquire`, `finance.budgets.set`; permissions `assets.manage`, `budgets.manage`). Additive, Beta.

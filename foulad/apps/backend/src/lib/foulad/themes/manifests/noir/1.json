@@ -1,0 +1,75 @@
+{
+  "id": "noir",
+  "version": 1,
+  "name": {
+    "en": "Noir",
+    "ar": "نوار"
+  },
+  "description": {
+    "en": "Dark premium look with gold accents and bold imagery.",
+    "ar": "مظهر داكن فاخر بلمسات ذهبية وصور جريئة."
+  },
+  "layout": "editorial",
+  "modules": [
+    "commerce.physical"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "service_list",
+    "booking_cta",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#0B0B0C",
+      "accent": "#D4AF37",
+      "background": "#111113",
+      "surface": "#1A1A1D",
+      "text": "#F4F1EA",
+      "muted": "#A9A39A"
+    },
+    "radius": "2px",
+    "font_latin": "Figtree",
+    "font_arabic": "Noto Kufi Arabic"
+  },
+  "variants": {
+    "header": "classic",
+    "hero": "classic",
+    "product_card": "classic",
+    "product_collection": "classic",
+    "category_grid": "classic",
+    "features": "classic",
+    "announcement": "classic"
+  },
+  "limits": {
+    "default_sections_max": 6,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [],
+  "tags": {
+    "industries": [
+      "fashion",
+      "general_retail"
+    ],
+    "collections": [
+      "classic"
+    ]
+  },
+  "min_storefront_variants": 1,
+  "released_at": "2026-11-29"
+}

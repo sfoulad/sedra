@@ -18,4 +18,14 @@ export const Website = model.define("foulad_website", {
   address_aliases: model.json().nullable(),
   /** Who last changed the draft ({ type, id, name, at, channel }), so the team can review AI-made drafts. */
   draft_changed_by: model.json().nullable(),
+  /** What the current preview token shows ({ theme_id?, theme_version? }); null shows the draft as it is. */
+  preview_params: model.json().nullable(),
+  /**
+   * When the published website was taken offline (website.unpublish); null while it is live or was never published.
+   * The published configuration, its version, the draft and the version history are kept as they are, so bringing
+   * the website back (website.republish) shows exactly the last published version again.
+   */
+  unpublished_at: model.dateTime().nullable(),
+  /** Who took it offline ("user:<id>", or the requester of an approved assistant request "api_client:<id>"). */
+  unpublished_by: model.text().nullable(),
 })

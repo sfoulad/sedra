@@ -27,7 +27,8 @@ VIOLATIONS=""
 while IFS=$'\t' read -r status path rest; do
   [ -z "${status:-}" ] && continue
   p="${rest:-$path}"
-  if printf '%s\n' "$APPROVED" | grep -qxF "$p"; then echo "approved core patch: $status $p"; continue; fi
+  # An entry is "<path>" (any change) or "<status> <path>" (only that change, e.g. "A" = new file).
+  if printf '%s\n' "$APPROVED" | grep -qxF "$p" || printf '%s\n' "$APPROVED" | grep -qxF "${status:0:1} $p"; then echo "approved core patch: $status $p"; continue; fi
   VIOLATIONS+="$status $p"$'\n'
 done <<< "$CHANGED"
 echo "upstream $TAG vs $REF: $TOTAL_SEDRA Sedra files under foulad/, $(printf '%s' "$CHANGED" | grep -c . || true) path(s) outside foulad/ checked"
