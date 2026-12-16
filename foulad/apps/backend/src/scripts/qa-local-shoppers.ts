@@ -23,7 +23,7 @@ const SHOPPERS: Array<{ tenant: string; email: string; first_name: string; last_
   { tenant: "qa-shop", email: "layla.hasan@qa-shopper.example.com", first_name: "Layla", last_name: "Hasan", phone: "+97335550101" },
   { tenant: "qa-shop", email: "yusuf.alansari@qa-shopper.example.com", first_name: "Yusuf", last_name: "Al Ansari", phone: "+97335550102" },
   { tenant: "qa-shop", email: "mariam.khalil@qa-shopper.example.com", first_name: "Mariam", last_name: "Khalil", phone: "+97335550103" },
-  { tenant: "qa-market", email: "noor.aljaber@qa-shopper.example.com", first_name: "Noor", last_name: "Al Jaber", phone: "+97335550104" },
+  { tenant: "qa-market", email: "hessa.aljaber@qa-shopper.example.com", first_name: "Hessa", last_name: "Al Jaber", phone: "+97335550104" },
 ]
 const QA_HANDLES = new Set(["qa-shop", "qa-market"])
 
