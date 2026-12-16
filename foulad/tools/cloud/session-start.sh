@@ -73,6 +73,14 @@ if [ ! -f "$SEED_MARKER" ]; then
   date -u +%FT%TZ > "$SEED_MARKER"
 fi
 
+# 2b. Local QA identities, idempotent and needed on every start (also for a database seeded before they existed): the test
+#     platform administrator seated as owner of the QA businesses (qa-fixtures signs in as it) and the registered synthetic
+#     shoppers (shopper sign-in needs a phone provider, so a local database gets them from this script). The admin script
+#     refuses any RAILWAY_* variable, CLI tokens included, so they are removed for this one step only (never read or printed).
+FOULAD_SUPERADMIN_EMAILS="${FOULAD_SUPERADMIN_EMAILS:-superadmin@foulad-os.test}" \
+  step 100 env -u RAILWAY_TOKEN -u RAILWAY_API_TOKEN npx medusa exec ./src/scripts/ci-platform-admin-session.ts || fail "ci-platform-admin-session failed"
+step 100 npx medusa exec ./src/scripts/qa-local-shoppers.ts || fail "qa-local-shoppers failed"
+
 # 3. Backend on $PORT (left running for the session), then the QA fixtures against it, explicitly local.
 if ! curl -sf -o /dev/null "$LOCAL_API/health"; then
   PORT="$PORT" nohup setsid npx medusa develop >"$BACKEND_LOG" 2>&1 < /dev/null &
