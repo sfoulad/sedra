@@ -41,7 +41,7 @@ medusaIntegrationTestRunner({
       const refuse = (ev: any, code: string) => ({ status: 422, body: { ok: false, error: "rejected", detail: "refused", event_id: ev.event_id, code } })
       const gateway = (answer: (ev: any, n: number) => { status: number; body: any }) => {
         const calls: string[] = []
-        const send: Sender = async (_cfg, _biz, req) => { calls.push(String(req.event.event_id)); const r = answer(req.event, calls.filter((i) => i === req.event.event_id).length); return classifyResponse(r.status, r.body, req.event.type) }
+        const send: Sender = async (_cfg, _biz, req) => { calls.push(String(req.event.event_id)); const r = answer(req.event, calls.filter((i) => i === req.event.event_id).length); return classifyResponse(r.status, r.body) }
         return { calls, send }
       }
       const deliver = (send: Sender, now?: Date) => deliverDue(c(), { env: ENV, config: CFG, send, ...(now ? { now } : {}) })
