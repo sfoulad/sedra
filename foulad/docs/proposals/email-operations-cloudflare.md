@@ -11,6 +11,15 @@ against `foulad/main`, PR #49 (sender recommendation, merged), PR #40 (email pro
 and PR #51 (Cloudflare audit): Workers Paid is an existing, confirmed plan; Email Sending onboarding, DMARC and the
 `sedra.one` DNS state in §2.1 were read on 2026-11-30 and have not been re-read since.
 
+Update 2026-12-16 (owner decision relayed by Cloud Guardian): proceed with the provider-independent operational email
+design **without additional expenditure**. This revision keeps the design provider-neutral behind the interfaces in
+§3.13, restricts it to services and plans the business already pays for (the existing Workers Paid plan and its
+included allowances), records every open item as a decision or as an **OPEN QUESTION WITH DEFAULT** (§8), and marks
+everything that would need new spend, a new domain, a DNS change, a paid provider or real sending as **NOT AUTHORISED**
+and deferred. This pull request changes documentation only: no real sending, no secrets, no DNS or routing change, no
+code. Phase 0 and Phases 1 and 2 are the only phases that can start (each still needs the owner's start approval);
+Phase 3 is blocked until the owner approves (§7).
+
 Date: 2026-11-30. Prepared by Sedra-Core from a read-only inventory of the Cloudflare account and the official
 Cloudflare documentation listed in §9. Anything not confirmed in those sources is marked **verify**.
 
@@ -332,11 +341,47 @@ Four interfaces keep providers swappable; each has one Cloudflare implementation
 | `InboundSource` | Turn a provider event into `{ envelope, trusted_auth_results, raw_stream, size }`; reject or forward | Email Routing + Email Worker | Any provider that delivers raw MIME by webhook or object store; MX change only |
 | `MessageStore` | Put/get raw MIME and attachments by key | R2 (S3 API) | Any S3-compatible store |
 | `MailIndex` | Metadata, threads, grants, search, drafts, audit | D1 | Postgres in the backend (D1 decision) |
-| `OutboundSender` | Send an approved message from an address | Email Service `send_email` binding | Same contract as PR #40's adapter (merged, `lib/foulad/email.ts`): Email Service REST or Resend, chosen only by configuration (`SEDRA_EMAIL_PROVIDER`). Independence means swapping by changing configuration; the adapter does not fail over to another provider at run time, so a provider outage is handled by an owner-approved configuration change, not automatically |
+| `OutboundSender` | Send an approved message from an address | **`none` (default, §3.13.2)**; Email Service `send_email` binding only after Phase 3 is approved | Same contract as PR #40's adapter (merged, `lib/foulad/email.ts`): Email Service REST, or a different provider, chosen only by configuration. Independence means swapping by changing configuration; the adapter does not fail over to another provider at run time, so a provider outage is handled by an owner-approved configuration change, not automatically. Any provider other than Cloudflare needs a new account or plan and is **NOT AUTHORISED** until the owner approves it |
 
 The classifiers are pure functions over the parsed message and depend on none of these. The agent API (gateway
 tools) is defined over `MailIndex` and `MessageStore`, so agents see no provider detail. No subscription beyond
 Workers Paid is needed for any implementation listed as "now".
+
+#### 3.13.1 Interface contract (design only; no code is written by this proposal)
+
+Names are proposed. All methods take a `tenant_id` first (§3.14), return a typed result, and never throw for a
+provider refusal (they return a reason code, like PR #40's `reason` values). Nothing here changes an existing
+endpoint; any new gateway or API surface is an additive contract that goes through Sedra Core review (open question
+for Sedra Core: final route and tool names).
+
+| Interface | Operations | Notes |
+| --- | --- | --- |
+| `InboundSource` | `receive(event) -> { envelope, auth, rawStream, size } or Reject(reason)`; `forward(id, destination)` | `forward` only to verified destinations; the rule "forward first, store second" of §7.1 is part of the contract |
+| `MessageStore` | `put(tenant, key, stream, size)`, `get(tenant, key)`, `delete(tenant, key)`, `list(tenant, prefix)` | Keys are `t/<tenant_id>/...`; no public URLs |
+| `MailIndex` | `insertMessage`, `getThread`, `listThreads(filter, principal)`, `search(query, principal)`, `saveDraft`, `recordApproval`, `grantsFor(principal, address)`, `appendAudit` | Every read takes the calling principal and applies `address_grant` (§3.12); `appendAudit` is append-only |
+| `OutboundSender` | `send(tenant, from, message, approvalId) -> { status: sent / queued / suppressed / disabled, reason }` | Refuses without an `approvalId` for an approved draft (§3.8); checks the from-address belongs to the tenant (§3.14) |
+| `DraftProvider` (optional) | `draft(thread, template) -> text` | Implementations: `templates` (default, deterministic) and `ai` (native AI path of PR #45; off by default) |
+
+How providers plug in: each interface has a registry keyed by a configuration value; a new provider is one adapter
+file implementing the interface plus one registry entry, with a recorded-fixture contract test that every adapter must
+pass (so a fake and the real adapter are interchangeable in tests). The operational mail provider settings are
+**proposed** as separate from PR #40's `SEDRA_EMAIL_PROVIDER` (which stays the transactional switch) so changing one
+cannot silently change the other (open question for Sedra Core: exact variable names; default below).
+
+#### 3.13.2 No-spend default profile
+
+Until the owner approves otherwise, every deployment of this design runs the **no-spend profile**:
+
+| Setting | No-spend default | What it means |
+| --- | --- | --- |
+| `OutboundSender` provider | `none` | `send()` records the approved reply in an outbox table and returns `disabled`; **no email leaves the system**. The same value already exists in PR #40's adapter (`SEDRA_EMAIL_PROVIDER=none` means no provider) |
+| `DraftProvider` | `templates` | No Claude API call. AI drafting stays off by default (the same rule as native AI spend in `reports/enable-by-default-review-2026-12-05.md`: real credits spend only when enabled by the owner, inside the product-intelligence budget) |
+| `InboundSource` | Email Routing + Email Worker on the existing zone | Inbound is unlimited and free; Workers usage stays inside the Workers Paid allowance |
+| Stores | R2, D1, Queues inside included allowances | A billing headroom check is a gate before each phase (§7); if a quota would be exceeded, stop and ask |
+| Malware scan, Email Security, Access, extra seats, other providers | Not enabled | Each is **NOT AUTHORISED** (§1, "No paid commitment") |
+
+The no-spend profile is complete: Phases 0 to 2 work in it, and the inbox, permissions, approvals and audit are fully
+testable with a fake `OutboundSender` and the `none` provider.
 
 ### 3.14 Reuse points for scope B (later; not proposed now)
 
@@ -464,7 +509,7 @@ Sources: [Workers pricing](https://developers.cloudflare.com/workers/platform/pr
 | Limitation or risk | Impact | Mitigation |
 | --- | --- | --- |
 | Email Routing only receives; `forward()` only to verified destinations | No sending from Routing; forwards limited to 200 verified destinations per account | Outbound through Email Sending (§3.9) |
-| Email Sending is **Beta**; new accounts get a conservative, unpublished daily quota | Behaviour, limits and pricing can change; early sends may hit `E_DAILY_LIMIT_EXCEEDED` | Queue and retry; keep PR #40's Resend option as a fallback the owner can switch to by configuration |
+| Email Sending is **Beta**; new accounts get a conservative, unpublished daily quota | Behaviour, limits and pricing can change; early sends may hit `E_DAILY_LIMIT_EXCEEDED` | Queue and retry; the swap path is PR #40's configuration switch. Resend or any other provider needs a new account or plan and is NOT AUTHORISED unless the owner approves it |
 | 25 MiB message limit (inbound and outbound) | Larger mail is rejected at SMTP | Accept; tell senders to share links |
 | No IMAP/POP mailboxes, no webmail | People cannot "open a mailbox" | Humans keep receiving forwards in their own mailbox; agents use the gateway; a small reader in the app later if needed |
 | Vendor lock-in | Workers, D1, Queues and the binding are Cloudflare-specific | Raw MIME is standard `.eml` in R2 (S3 API); classifiers are pure TypeScript; outbound sits behind PR #40's adapter |
@@ -481,12 +526,24 @@ Nothing changes until the owner approves each phase. `privacy@` forwarding stays
 until the replacement is verified and the owner approves the parallel run in §7.1 (decision D11); even then the
 forward to the owner never stops.
 
+**Spend gate (owner decision 2026-12-16).** Only phases that need no spend can start, and each still needs the owner's
+explicit start approval. Before each phase, check the billing usage of the shared allowances (Workers, Queues, D1, R2,
+Email Sending); if a phase would exceed an allowance, stop and ask. Nothing is started by this pull request.
+
+| Phase | Can it start? | Spend | Real sending | DNS or routing change |
+| --- | --- | --- | --- | --- |
+| 0. DMARC monitoring | Yes, on the owner's action after this proposal is accepted | $0 (existing zone, existing verified destination) | No | Yes, by the owner: one routing rule and one TXT record (not in this PR) |
+| 1. Inbound capture and DMARC parsing | Yes, after the owner's start approval | $0 inside Workers Paid allowances; billing headroom check first | No | One routing rule change for `dmarc@` (§7.1) |
+| 2. Inbox, permissions, routing, agent API, approvals | Yes, after Phase 1 exit and the owner's start approval | $0; templates only, AI drafting off, `OutboundSender` = `none` | No (approved replies are recorded, not sent) | Routing rules for new addresses, by the owner |
+| 3. Outbound | **Blocked until the owner approves spend** (real sending, sending-domain DNS records, shared 3,000-per-month quota, Beta service) | $0 within 3,000 a month, then paid; overage needs approval | Yes | Yes (`cf-bounce`, DMARC reconciliation) |
+| Beyond (malware scan, Email Security, Access, other provider, scope B) | **NOT AUTHORISED** | Paid or new account | n/a | n/a |
+
 | Phase | Scope | Effort | Exit criteria | Owner decisions |
 | --- | --- | --- | --- | --- |
 | **0. DMARC monitoring** (approved A2), **in this order** | (1) Create the Email Routing rule `dmarc@sedra.one` → the owner's already verified destination. (2) Send a test message to `dmarc@sedra.one` from an outside mailbox. (3) Confirm it arrived at the owner mailbox (check the `Authentication-Results` header). (4) Only then publish `_dmarc.sedra.one` `v=DMARC1; p=none; rua=mailto:dmarc@sedra.one`. If step 3 fails, stop: no DMARC record is published until the reporting address is proven | 20 minutes (owner) | Test message delivered before the record exists; first aggregate reports arrive within about 1 to 2 days; reports keep arriving for 2 weeks | none beyond A2 |
 | **1. Inbound capture and DMARC parsing** (deterministic only) | R2 bucket, D1 database, `mail-inbound` queue, ingress Worker behind the §3.13 interfaces, DMARC/bounce/auto-reply/list classifiers, retention rules, audit; move `dmarc@` to the Worker using the §7.1 parallel-run procedure (Worker stores, parses **and** forwards to the owner) | 3 to 4 days | `dmarc@` reports parsed into metrics with fixture tests; parallel run passes §7.1 checks; cost check shows $0; `privacy@` untouched | D1 (store), D2 (address plan), D3 (route `dmarc@` via Worker), D6 (retention), D7 (encryption) |
 | **2. Inbox, permissions, specialist routing, agent API, approvals** | §3.11 capabilities and §3.12 grants; house tenant with Living Office activated; assignment creation per §3.6; MCP tools read/draft only; approvals; escalation rules; templates; prompt-injection tests; new addresses created directly on the Worker (no existing delivery to protect) | 6 to 8 days | Agent addresses create assignments; permission tests prove every "—" in §3.12 is denied and logged; injection test suite passes; `privacy@` parallel run (§7.1) started only after owner approval | D5 (house tenant), D9 (new MCP tools and scopes), D4 (AI drafting yes/no), D11 (`privacy@` parallel run) |
-| **3. Outbound** | Onboard `sedra.one` for sending (DMARC record reconciled), `mail-outbound` queue, sender Worker, suppression handling, warm-up | 3 to 4 days | First approved replies delivered with DKIM and DMARC pass (checked in the recipient's headers); bounces recorded; no quota errors; PR #40 provider decision taken | D10 (onboard sending), PR #40 provider choice, from-addresses |
+| **3. Outbound** (**BLOCKED until the owner approves spend and real sending**) | Onboard `sedra.one` for sending (DMARC record reconciled), `mail-outbound` queue, sender Worker, suppression handling, warm-up | 3 to 4 days | First approved replies delivered with DKIM and DMARC pass (checked in the recipient's headers); bounces recorded; no quota errors; PR #40 provider decision taken | D10 (onboard sending), PR #40 provider choice, from-addresses |
 
 ### 7.1 Cut-over and rollback for existing addresses (no delivery gap)
 
@@ -513,23 +570,30 @@ direct forward keeps working until the replacement is verified and the owner app
    destination still exists). Mail stored so far stays in R2/D1; nothing is lost and nothing is replayed. The
    rollback is an owner (or owner-approved) dashboard action, since agents do not hold DNS or routing permissions.
 
-## 8. Owner decisions
+## 8. Decisions and open questions (D1 to D13)
 
-| # | Decision | Recommendation | Alternatives | Cost | Blocks |
+Status key: **DECIDED** = an approved owner decision or approved ADR exists (cited). **OPEN QUESTION WITH DEFAULT** =
+no approval yet; the default shown is what the design assumes and the owner can still change it. **NOT AUTHORISED** =
+needs new spend, a new domain, DNS, a paid provider or real sending; deferred and not part of any phase that can
+start. Governing owner decision for all rows: 2026-12-16, provider-independent design with no additional expenditure
+(relayed by Cloud Guardian on PR #46), plus the owner's approval of Cloudflare as the operational email architecture
+(`decisions/OWNER-DECISIONS-2026-11-30.md`, E5 note; `cloudflare-capability-audit.md`).
+
+| # | Item | Status | Decision or default | Source | Cost and gate |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Email store | D1 for mail, Postgres only via PR #45 assignments | All in Postgres (backend module) | $0 either way | Phase 1 |
-| D2 | Address plan | §2.2 as proposed | Fewer addresses (start with `dmarc@`, `security@`, `support@`) | $0 | Phase 1 rules |
-| D3 | Route `dmarc@` through the Worker (still forwarding to the owner) | Yes, in Phase 1 | Keep owner forward only and parse manually | $0 | Phase 1 |
-| D4 | AI drafting | Templates only through Phase 3; AI drafting later for support/sales only, within the product-intelligence budget | Never; or from Phase 2 | Claude credits from product budget | Nothing (templates work) |
-| D5 | House tenant for Sedra's own Living Office | Create one internal business, activated through the PR #45 checklist | Human-only routing without specialists | $0 | Phase 2 |
-| D6 | Retention by category | §4.5 defaults, privacy/legal per counsel | Shorter uniform retention | $0 | Phase 1 (lifecycle rules) |
-| D7 | Application-level encryption for privacy and legal | Yes | Rely on R2 default encryption | $0 | Phase 1 for those prefixes |
-| D8 | Malware scanning | Not now; review at 3 months | Email Security quote; third-party API | quote / paid (**verify**) | Nothing |
-| D9 | New MCP email tools and per-specialist scopes | Read and draft only, no send | No agent access (humans only) | $0 | Phase 2 |
-| D10 | Onboard `sedra.one` for Email Sending (Beta) | Yes in Phase 3, after 4 to 6 weeks of DMARC data | Use Resend via PR #40; or a sending subdomain (for example `mail.sedra.one`) to isolate reputation | $0 within 3,000/month, then $0.35/1,000 | Phase 3 |
-| D11 | `privacy@` parallel run | After Phase 2 exit, run §7.1 for 30 days; the Worker keeps forwarding to the owner permanently | Keep the direct forward and never record `privacy@` in the inbox | $0 | Nothing (only `privacy@` in the inbox) |
-| D12 | Inbox access for people | Through Living Office assignments and the owner's forwarded mail first; an internal read page behind Cloudflare Access only if needed | Buy mailbox seats (not proposed) | $0 (Access Free tier **verify**) | Nothing |
-| D13 | Scope B (merchant email) | Not now; only the §3.14 reuse points are built into A | Start B design after A Phase 3 | $0 | Nothing |
+| D1 | Email store | OPEN QUESTION WITH DEFAULT | D1 for mail behind `MailIndex`; Postgres only through PR #45 assignments. Swap to Postgres stays possible (§3.13) | §3.3; Cloudflare architecture approved 2026-12-16 | $0 |
+| D2 | Address plan | OPEN QUESTION WITH DEFAULT | The 13 addresses of §2.2 are the plan; rules are created per phase and only `dmarc@` in Phase 0 and 1. Fallback if the owner wants fewer: `dmarc@`, `security@`, `support@` | §2.2 | $0 |
+| D3 | Route `dmarc@` through the Worker (still forwarding to the owner) | OPEN QUESTION WITH DEFAULT | Yes, in Phase 1, using the §7.1 forward-first procedure | §7.1; DMARC `rua` approved as A2 in the earlier proposal text | $0 |
+| D4 | AI drafting | DECIDED (default off) | Templates only. AI drafting stays off by default; enabling it is a separate owner decision, only for `support`, `sales`, `marketing`, `inventory`, only inside the product-intelligence budget (80% ceiling), never for privacy, legal, financial or security mail | Owner 2026-12-16 (AI features off by default); `claude-api-product-intelligence-config.md`; `reports/enable-by-default-review-2026-12-05.md` (native AI spend kept) | $0 |
+| D5 | House tenant for Sedra's own Living Office | OPEN QUESTION WITH DEFAULT | Phase 2 only: one internal house business, activated through the PR #45 checklist. If not approved, Phase 2 routes to people only (no specialists) | §2.2 notes; `living-office-contracts.md` | $0 |
+| D6 | Retention by category | OPEN QUESTION WITH DEFAULT | §4.5 defaults. Privacy, legal and financial periods follow the law and counsel (open question for the owner; no figure is invented). Customer-account retention is unchanged and governed by `privacy-retention.md` | §4.5; `privacy-retention.md` (D15) | $0 |
+| D7 | Application-level encryption for privacy and legal mail | OPEN QUESTION WITH DEFAULT | Yes, AES-GCM with a key held as a Worker secret. The key is created by the owner at Phase 1 and is never in the repository | §3.2 | $0 |
+| D8 | Malware scanning | DECIDED (not now); paid options NOT AUTHORISED | No scanner in any startable phase; allowlist, quarantine and no-execution rules carry the risk. Cloudflare Email Security, third-party scan APIs and self-hosted scanners need owner approval | Owner 2026-12-16 (no new paid item); §4.2 | n/a |
+| D9 | New MCP email tools and per-specialist scopes | OPEN QUESTION WITH DEFAULT | Read and draft only, no send tool, scoped to the house business as an ordinary merchant-scoped connection (no platform-admin power). Final tool names and routes are an open question for Sedra Core review, as an additive contract | ADR 0004, ADR 0015 (MCP is merchant-only); §3.7 | $0 |
+| D10 | Onboard `sedra.one` for Email Sending (Beta) | **NOT AUTHORISED** (deferred; Phase 3 blocked) | Not started. If the owner later approves: Cloudflare only, inside the 3,000-per-month allowance, after 4 to 6 weeks of DMARC data, with the DMARC record reconciled first. Resend or a sending subdomain on another service are not authorised (a new account or plan) | Owner 2026-12-16; `decisions/OWNER-DECISIONS-2026-11-30.md` E5; `cloudflare-capability-audit.md` §3 | $0 up to 3,000 a month, then $0.35 per 1,000 (needs approval) |
+| D11 | `privacy@` parallel run | OPEN QUESTION WITH DEFAULT | After Phase 2 exit and a separate owner approval, run §7.1 for 30 days. Until then the direct forward is untouched | §7.1 | $0 |
+| D12 | Inbox access for people | DECIDED (no seats); read page OPEN QUESTION WITH DEFAULT | No mailbox seats (none purchased). People use their existing forwarded mailbox and the Living Office assignment link. Default: no internal read page and no Cloudflare Access; revisit only if the free tier is confirmed to need no new plan or payment | Owner 2026-12-16 (no mailbox purchases, no new plan); §3.11 | $0 |
+| D13 | Scope B (merchant email) | DECIDED (not now) | No merchant features. The service is shared and tenant-keyed so other Foulad businesses can be added as tenants (§3.14); merchant-facing email needs its own proposal and approval | Owner 2026-12-16 (shared service); §0, §3.14 | n/a |
 
 ## 9. Sources (read 2026-11-30)
 
