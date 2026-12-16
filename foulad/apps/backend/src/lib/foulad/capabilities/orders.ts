@@ -257,14 +257,24 @@ defineCapability({
     const amount = moneyInput(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
-    // Exact check against what the payment has captured and already refunded: Medusa's own guard lets a refund above the
-    // captured amount through when the excess is below its rounding precision (0.001 BHD).
-    const sum = (xs: any[] | undefined) => (xs ?? []).reduce((t: number, x: any) => t + Number(x?.amount ?? 0), 0)
-    const captured = sum(pay.captures), refunded = sum(pay.refunds)
-    if (amount !== undefined && !refundFitsRemaining(amount, captured, refunded, rows[0].currency_code)) {
-      throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
-    }
-    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+    // Serialise refunds of one payment: the exact check below reads captured and refunded totals before Medusa takes its own
+    // per-payment row lock inside the refund workflow, so two approvals racing for the last 0.001 BHD could both pass it.
+    // An advisory lock on a separate connection spans re-read, check and refund, and is released only after the refund commits.
+    const pg = ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    const result = await pg.transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:refund:${pay.id}`])
+      const fresh = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "payment_collections.payments.id", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount"])
+      const current = (fresh.rows[0]?.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.id === pay.id)
+      // Exact check against what the payment has captured and already refunded: Medusa's own guard lets a refund above the
+      // captured amount through when the excess is below its rounding precision (0.001 BHD).
+      const sum = (xs: any[] | undefined) => (xs ?? []).reduce((t: number, x: any) => t + Number(x?.amount ?? 0), 0)
+      const captured = sum(current?.captures), refunded = sum(current?.refunds)
+      if (amount !== undefined && !refundFitsRemaining(amount, captured, refunded, rows[0].currency_code)) {
+        throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+      }
+      const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+      return result
+    })
     return { payment_id: pay.id, refunded: amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
   },
 })
