@@ -14,7 +14,10 @@ import { QUOTE_STATES, convertQuotation, getQuotation, listQuotations, markQuota
  */
 // Writes need the quotations.manage permission (default: operator and above; the business owner can change it per person).
 // Reads need the operator role, the same people who prepare quotations by default. Vendor seats are refused.
-const quoteGate = { minRole: "viewer" as const, permission: "quotations.manage" as const }
+// machineAccess: AI assistants hold no people permissions, so without it every assistant call was refused (403 missing_permission) although
+// this file's contract says AI may draft, mark lost and convert, and that sending becomes an approval request. The gate for AI is the
+// credential's scope and role plus the approval for sending; people still need the permission.
+const quoteGate = { minRole: "viewer" as const, permission: "quotations.manage" as const, machineAccess: true as const }
 const quoteRead = { minRole: "operator" as const }
 const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 const Id = z.string().regex(/^quo_[a-f0-9]{20}$/, "A quotation id (quo_...)")
