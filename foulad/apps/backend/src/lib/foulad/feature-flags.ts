@@ -23,3 +23,6 @@ export function featureEnabled(f: FeatureFlag, env: NodeJS.ProcessEnv = process.
 }
 
 export const featureEnv = (f: FeatureFlag) => ENV[f]
+
+/** Every release switch, in declaration order (the production capability registry lists them from here). */
+export const FEATURE_FLAGS = Object.keys(ENV) as FeatureFlag[]

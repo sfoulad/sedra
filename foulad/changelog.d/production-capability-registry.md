@@ -1,0 +1,6 @@
+docs: one generated production capability registry
+
+- Docs and tests only; no code default or contract changes. `docs/capability-matrix.md` is now generated from the code by `src/lib/foulad/production-registry.ts` (`npm run docs:registry` in the backend): release kill switches, activation, money, sign-in and AI gates with the default each predicate returns in a production runtime, every environment variable the source reads (classified, with who changes it and what must be true to enable), external dependencies, scheduled jobs, modules and entitlements, capabilities by module, routes, and a report of the standing owner constraints against the code defaults.
+- `production-registry.unit.spec.ts` fails the build when the document differs from the generator, when the source reads an unclassified environment variable, or when a job has no gate note.
+- Information from the retired draft PR #203 that code cannot give (owner decisions, the 2026-12-03 production snapshot, owner actions, limitations) is preserved in the last section with its sources; items that current code has overtaken are marked superseded. `production-readiness.md` and `limitations.md` now point to the registry.
+- Adds the exported `FEATURE_FLAGS` list to `feature-flags.ts` (no default changed).
