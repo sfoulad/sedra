@@ -98,6 +98,7 @@ Legend for the tables:
 | SANDBOX_PAYMENT_WEBHOOK_SECRET | HMAC for the Sedra sandbox provider's webhooks | P (32+ chars, refuses to start otherwise) | dev.env | Railway | yes |
 | SEDRA_LIVE_PAYMENTS_ENABLED | `1` allows live merchant accounts to take payments | opt | unset | not set (live payments not authorized) | no |
 | SEDRA_LIVE_PAYMENTS_BUSINESSES | Comma list of business tenant ids (not handles) allowed live payments (needs SEDRA_LIVE_PAYMENTS_ENABLED=1); empty = none (D18, docs/payments.md) | opt | unset | not set | no |
+| SEDRA_DISABLE_POLICY_GATE | `1` turns the business policy enforcement gate off for the deployment (emergency kill switch; on by default; docs/business-policy-gate.md) | opt | unset | not set (gate on) | no |
 | SEDRA_LIVE_PAYMENT_MAX | Per-transaction live amount cap, decimal string in BHD major units (e.g. `1.000`); live is BHD only; unset = every live charge refused | opt | unset | not set | no |
 | SEDRA_PAYOUTS_ENABLED | `1` enables vendor payout settlement | opt | unset | not set | no |
 | SEDRA_PUBLIC_API_URL | Public API base for provider return/webhook URLs | opt | env (`http://localhost:9000`) | unset (default api.sedra.one) | no |
@@ -173,7 +174,7 @@ Do not use `wrangler secret put` with dev values: that writes to the production 
 | BASE_URL | every e2e suite | Backend under test | `http://localhost:9000` |
 | ALLOW_DEMO_MUTATIONS | write suites, qa-fixtures | `1` required before writing to any non-local target (QA identities and QA businesses only) | unset |
 | SECRETS | every suite | Seed key file | `foulad/apps/backend/.seed-secrets.json` (local, gitignored) |
-| DEV_AUTH_SECRET | most suites | Developer sign-in secret (the backend's FOULAD_DEV_AUTH_SECRET) | unset |
+| DEV_AUTH_SECRET | most suites | Developer sign-in secret (the backend's FOULAD_DEV_AUTH_SECRET); qa-fixtures and compat-check fall back to FOULAD_DEV_AUTH_SECRET for a local target | unset |
 | SUPERADMIN_EMAIL | suites needing platform admin | Test super admin | `superadmin@foulad-os.test` |
 | PLATFORM_ADMIN_TESTS | acceptance suites | `1` runs platform-admin checks against a remote target | unset (local only) |
 | GATEWAY, MCP_TOKEN, MCP_URL | MCP suites, gateway tests | Gateway URL and token | `http://localhost:8790`; token from SECRETS |

@@ -175,7 +175,9 @@ cleanup (`marketplace-cleanup.ts`) is also not covered: vendor seats cannot auth
 
 Unchanged: PKCE, tenant isolation, merchant phone requirements (staff phone enforcement applies to consent), business
 verification and the commercial lock (they apply to every call), and human-approval policies (money, publishing, bulk
-prices, deletions and cancellations become approvals). `payments:sensitive` can never be granted to an assistant.
+prices, deletions and cancellations become approvals). Active business policies are enforced against assistants on
+`promotions.create` and `catalog.prices.bulk_update`, failing closed where a policy applies ([business-policy-gate.md](business-policy-gate.md)).
+`payments:sensitive` can never be granted to an assistant.
 
 ## Core contracts
 
