@@ -27,11 +27,11 @@ const setup = (opts: { captured: number; refunded: number; bk?: any }) => {
 }
 
 describe("cancelBooking refund lock", () => {
-  it("re-reads totals and refunds inside the sedra:refund:<payment_id> lock transaction", async () => {
+  it("re-reads totals and refunds inside one lock transaction (booking key, then sedra:refund:<payment_id>)", async () => {
     const s = setup({ captured: 5, refunded: 0 })
     await expect(cancelBooking(s.c, "book_1", "user_1", { byMerchant: true })).rejects.toThrow("stop-after-refund")
-    expect(s.events).toEqual(["begin", "timeout", "lock:sedra:refund:pay_1", "reread", "refund", "end"])
-    expect(s.pay.refundPayment).toHaveBeenCalledWith(expect.objectContaining({ payment_id: "pay_1", amount: 5 }))
+    expect(s.events).toEqual(["begin", "timeout", "lock:sedra:refund:booking:book_1", "lock:sedra:refund:pay_1", "reread", "refund", "end"])
+    expect(s.pay.refundPayment).toHaveBeenCalledWith(expect.objectContaining({ payment_id: "pay_1", amount: 5, idempotency_key: "booking-cancel:book_1" }))
   })
 
   it("refuses with refund_exceeds_remaining when part of the payment was already refunded, and does not refund", async () => {

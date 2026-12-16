@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@m
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
 import { currencyDecimals, refundFitsRemaining } from "../money-precision"
-import { refundLockKey, withRefundLock } from "../refund-lock"
+import { bookingRefundKeys, sumAmounts, withRefundLock } from "../refund-lock"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
@@ -296,37 +296,63 @@ export function cancellationTerms(b: any, now = new Date(), byMerchant = false) 
   return { in_free_window: inFreeWindow, fee: fmtMoney(fee, b.currency_code), retained: fmtMoney(retained, b.currency_code), refund: fmtMoney(MathBN.sub(paid, retained), b.currency_code), currency_code: b.currency_code, hours_before_start: Math.round(hoursBefore * 10) / 10, policy }
 }
 
-/** Cancels and refunds per policy. Only previously paid money can be retained; nothing new is charged. */
+/**
+ * Cancels and refunds per policy. Only previously paid money can be retained; nothing new is charged.
+ *
+ * Money moves only inside the refund locks (refund-lock.ts), and everything that decides it is read again under them: the
+ * booking (status and paid amount, so two concurrent cancels cannot both refund: the second finds it cancelled and is refused
+ * with `booking_not_cancellable` before any money moves), the refund terms (recomputed from the fresh booking) and the
+ * payment totals (exact minor-unit check). The status transition runs inside the same locks. The refund carries the
+ * server-side idempotency key `booking-cancel:<booking id>`: a booking is cancelled once, so there is one refund per key.
+ * If a retry finds a refund already made under that key (the first attempt died after the provider call, before the
+ * transition), it re-uses that refund's amount, and Medusa replays it: nothing is sent to the provider again.
+ *
+ * Mixed bookings (a gateway deposit plus offline records) are real: both write the booking's `paid_amount`. Locks are
+ * taken in the fixed order booking key, then payment key (`bookingRefundKeys`), the same booking key `recordRefund` and
+ * `reversePayment` take for a reservation, so a cancellation and an offline refund of one booking exclude each other.
+ */
 export async function cancelBooking(c: Ctx, bookingId: string, actor: string, o: { reason?: string; byMerchant: boolean }) {
   const svc = c.container.resolve(BOOKING_MODULE)
-  const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
-  if (!b) throw new FouladError("not_found", "Booking not found")
-  if (!TRANSITIONS[b.status as BookingStatus].includes("cancelled")) throw new FouladError("conflict", `Cannot cancel a ${b.status} booking`)
-  const terms = cancellationTerms(b, new Date(), o.byMerchant)
-  let refunded = MathBN.convert(0)
-  if (MathBN.gt(terms.refund, 0) && b.payment_collection_id) {
-    const pay = c.container.resolve(Modules.PAYMENT)
-    const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payments"] })
-    const payment = pc?.payments?.[0]
-    if (payment) {
-      // Same per-payment refund lock and exact minor-unit check as orders.refund and offline refunds (refund-lock.ts): the
-      // totals are re-read under the lock, so a cancellation cannot refund together with another refund past what was captured.
-      await withRefundLock(c.container, refundLockKey(payment.id), async () => {
-        const fresh = await pay.retrievePayment(payment.id, { relations: ["captures", "refunds"] })
-        const sum = (xs: any[] | undefined) => (xs ?? []).reduce((t: number, x: any) => t + Number(x?.amount ?? 0), 0)
-        if (!refundFitsRemaining(Number(terms.refund), sum(fresh.captures), sum(fresh.refunds), b.currency_code)) {
-          throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
-        }
-        await pay.refundPayment({ payment_id: payment.id, amount: Number(terms.refund), note: `Booking ${b.reference} cancelled` })
-      })
-      refunded = MathBN.convert(terms.refund)
-    }
+  const load = async () => {
+    const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
+    if (!b) throw new FouladError("not_found", "Booking not found")
+    if (!TRANSITIONS[b.status as BookingStatus].includes("cancelled")) throw new FouladError("conflict", `Cannot cancel a ${b.status} booking`, { reason: "booking_not_cancellable", status: b.status })
+    return b
   }
-  const remaining = MathBN.sub(b.paid_amount ?? 0, refunded)
-  const paymentStatus = MathBN.gt(refunded, 0) ? (MathBN.eq(remaining, 0) ? "refunded" : "partially_refunded") : b.payment_status
-  return transition(c, b.id, "cancelled", actor, { reason: o.reason ?? null, terms }, {
-    cancellation: { by: actor, by_merchant: o.byMerchant, reason: o.reason ?? null, at: new Date().toISOString(), ...terms, refunded: fmtMoney(refunded, b.currency_code) },
-    payment_status: paymentStatus,
+  const finish = (b: any, terms: ReturnType<typeof cancellationTerms>, refunded: any) => {
+    const remaining = MathBN.sub(b.paid_amount ?? 0, refunded)
+    const paymentStatus = MathBN.gt(refunded, 0) ? (MathBN.eq(remaining, 0) ? "refunded" : "partially_refunded") : b.payment_status
+    return transition(c, b.id, "cancelled", actor, { reason: o.reason ?? null, terms }, {
+      cancellation: { by: actor, by_merchant: o.byMerchant, reason: o.reason ?? null, at: new Date().toISOString(), ...terms, refunded: fmtMoney(refunded, b.currency_code) },
+      payment_status: paymentStatus,
+    })
+  }
+  const b0 = await load()
+  const pay = c.container.resolve(Modules.PAYMENT)
+  let payment: any
+  if (b0.payment_collection_id && MathBN.gt(b0.paid_amount ?? 0, 0)) {
+    const [pc] = await pay.listPaymentCollections({ id: b0.payment_collection_id }, { relations: ["payments"] })
+    payment = pc?.payments?.[0]
+  }
+  // No gateway payment: nothing is refunded through Medusa (offline money is given back with a refund record), so no refund lock.
+  if (!payment) return finish(b0, cancellationTerms(b0, new Date(), o.byMerchant), MathBN.convert(0))
+  return withRefundLock(c.container, bookingRefundKeys(b0.id, payment.id), async () => {
+    const b = await load()
+    const terms = cancellationTerms(b, new Date(), o.byMerchant)
+    const key = `booking-cancel:${b.id}`
+    const fresh = await pay.retrievePayment(payment.id, { relations: ["captures", "refunds"] })
+    const prior = (fresh.refunds ?? []).find((r: any) => r?.idempotency_key === key)
+    const amount = prior ? Number(prior.amount) : Number(terms.refund)
+    let refunded = MathBN.convert(0)
+    if (amount > 0) {
+      // Exact minor-unit check (same as orders.refund); a refund already made under this key is not counted twice.
+      if (!refundFitsRemaining(amount, sumAmounts(fresh.captures), sumAmounts(fresh.refunds, key), b.currency_code)) {
+        throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+      }
+      await pay.refundPayment({ payment_id: payment.id, amount, note: `Booking ${b.reference} cancelled`, idempotency_key: key } as any)
+      refunded = MathBN.convert(amount)
+    }
+    return finish(b, terms, refunded)
   })
 }
 

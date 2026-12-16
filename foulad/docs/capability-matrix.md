@@ -1190,7 +1190,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `CUSTOMER_GOOGLE_CLIENT_SECRET` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Shopper Google sign-in client secret. |
 | `CUSTOMER_PHONE_SIGNIN` | Customer authentication | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Enables shopper phone sign-in (1). Needs FIREBASE_PROJECT_ID. |
 | `DATABASE_URL` | Platform | runtime | unset | Railway | Postgres connection. |
-| `DB_POOL_MAX` | Platform | config | unset | owner (Railway variable, redeploy) | Postgres pool size per process (default 5). Also caps concurrent per-payment refund locks at this value minus 3, so the refund workflow always has connections. |
+| `DB_POOL_MAX` | Platform | config | unset | owner (Railway variable, redeploy) | Postgres pool size per process (default 5, never below 4). Also caps concurrent per-payment refund locks at this value minus 3, so the refund workflow always has connections. |
 | `DOCS_CORS` | Platform | config | unset | owner (Railway variable, redeploy) | Documentation CORS origin. |
 | `EDGE_API_KEY` | Onboarding | credential | unset | owner (Railway variable, redeploy) | Edge registry API key (paid credits; the policy budget limits use). |
 | `EDGE_API_URL` | Onboarding | config | unset | owner (Railway variable, redeploy) | Edge registry URL. |
