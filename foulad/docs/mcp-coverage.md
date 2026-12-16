@@ -245,10 +245,12 @@ Totals: 265 merchant capabilities; 238 available to AI (39 only as approvals or 
 | payments | `payments.summary` | yes (`GET payments/summary`) | yes | yes | manager | - | - | payments |
 | platform | `platform.capabilities` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | platform | `platform.whoami` | yes (invoke) | yes | yes | viewer | - | - | app |
+| promotions | `promotions.delete` | yes (invoke) | yes | approval | manager | AI: approval (sensitive); dry_run + idempotency | - | merchant-ai |
 | promotions | `promotions.create` | yes (invoke) | yes | yes | manager | AI: approval for creating an active promotion; dry_run + idempotency | - | app, merchant-ai, qa-fixtures |
 | promotions | `promotions.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | promotions | `promotions.performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | promotions | `promotions.set_status` | yes (invoke) | yes | yes | manager | AI: approval for activating a promotion; dry_run + idempotency | - | merchant-ai |
+| promotions | `promotions.update` | yes (invoke) | yes | yes | manager | AI: approval when an active promotion is made larger or longer; dry_run + idempotency | - | merchant-ai |
 | reports | `reports.business_overview` | yes (`GET dashboard`) | yes | yes | viewer | - | - | merchant-ai |
 | reports | `reports.compare_businesses` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check |
 | reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app |
