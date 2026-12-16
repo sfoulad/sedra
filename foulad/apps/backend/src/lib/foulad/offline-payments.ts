@@ -8,7 +8,7 @@ import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
-import { refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
+import { bookingRefundKeys, refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -324,7 +324,11 @@ export type RecordInput = {
 
 export async function recordPayment(ctx: any, i: RecordInput) {
   const c = ctx.container
-  return withLock(`${i.target.type}:${i.target.id}`, async () => {
+  // A reservation's paid amount is updated read-modify-write, so every writer of it must exclude every other, across
+  // processes: recordPayment takes the booking's advisory key (same key as recordRefund, reversePayment and cancelBooking,
+  // always taken first), then the process-local lock. Without it a cancellation or refund on another instance could read a
+  // stale paid_amount. Nothing is recorded when the lock is not obtained in time (409 refund_in_progress, retry is safe).
+  const run = () => withLock(`${i.target.type}:${i.target.id}`, async () => {
     if (i.idempotency_key) {
       const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
       if (prev) return { record: recordView(prev), replayed: true }
@@ -366,6 +370,7 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     const after = await balanceOf(ctx, i.target)
     return { record: recordView(row), balance: balanceView(after) }
   })
+  return i.target.type === "booking" ? withRefundLock(c, bookingRefundKeys(i.target.id), run) : run()
 }
 
 export async function recordRefund(ctx: any, i: { target: Target; amount: number; method: OfflineMethod; reference?: string | null; received_at?: string | null; note: string; idempotency_key?: string | null }) {

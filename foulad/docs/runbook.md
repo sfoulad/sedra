@@ -197,6 +197,22 @@ option.
 completion, also at a payment webhook, which is then refunded. The shopper enters an email for the order and pays
 again; nothing else needs doing.
 
+## Refund path: release conditions (#361, deploys after #362)
+
+These are conditions for enabling and deploying the refund-lock work, not known limitations. Each has an owner and a check.
+
+| # | Condition | Check | Owner |
+| --- | --- | --- | --- |
+| R1 | #362 is merged and deployed first, alone, with its production inspection of rows stuck `approved` done and reconciled (counts first, operator only). #361 deploys after it, alone. | Guardian deploy sequence | Guardian |
+| R2 | The managed database's `idle_in_transaction_session_timeout` is unset or at least 60 s. A refund lock holds a transaction open for the duration of the refund. | `show idle_in_transaction_session_timeout` on the production database, read-only, by an operator | Operator |
+| R3 | Real-Postgres evidence is green at the deployed head: `refund-concurrency`, `offline-refund-concurrency`, `booking-refund-concurrency` (two concurrent cancellations refund once; a held booking key ends `recordPayment`, `recordRefund` and `cancelBooking` in a retryable 409 with nothing changed; mixed gateway-plus-cash bookings). | CI integration shards | Core |
+| R4 | A booking paid partly by gateway and partly in cash cannot be cancelled while the cash is still recorded: the cancellation is refused with 409 `refund_exceeds_remaining` before any money moves. Give the cash back with a refund record (`payments.refund_record`), then cancel; the gateway part is refunded automatically. Tell the merchant this order of steps. | Support procedure above | Support |
+| R5 | A hung or unanswered provider call is an UNCERTAIN outcome. It is never retried automatically. The refund carries a fixed idempotency key (`approval:<id>:<payment>`, `offline-refund:<key>`, `reversal:<record>`, `booking-cancel:<booking>`), so a person re-running it after checking the provider replays the same refund and the provider cannot refund twice. The approval stays `uncertain` (#362); only `refund_in_progress` (lock never obtained, nothing sent) returns an approval to pending. | Reconcile procedure below | Operator |
+
+The stale `paid_amount` window is closed: `recordPayment`, `recordRefund`, `reversePayment` and `cancelBooking` all take the advisory key `sedra:refund:booking:<id>` before reading or writing a reservation's paid amount, so a writer on another instance can no longer overwrite or act on a stale value. The only writer that does not take the key is the booking creation path, which has nothing to read.
+
+Reconciling an uncertain refund: (1) open the approval or the audit row (`approval_id` is in the result); (2) look the refund up in the provider portal by the idempotency key or provider reference; (3) if the provider shows it, record the matching Sedra refund through the same capability (the replay returns the earlier refund and writes nothing twice); if the provider shows nothing, re-run through the same capability, which resends with the same key; (4) never create a second approval for the same money while the first is uncertain. A provider call that never returns holds one lock slot until the process restarts or the database ends the idle transaction; the next attempt after that uses the same key, so it resumes instead of repeating. Bounding the call itself is deliberately not done, because cancelling a call whose outcome is unknown would hide a refund that may have happened.
+
 ## Restore
 
 ```bash

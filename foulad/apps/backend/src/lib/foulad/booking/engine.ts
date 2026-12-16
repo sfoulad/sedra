@@ -329,16 +329,19 @@ export async function cancelBooking(c: Ctx, bookingId: string, actor: string, o:
   }
   const b0 = await load()
   const pay = c.container.resolve(Modules.PAYMENT)
+  // The gateway payment is found from the booking's collection whatever the paid amount read now says (the paid amount is
+  // only trustworthy under the lock), so the lock keys never depend on a stale read.
   let payment: any
-  if (b0.payment_collection_id && MathBN.gt(b0.paid_amount ?? 0, 0)) {
+  if (b0.payment_collection_id) {
     const [pc] = await pay.listPaymentCollections({ id: b0.payment_collection_id }, { relations: ["payments"] })
     payment = pc?.payments?.[0]
   }
-  // No gateway payment: nothing is refunded through Medusa (offline money is given back with a refund record), so no refund lock.
-  if (!payment) return finish(b0, cancellationTerms(b0, new Date(), o.byMerchant), MathBN.convert(0))
-  return withRefundLock(c.container, bookingRefundKeys(b0.id, payment.id), async () => {
+  // Always the booking key (recordPayment, recordRefund and reversePayment write the paid amount under it), then the payment key.
+  return withRefundLock(c.container, bookingRefundKeys(b0.id, payment?.id), async () => {
     const b = await load()
     const terms = cancellationTerms(b, new Date(), o.byMerchant)
+    // No gateway money: nothing is refunded through Medusa (offline money is given back with a refund record).
+    if (!payment || !MathBN.gt(b.paid_amount ?? 0, 0)) return finish(b, terms, MathBN.convert(0))
     const key = `booking-cancel:${b.id}`
     const fresh = await pay.retrievePayment(payment.id, { relations: ["captures", "refunds"] })
     const prior = (fresh.refunds ?? []).find((r: any) => r?.idempotency_key === key)
