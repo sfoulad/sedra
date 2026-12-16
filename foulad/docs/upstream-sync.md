@@ -55,6 +55,7 @@ teams that do not exist here, with real ownership; on the next upstream merge ke
 dependency changes only, not for every Sedra PR. Listed in `foulad/tools/guard/approved-upstream-patches.txt` (status `M`, that
 path only), which is how the boundary guard passes it. It is not a required check and not part of `ci-required`. On the next upstream
 merge, keep this block (the merge conflicts on that file if upstream changes its trigger).
+A further modification, pending the owner's approval at merge (PR #363): `.github/dependabot.yml` (status `M`, that path only) has an ignore-all entry on its `/www` block so Dependabot opens no pull requests for the upstream docs site; listed in the same approved file. On the next upstream merge, keep that entry.
 Everything else is an addition:
 `foulad/**`, `.github/workflows/foulad-ci.yml`, `.github/workflows/foulad-security.yml`, `.github/workflows/foulad-upstream-guard.yml`.
 Exception (an added file, not a modified one): outside `foulad/`, one new file is approved: `.claude/settings.json`, which registers the

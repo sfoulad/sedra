@@ -26,6 +26,9 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 0
     labels: ["docs", "dependencies"]
+    # The docs site under www/ is upstream Medusa documentation tooling that Sedra does not ship or deploy: no Dependabot PRs.
+    ignore:
+      - dependency-name: "*"
     groups:
       security-updates:
         applies-to: security-updates
