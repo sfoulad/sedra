@@ -212,6 +212,7 @@ jobs:
       # Only a push to foulad/main keeps the unit result for the qa-evidence job; pull requests upload nothing.
       - name: Keep the unit result (foulad/main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with: { name: jest-unit, path: "${{ runner.temp }}/unit.json", retention-days: 7, if-no-files-found: error }
 
@@ -270,6 +271,7 @@ jobs:
         run: npm run test:integration:http -- --shard=${{ matrix.shard }}/4 --json --outputFile="$RUNNER_TEMP/integration-${{ matrix.shard }}.json"
       - name: Keep the shard result (foulad/main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with: { name: "jest-integration-${{ matrix.shard }}", path: "${{ runner.temp }}/integration-${{ matrix.shard }}.json", retention-days: 7, if-no-files-found: error }
 
@@ -436,10 +438,13 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main' && needs.backend-build.result == 'success' && needs.backend-integration.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Advisory until the first foulad/main run is confirmed: a failure here must not turn ci-required red.
+    continue-on-error: true
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { pattern: "jest-*", path: results }
       - name: Result records (green foulad/main push only; the script refuses anything else)
