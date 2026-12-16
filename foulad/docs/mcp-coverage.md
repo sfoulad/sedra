@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 315 merchant capabilities; 276 available to AI (51 only as approvals or proposals); 39 people only.
+Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -137,8 +137,11 @@ Totals: 315 merchant capabilities; 276 available to AI (51 only as approvals or 
 | finance | `finance.opening_receivables.import` | yes (`POST finance/opening-receivables`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:erp-purchasing |
+| finance | `finance.purchases.refund` | yes (`POST finance/purchases/refunds`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchases.return` | yes (`POST finance/purchases/returns`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.suppliers` | yes (`GET finance/purchasing/suppliers`) | yes | yes | manager | - | Beta; supplier ids for the supplier statement; names are untrusted content | http:erp-purchasing |
+| finance | `finance.purchases.suppliers.upsert` | yes (`POST finance/purchasing/suppliers`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for converting a quotation commits the business to the customer; dry_run + idempotency | - | - |
 | finance | `finance.quotations.get` | yes (`GET finance/quotations/[id]`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.list` | yes (`GET finance/quotations`) | yes | yes | operator | - | - | - |
