@@ -1,10 +1,40 @@
 # Storefront recovery, group B5: assessment and recommended split
 
-Status: assessment only. Nothing in this group has been ported. Written 2026-11-30 by Sedra-Core (cloud) from
+Status: **dated historical assessment (written 2026-11-30), reconciled with `foulad/main` on 2026-12-16.** Nothing in this
+group has been ported. Written 2026-11-30 by Sedra-Core (cloud) from
 `wip/main-checkout-2026-11-30` (`f838a06ad8`, base `d4d8deaf32`). The triage is in
 [handoff/wip-recovery-2026-11-30.md](handoff/wip-recovery-2026-11-30.md), section 4.1, on branch
 `docs/wip-recovery-2026-11-30`. The other groups were ported as separate draft PRs: B3 #34, B4 #37, B1 #39, B2 #40
-and B6 #41.
+and B6 #41 (all merged on 2026-11-30).
+
+## 0. What changed since 2026-11-30
+
+The assessment below is kept as written. Where it differs from this section, this section is current.
+
+- **Customer sign-in (corrects section 3, "Firebase phone sign-in page").** The recommendation "keep phone in the native
+  app and email on the web" no longer holds. The owner made phone sign-in a supported shopper method
+  ([ADR 0018](adr/0018-shopper-phone-otp.md)) and then decided that a mobile number with a one-time code is the primary
+  customer sign-in, with Sign in with Apple and Google, and that customer email codes, email and password, and guest
+  checkout are retired ([ADR 0019](adr/0019-customer-authentication-v2.md), owner decisions 2026-12-02, active once
+  `SEDRA_CUSTOMER_AUTH_V2=1`). A storefront phone sign-in page exists at `/account/signin/phone`
+  (`apps/storefront/src/phone-signin.ts`). The B5 version (`/account/phone`, Firebase Authentication on the page) was not
+  ported; the page on main uses reCAPTCHA Enterprise and Firebase App Check only, and Core sends the SMS.
+- **ADR 0006 (section 2.1).** ADR 0006 is still accepted and unchanged. Every storefront page keeps `script-src 'none'`
+  except the phone sign-in page and its code-entry page, which carry a nonce-based policy (`phone-signin.ts`, tests in
+  `test/phone-signin.test.mjs`). `/s.js` was not added.
+- **Multi-domain (section 2.2).** `feat/multi-domain-storefronts` and `docs/multi-domain-storefronts.md` are not on main.
+  What is on main is hostname routing and merchant custom domains on Cloudflare for SaaS
+  ([cloudflare-custom-domains.md](cloudflare-custom-domains.md), `apps/storefront/src/host-routing.ts`); merchants no
+  longer get `name.sedra.one` subdomains. Canonical URLs come from the business's website URL (`seo.ts`). The per-network
+  membership registry mentioned in section 2.2 was not found on main, so the sitemap-index and `website.ts` ordering
+  remarks apply only if that design is revived.
+- **Already covered by later work (D16).** Search, pagination, a related-products rail, page metadata, Product and
+  BreadcrumbList structured data, and per-store `robots.txt` and `sitemap.xml` are on main.
+- **Not found on main when checked:** `/policies`, `/contact`, `SiteConfig.policies`, `branding.color_scheme`,
+  `/feeds/google.xml`, `/feeds/products.json`, `/llms.txt`, the sedra.one sitemap index and `/sedra/sites/directory`.
+  They stay open recommendations below, subject to the owner decisions recorded in
+  [decisions/OWNER-DECISIONS-2026-11-30.md](decisions/OWNER-DECISIONS-2026-11-30.md) (SF1 to SF8; that record is
+  historical, see its banner on PR #35).
 
 ## 1. What is in B5
 
@@ -92,7 +122,7 @@ Two B5 parts break it:
 | Part | Options |
 | --- | --- |
 | `/s.js` add-to-cart enhancement | (a) Drop it (the plain form already works). (b) A new ADR allowing one first-party, hash-pinned script (`script-src 'sha256-…'`) with no merchant-controlled input, reviewed by QA for the shared origin. Recommendation: (a) for now. |
-| Firebase phone sign-in page | (a) Keep phone sign-in in the native app and email on the web. (b) A new ADR for a single sign-in page with third-party scripts, preferably on a separate origin (for example an accounts host) rather than the shared `sedra.one` origin, after the Firebase setup and real SMS decisions. Recommendation: (a) until Firebase is approved, then (b) on a separate origin. |
+| Firebase phone sign-in page | **Superseded (see section 0).** Written 2026-11-30: (a) keep phone sign-in in the native app and email on the web; (b) a sign-in page with third-party scripts, preferably on a separate origin. Since then phone is the primary customer sign-in and customer email is retired (ADR 0018, ADR 0019), and a phone sign-in page with its own nonce-based CSP is on main. |
 
 The owner decision is item 7 in section 9 of the recovery note. B5 code stays in the WIP branch, kept as an archive,
 until these branches are ported or rejected.
