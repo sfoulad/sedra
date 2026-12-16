@@ -150,7 +150,7 @@ medusaIntegrationTestRunner({
         it("migration_not_ready is retried with backoff and is never exhausted into the dead letter, unlike a plain 503", async () => {
           const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
           const id = `exp_${e.id}:recorded`
-          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration_not_ready", event_id: ev.event_id } }))
+          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration not ready", code: "migration_not_ready", event_id: ev.event_id } }))
           await erp().updateErpOutboxEvents({ id: (await outbox(e.id))[0].id, attempts: 30 }) // ERP_MAX_ATTEMPTS
           expect(await deliver(notReady.send)).toMatchObject({ retrying: 1, dead_lettered: 0 })
           expect((await outbox(e.id))[0]).toMatchObject({ status: "pending", last_error_reason: "erp_not_ready" })
@@ -162,7 +162,7 @@ medusaIntegrationTestRunner({
         })
         it("erp_not_ready is capped at 7 days: the row is then held and reads erp_unavailable, and the cap never counts a fresh row", async () => {
           const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
-          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration_not_ready", event_id: ev.event_id } }))
+          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration not ready", code: "migration_not_ready", event_id: ev.event_id } }))
           expect(await deliver(notReady.send)).toMatchObject({ retrying: 1, dead_lettered: 0 })
           const first = (await outbox(e.id))[0]
           expect(typeof first.meta?.erp_not_ready_since).toBe("string") // stamped once, at the first not-ready answer
@@ -174,7 +174,7 @@ medusaIntegrationTestRunner({
         })
         it("the not-ready clock restarts: a requeued row is not held again at once, and any other answer clears it", async () => {
           const e = await mk(); await afterExpenseCreated(c(), x(), e, ENV)
-          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration_not_ready", event_id: ev.event_id } }))
+          const notReady = gateway((ev) => ({ status: 503, body: { ok: false, error: "migration not ready", code: "migration_not_ready", event_id: ev.event_id } }))
           await deliver(notReady.send)
           expect(await deliver(notReady.send, later(24 * 8))).toMatchObject({ dead_lettered: 1 }) // held after the 7 days
           await retryFailedErpEvents(c(), t.A.tenant.id, [`exp_${e.id}:recorded`], { env: ENV }) // the runbook requeue
