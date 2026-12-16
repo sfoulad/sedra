@@ -7,7 +7,8 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
-import { currencyDecimals, hasAtMostDecimals } from "./money-precision"
+import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
+import { refundLockKey, withRefundLock } from "./refund-lock"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -285,6 +286,9 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   try { return await run } finally { if (locks.get(key) === run) locks.delete(key) }
 }
 
+/** Reservations only: recordPayment updates a booking's paid amount read-modify-write under this process-local lock, so refunds take it too (always after the advisory lock). */
+const localLockForBooking = <T>(type: string, id: string, fn: () => Promise<T>) => (type === "booking" ? withLock(`booking:${id}`, fn) : fn())
+
 export function assertAmount(amount: number, cur: string) {
   const d = decimalsOf(cur)
   if (!(amount > 0)) throw new FouladError("invalid_input", "The amount must be more than zero")
@@ -363,34 +367,52 @@ export async function recordPayment(ctx: any, i: RecordInput) {
 
 export async function recordRefund(ctx: any, i: { target: Target; amount: number; method: OfflineMethod; reference?: string | null; received_at?: string | null; note: string; idempotency_key?: string | null }) {
   const c = ctx.container
-  return withLock(`${i.target.type}:${i.target.id}`, async () => {
-    if (i.idempotency_key) {
-      const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
-      if (prev) return { record: recordView(prev), replayed: true }
+  const replayed = async () => {
+    if (!i.idempotency_key) return null
+    const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
+    return prev ? { record: recordView(prev), replayed: true } : null
+  }
+  const early = await replayed()
+  if (early) return early
+  // Which payment (or reservation) is refunded decides the lock: the same per-payment advisory lock and exact minor-unit
+  // check as orders.refund (refund-lock.ts), so offline and online refunds of one payment cannot overrun together.
+  const first = await balanceOf(ctx, i.target)
+  assertAmount(i.amount, first.currency_code)
+  // Only money that was received offline can be given back offline (gateway payments refund at the provider).
+  const candidate = i.target.type === "order"
+    ? first.payments.filter((p: OrderPayment) => p.provider_id === OFFLINE_PROVIDER_ID).find((p: OrderPayment) => refundFitsRemaining(i.amount, p.captured, p.refunded, first.currency_code))
+    : null
+  if (i.target.type === "order" && !candidate) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
+  const key = refundLockKey(candidate ? candidate.id : `booking:${i.target.id}`)
+  return withRefundLock(c, key, async () => {
+    const again = await replayed()
+    if (again) return again
+    // Orders rely on the advisory lock alone. A reservation also takes the process-local lock (after the advisory lock, as
+    // everywhere) only so its paid amount, which recordPayment updates read-modify-write, is not lost.
+    const run = async () => {
+      const b = await balanceOf(ctx, i.target)
+      let medusa: any = {}
+      if (i.target.type === "order") {
+        const pay = b.payments.find((p: OrderPayment) => p.id === candidate!.id)
+        if (!pay || !refundFitsRemaining(i.amount, pay.captured, pay.refunded, b.currency_code)) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
+        const { result: p } = await refundPaymentWorkflow(c).run({ input: { payment_id: pay.id, amount: i.amount, created_by: ctx.actor.id, note: `Offline refund (${i.method}): ${i.note}`.slice(0, 500) } as any })
+        const refunds = ((p as any).refunds ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
+        medusa = { payment_id: pay.id, refund_id: refunds[0]?.id }
+      } else {
+        const bk = b.booking
+        if (!refundFitsRemaining(i.amount, Number(bk.paid_amount), 0, b.currency_code)) throw new FouladError("conflict", "The refund is more than the amount paid", { reason: "exceeds_refundable" })
+        const paid = MathBN.sub(bk.paid_amount, i.amount)
+        await c.resolve(BOOKING_MODULE).updateBookings({ id: bk.id, paid_amount: paid.toString(), payment_status: MathBN.lte(paid, 0) ? "refunded" : "partially_refunded" })
+      }
+      const row = await svc(c).createPaymentRecords({
+        tenant_id: ctx.tenantId, target_type: i.target.type, target_id: i.target.id, kind: "refund", method: i.method, amount: i.amount, currency_code: b.currency_code,
+        received_at: i.received_at ? new Date(i.received_at) : new Date(), reference: i.reference?.trim() || null, note: i.note, source: "manual", recorded_by: ctx.actor.id,
+        recorded_by_name: await actorName(c, ctx.actor), medusa_payment_id: medusa.payment_id ?? null, medusa_refund_id: medusa.refund_id ?? null, idempotency_key: i.idempotency_key ?? null,
+      })
+      if (i.target.type === "booking") await bookingEvent(c, ctx, i.target.id, "refund_recorded", { record_id: row.id, amount: String(i.amount), method: i.method })
+      return { record: recordView(row), balance: balanceView(await balanceOf(ctx, i.target)) }
     }
-    const b = await balanceOf(ctx, i.target)
-    assertAmount(i.amount, b.currency_code)
-    let medusa: any = {}
-    if (i.target.type === "order") {
-      // Only money that was received offline can be given back offline (gateway payments refund at the provider).
-      const pay = b.payments.filter((p: OrderPayment) => p.provider_id === OFFLINE_PROVIDER_ID).find((p: OrderPayment) => p.captured - p.refunded >= i.amount - EPS)
-      if (!pay) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
-      const { result: p } = await refundPaymentWorkflow(c).run({ input: { payment_id: pay.id, amount: i.amount, created_by: ctx.actor.id, note: `Offline refund (${i.method}): ${i.note}`.slice(0, 500) } as any })
-      const refunds = ((p as any).refunds ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
-      medusa = { payment_id: pay.id, refund_id: refunds[0]?.id }
-    } else {
-      const bk = b.booking
-      if (i.amount - Number(bk.paid_amount) > EPS) throw new FouladError("conflict", "The refund is more than the amount paid", { reason: "exceeds_refundable" })
-      const paid = MathBN.sub(bk.paid_amount, i.amount)
-      await c.resolve(BOOKING_MODULE).updateBookings({ id: bk.id, paid_amount: paid.toString(), payment_status: MathBN.lte(paid, 0) ? "refunded" : "partially_refunded" })
-    }
-    const row = await svc(c).createPaymentRecords({
-      tenant_id: ctx.tenantId, target_type: i.target.type, target_id: i.target.id, kind: "refund", method: i.method, amount: i.amount, currency_code: b.currency_code,
-      received_at: i.received_at ? new Date(i.received_at) : new Date(), reference: i.reference?.trim() || null, note: i.note, source: "manual", recorded_by: ctx.actor.id,
-      recorded_by_name: await actorName(c, ctx.actor), medusa_payment_id: medusa.payment_id ?? null, medusa_refund_id: medusa.refund_id ?? null, idempotency_key: i.idempotency_key ?? null,
-    })
-    if (i.target.type === "booking") await bookingEvent(c, ctx, i.target.id, "refund_recorded", { record_id: row.id, amount: String(i.amount), method: i.method })
-    return { record: recordView(row), balance: balanceView(await balanceOf(ctx, i.target)) }
+    return localLockForBooking(i.target.type, i.target.id, run)
   })
 }
 
@@ -398,7 +420,9 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
   const c = ctx.container
   const [r] = await svc(c).listPaymentRecords({ id: recordId, tenant_id: ctx.tenantId }, { take: 1 })
   if (!r) throw new FouladError("not_found", "Payment record not found in this business")
-  return withLock(`${r.target_type}:${r.target_id}`, async () => {
+  // Same per-payment refund lock as orders.refund and recordRefund (advisory first, then the process-local lock).
+  const lockKey = refundLockKey(r.target_type === "order" ? String(r.medusa_payment_id) : `booking:${r.target_id}`)
+  return withRefundLock(c, lockKey, () => localLockForBooking(r.target_type, r.target_id, async () => {
     const [cur] = await svc(c).listPaymentRecords({ id: recordId }, { take: 1 })
     if (cur.kind !== "payment") throw new FouladError("conflict", "Only recorded payments can be reversed", { reason: "not_a_payment" })
     if (cur.reversed_by_id) throw new FouladError("conflict", "This payment was already reversed", { reason: "already_reversed", reversal_id: cur.reversed_by_id })
@@ -408,6 +432,8 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
       // A reversal corrects a mistaken record: the money was never received, so the order's value stays the same
       // and the amount is owed again. Medusa's refund workflow would add a credit line (lower the order value),
       // so the payment refund and the order transaction are written directly.
+      const pay = (await balanceOf(ctx, target)).payments.find((x: OrderPayment) => x.id === cur.medusa_payment_id)
+      if (!pay || !refundFitsRemaining(Number(cur.amount), pay.captured, pay.refunded, cur.currency_code)) throw new FouladError("conflict", "This payment can no longer be reversed: part of it was already refunded", { reason: "exceeds_refundable" })
       const p = await c.resolve(Modules.PAYMENT).refundPayment({ payment_id: cur.medusa_payment_id, amount: Number(cur.amount), created_by: ctx.actor.id, note: `Reversal of ${cur.id}: ${reason}`.slice(0, 500) } as any)
       const refunds = ((p as any).refunds ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
       // Same reference as Medusa's refund workflow ("refund" + refund id), so a later refund on this payment does not
@@ -429,7 +455,7 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
     if (target.type === "booking") await bookingEvent(c, ctx, target.id, "payment_record_reversed", { record_id: cur.id, reversal_id: rev.id, reason })
     const rows = await ledger(c, ctx.tenantId, target)
     return { reversal: recordsView(rows).find((x) => x.id === rev.id), original: recordsView(rows).find((x) => x.id === cur.id), balance: balanceView(await balanceOf(ctx, target)) }
-  })
+  }))
 }
 
 export async function confirmPayment(ctx: any, recordId: string) {

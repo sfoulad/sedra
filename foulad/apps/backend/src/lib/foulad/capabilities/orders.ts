@@ -10,6 +10,7 @@ import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
+import { refundLockKey, withRefundLock } from "../refund-lock"
 import { assertCurrencyPrecision, moneyInput, refundFitsRemaining } from "../money-precision"
 import { kindCondition } from "../customer-business"
 
@@ -259,10 +260,8 @@ defineCapability({
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
     // Serialise refunds of one payment: the exact check below reads captured and refunded totals before Medusa takes its own
     // per-payment row lock inside the refund workflow, so two approvals racing for the last 0.001 BHD could both pass it.
-    // An advisory lock on a separate connection spans re-read, check and refund, and is released only after the refund commits.
-    const pg = ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-    const result = await pg.transaction(async (trx: any) => {
-      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:refund:${pay.id}`])
+    // The shared bounded advisory lock (refund-lock.ts) spans re-read, check and refund and is released after the refund commits.
+    const result = await withRefundLock(ctx.container, refundLockKey(pay.id), async () => {
       const fresh = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "payment_collections.payments.id", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount"])
       const current = (fresh.rows[0]?.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.id === pay.id)
       // Exact check against what the payment has captured and already refunded: Medusa's own guard lets a refund above the
