@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { ERP_NOT_READY, applyEvent, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
+import { ERP_NOT_READY, applyEvent, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
@@ -42,6 +42,17 @@ export const ERP_BACKOFF_MAX_MS = 60 * 60_000
 export const ERP_MAX_ATTEMPTS = 30
 /** An expense row that ERP keeps answering "not ready" for this long is held (reads erp_unavailable) instead of retrying for ever. */
 export const ERP_NOT_READY_CAP_MS = 7 * 24 * 60 * 60_000
+/**
+ * A row ERP holds for an unknown VAT registration (503 tax_registration_unknown / tax_registration_required) is re-asked no more
+ * often than every 5 minutes and backs off to every 6 hours. A hold never counts toward ERP_MAX_ATTEMPTS and never becomes a dead
+ * letter: it waits, visible, until a registration record is applied (then it is released at once) or a person acts.
+ */
+export const ERP_HOLD_BACKOFF_BASE_MS = 5 * 60_000
+export const ERP_HOLD_BACKOFF_MAX_MS = 6 * 60 * 60_000
+export const holdBackoffMs = (checks: number, rand: () => number = Math.random) => {
+  const raw = Math.min(ERP_HOLD_BACKOFF_MAX_MS, ERP_HOLD_BACKOFF_BASE_MS * 2 ** Math.max(0, Math.min(checks, 16)))
+  return Math.min(ERP_HOLD_BACKOFF_MAX_MS, Math.max(ERP_HOLD_BACKOFF_BASE_MS, Math.round(raw * (0.8 + 0.4 * rand()))))
+}
 export const ERP_DELIVERY_CAPABILITY = "accounting.erp_delivery"
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -416,7 +427,17 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     await svc(c).updateErpOutboxEvents({ id: row.id, meta })
     row = { ...row, meta }
   }
+  const holding = outcome.kind === "retryable" && isRegistrationHoldReason(outcome.reason)
+  if (row.meta?.registration_hold && !row.meta.registration_hold.resolved_at && !holding) {
+    // Not held any more (applied, refused or another retry): the episode is over. The record of it stays on the row.
+    const meta = { ...(row.meta ?? {}), registration_hold: { ...row.meta.registration_hold, resolved_at: now.toISOString() } }
+    await svc(c).updateErpOutboxEvents({ id: row.id, meta })
+    row = { ...row, meta }
+    await resolveHoldNotice(c, row)
+  }
   if (outcome.kind === "applied") {
+    // A registration record ERP accepted may cover the date of events it held: ask them again now, with the same event ids.
+    if (row.type === "tax.registration_upserted") await releaseRegistrationHolds(c, row.tenant_id, now)
     await svc(c).updateErpOutboxEvents({
       id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status,
       // `erp_result`: what ERP returned for a quotation event (its number, status and COMPUTED totals); Core stores it, never computes it.
@@ -440,8 +461,95 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })
     return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
   }
+  if (isRegistrationHoldReason(outcome.reason)) return holdForRegistration(c, row, registrationHoldCodeOf(outcome.reason), outcome.status, now, rand)
   if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
   return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
+}
+
+/**
+ * ERP posted nothing because no registration record covers the event's date. The same row (same event id) is asked again later:
+ * the attempt is given back (a hold is not a failure), the wait grows to 6 hours, and the episode is recorded on the row
+ * (`meta.registration_hold`: code, since, checks, last_at). The first answer of an episode writes ONE audit row and ONE inbox
+ * item, claimed with a conditional UPDATE so concurrent workers never write two; later answers change only the counters.
+ */
+async function holdForRegistration(c: any, row: any, code: string, status: number | null, now: Date, rand?: () => number): Promise<RowResult> {
+  const prev = row.meta?.registration_hold && !row.meta.registration_hold.resolved_at ? row.meta.registration_hold : null
+  const checks = (prev?.checks ?? 0) + 1
+  const hold = { code, since: prev?.since ?? now.toISOString(), checks, last_at: now.toISOString(), ...(prev?.notice_ref ? { notice_ref: prev.notice_ref } : {}) }
+  if (!prev) {
+    const { rows } = await pg(c).raw(
+      `update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{registration_hold}', ?::jsonb, true), updated_at = now()
+        where id = ? and deleted_at is null and (meta->'registration_hold' is null or meta->'registration_hold' = 'null'::jsonb or meta->'registration_hold'->>'resolved_at' is not null) returning id`,
+      [JSON.stringify(hold), row.id])
+    if (rows?.length) {
+      await auditRegistrationHold(c, row, code)
+      const ref = await notifyRegistrationHold(c, row, code, now)
+      if (ref) await pg(c).raw(`update foulad_erp_outbox set meta = jsonb_set(meta, '{registration_hold,notice_ref}', to_jsonb(?::text), true) where id = ?`, [ref, row.id])
+    } else {
+      // Another worker opened the episode first: only count this check.
+      await pg(c).raw(`update foulad_erp_outbox set meta = jsonb_set(meta, '{registration_hold,checks}', to_jsonb(coalesce((meta->'registration_hold'->>'checks')::int, 0) + 1), true) where id = ?`, [row.id])
+    }
+  } else {
+    await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), registration_hold: hold } })
+  }
+  await svc(c).updateErpOutboxEvents({
+    id: row.id, status: "pending", attempts: Math.max(0, row.attempts - 1), next_attempt_at: new Date(now.getTime() + holdBackoffMs(checks, rand)),
+    last_error_reason: safeReason(registrationHoldReasonOf(code)), last_http_status: status,
+  })
+  return "retrying"
+}
+const registrationHoldReasonOf = (code: string) => `registration_hold:${code}`
+
+/**
+ * A registration record was applied by ERP: held events of this business are due now. Same rows, same event ids; ERP decides again
+ * and posts each exactly once (a replay is a duplicate). Nothing is posted by Core and no event is recreated.
+ */
+export async function releaseRegistrationHolds(c: any, tenantId: string, now: Date = new Date()): Promise<number> {
+  const { rows } = await pg(c).raw(
+    `update foulad_erp_outbox set next_attempt_at = ?, updated_at = now()
+      where tenant_id = ? and deleted_at is null and status = 'pending' and meta->'registration_hold' is not null
+        and meta->'registration_hold'->>'resolved_at' is null and next_attempt_at > ? returning id`, [now, tenantId, now])
+  return rows?.length ?? 0
+}
+
+async function auditRegistrationHold(c: any, row: any, code: string) {
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
+      capability: ERP_DELIVERY_CAPABILITY, action_class: "write", status: "success", channel: "system",
+      input_redacted: { event_id: row.event_id, type: row.type }, result_summary: { held: code, outbox_id: row.id },
+      request_id: row.correlation_id ?? null, idempotency_key: `${row.event_id}:registration_hold`, duration_ms: 0,
+    })
+  } catch {
+    c.resolve?.("logger")?.warn?.(`[erp] could not audit registration hold ${row.id}`)
+  }
+}
+
+/** One inbox item per hold episode for the owners and managers; returns its action ref (kept on the row to resolve it later). Best effort. */
+async function notifyRegistrationHold(c: any, row: any, code: string, now: Date): Promise<string | null> {
+  try {
+    const { notifyUsers, recipientsFor } = require("../push")
+    const ref = `accounting_registration_hold:${row.tenant_id}:${row.event_id}:${now.getTime()}`
+    await notifyUsers(c, await recipientsFor(c, row.tenant_id), {
+      title: "Accounting is waiting for your VAT registration details",
+      body: "A transaction is held, not posted, because no VAT registration status is recorded for its date. Record whether the business was registered on that date and it posts by itself.",
+      severity: "warning",
+      data: { type: "accounting_registration_hold", tenant_id: row.tenant_id, event_id: row.event_id, code, notice_ref: ref, specialist: "finance" },
+    })
+    return ref
+  } catch {
+    c.resolve?.("logger")?.warn?.(`[erp] registration hold notice failed ${row.id}`)
+    return null
+  }
+}
+
+async function resolveHoldNotice(c: any, row: any) {
+  const ref = row.meta?.registration_hold?.notice_ref
+  if (!ref) return
+  try {
+    const { resolveNotificationActions } = require("../notification-meta")
+    await resolveNotificationActions(c, [ref])
+  } catch { /* best effort */ }
 }
 
 async function reschedule(c: any, row: any, now: Date, attempts: number, reason: string, status: number | null, result: RowResult, giveBackAttempt = false, rand?: () => number): Promise<RowResult> {
@@ -490,6 +598,9 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
       where o.tenant_id = ? and o.deleted_at is null and o.status = 'pending'
         and exists (select 1 from jsonb_array_elements_text(coalesce(o.depends_on, '[]'::jsonb)) d(event_id)
                      join foulad_erp_outbox i on i.tenant_id = o.tenant_id and i.event_id = d.event_id and i.deleted_at is null and i.status = 'failed_permanent')`, [tenantId])
+  const { rows: held } = await pg(c).raw(
+    `select count(*)::int as n, min(meta->'registration_hold'->>'since') as oldest
+       from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status in ('pending','sent') and meta->'registration_hold' is not null and meta->'registration_hold'->>'resolved_at' is null`, [tenantId])
   const { rows: rec } = await pg(c).raw(
     `select meta->'reconcile'->>'status' as st, count(*)::int as n from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and meta->'reconcile' is not null group by 1`, [tenantId])
@@ -506,7 +617,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
     reconcile,
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
