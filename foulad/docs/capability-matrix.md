@@ -49,6 +49,7 @@ Owner directive 2026-12-05 (enable by default): each feature below is ON unless 
 | campaigns | `SEDRA_DISABLE_CAMPAIGNS` | ON | Commerce Calendar and campaigns: capabilities, routes, storefront overlay, jobs | owner (Railway variable) |
 | living_workforce | `SEDRA_DISABLE_LIVING_WORKFORCE` | ON | Living Workforce engine: capabilities, job, subscriber (each skill still needs a manager of the business to enable it) | owner (Railway variable) |
 | erp_sync | `SEDRA_DISABLE_ERP_SYNC` | ON | Core to ERP financial event outbox and accounting.* capabilities | owner (Railway variable) |
+| policy_gate | `SEDRA_DISABLE_POLICY_GATE` | ON | Business policy enforcement gate: assistants are refused when promotions.create or catalog.prices.bulk_update breaks an active policy; acts only where an applicable active policy exists; one business can also be switched out by a platform administrator | owner (Railway variable) |
 
 ## 3. Activation, money, sign-in and AI gates
 
@@ -210,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-905 route files under `src/api`. Counts by prefix first; the full list follows.
+907 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -218,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 346 |
+| `/foulad/app` | 347 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -228,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 346 |
+| `/sedra/app` | 347 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -354,6 +355,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/admin/plans/:code/migrate` POST
 - `/foulad/app/admin/plans/:code/offer` PATCH
 - `/foulad/app/admin/plans/:code/status` POST
+- `/foulad/app/admin/policy-gate` GET, POST
 - `/foulad/app/admin/registry/usage` GET
 - `/foulad/app/admin/shopper-phone` GET
 - `/foulad/app/admin/shopper-phone/settings` POST
@@ -771,6 +773,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/admin/plans/:code/migrate` 
 - `/sedra/app/admin/plans/:code/offer` 
 - `/sedra/app/admin/plans/:code/status` 
+- `/sedra/app/admin/policy-gate` 
 - `/sedra/app/admin/registry/usage` 
 - `/sedra/app/admin/shopper-phone` 
 - `/sedra/app/admin/shopper-phone/settings` 
@@ -1153,7 +1156,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-174 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+175 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1257,6 +1260,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_DISABLE_ERP_SYNC` | Accounting (ERP) | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for the Core to ERP financial event outbox and the accounting.* capabilities. |
 | `SEDRA_DISABLE_LIVING_OFFICE` | Workspace and AI | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for Living Office (office capabilities, commerce-event subscriber, lifecycle job). Served only while the automatic platform build gate passes. |
 | `SEDRA_DISABLE_LIVING_WORKFORCE` | Workspace and AI | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for the Living Workforce engine. Each skill still runs only after a manager of the business enables it. |
+| `SEDRA_DISABLE_POLICY_GATE` | Workspace and AI | kill_switch | unset | owner (Railway variable, redeploy) | Emergency kill switch for the business policy enforcement gate (assistants' promotions.create and catalog.prices.bulk_update are no longer checked against active business policies). On by default; the gate acts only where an applicable active policy exists. A single business is switched out by a platform administrator (POST /sedra/app/admin/policy-gate). |
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill_switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
 | `SEDRA_EMAIL_APP_DAILY_BUDGET` | Email | config | unset | owner (Railway variable, redeploy) | Daily app email budget. |
 | `SEDRA_EMAIL_BILLING_DAY` | Email | config | unset | owner (Railway variable, redeploy) | Day of month the email budget period starts. |
