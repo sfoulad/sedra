@@ -7,7 +7,13 @@ no email was sent.
 
 > Updated 2026-11-30 (publication): account-specific identifiers (zone id, account creation date) and the resources
 > of other projects that share the Cloudflare account were removed before this audit was added to the repository.
-> Findings are as of the audit date; statements that changed since are marked "updated 2026-11-30".
+> Findings are as of the audit date; statements that changed since are marked "updated 2026-11-30" or "updated 2026-12-16".
+>
+> Updated 2026-12-16: refreshed against `foulad/main` and the Guardian evidence recorded on PR #51 on 2026-12-05
+> (names and statuses only). Changes since the audit: Cloudflare for SaaS is enabled and its fallback origin is active,
+> the token and zone id are set on the backend, merchant subdomains and status polling are done, and the email provider
+> adapter (PR #40) is merged and inert unless chosen. Nothing in this file authorises a purchase; any paid item
+> (Workers Paid overage, Email Security, Access, Workers for Platforms, extra custom hostnames) needs the owner's approval.
 
 Cost target: about $5-10 a month in total, using what is already included first. Anything that costs money is
 marked **owner approval**.
@@ -24,8 +30,8 @@ this audit confirms its findings and adds the integration design.
 
 | # | Area | Verdict | Incremental cost |
 | --- | --- | --- | --- |
-| 1 | Email Service (Email Sending) | **Adopt** as Core's email provider through a small `sedra-email` Worker with a `send_email` binding. Pricing confirmed: 3,000 outbound emails a month included in Workers Paid, then $0.35 per 1,000. Product is **beta**; keep the Resend path as an unconfigured fallback. Domain not onboarded yet. | $0 up to 3,000 per month |
-| 2 | Cloudflare for SaaS | Code exists (`lib/foulad/edge.ts`) but is **switched off**: `CLOUDFLARE_SAAS_ZONE_ID` and `CLOUDFLARE_SAAS_API_TOKEN` are not set in Railway. Seven gaps listed in section 2.4. | $0 up to 100 hostnames, then $0.10 each |
+| 1 | Email Service (Email Sending) | **Adopt** as Core's email provider through a small `sedra-email` Worker with a `send_email` binding. Pricing confirmed: 3,000 outbound emails a month included in Workers Paid, then $0.35 per 1,000. Product is **beta** (as of the audit date; re-check before go-live). Updated 2026-12-16: the adapter in PR #40 (merged) calls the REST API from Core (option A below, not the Worker); the provider is chosen only by `SEDRA_EMAIL_PROVIDER` and there is no automatic fallback to Resend. Sending domain not onboarded at the audit date. | $0 up to 3,000 per month |
+| 2 | Cloudflare for SaaS | At the audit date the code (`lib/foulad/edge.ts`) was **switched off**: `CLOUDFLARE_SAAS_ZONE_ID` and `CLOUDFLARE_SAAS_API_TOKEN` were not set in Railway. Updated 2026-12-16: Cloudflare for SaaS is enabled on `sedra.one` (Free zone, 0 custom hostnames on 2026-12-05), the fallback origin `sites.sedra.one` is Active, and both variables are set on `sedra-backend`; see section 2.4 for the status of each gap. | $0 up to 100 hostnames, then $0.10 each |
 | 3 | R2 | 3.7 GB of 10 GB free storage used account-wide (Sedra: about 275 MB). Add one **private** bucket for receipts, verification evidence and support attachments. Medusa's file module is not configured in production. | $0 at PoC volume |
 | 4 | Queues and Workflows | Use only at the edge (outbound App Store webhooks, email retries, long AI reviews). Keep Medusa's Redis event bus and workflow engine for everything inside Core. | $0 within included amounts |
 | 5 | Security and performance | `api.sedra.one` is **DNS-only**, so no Cloudflare WAF, rate limiting rule or DDoS layer protects the API today. Turnstile, free WAF managed rules, 1 free rate limiting rule and Zero Trust (50 free seats) are available. Do not add Web Analytics to sedra.one (the site promises no scripts). Do not use Image Transformations (Core already makes WebP sizes). | $0 |
@@ -41,7 +47,7 @@ this audit confirms its findings and adds the integration design.
 | Item | Finding | How it was checked |
 | --- | --- | --- |
 | Account type | `standard` account | `GET /accounts/{id}` |
-| Workers plan | **Workers Paid (very likely)**. The billing and subscription endpoints refuse the wrangler OAuth token (no billing scope), so the plan could not be read directly. Strong indirect evidence: several Workers have CPU time p99 between 22 ms and 158 ms in November, which the Workers Free limit of 10 ms CPU per invocation would not allow; `cost-report.md` also records "existing Workers Paid plan". **Owner: confirm in the dashboard, Billing, Subscriptions.** | GraphQL `workersInvocationsAdaptive` |
+| Workers plan | **Workers Paid (very likely at the audit date; updated 2026-12-16: confirmed, recorded as an existing plan in `cost-report.md`, and verified through the account subscriptions API on 2026-11-30 per item E3 of the owner decision record on PR #35)**. The billing and subscription endpoints refuse the wrangler OAuth token (no billing scope), so the plan could not be read directly by this audit. Strong indirect evidence: several Workers have CPU time p99 between 22 ms and 158 ms in November, which the Workers Free limit of 10 ms CPU per invocation would not allow; `cost-report.md` also records "existing Workers Paid plan". No purchase was needed or made. | GraphQL `workersInvocationsAdaptive` |
 | Default usage model | `standard` | `GET /workers/account-settings` |
 | workers.dev subdomain | `sameh-0d2` | `GET /workers/subdomain` |
 | Workers for Platforms | Not purchased (the API answers "You do not have access to dispatch namespaces") | `GET /workers/dispatch/namespaces` |
@@ -111,6 +117,7 @@ of 10 million; Class A under 1,300 of 1 million).
 Read as variable **names only** (values were not printed): `MEDIA_INGEST_URL`, `MEDIA_INGEST_TOKEN`,
 `FOULAD_MEDIA_BASE_URL`, `SEDRA_TRUSTED_IP_HEADER` are set. **Not set:** `CLOUDFLARE_SAAS_ZONE_ID`,
 `CLOUDFLARE_SAAS_API_TOKEN`, `RESEND_API_KEY`, `SEDRA_EMAIL_FROM`, any `S3_*` variable, any Turnstile secret.
+Updated 2026-12-16: `CLOUDFLARE_SAAS_ZONE_ID` and `CLOUDFLARE_SAAS_API_TOKEN` are now set on `sedra-backend` (token limited to zone `sedra.one` with SSL and Certificates Write and Workers Routes Write, no DNS Edit; Guardian, 2026-12-05). The email variables are named `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `SEDRA_EMAIL_FROM` and were not reported as set.
 
 ---
 
@@ -162,8 +169,9 @@ custom domains. For more than one platform root domain (for example a regional o
   pointed at an arbitrary host.
 - Each root is a separate cookie origin: sign-in on one root does not carry to another unless the PKCE handoff is
   used. The rule "no merchant scripts or raw HTML on a shared root origin" applies to every root.
-- This is being designed on `feat/multi-domain-storefronts` (no commits yet at the time of this audit; updated
-  2026-11-30: the branch now has one commit, no PR yet, waiting for owner decisions). This audit adds no code; the
+- This was designed on `feat/multi-domain-storefronts` (no commits yet at the time of this audit; updated
+  2026-11-30: one commit, no PR yet; updated 2026-12-16: that branch is not on `foulad/main`, which instead has hostname
+  routing and merchant custom domains, see `cloudflare-custom-domains.md`). This audit adds no code; the
   points above are inputs to that branch.
 
 ### 2.4 Gaps before custom domains work
@@ -177,6 +185,19 @@ custom domains. For more than one platform root domain (for example a regional o
 | G5 | **Merchant subdomains** (`provisionSubdomain`, `kind: sedra_subdomain`) contradict the owner's path-only decision. Disable new `name.sedra.one` hostnames (keep reads for existing rows), then drop DNS Edit from the token. | Engineering, after owner confirms | $0 |
 | G6 | **Capacity source of truth.** `inUse` is counted from Sedra's database. Also read `result_info.total_count` from `GET /custom_hostnames` before creating, so hostnames created by hand or by another tool count too. Warn at 80 hostnames; at 100 the next one costs $0.10/month and needs **owner approval** (raise `SEDRA_CUSTOM_HOSTNAME_LIMIT`). | Engineering | $0 |
 | G7 | **Apex domains.** Free SaaS has no apex proxying. Instructions already say "use CNAME flattening/ALIAS, or use www". Add the clear default: connect `www.<domain>` and ask the merchant to redirect the apex at their DNS provider. Merchants whose own domain is on Cloudflare get the orange-to-orange behaviour; test one such domain before launch. | Engineering + docs | $0 |
+
+Updated 2026-12-16, status of the gaps:
+
+| # | Status |
+| --- | --- |
+| G1 | Done 2026-12-05 (Guardian evidence on PR #51): token restricted to zone `sedra.one`, SSL and Certificates Write plus Workers Routes Write, no DNS Edit; token and `CLOUDFLARE_SAAS_ZONE_ID` set on `sedra-backend`. Without DNS Edit, `provisionSubdomain` is refused by design. |
+| G2 | Done: Cloudflare for SaaS is enabled on `sedra.one` (Free zone, 0 custom hostnames on 2026-12-05). |
+| G3 | Done: the fallback origin is `sites.sedra.one`, status Active. No `saas-origin` record was created and no DNS was changed. The audit's concern that `sites.sedra.one` is a Workers Custom Domain rather than an originless record did not block activation. |
+| G4 | Done: the job `sedra-custom-domain-sync` (every 10 minutes) and `domains.check` (`cloudflare-custom-domains.md`). |
+| G5 | Done: merchants no longer get `name.sedra.one` subdomains; existing rows are still served (`cloudflare-custom-domains.md`). |
+| G6 | Done: both Cloudflare's `result_info.total_count` and Sedra's count are read; the larger decides (`cloudflare-custom-domains.md`). |
+| G7 | Done in the merchant instructions (`www.<domain>` by default). The end-to-end test hostname named by the owner is `shop-test.foulad.com` (Cloudflare-to-Cloudflare case); only its `_sedra-verify` TXT and the CNAME to `sites.sedra.one` may be added, by whoever runs the acceptance test with the owner's approval. |
+| Routes | The zone has exactly one Workers route, `media.sedra.one` to `foulad-os-media`. Nothing routes custom-hostname traffic to the storefront Worker except the per-hostname routes Core creates (no `*/*` route). |
 
 Hostname budget (100 included): plan rule `features.custom_domains` already limits who can add one. Suggested
 policy: one custom hostname per business by default (www only), extra hostnames only on paid plans.
@@ -222,7 +243,7 @@ Official pages, read 2026-11-29/30:
 
 ### 3.2 Account check
 
-- Workers Paid: very likely (1.1); owner to confirm. Without Paid, email to customers would fail with
+- Workers Paid: confirmed (updated 2026-12-16, see 1.1). Without Paid, email to customers would fail with
   `E_RECIPIENT_PLAN_RESTRICTED`.
 - `sedra.one` has Email Routing but **no Email Sending onboarding**, **no DMARC** and no `cf-bounce` records.
 - The OAuth session has the `email_sending (write)` scope, but nothing was sent.
@@ -255,8 +276,10 @@ as `@sedra.one`, accepting the automatic `p=reject` is also fine.
 | Sending from merchant custom domains | Not now | The sending domain must be on Cloudflare DNS in this account and the zone limit is 30 domains. Keep all mail on sedra.one. |
 
 **Verdict:** adopt Cloudflare Email Sending as the primary provider for Core, behind a provider switch, with
-Resend kept as an unconfigured fallback (no account needed unless Cloudflare fails us). This agrees with
-`docs/auth-configuration`.
+Resend kept as an unconfigured alternative (no account needed unless Cloudflare fails us). This agrees with
+`docs/auth-configuration`. Updated 2026-12-16: the merged adapter has no automatic fallback; switching providers is a
+configuration change (`SEDRA_EMAIL_PROVIDER`). The owner approved Cloudflare as the operational email architecture
+(see PR #46); any paid item still needs the owner's approval.
 
 ### 3.5 Integration design: `sedra-email` Worker
 
@@ -320,9 +343,10 @@ fallbacks, since many mail clients block web fonts), black and white in the Sedr
 `media.sedra.one`, no tracking pixels and no link tracking. Templates live in the Worker repo folder
 (`foulad/apps/email`) with snapshot tests for both locales.
 
-> Updated 2026-11-30: not built. An email provider adapter with optional Cloudflare Email Service, inert unless
-> chosen, is in review as PR #40, and an operational email proposal is open as PR #46. `auth-configuration.md`
-> recommends option A (REST from Core); this audit recommends option B. The choice is open and belongs to those PRs.
+> Updated 2026-11-30: not built. Updated 2026-12-16: the `sedra-email` Worker is still not built. An email provider
+> adapter with optional Cloudflare Email Service, inert unless chosen, is merged (PR #40) and calls the REST API from
+> Core (option A, as `auth-configuration.md` recommends; this audit recommended option B). The sender recommendation
+> is PR #49 (merged) and the operational email proposal is PR #46 (open, owner approved the Cloudflare direction).
 
 Core changes (`lib/foulad/email.ts`, about 40 lines): `SEDRA_EMAIL_PROVIDER=cloudflare|resend`; `cloudflare` when
 `SEDRA_EMAIL_URL` and `SEDRA_EMAIL_HMAC_SECRET` are set. `sendEmail` gains `template`, `locale`, `params` and
@@ -332,7 +356,7 @@ send when nothing is configured, as today.
 
 Owner steps (in order; none done):
 
-1. Confirm Workers Paid (Billing). 2. Decide the DMARC policy (3.3) and create the DMARC record if not accepting the
+1. Workers Paid: confirmed, nothing to buy. 2. Decide the DMARC policy (3.3) and create the DMARC record if not accepting the
 automatic one. 3. Onboard `sedra.one` in Email Sending and wait until all records show healthy. 4. Approve the
 `sedra-email` Worker and its `email.sedra.one` custom domain. 5. We set the HMAC secret in Workers and Railway,
 deploy, and send one test code to the owner's own address; check `spf=pass`, `dkim=pass`, `dmarc=pass` in the
@@ -567,12 +591,11 @@ long as Sedra stays under 3,000 emails and 100 custom hostnames a month.
 
 Included (no cost):
 
-1. **Confirm Workers Paid** in Billing (read-only, owner).
+1. **Workers Paid:** confirmed (updated 2026-12-16); nothing to buy.
 2. **Email:** DMARC decision, onboard `sedra.one` in Email Sending, approve the `sedra-email` Worker and
    `email.sedra.one`; then we build 3.5 (about one day including AR/EN templates and tests).
-3. **Custom domains:** create `CLOUDFLARE_SAAS_API_TOKEN` (zone sedra.one only; SSL and Certificates Edit + Workers
-   Routes Edit; DNS Edit only while merchant subdomains exist), confirm SaaS is enabled and the fallback origin is
-   active (G2, G3); we implement G4-G7.
+3. **Custom domains:** done (updated 2026-12-16): token and zone id set, SaaS enabled, fallback origin active, G4-G7
+   implemented. Remaining: the end-to-end acceptance test on `shop-test.foulad.com` with the owner's approval.
 4. **Proxy `api.sedra.one`** through Cloudflare, add the cache bypass rule, the free managed ruleset and the one rate
    limiting rule on sign-in paths (5.1, 5.2).
 5. **Turnstile** widget for sign-in forms (5.3).
