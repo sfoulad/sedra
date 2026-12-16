@@ -7,6 +7,7 @@ import { issueSession } from "../../src/lib/foulad/app-auth"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { PUBLIC_AGENT_CAPABILITIES } from "../../src/lib/foulad/public-agent-operations"
 import { listCapabilities } from "../../src/lib/foulad/capabilities"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 
 jest.setTimeout(240 * 1000)
 
@@ -65,6 +66,9 @@ medusaIntegrationTestRunner({
           const ok = await api.get(path, H(ctx.admin))
           expect(ok.status).toBe(200)
           expect(ok.headers["cache-control"]).toBe("no-store")
+          // Platform access is audited: one platform.admin_access row for the administrator and this path.
+          const rows = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "platform.admin_access" }, { take: 1000 })
+          expect(rows.some((r: any) => JSON.stringify(r.input_redacted ?? "").includes("openapi"))).toBe(true)
           const flags = Object.values<any>(ok.data.paths).map((p) => p.post)
           expect(flags.some((o) => o["x-sedra-human-only"] === true)).toBe(true)
           expect(names(ok.data)).toEqual(expect.arrayContaining([...PUBLIC_AGENT_CAPABILITIES]))
