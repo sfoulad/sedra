@@ -10,7 +10,7 @@ import { outstandingOf } from "../erp/installments"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
- * Accounting sync with the ERP ledger (ADR 0021), behind SEDRA_ERP_SYNC (unlisted and refused while it is off).
+ * Accounting sync with the ERP ledger (ADR 0021), behind the erp_sync release switch (on by default; SEDRA_DISABLE_ERP_SYNC turns it off, and the capabilities are then unlisted and refused).
  * Merchant scope: the business's own managers and owners (and platform admins, who hold owner in any business).
  * MCP parity: both are MCP tools when the flag is on; retry_failed is sensitive, so every caller (person or AI)
  * gets an approval request that a manager or owner decides in the Sedra app.
