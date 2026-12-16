@@ -1,6 +1,6 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { assertCartCommercial, assertCartSandboxAllowed, isSandboxTestCart } from "../onboarding/commercial-gate"
+import { assertCartCommercial, assertCartSandboxAllowed, cartPaidBeforeLock, isSandboxTestCart } from "../onboarding/commercial-gate"
 import { deliveryAddressCheck } from "./delivery"
 import { assertCartStoreOnline } from "../website-availability"
 
@@ -33,7 +33,8 @@ export async function assertCartMayComplete(c: C, cartId: string) {
     if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: website_unpublished`)
     throw e
   }
-  if (!(await isSandboxTestCart(c, cartId))) {
+  // Suspension / commercial lock: not applied to a cart whose payment is already authorized or captured (cartPaidBeforeLock).
+  if (!(await isSandboxTestCart(c, cartId)) && !(await cartPaidBeforeLock(c, cartId))) {
     try {
       await assertCartCommercial(c, cartId, "checkout")
     } catch (e) {

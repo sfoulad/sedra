@@ -67,7 +67,7 @@ function run(guard: any, req: any) {
 const complete = () => run(guardOf("/store/carts/:id/complete"), { scope, params: { id: "cart_1" }, path: "/store/carts/cart_1/complete", body: {}, headers: {} })
 const paymentSession = (provider = "pp_tap_tap") => run(guardOf("/store/payment-collections/:id/payment-sessions"), { scope, params: { id: "pc_1" }, path: "/store/payment-collections/pc_1/payment-sessions", body: { provider_id: provider }, headers: {} })
 
-beforeEach(() => {
+const beforeEachReset = () => {
   tenant = { id: "ten_1", handle: "shop", status: "active", settings: { onboarding: { self_service: true } } }
   settings = [{ key: "verification_enforcement", value: { value: "all" } }]
   verification = { id: "ver_1", tenant_id: "ten_1", status: "verified", grace_until: null }
@@ -76,7 +76,8 @@ beforeEach(() => {
   cartExtra = {}
   cartOfCollection = "cart_1"
   booking = null
-})
+}
+beforeEach(beforeEachReset)
 
 describe("suspension is enforced by Core on the native checkout routes", () => {
   it("an active verified business completes carts and starts payment sessions (control)", async () => {
@@ -146,6 +147,86 @@ describe("suspension is enforced by Core on the native checkout routes", () => {
     expect((await complete()).next).toBe(false)
     tenant = { ...tenant, status: "active" }
     expect((await complete()).next).toBe(true)
+  })
+})
+
+describe("a cart already paid completes after suspension or a commercial lock (completion only)", () => {
+  const paid = (status = "authorized", provider_id = "pp_tap_tap") => ({ payment_collection: { payment_sessions: [{ status, provider_id }] } })
+  const suspend = () => { tenant = { ...tenant, status: "suspended" } }
+  const lock = () => { verification = null }
+
+  it("a cart whose payment is authorized or captured completes for a suspended business", async () => {
+    suspend()
+    for (const status of ["authorized", "captured"]) {
+      cartExtra = paid(status)
+      expect((await complete()).next).toBe(true)
+    }
+  })
+
+  it("a cart whose payment is authorized or captured completes for a commercially locked (unverified) business", async () => {
+    lock()
+    for (const status of ["authorized", "captured"]) {
+      cartExtra = paid(status)
+      expect((await complete()).next).toBe(true)
+    }
+  })
+
+  it("an unpaid cart (no collection, pending, requires_more, error) is still refused 403 when suspended and when locked", async () => {
+    for (const apply of [suspend, lock]) {
+      apply()
+      for (const extra of [{}, paid("pending"), paid("requires_more"), paid("error")]) {
+        cartExtra = extra
+        const r = await complete()
+        expect(r.next).toBe(false)
+        expect(r.status).toBe(403)
+        expect(r.body).toMatchObject({ error: { details: { code: "business_not_commercially_active" } } })
+      }
+      beforeEachReset()
+    }
+  })
+
+  it("a completed cart or one without a business is never exempt", async () => {
+    suspend()
+    cartExtra = { ...paid(), completed_at: new Date() }
+    expect((await complete()).next).toBe(false)
+    cartExtra = { ...paid(), sales_channel_id: null }
+    expect((await complete()).next).toBe(false)
+  })
+
+  it("every non-completion entry point stays refused, even for a cart that is already paid", async () => {
+    cartExtra = paid()
+    suspend()
+    expect((await paymentSession()).next).toBe(false)
+    expect((await paymentSession("pp_sandbox_tap")).next).toBe(false)
+    beforeEachReset()
+    lock()
+    cartExtra = paid()
+    const r = await paymentSession()
+    expect(r.next).toBe(false)
+    expect(r.status).toBe(403)
+  })
+
+  it("the test-checkout path is consistent: a paid sandbox test cart completes after suspension, an unpaid one is refused", async () => {
+    tenant = { ...tenant, status: "suspended", settings: { test_business: true, qa_created: true } }
+    cartExtra = { metadata: { sedra_test_checkout: true }, payment_collection: { payment_sessions: [{ status: "pending", provider_id: "pp_sandbox_tap" }] } }
+    expect((await complete()).next).toBe(false)
+    cartExtra = { metadata: { sedra_test_checkout: true }, payment_collection: { payment_sessions: [{ status: "authorized", provider_id: "pp_sandbox_tap" }] } }
+    expect((await complete()).next).toBe(true)
+  })
+
+  it("the completion hook (payment webhooks and server-side completions) applies the same exemption", async () => {
+    const { assertCartMayComplete } = require("../../lib/foulad/address/checkout-guard")
+    suspend()
+    cartExtra = paid()
+    await expect(assertCartMayComplete(scope, "cart_1")).resolves.toBeUndefined()
+    cartExtra = paid("pending")
+    await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow(/not accepting orders/)
+    beforeEachReset()
+    lock()
+    cartExtra = paid("captured")
+    await expect(assertCartMayComplete(scope, "cart_1")).resolves.toBeUndefined()
+    cartExtra = {}
+    await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow(/not accepting orders/)
   })
 })
 

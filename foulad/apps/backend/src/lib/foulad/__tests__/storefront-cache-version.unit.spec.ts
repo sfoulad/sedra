@@ -170,9 +170,24 @@ describe("storefront cache version", () => {
       const { limiter } = counting()
       for (let i = 0; i < TENANT_KEY_LIMIT; i++) expect(tenantRateLimit(unsigned(), env, limiter)).toBeNull()
       expect(tenantRateLimit(unsigned(), env, limiter)).toEqual({ retryAfterS: 30 })
-      expect(tenantRateLimit(signed("203.0.113.9"), env, limiter)).toEqual({ retryAfterS: 30 })
+      // A signed Worker read is not counted by the ceiling: an unsigned flood (anyone with the public key) never 429s it.
+      expect(tenantRateLimit(signed("203.0.113.9"), env, limiter)).toBeNull()
       // Another business's key has its own bucket.
       expect(tenantRateLimit(unsigned("pk_b"), env, limiter)).toBeNull()
+    })
+
+    it("an unsigned flood over the ceiling gets 429 while signed Worker reads of the same key keep passing and are not counted", () => {
+      const { keys, limiter } = counting()
+      for (let i = 0; i < TENANT_KEY_LIMIT + 50; i++) tenantRateLimit(unsigned("pk_flood"), env, limiter)
+      expect(tenantRateLimit(unsigned("pk_flood"), env, limiter)).toEqual({ retryAfterS: 30 })
+      const before = keys.length
+      for (let i = 0; i < 100; i++) expect(tenantRateLimit(signed("203.0.113.5", SECRET, Date.now(), "pk_flood"), env, limiter)).toBeNull()
+      expect(keys.length).toBe(before)
+      // Same with the real limiter, and a forged signature (wrong secret) is unsigned: counted and limited.
+      for (let i = 0; i < TENANT_KEY_LIMIT; i++) tenantRateLimit(unsigned("pk_real_flood"), env)
+      expect(tenantRateLimit(unsigned("pk_real_flood"), env)).not.toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.5", SECRET, Date.now(), "pk_real_flood"), env)).toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.5", "x".repeat(40), Date.now(), "pk_real_flood"), env)).not.toBeNull()
     })
 
     it("a stamp read enforces nothing per IP without the secret on Core, whatever the traffic", () => {

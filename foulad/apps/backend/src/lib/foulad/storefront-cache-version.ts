@@ -103,7 +103,8 @@ export function withExtras(stamp: string | null, extras: Array<string | null | u
  *   the reads after a POST) is cheap (point lookups) and is NEVER limited per shopper IP. Many shoppers share one address
  *   behind a carrier NAT or an office network; a per-IP count would 429 them at checkout (owner decision c, PR 365). It
  *   only has a high per-publishable-key ceiling (TENANT_KEY_LIMIT a minute, per process), which no normal store reaches
- *   and which bounds abuse of the key.
+ *   and which bounds abuse of the key. The ceiling counts UNSIGNED reads only: a signed Worker read is exempt, so a flood
+ *   by anyone holding the public key cannot 429 the store's own live reads.
  * - A read WITH `?stamp=1` computes the catalog stamp (expensive, bounded by the memo, the concurrency cap and the
  *   statement timeout) and keeps the per-IP limit (TENANT_RATE_LIMIT a minute), counted ONLY for requests that carry a
  *   valid storefront signature of the shopper's IP (SEDRA_STOREFRONT_IP_SECRET, at least 32 characters; clientIpDetails
@@ -118,14 +119,17 @@ export function tenantRateLimit(req: LimitedReq, env: Record<string, string | un
   if (!req?.headers) return null
   const deny = (rl: { allowed: boolean; retryAfterMs?: number }) => (rl.allowed ? null : { retryAfterS: Math.ceil((rl.retryAfterMs ?? 60_000) / 1000) })
   const pk = String([req.headers["x-publishable-api-key"]].flat()[0] ?? "")
-  if (pk) {
+  // Signed Worker reads (valid HMAC of the shopper IP, which only holders of SEDRA_STOREFRONT_IP_SECRET can produce) never
+  // count against the per-key ceiling: the key is public, so counting them would let anyone holding it push the store's
+  // live tenant reads into 429. Verification is unchanged (clientIpDetails); only unsigned reads are counted.
+  const signed = (env.SEDRA_STOREFRONT_IP_SECRET ?? "").length >= 32 ? clientIpDetails(req, env) : null
+  const isSigned = signed?.source === "storefront_signed"
+  if (pk && !isSigned) {
     const byKey = deny(limiter(`store-tenant-key:${pk}`, TENANT_KEY_LIMIT))
     if (byKey) return byKey
   }
-  if (!opts.stamp || (env.SEDRA_STOREFRONT_IP_SECRET ?? "").length < 32) return null
-  const d = clientIpDetails(req, env)
-  if (d.source !== "storefront_signed") return null
-  return deny(limiter(`store-tenant:${d.ip}`, TENANT_RATE_LIMIT))
+  if (!opts.stamp || !isSigned) return null
+  return deny(limiter(`store-tenant:${signed!.ip}`, TENANT_RATE_LIMIT))
 }
 
 const ts = (v: unknown) => (v ? String(new Date(v as any).getTime()) : "")

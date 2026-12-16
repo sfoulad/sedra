@@ -114,6 +114,8 @@ cannot read it shows the store-offline 503, so the order matters.
 - **Rollback:** roll back the Workers first, then Core (an older Worker does not call the route). Rolling back Core alone
   takes every storefront offline.
 - **Not an incident:** an unpublish or suspension showing on the next request; a lock leaving the site online.
+- **Not an incident:** a shopper who paid before a suspension or lock completing into an order (paid-cart exemption at `/complete`: authorized or captured payment only; unpaid carts, new payment sessions and cart changes stay refused with 403).
+- **429 on `/store/sedra/tenant`:** only unsigned reads are counted against the per-key ceiling (3000 a minute per process); signed Worker reads are exempt. A 429 on the Worker's own reads means the signature secret is missing or mismatched (check `SEDRA_STOREFRONT_IP_SECRET` on Core and the Worker), not an abusive caller.
 
 ## Incidents
 

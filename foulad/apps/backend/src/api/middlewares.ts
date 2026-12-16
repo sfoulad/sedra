@@ -6,7 +6,7 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, cartPaidBeforeLock, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
 import { assertCartStoreOnline } from "../lib/foulad/website-availability"
 import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
@@ -121,8 +121,12 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
       return next()
     }
     // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
-    await assertCartStoreOnline(req.scope, cartId, { allowPaid: req.path.endsWith("/complete") })
-    if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) {
+    const completing = req.path.endsWith("/complete")
+    await assertCartStoreOnline(req.scope, cartId, { allowPaid: completing })
+    // A cart already paid (authorized or captured) completes into an order even after suspension or a commercial lock:
+    // the shopper must not be charged without one. Completion only; price, stock and eligibility are still validated live.
+    if (completing && (await cartPaidBeforeLock(req.scope, cartId))) return next()
+    if (completing && (await isSandboxTestCart(req.scope, cartId))) {
       // Outside the verification lock on purpose (test checkout), but never for a suspended business.
       await assertTenantsActive(req.scope, await tenantsOfCart(req.scope, cartId), "checkout")
       return next()

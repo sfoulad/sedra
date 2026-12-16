@@ -130,9 +130,17 @@ one live read of Core's storefront state before it renders or serves anything, *
   business is already a 403 (`storeTenant`). Checked in code: suspending a business (`POST /admin/tenants/:id`, and the QA clean-up in `onboarding/qa.ts`) only sets
   `tenant.status`; it does not revoke the publishable key or unlink the sales channel, so no other layer stopped the
   native Medusa checkout routes before this change, and `commercialState` (through `commercialCartGuard`, which also covers
-  the sandbox, test-checkout and booking-deposit paths) is the layer that does. Open question for the owner: a cart whose
-  payment was authorized before the suspension is now refused at completion (as it already is for a lock), so that shopper
-  can be charged without an order.
+  the sandbox, test-checkout and booking-deposit paths) is the layer that does.
+- *Paid-cart exemption at completion (owner decision, PR 365):* a cart whose own payment collection already holds an
+  `authorized` or `captured` payment session may still complete into an order after the business is suspended or
+  commercially locked, so a redirect-gateway shopper who paid and returns later is never charged without an order. It is the
+  same rule as website unpublish (`allowPaid`, one shared definition `hasPaidSession`) and applies to the completion step
+  only: `POST /store/carts/:id/complete` (`commercialCartGuard`, including the test-checkout path) and the completion hook
+  `assertCartMayComplete` (payment webhooks, server-side completions). Cart creation, line items, payment-session creation
+  and any new payment stay refused for a suspended or locked business, and an unpaid cart (no payment, `pending`,
+  `requires_more`, `error`) is still a 403. The exemption is tenant-scoped (the collection is the cart's own and the cart
+  must belong to a business through its sales channel) and skips only the suspension and lock checks: price, stock and
+  delivery eligibility are still validated live.
 - Prices, stock and checkout eligibility stay live: the gate adds to, and does not replace, the live stock read, the
   checkout POST handlers' live delivery read and Core's own checks on every cart and checkout call.
 - `never_published`: rendered as before with every read live (there is no published site to hide). **Open owner decision (review item N5, not changed here):** such a site still renders a full public storefront and Core takes its orders; the review recommends treating it as offline except preview, QA and the owner address.
@@ -193,6 +201,7 @@ asks for the stamp (`?stamp=1`, which the Worker never does): shoppers behind on
 no normal store reaches (`TENANT_KEY_LIMIT`). Trade-off: the publishable key is public, so a caller that sends about 50
 requests a second with it can make that business's live tenant reads (checkout included) answer 429 on that Core process for
 the rest of the minute; this ceiling bounds abuse of the route, it is not a defence against a determined caller (Cloudflare in front of Core is).
+The ceiling counts **unsigned** reads only: a request carrying a valid storefront signature of the shopper IP (`storefront_signed`, which needs `SEDRA_STOREFRONT_IP_SECRET`) is exempt, so a flood by anyone holding the public key cannot push the Worker's own live reads into 429 (an unsigned flood still gets 429; a forged signature counts as unsigned).
 
 **Deploy order.** The route exists only in the Core that contains this change. A Worker deployed before Core has it
 answers 404 to the gate and takes its storefront offline (fail closed). Deploy Core first, check the route (`GET

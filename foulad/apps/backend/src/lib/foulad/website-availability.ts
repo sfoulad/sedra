@@ -41,6 +41,13 @@ export async function assertWebsiteTakingOrders(c: C, tenantId: string, channel:
 }
 
 /**
+ * A cart whose payment was already taken: one of its own payment sessions is authorized or captured. The single
+ * definition of "paid" shared by the offline-website exemption and the suspension / commercial-lock exemption at
+ * completion (commercial-gate cartPaidBeforeLock), so a shopper who paid is never left without an order.
+ */
+export const hasPaidSession = (cart: any) => (cart?.payment_collection?.payment_sessions ?? []).some((s: any) => s.status === "authorized" || s.status === "captured")
+
+/**
  * Checkout gate for a cart: refused when the cart's own business (the sales channel owner: the store the shopper is
  * in) has taken its website offline. A marketplace cart is checked against the marketplace, not the sellers listed in
  * it. Vending machine carts are not website orders. `allowPaid` (completion): a cart whose payment was already
@@ -56,6 +63,6 @@ export async function assertCartStoreOnline(c: C, cartId: string, opts: { allowP
   if (!owner || !(await websiteOffline(c, owner))) return
   const vends = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1 })
   if (vends.length) return
-  if (opts.allowPaid && (cart.payment_collection?.payment_sessions ?? []).some((s: any) => s.status === "authorized" || s.status === "captured")) return
+  if (opts.allowPaid && hasPaidSession(cart)) return
   throw new FouladError("forbidden", STORE_OFFLINE_MESSAGE, { reason: "website_unpublished", code: "store_unavailable", channel: "checkout" })
 }
