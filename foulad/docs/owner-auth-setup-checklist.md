@@ -159,13 +159,19 @@ shopper's IP for Core, so abuse limits count per shopper instead of per Cloudfla
 would treat every storefront shopper as one. Name: `SEDRA_STOREFRONT_IP_SECRET`; the same value goes in Railway and in
 every storefront Worker; Sedra never sees it. It must be different from the MCP gateway's secret.
 
+**Order matters: all four storefront Workers first, Railway last.** As soon as Core has the secret it enforces per-IP
+limits (for example 60 a minute on `GET /store/sedra/tenant`); a Worker that is not yet signing is then counted as one
+shopper by its Cloudflare address, so its real shoppers would share one limit and be refused.
+
 1. Generate a random value of at least 32 characters on your own computer, for example `openssl rand -base64 48` in a
    terminal, or a 48-character random password from your password manager. Store it in your password manager.
-2. Railway: `sedra-backend` > Variables > New Variable: `SEDRA_STOREFRONT_IP_SECRET` = that value.
-3. Cloudflare ([Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)): Workers & Pages >
+2. Cloudflare first ([Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)): Workers & Pages >
    select the Worker > **Settings** > **Variables and Secrets** > **Add** > Type **Secret**, name
-   `SEDRA_STOREFRONT_IP_SECRET`, the same value > **Deploy**. Do this for each storefront Worker: `sedra-sites`,
-   `foulad-os-store-foulad`, `foulad-os-store-market`, `foulad-os-store-midad`.
+   `SEDRA_STOREFRONT_IP_SECRET`, the same value > **Deploy**. Do this for **all four** storefront Workers:
+   `sedra-sites`, `foulad-os-store-foulad`, `foulad-os-store-market`, `foulad-os-store-midad`, and make sure each one
+   shows the new deployment as active. (Until Core has the secret it ignores the signatures, so nothing changes yet.)
+3. Only then Railway: `sedra-backend` > Variables > New Variable: `SEDRA_STOREFRONT_IP_SECRET` = that value. Adding it
+   redeploys Core; from then on Core verifies the signatures and its per-IP limits count each shopper.
 4. Tell Sedra-Core "storefront IP secret set". Sedra checks it end to end (a shopper's IP reaches Core as
    `storefront_signed`) before email codes are relied on in production.
 

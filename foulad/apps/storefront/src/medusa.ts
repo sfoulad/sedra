@@ -41,6 +41,12 @@ export type Env = {
   EDGE_HEALTH_TOKEN?: string
   /** Set internally per request (timings for Server-Timing and logs); never configured. */
   OBS?: Obs
+  /** "1" enables the anonymous HTML cache (phase B). Off by default; EDGE_CACHE=0 also turns it off. */
+  HTML_CACHE?: string
+  /** Version metadata binding: its id is part of HTML cache keys, so each deploy starts a fresh HTML cache. */
+  CF_VERSION_METADATA?: { id: string; tag?: string }
+  /** Set internally on a background HTML refresh; never configured. */
+  HTML_REVALIDATE?: boolean
 }
 
 export class StoreApiError extends Error {
@@ -72,7 +78,7 @@ export function withLiveStock(catalog: any, stock: any | null) {
 }
 
 /** Request-level inputs that are part of every public cache key (see edge.ts canonicalKey). */
-export type KeyHints = { host: string; base: string; locale: string; currency: string }
+export type KeyHints = { host: string; base: string; locale: string; currency: string; version?: string }
 
 const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
 
@@ -98,7 +104,7 @@ async function core(env: Env, hints: KeyHints | undefined, path: string, init: R
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
     send: (url, i) => send(url, i, timeoutFor(init.method, path)),
-    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
+    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default", version: hints?.version },
     obs: env.OBS, edge: env.EDGE_CACHE !== "0",
   })
 }

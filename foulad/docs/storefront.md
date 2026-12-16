@@ -41,18 +41,22 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   (the cart is fetched once per page) and is cleared by any write.
 - **Edge cache (Workers Cache API, per data centre, no new binding, no cost).** Only these public GET reads, and never
   with a customer token or a `preview`/`cart_id` parameter, and never on cart, checkout, account or order pages or
-  any POST (those read everything live, tenant included): tenant and site (60 s fresh), categories (120 s), product
-  lists and product by handle (30 s), delivery options (60 s), site resolution (60 s). The cached delivery list is for
+  any POST (those read everything live, tenant included): tenant (30 s fresh: it carries Core's `cache_version`), site
+  (60 s, never revalidated in the background), categories (120 s), product lists and product by handle (30 s),
+  delivery options (60 s), site resolution (60 s). Once the tenant is known, reads are keyed with its `cache_version`
+  too. The cached delivery list is for
   display only: the checkout POST handlers read delivery options live (`deliveryOptionsLive()`, no cache, no stale
   copy), so an option the business just disabled is refused. After the fresh window a copy
-  is served once more while it refreshes in the background (same length again), so catalog content and prices lag by
+  is served once more while it refreshes in the background (same length again, except the site and the verification
+  badge), so catalog content and prices lag by
   at most about 60 s. A small isolate copy sits in front.
 - **Stock is always live.** The cached product read asks for no stock fields (`CATALOG_FIELDS`). Availability
   (`inventory_quantity`, `manage_inventory`) is a second, small read with the same filters (`STOCK_FIELDS`), made in
   parallel on every view, never cached and never served stale, and merged in (`withLiveStock`). If it fails, or a
   variant is missing from it, the variant is shown as unavailable: availability is never guessed.
 - **Cache key.** SHA-256 of: Store API base URL, path, query (sorted by name), publishable key, shopper host, base
-  path (`/<address>`), requested locale (`lang` query or `fos_lang` cookie, else `default`) and currency (`default`:
+  path (`/<address>`), Core's `cache_version` once known, requested locale (`lang` query or `fos_lang` cookie, else
+  `default`) and currency (`default`:
   there is no shopper currency choice today; priced reads carry `region_id`). Stored under
   `https://<shopper host>/__sedra-edge/v1/<hash>`.
 - **Core's directives win.** `no-store`, `no-cache`, `max-age=0`, `Set-Cookie` or any status other than 200: not
@@ -61,13 +65,26 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   our TTL. `private` keeps the copy in the isolate only, unless Core adds
   the targeted field `Sedra-Edge-Cache-Control` (tenant, site and categories do: `max-age=60`). `EDGE_CACHE=0` turns
   the Cache API off.
-- **Stale fallback.** When a cached public read fails (network error) or Core answers 5xx, the last copy is served for at
-  most 1 hour (`stale-if-error`, owner rule; `STALE_IF_ERROR_S`); site resolution (address or host to business) only
-  for 15 minutes. The tenant (it carries the checkout and sign-in policy and the sandbox flags) is never served on
-  error. A 4xx is never replaced by a stale copy. Known limit: a product unpublished during a Core outage can stay
-  listed for up to that hour (it cannot be bought: stock is live and checkout needs Core).
-  Personalised reads never fall back. A Core failure during address resolution answers the bilingual 503 page with
-  `Retry-After: 30`. Store API calls have no time limit of their own yet.
+- **Stale fallback.** Stale-if-error follows the owner decision of 2026-11-30: **one hour at most, eligible public
+  content only** (`STALE_IF_ERROR_S`, `staleIfErrorWindow`, `staleIfErrorRequest` in `edge.ts`). It is an explicit
+  allow-list: a rule without `staleIfError` is never served on error.
+  - Allow-list (when the Core call fails at the network level, or Core answers 5xx): categories for up to 1 hour after
+    the copy's revalidation window; site resolution (address or host to business) for 15 minutes. Nothing else.
+  - Never served stale on error: the tenant (checkout and sign-in policy, sandbox flags), the site (campaign overlay),
+    the verification badge, product reads (they carry prices; stock is a separate, always-live read), delivery options
+    (checkout), and, whatever any rule says, any Core path for carts, checkout, payments, customers, accounts, orders,
+    sign-in, shipping, inventory, stock, availability or reservations, or any read whose `fields` ask for inventory,
+    stock, availability or reservations.
+  - Never for a shopper request with any cookie (the language cookie included; only Cloudflare's own bot cookies
+    `__cf_bm`, `cf_clearance`, `_cfuvid` are ignored), an `Authorization` header, a non-GET method, a `preview`,
+    `campaign_preview`, `qa` or `cart_id` parameter, or a cart, checkout, payment, account, customer, order, sign-in or
+    language-switch path. The Worker's entry point decides this once per request (`obs.staleIfError`, off when unset).
+  - Never from a copy of a response marked `private` (isolate-only copies; the shared entry carries `x-sedra-sie`),
+    and responses with `Set-Cookie`, `no-store`, `no-cache` or `max-age=0` are never stored at all.
+  - A 4xx is never replaced by a stale copy. Known limit: a product unpublished during a Core outage can stay
+    not be stored by the HTML cache either; products are never served stale on error. Otherwise the shopper gets the
+    error page. A Core failure during address resolution answers the bilingual 503 page with
+    `Retry-After: 30`.
 - **Server-Timing (debug only).** Sent only when the request carries `x-sedra-debug: <EDGE_HEALTH_TOKEN>`, and never
   on cart, checkout, account or order pages. Format: `core-<call>;dur=<ms>;desc="hit|miss|stale|stale-if-error|bypass"` per Core call, then
   `cache;desc="miss|stale|hit|none"` (miss if any call missed, else stale if any answer was stale), `core;dur=`
@@ -79,9 +96,91 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
 - **After deploy, check `cache_hit` per host.** The Cache API is a no-op on `workers.dev`, and its behaviour on custom
   domains and on `sedra.one/<address>` (reached through a service binding) should be confirmed from the logs:
   `cache_hit` should be above zero on repeated views of the same page in one colo.
-- **Not done: phase B (anonymous HTML at the edge)** needs owner approval. It would add HTML cache hits at the
-  shopper's edge (no Core call and no render), but needs path locales (cookie-driven language), a `catalog_version`
-  in Core for invalidation, and `Set-Cookie` stripping.
+### Anonymous HTML cache (AR-03 phase B, development only)
+
+Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
+`apps/backend/src/lib/foulad/storefront-cache-version.ts` (Core's version stamp). **Off unless `HTML_CACHE=1`**;
+`EDGE_CACHE=0` also turns it off. `HTML_CACHE` stays unset in production: enabling it is a separate release decision
+with its own review.
+
+- **What is cached.** Only anonymous `GET`s of home, product list, product page, website pages (`/pages/<slug>`)
+  and the search form (`/search`), each with only its own parameters, each at most once, with checked values: `lang`
+  is `en` or `ar`; `sort` is `newest`, `price_low` or `price_high`; `category` is a `pcat_` id; `variant` is a
+  `variant_` id. The query string must also be in canonical form (parameters sorted by name, standard encoding, no
+  stray `&` or `=`, no percent-encoded names); any other spelling is served uncached, so it cannot create extra keys.
+  The request must carry no `Authorization` header and no cookie except a valid `fos_lang` and
+  Cloudflare's bot cookies (`__cf_bm`, `cf_clearance`, `_cfuvid`). Any `fos_*` or `sedra_*` cookie (cart, customer,
+  preview, recent searches, last order) or any unknown cookie bypasses the cache. The rendered response must be a 200
+  `text/html` without `Set-Cookie` (tested end to end through the middleware with a page that sets one).
+- **Never cached.** Account, sign-in, cart, checkout, payment return, order status, language switch, search results
+  (`q`), previews, sitemap and robots, anything with tracking, `error` or unknown parameters, and every other route:
+  they are not on the allow-list.
+- **Key.** SHA-256 of scheme, host, port, base path (`/<address>`), path, the exact query string, locale, currency,
+  build (the deploy's version id from the `CF_VERSION_METADATA` binding, else `RENDERER_VERSION`), Core's
+  `cache_version` and the publishable key, stored at `https://<host>/__sedra-html/v1/<hash>`. Canonical and hreflang
+  links are built from the request origin (or the website URL, which is in `cache_version`) and the raw path and
+  query, so every input they use is in the key. Nothing is shared across businesses, domains, addresses, schemes,
+  ports, locales or deploys.
+- **Invalidation.** Core adds `cache_version` to `GET /store/sedra/tenant`: a hash of the business record (settings,
+  theme, content, checkout policy), the published website, the public website URL (primary domain), the set of the
+  business's categories and their rows, and, for the **published** products in the storefront's sales channels:
+  membership, product, variant, price, stocked-quantity, image, variant-image and option rows, product-category links
+  (hashed, so a move between categories counts), deletions (row counts and set hashes) and counts. **Reserved quantities are not in it**, so orders never show
+  up as version changes. For a cacheable request the Worker reads the tenant first and keys the page and every Store
+  API read made while rendering it with that version. Without a version (an older Core, or a failed stamp) pages are
+  not cached.
+- **Cost of the stamp (public endpoint).** Every subquery reads live rows only (`deleted_at is null`), so Medusa's
+  partial foreign-key indexes apply. Measured on a local synthetic catalogue (20,000 products across two sales
+  channels, with soft-deleted rows): a 10-product business 1.4-1.6 ms wall time (0.7-1.7 ms under EXPLAIN ANALYZE;
+  31-34 ms before the live-row filters); a channel of 9,500 published products and 28,500 variants, prices and
+  stock levels 14-17 ms wall time (0.33-0.52 s under EXPLAIN ANALYZE, which adds instrumentation overhead). Bounds:
+  - memoised per business and sales channels for 10 s in each Core process (LRU, 1,000 entries), single flight;
+    a business-record change skips the memo;
+  - at most 2 computations at a time per process; when full, the previous value or null (no HTML caching);
+  - `statement_timeout` of 1.5 s on the query; on timeout, null;
+  - GET /store/sedra/tenant has a per-IP limit of 60 a minute (`rate_limited`, 429), keyed on the shopper IP that
+    storefront Workers sign (#78). It is enforced only once `SEDRA_STOREFRONT_IP_SECRET` is set on Core; set it on all four
+    storefront Workers and deploy them **first**, Core last (runbook), or every shopper of a not-yet-signing Worker
+    would share its egress address. Every Worker call to Core, cached
+    reads included, carries the signed IP. A 429 never evicts a cached copy and falls back to it like a 5xx.
+- **Freshness.** Pages are fresh for 30 s and are then rendered again: no stale-while-revalidate for HTML, because
+  the site read (campaign overlay) and the verification badge are at most 60 s old and are never revalidated in the
+  background.
+- **Live stock.** A page whose render made the live availability read (`stock`: product list, product page, any page
+  with product cards) is never stored (`html_reason: live-stock`): availability is never stale. Today this keeps
+  the HTML cache to pages without products (website pages, the search form).
+- **Stale-if-error (one hour at most, owner decision 2026-11-30).** If a page fails to render (5xx), the stored page
+  replaces the error only when all of these hold; otherwise the shopper gets the error page:
+  - the stored copy is less than 1 hour past its fresh window (`HTML_STALE_IF_ERROR_S`; the Cache API keeps
+    it no longer);
+  - the request has no cookie at all (other than Cloudflare's bot cookies; the language cookie excludes it), no
+    `Authorization`, and is not a cart, checkout, payment, account, customer or order path;
+  - the page was stored with the stale-if-error mark (`x-sedra-sie: 1`). It gets the mark only when every Core read
+    made to render it is itself allowed to be served stale on error (`staleEligibleCall`, derived from the edge
+    rules: today categories and site resolution). Every page reads the tenant, which is never served stale, so
+    **no page carries the mark today and HTML stale-if-error is inert.** The mechanism is in place, tested, and
+    follows the edge rules if they change. Whether public pages (which embed the checkout policy from the tenant)
+    should ever be served stale is an open owner decision.
+  - Pages that set a cookie or carry `private` / `no-store` are never stored. A page rendered while any Core read
+    failed, or from a stale-if-error Core answer, is not stored either, so staleness cannot chain past the hour.
+- **Worst-case staleness.**
+  - In the stamp (prices, merchant stock changes, catalog, images, options, categories, website, domain, business
+    settings): **70 s** (Core's 10 s memo plus the tenant copy's 30 s fresh and 30 s stale-while-revalidate), then new
+    keys everywhere, rendered from live data. Typical: under 40 s.
+  - Not in the stamp: stock reserved by orders (and stock is read live anyway), delivery options, payment methods,
+    the verification badge and booking services shown in sections: **90 s** for the site and badge (page 30 s plus
+    the read's 60 s window), up to 90 s for delivery options (30 s plus their 60 s fresh and background refresh).
+    Checkout always reads delivery options live.
+  - During a Core outage: categories and site resolution reads up to 1 hour after their revalidation window (site
+    resolution 15 minutes); never prices, stock, the tenant, the site, checkout, payment, customer or personal data.
+- **Headers.** Shoppers always receive `Cache-Control: private, no-store` and `Vary: Cookie` for HTML, so no browser
+  or proxy shares a page between people; the Worker's keyed cache is the only shared layer. `Server-Timing` has
+  `html;desc="hit|miss|stale|stale-if-error|bypass"` (debug requests only, like all Server-Timing); the log line has `html` and `html_reason`.
+- **Placement caveat.** `wrangler.jsonc` sets Smart Placement (near the API), so the Cache API used is the one where
+  the Worker runs. A hit avoids Core and rendering, but not the shopper-to-placement hop. Hits at the shopper's own
+  edge would need the lookup in the front `sedra-site` Worker or a placement change. Owner decision (2026-11-30):
+  benchmark Smart Placement before enabling it; see [storefront-placement-benchmark.md](storefront-placement-benchmark.md).
+- **Cost.** None in Cloudflare (Cache API reads and writes are not billed); the stamp above in Core.
 
 ### Images and mobile LCP (D14)
 

@@ -5,14 +5,24 @@ import { storeTenant } from "../_tenant"
 import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
+import { storefrontCacheVersion, tenantRateLimit, withExtras } from "../../../../lib/foulad/storefront-cache-version"
+import { attributableClientIp } from "../../../../lib/foulad/client-ip"
+import { FouladError } from "../../../../lib/foulad/errors"
 import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
 import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenant: t } = await storeTenant(req)
-    const [region] = await (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 })
+    // Per shopper IP (signed by the storefront Worker); inert until the Worker signs it (see tenantRateLimit).
+    const limited = tenantRateLimit(attributableClientIp(req as any))
+    if (limited) { res.setHeader("Retry-After", String(limited.retryAfterS)); throw new FouladError("rate_limited", "Too many requests") }
+    const { tenant: t, salesChannelIds } = await storeTenant(req)
+    const [[region], stamp, url] = await Promise.all([
+      (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 }),
+      storefrontCacheVersion(req.scope, t, salesChannelIds),
+      websiteUrl(req.scope, t.id, t),
+    ])
     res.setHeader("Cache-Control", "private, max-age=60")
     // Targeted at the Sedra storefront edge cache, whose keys carry the publishable key (Vary); generic shared caches stay excluded by `private`.
     res.setHeader("Sedra-Edge-Cache-Control", "max-age=60")
@@ -35,7 +45,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         theme: t.theme ?? {},
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
-        website_url: await websiteUrl(req.scope, t.id, t),
+        website_url: url,
         // Additive: this business's checkout authentication policy (enforced by Core either way). Guest checkout is prohibited platform-wide (owner 2026-12-04):
         // with customer authentication v2 guest_checkout is false and policy is "sign_in_required" for every business. A marketplace cart
         // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
@@ -45,6 +55,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         // Show a VAT line only when tax_total > 0.
         vat_registered: vatRegistrationOf(t).registered,
         charges_vat: await chargesVat(req.scope, t),
+        // Additive: changes whenever the catalog, prices, stock, categories, website or settings change (null if unknown).
+        // The storefront Worker keys its edge caches on it, so changes show without waiting for TTLs.
+        // The public website URL is part of it, so a primary-domain change gives new keys (canonical links change).
+        cache_version: withExtras(stamp, [url]),
       },
     })
   } catch (e) {

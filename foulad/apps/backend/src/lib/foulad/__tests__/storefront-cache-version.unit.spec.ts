@@ -1,0 +1,155 @@
+/** Storefront cache version: changes with any stamped input, stable otherwise, memoised, null when it cannot be computed. */
+import { storefrontCacheVersion, withExtras, resetStampMemo, tenantRateLimit, STAMP_COLUMNS, STAMP_SQL, STAMP_TTL_MS, STAMP_MEMO_MAX, STAMP_MAX_CONCURRENT, STAMP_STATEMENT_TIMEOUT_MS, TENANT_RATE_LIMIT } from "../storefront-cache-version"
+
+let catIds = ["pcat_1"]
+jest.mock("../scope", () => ({ tenantCategoryIds: async () => catIds }))
+
+const base = () => Object.fromEntries(STAMP_COLUMNS.map((k, i) => [k, k.startsWith("n_") || k.endsWith("_h") ? String(i + 1) : new Date(1_700_000_000_000 + i * 1000)]))
+
+function container(row: Record<string, any>, opts: { site?: any; fail?: boolean; delay?: number; timeout?: boolean } = {}) {
+  const calls: any[] = []
+  const settings: string[] = []
+  const raw = async (sql: string, bindings?: any[]) => {
+    if (/^set local/.test(sql)) { settings.push(sql); return { rows: [] } }
+    calls.push({ sql, bindings })
+    if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay))
+    if (opts.timeout) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" })
+    if (opts.fail) throw new Error("db down")
+    return { rows: [row] }
+  }
+  return {
+    calls,
+    settings,
+    resolve: (key: string) => {
+      if (key === "foulad_website") return { listWebsites: async () => (opts.site === null ? [] : [opts.site ?? { published_version: 3, published_at: new Date(1_700_000_000_000), updated_at: new Date(1_700_000_100_000) }]) }
+      return { raw, transaction: async (fn: any) => fn({ raw }) }
+    },
+  }
+}
+const tenant = { id: "ten_1", updated_at: new Date(1_700_000_000_000) }
+let n = 0
+// A fresh business id per case keeps cases independent of the memo unless a case tests the memo itself.
+const t = () => ({ ...tenant, id: `ten_${++n}` })
+
+beforeEach(() => { resetStampMemo(); catIds = ["pcat_1"] })
+afterEach(() => jest.restoreAllMocks())
+
+describe("storefront cache version", () => {
+  it("is stable for the same state and scoped to the storefront's sales channels", async () => {
+    const c1 = container(base())
+    const v1 = await storefrontCacheVersion(c1, tenant, ["sc_1"])
+    expect(v1).toMatch(/^[0-9a-f]{16}$/)
+    resetStampMemo()
+    expect(await storefrontCacheVersion(container(base()), tenant, ["sc_1"])).toBe(v1)
+    expect(c1.calls[0].bindings).toEqual([["sc_1"], ["pcat_1"], ["pcat_1"]])
+  })
+
+  it.each(STAMP_COLUMNS)("changes when %s changes", async (k) => {
+    const v1 = await storefrontCacheVersion(container(base()), tenant, ["sc_1"])
+    resetStampMemo()
+    const row = base()
+    row[k] = row[k] instanceof Date ? new Date((row[k] as Date).getTime() + 1) : String(Number(row[k]) + 1)
+    expect(await storefrontCacheVersion(container(row), tenant, ["sc_1"])).not.toBe(v1)
+  })
+
+  it("changes with the business record, the published website and the set of categories", async () => {
+    const v1 = await storefrontCacheVersion(container(base()), tenant, ["sc_1"])
+    expect(await storefrontCacheVersion(container(base()), { ...tenant, updated_at: new Date(1_700_000_000_001) }, ["sc_1"])).not.toBe(v1)
+    resetStampMemo()
+    expect(await storefrontCacheVersion(container(base(), { site: { published_version: 4, published_at: new Date(1_700_000_000_000), updated_at: new Date(1_700_000_100_000) } }), tenant, ["sc_1"])).not.toBe(v1)
+    resetStampMemo()
+    catIds = ["pcat_1", "pcat_2"]
+    expect(await storefrontCacheVersion(container(base()), tenant, ["sc_1"])).not.toBe(v1)
+  })
+
+  it("the public website URL (primary domain) is folded in by the route", () => {
+    expect(withExtras("abc", ["https://sedra.one/shop"])).not.toBe(withExtras("abc", ["https://shop.example"]))
+    expect(withExtras(null, ["https://x"])).toBeNull()
+  })
+
+  it("only published products count, and reservations are not part of the stamp", () => {
+    expect(STAMP_SQL).toMatch(/p\.status = 'published'/)
+    expect(STAMP_SQL).not.toMatch(/reserved_quantity/)
+    expect(STAMP_SQL).toMatch(/stocked_quantity/)
+  })
+
+  it("is memoised per business for a few seconds, with one computation for concurrent requests", async () => {
+    const c = container(base(), { delay: 20 })
+    const b = t()
+    const [a1, a2, a3] = await Promise.all([storefrontCacheVersion(c, b, ["sc_1"]), storefrontCacheVersion(c, b, ["sc_1"]), storefrontCacheVersion(c, b, ["sc_1"])])
+    expect(c.calls).toHaveLength(1)
+    expect(a1).toBe(a2); expect(a2).toBe(a3)
+    await storefrontCacheVersion(c, b, ["sc_1"])
+    expect(c.calls).toHaveLength(1)
+    // A different business or sales-channel set is computed separately.
+    await storefrontCacheVersion(c, t(), ["sc_1"])
+    await storefrontCacheVersion(c, b, ["sc_2"])
+    expect(c.calls).toHaveLength(3)
+    // After the memo window it is computed again.
+    const now = Date.now()
+    jest.spyOn(Date, "now").mockReturnValue(now + STAMP_TTL_MS + 1)
+    await storefrontCacheVersion(c, b, ["sc_1"])
+    expect(c.calls).toHaveLength(4)
+  })
+
+  it("is null when it cannot be computed (the storefront then does not cache HTML)", async () => {
+    expect(await storefrontCacheVersion(container(base(), { fail: true }), t(), ["sc_1"])).toBeNull()
+  })
+
+  it("runs with a statement timeout inside a transaction, and a timeout gives null", async () => {
+    const c = container(base(), { timeout: true })
+    expect(await storefrontCacheVersion(c, t(), ["sc_1"])).toBeNull()
+    expect(c.settings).toEqual([`set local statement_timeout = ${STAMP_STATEMENT_TIMEOUT_MS}`])
+    expect(STAMP_STATEMENT_TIMEOUT_MS).toBeLessThanOrEqual(2000)
+  })
+
+  it(`computes at most ${STAMP_MAX_CONCURRENT} stamps at a time per process; beyond that the previous value or null`, async () => {
+    const slow = container(base(), { delay: 30 })
+    const b = t()
+    const first = await storefrontCacheVersion(container(base()), b, ["sc_1"])
+    const now = Date.now()
+    jest.spyOn(Date, "now").mockReturnValue(now + STAMP_TTL_MS + 1) // b's memo has expired
+    const busy = [storefrontCacheVersion(slow, t(), ["sc_1"]), storefrontCacheVersion(slow, t(), ["sc_1"])]
+    // Both slots taken: b gets its previous value, a never-seen business gets null; neither starts a query.
+    expect(await storefrontCacheVersion(slow, b, ["sc_1"])).toBe(first)
+    expect(await storefrontCacheVersion(slow, t(), ["sc_1"])).toBeNull()
+    await Promise.all(busy)
+    expect(slow.calls).toHaveLength(2) // only the two that held a slot ran a query
+    // A slot is free again.
+    expect(await storefrontCacheVersion(slow, b, ["sc_1"])).toBe(first)
+    expect(slow.calls).toHaveLength(3)
+  })
+
+  it("evicts the least recently used entry, not the whole memo, when full", async () => {
+    const c = container(base())
+    const keep = t()
+    await storefrontCacheVersion(c, keep, ["sc_1"])
+    for (let i = 0; i < STAMP_MEMO_MAX - 1; i++) await storefrontCacheVersion(c, t(), ["sc_1"])
+    await storefrontCacheVersion(c, keep, ["sc_1"]) // a hit: now the most recently used
+    const before = c.calls.length
+    await storefrontCacheVersion(c, t(), ["sc_1"]) // one over the limit: evicts the oldest other entry
+    await storefrontCacheVersion(c, keep, ["sc_1"])
+    expect(c.calls.length).toBe(before + 1) // `keep` was still memoised
+  })
+
+  it("every subquery reads live rows only, so Medusa's partial foreign-key indexes apply", () => {
+    for (const a of ["psc", "pv", "pvps", "x", "pvii", "il", "i", "pvpi", "ppo", "pov", "p", "pc"]) {
+      expect(STAMP_SQL).toMatch(new RegExp(`\\b${a}\\.deleted_at is null`))
+    }
+    expect(STAMP_SQL).not.toMatch(/coalesce\([a-z]+\.deleted_at/)
+    expect(STAMP_SQL).toMatch(/product_variant_product_image/)
+  })
+
+  it("the tenant route's per-IP limit is inert until storefront Workers sign the shopper's IP, then 60 a minute", () => {
+    const calls: string[] = []
+    const limiter = (key: string, limit: number) => { calls.push(`${key}/${limit}`); return calls.length > 1 ? { allowed: false, remaining: 0, retryAfterMs: 30_000 } : { allowed: true, remaining: limit - 1 } }
+    expect(tenantRateLimit("203.0.113.7", {}, limiter as any)).toBeNull()
+    expect(tenantRateLimit("203.0.113.7", { SEDRA_STOREFRONT_IP_SECRET: "short" }, limiter as any)).toBeNull()
+    expect(calls).toHaveLength(0)
+    const env = { SEDRA_STOREFRONT_IP_SECRET: "x".repeat(32) }
+    expect(tenantRateLimit("203.0.113.7", env, limiter as any)).toBeNull()
+    expect(tenantRateLimit("203.0.113.7", env, limiter as any)).toEqual({ retryAfterS: 30 })
+    expect(calls).toEqual([`store-tenant:203.0.113.7/${TENANT_RATE_LIMIT}`, `store-tenant:203.0.113.7/${TENANT_RATE_LIMIT}`])
+    expect(tenantRateLimit(null, env, limiter as any)).toBeNull()
+  })
+})

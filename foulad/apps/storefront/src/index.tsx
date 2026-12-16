@@ -4,7 +4,8 @@ import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
-import { Obs, isPrivatePage, routeOf } from "./edge"
+import { Obs, isPrivatePage, routeOf, staleIfErrorRequest } from "./edge"
+import { CLIENT_HEADERS, htmlCache } from "./html-cache"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, num, fmt, asciiDigits, numeralsOf, numeralsStore, type Locale } from "./i18n"
@@ -74,7 +75,9 @@ app.use("*", async (c, next) => {
   }
   await next()
   // Pages may include cart/customer state: never cache HTML at any shared cache.
-  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", CLIENT_HEADERS["cache-control"])
+  // Pages differ by cookie (language, cart, account): no cache downstream may share one shopper's page with another.
+  if ((c.res.headers.get("content-type") ?? "").includes("text/html")) c.res.headers.append("vary", CLIENT_HEADERS.vary)
 })
 
 // A session Core rejected (401 to a call that carried the shopper's token: signed out on another device, store or domain, or expired) ends
@@ -89,6 +92,9 @@ app.use("*", async (c, next) => {
   for (const name of STORE_SESSION_COOKIES) if (name === "fos_ct" || rejected.reason === "session_revoked") deleteCookie(c, name, { path: "/" })
   console.log(JSON.stringify({ msg: "storefront.session_ended", reason: rejected.reason }))
 })
+
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
+app.use("*", htmlCache({ store: (c) => storeOf(c), refetch: (req, env, ctx) => app.fetch(req, env, ctx) }))
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
 function keyHints(c: C): KeyHints {
@@ -1399,6 +1405,9 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
     const obs = new Obs(ctx)
+    // Stale-if-error (one hour at most) only for anonymous public page views: never with a cookie or authorization,
+    // never on cart, checkout, payment, account, customer or order paths (edge.ts staleIfErrorRequest).
+    obs.staleIfError = staleIfErrorRequest(req.method, url.pathname, url.search, req.headers.get("cookie"), req.headers.get("authorization")).ok
     // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts),
     // and the request's Core timings (edge.ts).
     const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined, OBS: obs }
