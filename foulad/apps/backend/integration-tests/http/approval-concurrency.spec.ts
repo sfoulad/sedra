@@ -2,7 +2,7 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { z } from "zod"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { defineCapability } from "../../src/lib/foulad/registry"
-import { decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
+import { claimRejectHookReplay, decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
 import expireApprovals from "../../src/jobs/expire-approvals"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import "../../src/lib/foulad/capabilities"
@@ -226,6 +226,21 @@ medusaIntegrationTestRunner({
         await expect(decideApproval(c(), person("user_a"), boom.id, "reject")).rejects.toThrow(/reject hook failed/)
         expect(await statusOf(boom.id)).toMatchObject({ status: "pending", decided_by: null })
         expect(executions).toEqual([])
+      })
+
+      it("simultaneous retries of a rejection run a reject hook that never ran exactly once (conditional claim)", async () => {
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        const { id, marker } = await proposal()
+        await gov.updateApprovalRequests({ id, status: "rejected", decided_by: "user_a", decided_at: new Date(Date.now() - 3600_000) })
+        const res = await Promise.allSettled([1, 2, 3, 4].map(() => decideApproval(c(), person("user_a"), id, "reject")))
+        expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(4)
+        expect(rejectHook).toEqual([marker])
+        // A stamped replay inside the grace period is not claimable again; a done hook never is.
+        const other = await proposal()
+        await gov.updateApprovalRequests({ id: other.id, status: "rejected", decided_by: "user_a", decided_at: new Date(Date.now() - 3600_000) })
+        expect(await claimRejectHookReplay(c(), other.id)).toBe(true)
+        expect(await claimRejectHookReplay(c(), other.id)).toBe(false)
+        expect(await claimRejectHookReplay(c(), id)).toBe(false)
       })
 
       it("a retried rejection finishes a reject hook that never ran, once", async () => {

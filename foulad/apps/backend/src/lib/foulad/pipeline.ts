@@ -469,6 +469,21 @@ export async function sweepInterruptedApprovals(container: Container, o: { grace
   return { released, uncertain }
 }
 
+/**
+ * Stamps the replay of a reject hook in one conditional write: only a rejected row whose hook is not done and was not
+ * stamped within the grace period matches, so two retries (or a retry racing the first run's grace window) never run the hook together.
+ */
+export async function claimRejectHookReplay(container: Container, id: string): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const res = await pg.raw(
+    `update foulad_approval_request set result = coalesce(result, '{}'::jsonb) || jsonb_build_object('reject_hook_replay_at', now()::text), updated_at = now()
+     where id = ? and status = 'rejected' and deleted_at is null and coalesce(result->>'reject_hook', '') <> 'done'
+     and (result->>'reject_hook_replay_at' is null or (result->>'reject_hook_replay_at')::timestamptz < now() - (? * interval '1 millisecond')) returning id`,
+    [id, REJECT_HOOK_GRACE_MS]
+  )
+  return (res?.rows?.length ?? 0) > 0
+}
+
 /** A rejected row younger than this may still have its first reject hook running: a retry does not run it concurrently. */
 const REJECT_HOOK_GRACE_MS = 60_000
 
@@ -479,7 +494,8 @@ const REJECT_HOOK_GRACE_MS = 60_000
 async function replayDecision(container: Container, apr: any, approver: Actor, decision: "approve" | "reject") {
   if (decision === "reject" && apr.status === "rejected" && apr.decided_by === approver.id && apr.result?.reject_hook !== "done" && Date.now() - new Date(apr.decided_at ?? 0).getTime() > REJECT_HOOK_GRACE_MS) {
     const onReject = getCapability(apr.capability)?.onReject
-    if (onReject) {
+    // Conditional claim: of several simultaneous retries exactly one runs the hook (the others fall through to the stored outcome).
+    if (onReject && (await claimRejectHookReplay(container, apr.id))) {
       await onReject(container, approver, apr.input, apr.result?.decision_reason ?? null)
       const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
       await gov.updateApprovalRequests({ id: apr.id, result: { ...(apr.result ?? {}), reject_hook: "done" } })
