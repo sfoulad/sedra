@@ -378,9 +378,16 @@ export async function decideApproval(
     const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
     // A refusal that provably took no side effect keeps the approval pending and retryable (the refusal itself stays audited by invoke).
     const noEffectReason = !result.ok ? noSideEffectRetryableReason(result) : null
-    if (noEffectReason && (await releaseNoEffectApproval(container, apr.id, approver.id))) {
-      await reopenNotificationActions(container, [`approval:${apr.id}`])
-      refusal = new FouladError("conflict", "The approved action could not run right now and nothing was changed. The approval is still pending: approve it again in a moment.", { reason: noEffectReason, approval_id: apr.id })
+    if (noEffectReason) {
+      if (await releaseNoEffectApproval(container, apr.id, approver.id)) {
+        await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "failed", channel: "admin", error: "approval_released_no_effect", result_summary: { approval_id: apr.id, approver_id: approver.id, reason: noEffectReason, outcome: "released_to_pending" } })
+        await reopenNotificationActions(container, [`approval:${apr.id}`])
+        refusal = new FouladError("conflict", "The approved action could not run right now and nothing was changed. The approval is still pending: approve it again in a moment.", { reason: noEffectReason, approval_id: apr.id })
+      } else {
+        // The claim is no longer ours (the sweep recorded it uncertain, or another process took it): never write by id here.
+        const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+        return replayOrConflict(latest ?? apr, approver.id, decision)
+      }
     } else {
       await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
       return { id: apr.id, status: result.ok ? "executed" : "failed", result }

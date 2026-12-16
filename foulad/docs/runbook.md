@@ -190,7 +190,9 @@ in `approvals.list` with status `failed` (field `execution: "uncertain"`); all t
 Core never re-runs it: the effect may or may not have happened. The one exception is a refund refused with
 `details.reason = "refund_in_progress"` (the refund lock wait timed out before any refund): nothing ran, so the approval is
 released to `pending` (decision fields and result cleared, notification re-opened) and the approver gets a 409 to retry; the
-refusal stays in the audit log.
+refusal stays in the audit log, and the release itself writes one audit row `approval_released_no_effect` (approval id, approver id, reason).
+The release does not extend `expires_at`: a released approval keeps its original expiry and can expire before it is retried. If
+the sweep had already marked the row uncertain, the release is skipped and the uncertain record is kept.
 
 Timing rules: an execution is aged from `started_at` (30 minutes). A claim whose execution never started (no marker) is
 released back to pending by the same job once its `decided_at` is 30 minutes old (it ages from `decided_at`, not from
