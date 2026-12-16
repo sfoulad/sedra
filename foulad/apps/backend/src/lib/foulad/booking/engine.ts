@@ -2,7 +2,8 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
-import { currencyDecimals } from "../money-precision"
+import { currencyDecimals, refundFitsRemaining } from "../money-precision"
+import { refundLockKey, withRefundLock } from "../refund-lock"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
@@ -308,7 +309,16 @@ export async function cancelBooking(c: Ctx, bookingId: string, actor: string, o:
     const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payments"] })
     const payment = pc?.payments?.[0]
     if (payment) {
-      await pay.refundPayment({ payment_id: payment.id, amount: Number(terms.refund), note: `Booking ${b.reference} cancelled` })
+      // Same per-payment refund lock and exact minor-unit check as orders.refund and offline refunds (refund-lock.ts): the
+      // totals are re-read under the lock, so a cancellation cannot refund together with another refund past what was captured.
+      await withRefundLock(c.container, refundLockKey(payment.id), async () => {
+        const fresh = await pay.retrievePayment(payment.id, { relations: ["captures", "refunds"] })
+        const sum = (xs: any[] | undefined) => (xs ?? []).reduce((t: number, x: any) => t + Number(x?.amount ?? 0), 0)
+        if (!refundFitsRemaining(Number(terms.refund), sum(fresh.captures), sum(fresh.refunds), b.currency_code)) {
+          throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+        }
+        await pay.refundPayment({ payment_id: payment.id, amount: Number(terms.refund), note: `Booking ${b.reference} cancelled` })
+      })
       refunded = MathBN.convert(terms.refund)
     }
   }

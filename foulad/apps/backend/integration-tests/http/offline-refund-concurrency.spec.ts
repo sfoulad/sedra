@@ -3,7 +3,8 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { getCapability } from "../../src/lib/foulad/registry"
-import { recordRefund, OFFLINE_PROVIDER_ID } from "../../src/lib/foulad/offline-payments"
+import { recordRefund, reversePayment, OFFLINE_PROVIDER_ID } from "../../src/lib/foulad/offline-payments"
+import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import "../../src/lib/foulad/capabilities"
 
 jest.setTimeout(240 * 1000)
@@ -98,6 +99,39 @@ medusaIntegrationTestRunner({
         expect(await refundedTotal(paymentId)).toBe(5)
       })
 
+      // An order whose payment captured 5.000 BHD, of which 2.500 BHD was recorded offline as a ledger record that can be reversed.
+      // The competing refunds below add up to 0.001 BHD more than the payment holds, the band Medusa's own guard lets through.
+      const recordedOrder = async () => {
+        const { orderId, paymentId } = await paidOrder()
+        const row = await (c().resolve(MERCHANT_PAYMENTS_MODULE) as any).createPaymentRecords({
+          tenant_id: biz.tenant.id, target_type: "order", target_id: orderId, kind: "payment", method: "cash_in_store", amount: 2.5, currency_code: "bhd",
+          received_at: new Date(), note: "paid in cash", source: "manual", recorded_by: "user_it_owner", medusa_payment_id: paymentId, medusa_capture_id: `capt_oc${n}`,
+        })
+        return { orderId, recordId: row.id as string, paymentId }
+      }
+      const reverse = (recordId: string) => reversePayment(ctx(), recordId, "recorded by mistake")
+
+      it("payments.reverse versus payments.reverse of one record: exactly one succeeds and the payment is refunded once", async () => {
+        const { recordId, paymentId } = await recordedOrder()
+        const results = await Promise.allSettled([reverse(recordId), reverse(recordId)])
+        oneWinner(results, ["already_reversed", "exceeds_refundable"])
+        expect(await refundedTotal(paymentId)).toBe(2.5)
+      })
+
+      it("payments.reverse versus payments.refund_record past the captured amount by 0.001 BHD: exactly one succeeds", async () => {
+        const { orderId, recordId, paymentId } = await recordedOrder()
+        const results = await Promise.allSettled([reverse(recordId), offlineRefund(orderId, 2.501)])
+        oneWinner(results, ["exceeds_refundable"])
+        expect(await refundedTotal(paymentId)).toBeLessThanOrEqual(5)
+      })
+
+      it("payments.reverse versus orders.refund past the captured amount by 0.001 BHD: exactly one succeeds", async () => {
+        const { orderId, recordId, paymentId } = await recordedOrder()
+        const results = await Promise.allSettled([reverse(recordId), onlineRefund(orderId, 2.501)])
+        oneWinner(results, ["exceeds_refundable", "refund_exceeds_remaining"])
+        expect(await refundedTotal(paymentId)).toBeLessThanOrEqual(5)
+      })
+
       it("a held lock ends in a retryable 409 refund_in_progress for both paths, and nothing is refunded; a retry then succeeds", async () => {
         const { orderId, paymentId } = await paidOrder()
         let release!: () => void
@@ -111,17 +145,43 @@ medusaIntegrationTestRunner({
         })
         await gotLock
         const started = Date.now()
-        const results = await Promise.allSettled([offlineRefund(orderId, 1), onlineRefund(orderId, 1)])
-        expect(Date.now() - started).toBeLessThan(15000)
-        for (const r of results) {
-          expect(r.status).toBe("rejected")
-          expect((r as PromiseRejectedResult).reason).toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress", retryable: true } })
+        try {
+          const results = await Promise.allSettled([offlineRefund(orderId, 1), onlineRefund(orderId, 1)])
+          expect(Date.now() - started).toBeLessThan(15000)
+          for (const r of results) {
+            expect(r.status).toBe("rejected")
+            expect((r as PromiseRejectedResult).reason).toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress", retryable: true } })
+          }
+          expect(await refundedTotal(paymentId)).toBe(0)
+        } finally {
+          release()
         }
-        expect(await refundedTotal(paymentId)).toBe(0)
-        release()
         await holder
         await offlineRefund(orderId, 1)
         expect(await refundedTotal(paymentId)).toBe(1)
+      })
+
+      it("payments.reverse takes the same per-payment lock: a held lock ends in a retryable 409 refund_in_progress, nothing is refunded; a retry then succeeds", async () => {
+        const { recordId, paymentId } = await recordedOrder()
+        let release!: () => void
+        const held = new Promise<void>((r) => { release = r })
+        let locked!: () => void
+        const gotLock = new Promise<void>((r) => { locked = r })
+        const holder = pg().transaction(async (trx: any) => {
+          await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:refund:${paymentId}`])
+          locked()
+          await held
+        })
+        await gotLock
+        try {
+          await expect(reverse(recordId)).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress", retryable: true } })
+          expect(await refundedTotal(paymentId)).toBe(0)
+        } finally {
+          release()
+        }
+        await holder
+        await reverse(recordId)
+        expect(await refundedTotal(paymentId)).toBe(2.5)
       })
     })
   },
