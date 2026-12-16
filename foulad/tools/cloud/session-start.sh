@@ -70,6 +70,11 @@ if [ ! -f "$SEED_MARKER" ]; then
            enable-business-modules assign-website-addresses; do
     step 50 npx medusa exec "./src/migration-scripts/$s.ts" || fail "data script $s failed"
   done
+  # Platform administrator seated as owner of the QA businesses (qa-fixtures signs in as it) and the registered synthetic
+  # shoppers (shopper sign-in needs a phone provider, so a local database gets them from this script).
+  FOULAD_SUPERADMIN_EMAILS="${FOULAD_SUPERADMIN_EMAILS:-superadmin@foulad-os.test}" \
+    step 100 npx medusa exec ./src/scripts/ci-platform-admin-session.ts || fail "ci-platform-admin-session failed"
+  step 100 npx medusa exec ./src/scripts/qa-local-shoppers.ts || fail "qa-local-shoppers failed"
   date -u +%FT%TZ > "$SEED_MARKER"
 fi
 

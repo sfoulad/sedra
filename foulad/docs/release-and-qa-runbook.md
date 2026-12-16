@@ -80,6 +80,32 @@ fails the session; problems are reported in one line and in `/tmp/sedra-session-
 The local seed writes `foulad/apps/backend/.seed-secrets.json` (mode 600). That file is local-only and is
 **not** the production secrets file.
 
+### Local QA from a clean database
+
+One command starts from nothing and ends with `compat-check` green against synthetic QA businesses (no live payment, no SMS or
+email, no model call; fake providers only):
+
+```bash
+bash foulad/tools/cloud/local-qa.sh          # add --keep to leave the backend running on :9188
+```
+
+It drops and recreates the scratch database `sedra_qa_run` (override `SEDRA_QA_DB`; the name must start with `sedra_qa`) and
+Redis database 11, runs `db:migrate`, `seed:demo`, the one-time data scripts, `ci-platform-admin-session.ts` (seats the test
+platform administrator as owner of the QA businesses), `qa-local-shoppers.ts` (registered synthetic shoppers, no sign-in
+identity), starts the backend on :9188, then runs `qa-fixtures.mjs` and `compat-check.mjs`. `qa-fixtures.mjs` adds, on qa-shop,
+reservations (location with a lunch break, two staff, chair and room, two services, one confirmed booking), customers, three
+orders (paid, half paid, unpaid) with offline payments, a business customer, helpdesk conversations, a second promotion, a
+participation in qa-market, device telemetry and one use of each QA API key. Against production it writes none of this.
+
+Developer sign-in secret: the backend reads `FOULAD_DEV_AUTH_SECRET`; the suites read `DEV_AUTH_SECRET`. `qa-fixtures.mjs` and
+`compat-check.mjs` fall back to `FOULAD_DEV_AUTH_SECRET` for a local target (never for a remote one). For any other suite export
+`DEV_AUTH_SECRET="$FOULAD_DEV_AUTH_SECRET"`. The value written in `/root/.config/sedra/dev.env` is only a default: an exported
+`FOULAD_DEV_AUTH_SECRET` (the cloud environment sets one) overrides it, so start the backend and run the suites from the same
+environment (as `local-qa.sh` does) or sign-in answers 401 "Invalid developer secret". Developer sign-in stays limited to reserved
+test addresses and is never a platform administrator on production. `ci-platform-admin-session.ts` refuses to run when any
+`RAILWAY_*` variable is set (`local-qa.sh` unsets the CLI token variables for its children). Known: `core-acceptance.mjs` needs
+`QA_PHONE_NUMBER` and `QA_PHONE_CODE` (a Firebase test number) for its shopper checks and cannot finish on a purely local setup.
+
 ## 2. Local QA: the release candidate on port 9177
 
 ### What the Mac session did

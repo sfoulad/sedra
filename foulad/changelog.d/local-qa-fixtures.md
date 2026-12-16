@@ -1,0 +1,5 @@
+qa: complete local QA fixtures, developer sign-in secret wiring and a clean-database command
+
+- Fixes the cause of "Invalid developer secret" in local QA runs: the backend reads FOULAD_DEV_AUTH_SECRET while the suites read DEV_AUTH_SECRET, and the value in dev.env is only a default that an exported variable overrides. qa-fixtures and compat-check now resolve the secret for a local target (never a remote one) and fail early with the reason; authentication is unchanged. The session-start hook now also seats the test platform administrator on the QA businesses, which qa-fixtures needs.
+- qa-fixtures adds representative local data on qa-shop (reservations with staff, resources, services and a booking, customers, orders with offline payments, helpdesk conversations, a promotion, marketplace participation, device telemetry); production runs are unchanged. New local script qa-local-shoppers.ts creates registered synthetic shoppers without sign-in identities.
+- New foulad/tools/cloud/local-qa.sh runs the whole sequence from an empty database to a green compat-check. No API contract changes; compat-baseline.json is untouched.
