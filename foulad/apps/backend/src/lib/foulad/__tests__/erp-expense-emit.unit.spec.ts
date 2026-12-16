@@ -263,7 +263,7 @@ describe("accounting timezone", () => {
 })
 
 describe("replacement refused after the reversal succeeded", () => {
-  const hold = (code: string) => permanentReason("expense.recorded", { reason: "http_422:rejected", code })
+  const hold = (code: string) => permanentReason({ reason: "http_422:rejected", code })
   it("stays visible as held, is recoverable by retry, and replays create exactly one reversal and one replacement", async () => {
     await afterExpenseCreated(container(), x, row(), ON)
     rows[0].status = "applied"
@@ -318,13 +318,11 @@ describe("closed period", () => {
 })
 
 describe("ERP refusals are held, never retried", () => {
-  it("keeps only the allowlisted code, and only expense rows carry it into the reason", () => {
+  it("keeps only the plain machine code, and every event type carries it into the reason", () => {
     for (const code of ["period_closed", "duplicate_reference", "already_reversed"]) {
       const o: any = classifyResponse(422, { message: { ok: false, error: "rejected", code, detail: "x" } })
       expect(o).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code })
-      expect(permanentReason("expense.recorded", o)).toBe(`http_422:rejected:${code}`)
-      expect(permanentReason("expense.reversed", o)).toBe(`http_422:rejected:${code}`)
-      expect(permanentReason("order.invoiced", o)).toBe("http_422:rejected")
+      expect(permanentReason(o)).toBe(`http_422:rejected:${code}`)
     }
     const other: any = classifyResponse(422, { error: "rejected", code: "free text <script>" })
     expect(other).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422 })
@@ -406,37 +404,40 @@ describe("ERP refusal codes and readiness", () => {
   const reject = (code: unknown) => classifyResponse(422, { ok: false, error: "rejected", detail: "x", code })
   it("carries any plain 422 rejected code verbatim, known or not, and never free text", () => {
     expect(reject("some_new_code")).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code: "some_new_code" })
-    expect(permanentReason("expense.recorded", reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
-    expect(permanentReason("order.invoiced", reject("some_new_code") as any)).toBe("http_422:rejected")
+    expect(permanentReason(reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
     expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
     expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
   })
-  it("migration_not_ready (422 code or 503) is retryable as erp_not_ready for expense.* only, a plain 503 stays http_503", () => {
-    for (const t of ["expense.recorded", "expense.reversed"]) {
-      expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" }, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 422 })
-      expect(classifyResponse(503, { message: { ok: false, code: "migration_not_ready" } }, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
-      expect(classifyResponse(503, { ok: false, error: "migration_not_ready" }, t)).toMatchObject({ kind: "retryable", reason: "erp_not_ready" })
-      expect(classifyResponse(503, { ok: false, error: "busy, retry" }, t)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  it("503 migration_not_ready is retryable as erp_not_ready for every event type; a plain 503 stays http_503; a 422 with that code is a permanent rejection", () => {
+    for (const t of ["expense.recorded", "order.invoiced", "payment.captured", "supplier.upserted"]) {
+      expect(classifyResponse(503, { message: { ok: false, code: "migration_not_ready" } })).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
+      expect(classifyResponse(503, { ok: false, error: "busy, retry" })).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+      expect(t).toBeTruthy()
     }
+    expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" })).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "migration_not_ready" })
   })
-  it("every other event type (and a call without a type) classifies exactly as before the emitter", () => {
-    for (const t of ["order.invoiced", "payment.captured", "supplier.upserted", "profile.updated", undefined]) {
-      expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" }, t)).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "migration_not_ready" })
-      expect(classifyResponse(503, { ok: false, error: "migration_not_ready" }, t)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  it("423 (business suspended) is retryable, never a dead letter on the first answer", () => {
+    expect(classifyResponse(423, { ok: false, error: "suspended" })).toEqual({ kind: "retryable", reason: "http_423", status: 423 })
+  })
+  it("the bank.cleared refusals are permanent 422 rejections carrying ERP's machine code", () => {
+    for (const code of ["bank_clear_reconciled", "bank_clear_before_posting", "bank_clear_voucher_cancelled"]) {
+      const o: any = classifyResponse(422, { ok: false, error: "rejected", code, detail: "x" })
+      expect(o).toMatchObject({ kind: "permanent", status: 422, code })
+      expect(permanentReason(o)).toBe(`http_422:rejected:${code}`)
     }
   })
   it("ERP's documented 422 body (sedra-erp erp-expenses.md and api.py: flat, error rejected, optional code, detail free text) parses to the code and never keeps the detail", () => {
     const body = { ok: false, error: "rejected", detail: "Cannot post in closed accounting period 2026-Q3 for Acme Trading", event_id: "exp_exp_01ABC:recorded", code: "period_closed" }
-    const flat: any = classifyResponse(422, body, "expense.recorded")
+    const flat: any = classifyResponse(422, body)
     expect(flat).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "period_closed" })
     expect(JSON.stringify(flat)).not.toContain("Acme")
-    expect(classifyResponse(422, { message: body }, "expense.recorded")).toEqual(flat) // a Frappe-wrapped reply is the same
-    expect(permanentReason("expense.recorded", flat)).toBe("http_422:rejected:period_closed")
+    expect(classifyResponse(422, { message: body })).toEqual(flat) // a Frappe-wrapped reply is the same
+    expect(permanentReason(flat)).toBe("http_422:rejected:period_closed")
     // a rejection without a code (no machine reason from ERP) stays a plain rejection; "invalid" never carries one
-    expect(classifyResponse(422, { ok: false, error: "rejected", detail: "x", event_id: "e" }, "expense.recorded")).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422 })
-    expect(classifyResponse(422, { ok: false, error: "invalid", detail: "event.tax: unknown key rate" }, "expense.recorded")).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422 })
+    expect(classifyResponse(422, { ok: false, error: "rejected", detail: "x", event_id: "e" })).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422 })
+    expect(classifyResponse(422, { ok: false, error: "invalid", detail: "event.tax: unknown key rate" })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422 })
     // ERP answers an expense event 503 "busy, retry" until its repair succeeded: retryable under the normal attempt cap
-    expect(classifyResponse(503, { ok: false, error: "busy, retry", event_id: "e" }, "expense.recorded")).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+    expect(classifyResponse(503, { ok: false, error: "busy, retry", event_id: "e" })).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
   })
   it("maps raw reasons to the closed merchant vocabulary and never exposes raw text", () => {
     const m = (r: unknown, env: any = {}) => syncReasonOf(r, env)

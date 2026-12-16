@@ -123,11 +123,11 @@ export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): Readonly
   const extra = String(env.SEDRA_ERP_EXPENSE_HOLD_CODES ?? "").split(",").map((x) => x.trim()).filter((x) => CODE_WORD.test(x))
   return extra.length ? new Set([...EXPENSE_HOLD_CODES, ...extra]) : EXPENSE_HOLD_CODES
 }
-/** ERP is up but its expense migration has not finished: not a refusal. Retried with backoff, never dead-lettered. */
+/** ERP is up but the site's accounting migration has not finished (503 `migration_not_ready`): a deploy gate, not a refusal. Retried with backoff under the same event id, bounded in time (ERP_NOT_READY_CAP_MS). */
 export const ERP_NOT_READY = "erp_not_ready"
 
-/** The dead-letter reason of a permanent refusal: ERP's hold code is appended for expense.* rows only; every other type keeps its reason. */
-export const permanentReason = (type: unknown, outcome: { reason: string; code?: string }) => (String(type).startsWith("expense.") && outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
+/** The dead-letter reason of a permanent refusal: ERP's machine code is appended when it sent one. */
+export const permanentReason = (outcome: { reason: string; code?: string }) => (outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
 
 /** A safe reason suffix: Frappe's exception class name (never its message). */
 const excType = (body: any) => {
@@ -146,17 +146,18 @@ const errWord = (m: any) => {
 }
 
 /** Pure classification of a gateway answer to apply_event (status and parsed JSON body, or null). */
-export function classifyResponse(status: number, body: any, eventType?: unknown): ErpOutcome {
+export function classifyResponse(status: number, body: any): ErpOutcome {
   const m = unwrap(body)
   if (status >= 200 && status < 300) {
     const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
     const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
     return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
-  // Scoped to expense.* events: every other event type (and any call without an event type) classifies exactly as before.
-  if (String(eventType ?? "").startsWith("expense.") && (status === 422 || status === 503) && (m?.code === "migration_not_ready" || m?.error === "migration_not_ready")) return { kind: "retryable", reason: ERP_NOT_READY, status }
+  // ERP's readiness gate answers 503 with code `migration_not_ready` for every event type. Nothing was posted; it is never a 422.
+  if (status === 503 && m?.code === "migration_not_ready") return { kind: "retryable", reason: ERP_NOT_READY, status }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
-  if (status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
+  // 423: the business is suspended; the suspension ends, so the event waits (bounded by the attempt cap, then a person retries it).
+  if (status === 408 || status === 423 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
@@ -166,7 +167,7 @@ export function classifyResponse(status: number, body: any, eventType?: unknown)
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string> }>
 
-export type ErpSendOptions = { eventType?: string; fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
+export type ErpSendOptions = { fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
 
 export type Transport = { kind: "response"; status: number; body: any } | { kind: "retryable" | "permanent"; reason: string; status: null }
 
@@ -204,7 +205,7 @@ export async function transport(cfg: ErpGatewayConfig, method: "GET" | "POST", p
 /** Sends one signed apply_event style call. Never throws: every failure becomes an outcome with a reason code. */
 export async function sendSigned(cfg: ErpGatewayConfig, method: "GET" | "POST", path: string, business: string, body: Buffer, opts: ErpSendOptions = {}): Promise<ErpOutcome> {
   const t = await transport(cfg, method, path, business, body, opts)
-  return t.kind === "response" ? classifyResponse(t.status, t.body, opts.eventType) : t
+  return t.kind === "response" ? classifyResponse(t.status, t.body) : t
 }
 
 /** The actor sent to ERP: `{user_id, role}` matching ^[A-Za-z0-9_.:@-]{1,64}$ (ERP stores it on the document). */
@@ -233,7 +234,7 @@ export function applyEventBody(event: Record<string, unknown>, actor: ErpWireAct
 }
 
 export function applyEvent(cfg: ErpGatewayConfig, business: string, event: Record<string, unknown>, actor: ErpWireActor, correlationId: string, opts: ErpSendOptions = {}) {
-  return sendSigned(cfg, "POST", APPLY_EVENT_PATH, business, applyEventBody(event, actor, correlationId), { requestId: correlationId, eventType: String(event.type ?? ""), ...opts })
+  return sendSigned(cfg, "POST", APPLY_EVENT_PATH, business, applyEventBody(event, actor, correlationId), { requestId: correlationId, ...opts })
 }
 
 /** Provisioning agent states (sedra-erp provisioning/agent.py): requested, db_ready, registered, configured, active. */
