@@ -20,7 +20,7 @@ function fake(o: { offline: string[]; carts: Record<string, any>; vends?: string
     } as any)[k],
   }
 }
-const cart = (id: string, sc: string, status?: string) => ({ id, sales_channel_id: sc, completed_at: null, payment_collection: status ? { payment_sessions: [{ status }] } : null })
+const cart = (id: string, sc: string, status?: string, provider = "pp_tap_sedra") => ({ id, sales_channel_id: sc, completed_at: null, payment_collection: status ? { payment_sessions: [{ status, provider_id: provider }] } : null })
 
 describe("website availability: published_state", () => {
   it("live, unpublished (version kept) and never_published", () => {
@@ -32,7 +32,7 @@ describe("website availability: published_state", () => {
 })
 
 describe("website availability: checkout gate", () => {
-  const carts = { c_shop: cart("c_shop", "sc_shop"), c_paid: cart("c_paid", "sc_shop", "authorized"), c_pending: cart("c_pending", "sc_shop", "pending"), c_vend: cart("c_vend", "sc_device"), c_market: cart("c_market", "sc_market") }
+  const carts = { c_shop: cart("c_shop", "sc_shop"), c_paid: cart("c_paid", "sc_shop", "authorized"), c_pending: cart("c_pending", "sc_shop", "pending"), c_cash: cart("c_cash", "sc_shop", "authorized", "pp_offline_sedra"), c_sys: cart("c_sys", "sc_shop", "authorized", "pp_system_default"), c_cap_cash: cart("c_cap_cash", "sc_shop", "captured", "pp_offline_sedra"), c_vend: cart("c_vend", "sc_device"), c_market: cart("c_market", "sc_market") }
   it("refuses a cart of an offline store (payment start and completion) with reason website_unpublished", async () => {
     const c = fake({ offline: ["ten_shop"], carts })
     await expect(assertCartStoreOnline(c, "c_shop")).rejects.toMatchObject({ code: "forbidden", details: { reason: "website_unpublished", code: "store_unavailable" } })
@@ -43,6 +43,12 @@ describe("website availability: checkout gate", () => {
     const c = fake({ offline: ["ten_shop"], carts })
     await expect(assertCartStoreOnline(c, "c_paid", { allowPaid: true })).resolves.toBeUndefined()
     await expect(assertCartStoreOnline(c, "c_paid")).rejects.toMatchObject({ details: { reason: "website_unpublished" } })
+  })
+  it("authorized on the offline or system-default provider is not money (refused); captured still completes", async () => {
+    const c = fake({ offline: ["ten_shop"], carts })
+    await expect(assertCartStoreOnline(c, "c_cash", { allowPaid: true })).rejects.toMatchObject({ details: { reason: "website_unpublished" } })
+    await expect(assertCartStoreOnline(c, "c_sys", { allowPaid: true })).rejects.toMatchObject({ details: { reason: "website_unpublished" } })
+    await expect(assertCartStoreOnline(c, "c_cap_cash", { allowPaid: true })).resolves.toBeUndefined()
   })
   it("vending machines and other businesses are not affected; a live store passes", async () => {
     await expect(assertCartStoreOnline(fake({ offline: ["ten_shop"], carts, vends: ["c_vend"] }), "c_vend")).resolves.toBeUndefined()

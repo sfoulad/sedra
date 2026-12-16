@@ -31,6 +31,7 @@ let tenantReads = 0
 let cartExtra: any = {}
 let cartOfCollection: string | null = "cart_1"
 let booking: any = null
+let orderLinks: any[] = []
 
 const scope: any = {
   resolve: (k: string) => {
@@ -44,6 +45,7 @@ const scope: any = {
       return {
         graph: async ({ entity }: any) => {
           if (entity === "cart_payment_collection") return { data: cartOfCollection ? [{ cart_id: cartOfCollection }] : [] }
+          if (entity === "order_cart") return { data: orderLinks }
           return { data: [{ id: "cart_1", sales_channel_id: "sc_1", items: [{ product_id: "prod_1" }], completed_at: null, metadata: {}, payment_collection: null, ...cartExtra }] }
         },
       }
@@ -76,6 +78,7 @@ const beforeEachReset = () => {
   cartExtra = {}
   cartOfCollection = "cart_1"
   booking = null
+  orderLinks = []
 }
 beforeEach(beforeEachReset)
 
@@ -163,6 +166,58 @@ describe("a cart already paid completes after suspension or a commercial lock (c
     }
   })
 
+  it("authorized on the offline or system-default provider is not money: refused after suspension and after a lock", async () => {
+    for (const apply of [suspend, lock]) {
+      apply()
+      for (const provider of ["pp_offline_sedra", "pp_offline_sedra_cash", "pp_system_default", ""]) {
+        cartExtra = paid("authorized", provider)
+        const r = await complete()
+        expect(r.next).toBe(false)
+        expect(r.status).toBe(403)
+        expect(r.body).toMatchObject({ error: { details: { code: "business_not_commercially_active" } } })
+      }
+      beforeEachReset()
+    }
+  })
+
+  it("authorized on an online gateway (tap, credimax, sandbox) and captured on any provider still complete", async () => {
+    for (const apply of [suspend, lock]) {
+      apply()
+      for (const provider of ["pp_tap_sedra", "pp_credimax_sedra", "pp_sedra_sandbox"]) {
+        cartExtra = paid("authorized", provider)
+        expect((await complete()).next).toBe(true)
+      }
+      for (const provider of ["pp_tap_sedra", "pp_offline_sedra"]) {
+        cartExtra = paid("captured", provider)
+        expect((await complete()).next).toBe(true)
+      }
+      beforeEachReset()
+    }
+  })
+
+  it("a retry or redirect replay of a completed cart that has its order reaches Medusa (existing order) during suspension and lock", async () => {
+    for (const apply of [suspend, lock]) {
+      apply()
+      cartExtra = { ...paid(), completed_at: new Date() }
+      orderLinks = [{ order_id: "order_1" }]
+      expect((await complete()).next).toBe(true)
+      // Never a path to a new order: completed without an order link, or an open cart, stays refused.
+      orderLinks = []
+      expect((await complete()).next).toBe(false)
+      orderLinks = [{ order_id: "order_1" }]
+      cartExtra = paid("pending")
+      expect((await complete()).next).toBe(false)
+      beforeEachReset()
+    }
+  })
+
+  it("the order-replay pass applies to completion only, not to payment sessions", async () => {
+    suspend()
+    cartExtra = { ...paid(), completed_at: new Date() }
+    orderLinks = [{ order_id: "order_1" }]
+    expect((await paymentSession()).next).toBe(false)
+  })
+
   it("a cart whose payment is authorized or captured completes for a commercially locked (unverified) business", async () => {
     lock()
     for (const status of ["authorized", "captured"]) {
@@ -185,7 +240,7 @@ describe("a cart already paid completes after suspension or a commercial lock (c
     }
   })
 
-  it("a completed cart or one without a business is never exempt", async () => {
+  it("a completed cart without an order, or a cart without a business, is never exempt", async () => {
     suspend()
     cartExtra = { ...paid(), completed_at: new Date() }
     expect((await complete()).next).toBe(false)
@@ -220,6 +275,8 @@ describe("a cart already paid completes after suspension or a commercial lock (c
     cartExtra = paid()
     await expect(assertCartMayComplete(scope, "cart_1")).resolves.toBeUndefined()
     cartExtra = paid("pending")
+    await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow(/not accepting orders/)
+    cartExtra = paid("authorized", "pp_offline_sedra")
     await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow(/not accepting orders/)
     beforeEachReset()
     lock()

@@ -40,12 +40,22 @@ export async function assertWebsiteTakingOrders(c: C, tenantId: string, channel:
   if (await websiteOffline(c, tenantId)) throw new FouladError("forbidden", STORE_OFFLINE_MESSAGE, { reason: "website_unpublished", code: "store_unavailable", channel })
 }
 
+/** Providers whose `authorized` status is not money: the offline (cash) provider and Medusa's system default. */
+const isNonMoneyProvider = (providerId: unknown) => {
+  const id = String(providerId ?? "")
+  return !id || id.startsWith("pp_offline_sedra") || id === "pp_system_default"
+}
+
 /**
- * A cart whose payment was already taken: one of its own payment sessions is authorized or captured. The single
- * definition of "paid" shared by the offline-website exemption and the suspension / commercial-lock exemption at
- * completion (commercial-gate cartPaidBeforeLock), so a shopper who paid is never left without an order.
+ * A cart whose payment was already taken: one of its own payment sessions is captured, or authorized on an online
+ * gateway. The single definition of "paid" shared by the offline-website exemption and the suspension / commercial-lock
+ * exemption at completion (commercial-gate cartPaidBeforeLock), so a shopper who paid is never left without an order.
+ * `authorized` on the offline provider (pp_offline_sedra) or pp_system_default is NOT money (nothing was charged), so it
+ * never exempts a cart: otherwise a retry after suspension would place a new cash order. A session with no provider id
+ * fails closed. Callers must select `payment_collection.payment_sessions.status` and `.provider_id`.
  */
-export const hasPaidSession = (cart: any) => (cart?.payment_collection?.payment_sessions ?? []).some((s: any) => s.status === "authorized" || s.status === "captured")
+export const hasPaidSession = (cart: any) =>
+  (cart?.payment_collection?.payment_sessions ?? []).some((s: any) => s.status === "captured" || (s.status === "authorized" && !isNonMoneyProvider(s.provider_id)))
 
 /**
  * Checkout gate for a cart: refused when the cart's own business (the sales channel owner: the store the shopper is
@@ -55,7 +65,7 @@ export const hasPaidSession = (cart: any) => (cart?.payment_collection?.payment_
  */
 export async function assertCartStoreOnline(c: C, cartId: string, opts: { allowPaid?: boolean } = {}) {
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "sales_channel_id", "completed_at", "payment_collection.payment_sessions.status"], filters: { id: cartId } })
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "sales_channel_id", "completed_at", "payment_collection.payment_sessions.status", "payment_collection.payment_sessions.provider_id"], filters: { id: cartId } })
   if (!cart || cart.completed_at || !cart.sales_channel_id) return
   // Lazy: scope.ts loads the link definitions, which website.ts (and so this file) must not pull in at import time.
   const { TenantScope } = require("./scope")

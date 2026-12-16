@@ -57,7 +57,7 @@ export async function assertCartCommercial(c: C, cartId: string, channel: string
 
 /**
  * Paid-cart exemption for the completion step ONLY (owner decision, PR 365): a cart whose own payment collection already
- * holds an authorized or captured session may complete into an order even though its business was suspended or became
+ * holds a captured session, or one authorized on an online gateway (not the offline or system-default provider), may complete into an order even though its business was suspended or became
  * commercially locked after the shopper paid (a redirect gateway returns the shopper some time after the charge). Without
  * it the shopper would be charged with no order and no automatic void or refund. Same "paid" definition as the offline
  * website exemption (hasPaidSession). Never used for cart creation, line items, payment-session initiation or any new
@@ -67,9 +67,22 @@ export async function assertCartCommercial(c: C, cartId: string, channel: string
  */
 export async function cartPaidBeforeLock(c: C, cartId: string) {
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "sales_channel_id", "completed_at", "payment_collection.payment_sessions.status"], filters: { id: cartId } })
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "sales_channel_id", "completed_at", "payment_collection.payment_sessions.status", "payment_collection.payment_sessions.provider_id"], filters: { id: cartId } })
   if (!cart || cart.completed_at || !cart.sales_channel_id || !hasPaidSession(cart)) return false
   return !!(await TenantScope.tenantOfSalesChannel(c, cart.sales_channel_id))
+}
+
+/**
+ * True when an already completed cart has its order. Completion of such a cart only returns the existing order (Medusa's
+ * completed-cart response) and never creates one, so a retry or redirect replay during suspension or lock must reach it
+ * instead of a 403. A completed cart without an order link is not exempt.
+ */
+export async function completedCartHasOrder(c: C, cartId: string) {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "completed_at"], filters: { id: cartId } })
+  if (!cart?.completed_at) return false
+  const { data } = await query.graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } }).catch(() => ({ data: [] }))
+  return (data as any[]).some((r) => !!r?.order_id)
 }
 
 export async function cartOfPaymentCollection(c: C, paymentCollectionId: string) {

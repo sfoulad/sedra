@@ -6,7 +6,7 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, cartPaidBeforeLock, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, cartPaidBeforeLock, completedCartHasOrder, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
 import { assertCartStoreOnline } from "../lib/foulad/website-availability"
 import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
@@ -122,6 +122,8 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
     }
     // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
     const completing = req.path.endsWith("/complete")
+    // Retry or redirect replay of a cart that already became an order: Medusa returns the existing order, creates nothing.
+    if (completing && (await completedCartHasOrder(req.scope, cartId))) return next()
     await assertCartStoreOnline(req.scope, cartId, { allowPaid: completing })
     // A cart already paid (authorized or captured) completes into an order even after suspension or a commercial lock:
     // the shopper must not be charged without one. Completion only; price, stock and eligibility are still validated live.

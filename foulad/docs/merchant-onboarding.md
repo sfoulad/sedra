@@ -270,7 +270,7 @@ storefronts or MCP.
 
 ## 7. Commercial readiness and the commercial lock
 
-Paid-cart exemption: the lock (and suspension) applies to starting payments and orders, not to finishing one already paid. A cart whose payment session is `authorized` or `captured` still completes into an order at `/complete`; unpaid carts and every other entry point stay refused (see `storefront.md`).
+Paid-cart exemption: the lock (and suspension) applies to starting payments and orders, not to finishing one already paid. A cart whose payment session is `captured`, or `authorized` on an online gateway (not the offline or system-default provider), still completes into an order at `/complete`; unpaid carts and every other entry point stay refused (see `storefront.md`).
 
 `GET /businesses/{t}/setup` returns `items[]`, each with `key`, `title`, `state` (`done`, `todo`,
 `not_applicable` or `blocked`), `required`, `detail` and `target { screen, capability? }`. It also returns

@@ -105,6 +105,10 @@ cannot read it shows the store-offline 503, so the order matters.
   an older Core gets 404 and takes its storefront offline (fail closed). The IP-secret order above (Workers first, Core
   last) is about the secret only: if one release carries both, deploy Core with the secret still unset, then the Workers,
   then set the secret on Core last.
+- **Deploy conditions (Guardian R3, PR 365):** `SEDRA_STOREFRONT_IP_SECRET` (32+ characters) identical on Core and on every
+  storefront Worker (otherwise the Worker's own reads count as unsigned and can be 429); `NODE_ENV=production` with
+  `APP_JWT_SECRET` or `JWT_SECRET` set on production Core (else the route answers 503 `storefront_state_unconfigured`);
+  Core deploys alone and first; the post-deploy check below must pass before any Worker.
 - **Check after Core, before any Worker:** `curl -s -H "x-publishable-api-key: <pk>" https://api.sedra.one/store/sedra/storefront-state?stamp=0`
   answers 200 with `{"state":{"state":"live","cache_version":null,"live_version":"..."}}` (no `can_transact`) and
   `Cache-Control: no-store`. A suspended business answers 403 (its storefront is then the 503 by design).
@@ -114,7 +118,7 @@ cannot read it shows the store-offline 503, so the order matters.
 - **Rollback:** roll back the Workers first, then Core (an older Worker does not call the route). Rolling back Core alone
   takes every storefront offline.
 - **Not an incident:** an unpublish or suspension showing on the next request; a lock leaving the site online.
-- **Not an incident:** a shopper who paid before a suspension or lock completing into an order (paid-cart exemption at `/complete`: authorized or captured payment only; unpaid carts, new payment sessions and cart changes stay refused with 403).
+- **Not an incident:** a shopper who paid before a suspension or lock completing into an order (paid-cart exemption at `/complete`: captured, or authorized on an online gateway; `authorized` on the offline or system-default provider is not money; unpaid carts, new payment sessions and cart changes stay refused with 403). Also not an incident: a replay of `/complete` for a cart that already has its order returns that order during suspension or lock.
 - **429 on `/store/sedra/tenant`:** only unsigned reads are counted against the per-key ceiling (3000 a minute per process); signed Worker reads are exempt. A 429 on the Worker's own reads means the signature secret is missing or mismatched (check `SEDRA_STOREFRONT_IP_SECRET` on Core and the Worker), not an abusive caller.
 
 ## Incidents

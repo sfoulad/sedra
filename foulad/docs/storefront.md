@@ -131,16 +131,26 @@ one live read of Core's storefront state before it renders or serves anything, *
   `tenant.status`; it does not revoke the publishable key or unlink the sales channel, so no other layer stopped the
   native Medusa checkout routes before this change, and `commercialState` (through `commercialCartGuard`, which also covers
   the sandbox, test-checkout and booking-deposit paths) is the layer that does.
-- *Paid-cart exemption at completion (owner decision, PR 365):* a cart whose own payment collection already holds an
-  `authorized` or `captured` payment session may still complete into an order after the business is suspended or
-  commercially locked, so a redirect-gateway shopper who paid and returns later is never charged without an order. It is the
-  same rule as website unpublish (`allowPaid`, one shared definition `hasPaidSession`) and applies to the completion step
-  only: `POST /store/carts/:id/complete` (`commercialCartGuard`, including the test-checkout path) and the completion hook
-  `assertCartMayComplete` (payment webhooks, server-side completions). Cart creation, line items, payment-session creation
-  and any new payment stay refused for a suspended or locked business, and an unpaid cart (no payment, `pending`,
-  `requires_more`, `error`) is still a 403. The exemption is tenant-scoped (the collection is the cart's own and the cart
-  must belong to a business through its sales channel) and skips only the suspension and lock checks: price, stock and
-  delivery eligibility are still validated live.
+- *Paid-cart exemption at completion (owner decision, PR 365):* a cart whose own payment collection already holds a
+  `captured` payment session, or one `authorized` on an online gateway (Tap, BENEFIT, CrediMax, sandbox), may still complete
+  into an order after the business is suspended or commercially locked, so a redirect-gateway shopper who paid and returns
+  later is never charged without an order. `authorized` on the offline provider (`pp_offline_sedra`) or `pp_system_default`
+  is not money (nothing was charged) and never exempts a cart; a session with no provider id fails closed. It is the same
+  rule as website unpublish (`allowPaid`, one shared definition `hasPaidSession`, so unpublish got the same restriction)
+  and applies to the completion step only: `POST /store/carts/:id/complete` (`commercialCartGuard`, including the
+  test-checkout path) and the completion hook `assertCartMayComplete` (payment webhooks, server-side completions). Cart
+  creation, line items, payment-session creation and any new payment stay refused for a suspended or locked business, and
+  an unpaid cart (no payment, `pending`, `requires_more`, `error`, offline or system-default `authorized`) is still a 403.
+  The exemption is tenant-scoped (the collection is the cart's own and the cart must belong to a business through its
+  sales channel) and skips only the suspension and lock checks: price, stock and delivery eligibility are still validated live.
+- *Marketplace carts (by design):* a paid marketplace cart skips the whole commercial check at `/complete`, including the
+  suspended or locked vendors whose products are in it (the check that normally covers every business in the cart,
+  `tenantsOfCart`, is not reached). The shopper paid, so the order is created; the vendor's share is handled by payouts and
+  the marketplace operator. An unpaid marketplace cart is still refused when any business in it is suspended or locked.
+- *Replay of a completed cart:* a retry or redirect replay of `/complete` for a cart that already became an order reaches
+  Medusa's normal completed-cart response (the existing order) instead of a 403 `business_suspended`, during suspension and
+  lock too. Only a completed cart with an order link passes (`completedCartHasOrder`); an open cart or a completed cart
+  without an order is judged as before, so this never creates an order.
 - Prices, stock and checkout eligibility stay live: the gate adds to, and does not replace, the live stock read, the
   checkout POST handlers' live delivery read and Core's own checks on every cart and checkout call.
 - `never_published`: rendered as before with every read live (there is no published site to hide). **Open owner decision (review item N5, not changed here):** such a site still renders a full public storefront and Core takes its orders; the review recommends treating it as offline except preview, QA and the owner address.
