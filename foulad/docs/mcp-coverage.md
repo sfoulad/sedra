@@ -138,7 +138,7 @@ Totals: 312 merchant capabilities; 273 available to AI (49 only as approvals or 
 | finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.suppliers` | yes (`GET finance/purchasing/suppliers`) | yes | yes | manager | - | Beta; supplier ids for the supplier statement; names are untrusted content | http:erp-purchasing |
-| finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for converting a quotation commits the business to the customer; dry_run + idempotency | - | - |
 | finance | `finance.quotations.get` | yes (`GET finance/quotations/[id]`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.list` | yes (`GET finance/quotations`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.lost` | yes (`POST finance/quotations/[id]/lost`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |

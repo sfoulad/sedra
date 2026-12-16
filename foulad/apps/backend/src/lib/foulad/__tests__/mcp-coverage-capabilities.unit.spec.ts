@@ -40,7 +40,7 @@ const ROWS: Row[] = [
   { name: "finance.quotations.pdf", scope: "reports:read", minRole: "operator", kind: "read", untrusted: false, route: "GET finance/quotations/[id]/pdf" },
   { name: "finance.quotations.save", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: true, route: "POST finance/quotations" },
   { name: "finance.quotations.lost", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/lost" },
-  { name: "finance.quotations.convert", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/convert" },
+  { name: "finance.quotations.convert", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/convert" },
   { name: "finance.quotations.send", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/send" },
   { name: "media.library.search", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
   { name: "media.library.get", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
@@ -339,9 +339,10 @@ describe("quotation writes: people keep viewer + quotations.manage; assistants n
     expect(handler).not.toHaveBeenCalled()
     const ok: any = await invoke(c, ai("orders:write", "operator"), { ...req, idempotency_key: key() }, { channel: "mcp" })
     expect(ok.ok).toBe(true)
-    // Sending is the only one an assistant cannot complete: it becomes an approval request.
-    expect(ok.status).toBe(name === "finance.quotations.send" ? "pending_approval" : "success")
-    expect(handler).toHaveBeenCalledTimes(name === "finance.quotations.send" ? 0 : 1)
+    // Sending and converting commit the business to a customer: an assistant cannot complete them, they become approval requests.
+    const approvalOnly = name === "finance.quotations.send" || name === "finance.quotations.convert"
+    expect(ok.status).toBe(approvalOnly ? "pending_approval" : "success")
+    expect(handler).toHaveBeenCalledTimes(approvalOnly ? 0 : 1)
     handler.mockRestore(); preview.mockRestore()
   })
 
