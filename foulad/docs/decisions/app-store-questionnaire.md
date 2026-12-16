@@ -1,5 +1,11 @@
 # Sedra App Store: owner questionnaire (14 decisions)
 
+> **Historical, dated 2026-11-30.** Part of the 2026-11-30 decision set. Later owner decisions and merged work supersede
+> parts of this document (guest checkout and customer email codes: ADR 0019; email provider and PR #40: merged adapter,
+> Cloudflare direction; billing: Tap primary; multi-domain: custom domains on Cloudflare for SaaS). See the
+> superseded-by list in [OWNER-DECISIONS-2026-11-30.md](OWNER-DECISIONS-2026-11-30.md). Where documents differ, the
+> current documents win.
+
 Status: decision record, 2026-11-30. Documentation only.
 
 Source: `foulad/docs/app-store.md` §18 on branch `feat/app-store-architecture` (`24954ebcd5`, WIP, unreviewed, not

@@ -1,5 +1,25 @@
 # Owner decisions, 2026-11-30
 
+> **Historical record, dated 2026-11-30. Not a current statement of owner decisions.**
+> Questions below were open or recommended as of that date, and Production was `foulad/main` at `be2a2f132e`.
+> Later owner decisions and merged work supersede parts of it. Where this file and the documents below differ, the
+> documents below win:
+>
+> | Topic here | Superseded by |
+> | --- | --- |
+> | Guest checkout as default; CK1, CK2 (sign-in required default and "unenforced while no method is live") | [ADR 0019](../adr/0019-customer-authentication-v2.md) (owner decisions 2026-12-02): guest checkout is prohibited once `SEDRA_CUSTOMER_AUTH_V2=1`, and the per-business setting is ignored; [ADR 0016](../adr/0016-checkout-authentication-policy.md) is kept as the flag-off rollback |
+> | Customer email codes (the email-code sign-in premise in E5, SF5 and the checkout items) | ADR 0019: customer sign-in is phone one-time code (primary), Sign in with Apple and Sign in with Google; email codes and email/password are retired for customers. Merchant, vendor and platform sign-in is unchanged |
+> | SF5 "phone stays in the native app, not on the web" | Shopper phone sign-in is a supported method ([ADR 0018](../adr/0018-shopper-phone-otp.md), ADR 0019); the storefront has a phone sign-in page (`foulad/apps/storefront/src/phone-signin.ts`) |
+> | E5 "Cloudflare via PR #40 if Workers Paid is active (else Resend)" and PR #40 as an open question | PR #40 is merged: the email adapter selects a provider only by `SEDRA_EMAIL_PROVIDER`, with no automatic fallback (`foulad/apps/backend/src/lib/foulad/email.ts`). Cloudflare is the approved operational email direction (see PR #46 and #49 on `sfoulad/sedra`). Workers Paid is recorded as an existing plan in [cost-report.md](../cost-report.md) |
+> | E2 "trust `CF-Connecting-IP` from Cloudflare ranges" | The client address uses a configured trusted header only (`SEDRA_TRUSTED_IP_HEADER`); `cf-connecting-ip` is never trusted by default, and `api.sedra.one` is reached directly (`foulad/apps/backend/src/lib/foulad/client-ip.ts`) |
+> | MD1 and the multi-domain questionnaire (merchant `name.sedra.one` subdomains) | Custom domains run on Cloudflare for SaaS; merchants no longer get `name.sedra.one` subdomains ([cloudflare-custom-domains.md](../cloudflare-custom-domains.md)) |
+> | AS10, AS11 and the app-selling and billing discussion | Platform subscription billing: Tap is the primary provider; Apple In-App Purchase is not the primary model; live billing stays off behind a guard ([contracts/subscriptions.md](../contracts/subscriptions.md)). Revenue share and app selling remain undecided |
+> | NA1 to NA6 (native AI budget and caps) | [ADR 0012](../adr/0012-ai-inference-zero-additional-spend.md) and [ADR 0013](../adr/0013-native-ai-execution-and-living-office.md) (PR #36, pending merge); implementation notes in [native-ai-execution.md](../native-ai-execution.md) |
+> | Any accounting or ERP tenancy assumption | This record decides nothing about it. See [ADR 0021](../adr/0021-core-to-erp-financial-event-outbox.md) and [accounting-integration-record.md](../accounting-integration-record.md), and the owner decisions recorded after 2026-11-30 on ERP multi-tenancy |
+> | C1 to C5 constitution corrections | Applied on PR #36 (constitution, ADR 0014) |
+>
+> Items not listed were not checked against later decisions; treat them as recommendations as of 2026-11-30.
+
 One file to decide from. Each question gives the question in plain language, the recommendation, the rationale,
 the alternatives, the cost, the architectural consequences and what the code does today. Reply per number with
 "agree" or your choice.

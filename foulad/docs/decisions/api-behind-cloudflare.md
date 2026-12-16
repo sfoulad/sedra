@@ -1,5 +1,11 @@
 # api.sedra.one behind Cloudflare: exact steps and risks
 
+> **Historical, dated 2026-11-30.** Part of the 2026-11-30 decision set. Later owner decisions and merged work supersede
+> parts of this document (guest checkout and customer email codes: ADR 0019; email provider and PR #40: merged adapter,
+> Cloudflare direction; billing: Tap primary; multi-domain: custom domains on Cloudflare for SaaS). See the
+> superseded-by list in [OWNER-DECISIONS-2026-11-30.md](OWNER-DECISIONS-2026-11-30.md). Where documents differ, the
+> current documents win.
+
 Status: plan for owner approval, 2026-11-30. **Nothing in this document has been done.** No DNS record, zone setting,
 WAF rule, Railway setting or code was changed. The owner asked for these steps and risks **before** any DNS change.
 

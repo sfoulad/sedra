@@ -1,5 +1,11 @@
 # AI Business Partner: owner questionnaire (8 questions)
 
+> **Historical, dated 2026-11-30.** Part of the 2026-11-30 decision set. Later owner decisions and merged work supersede
+> parts of this document (guest checkout and customer email codes: ADR 0019; email provider and PR #40: merged adapter,
+> Cloudflare direction; billing: Tap primary; multi-domain: custom domains on Cloudflare for SaaS). See the
+> superseded-by list in [OWNER-DECISIONS-2026-11-30.md](OWNER-DECISIONS-2026-11-30.md). Where documents differ, the
+> current documents win.
+
 Status: decision record, 2026-11-30. Documentation only. Nothing here changes code or production.
 
 Source: `foulad/docs/ai-business-partner.md` §9 on branch `feat/ai-business-partner-architecture` (`b5e053480a`, WIP,
