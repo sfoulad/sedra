@@ -10,6 +10,7 @@ import { PUBLIC_API } from "../gateway-runtime"
 import { maskPhone } from "../redact"
 import { isPerson } from "../ai-disclosure"
 import { schemaFor } from "./schema"
+import { setOrderMetadataKey } from "../order-metadata"
 import { buildingKey, contributeBuildingFromOrder, deliveryReadiness, inputOfStored, sedraAddressOf, shareTokenHash, storedDeliveryStatus, toMedusaAddress, validateAddress, type AddressInputT, type SedraAddress } from "./core"
 
 /**
@@ -90,8 +91,8 @@ export async function snapshotOrderDelivery(c: C, orderId: string) {
     // Future Sedra Driver fields (filled by delivery operations, never by the customer).
     delivery: { status: "pending", zone_id: null, driver_id: null, assigned_at: null, distance_m: null, proof: null, cod: null },
   }
-  await c.resolve(Modules.ORDER).updateOrders(o.id, { metadata: { ...(o.metadata ?? {}), sedra_delivery: snapshot } })
-  return snapshot
+  // Only metadata.sedra_delivery, and only while it is absent (once-only, also under concurrency).
+  return (await setOrderMetadataKey(c, o.id, "sedra_delivery", snapshot, { onlyIfAbsent: true })) ? snapshot : null
 }
 
 /* ---------------------------------------------------------------- building cache (after fulfilment / delivery) */
@@ -104,7 +105,7 @@ export async function snapshotOrderDelivery(c: C, orderId: string) {
 export async function contributeFromFulfilledOrder(c: C, orderId: string) {
   const { data: [o] } = await query(c).graph({ entity: "order", fields: ["id", "customer_id", "metadata", "shipping_address.*", "shipping_methods.shipping_option_id"], filters: { id: orderId } })
   if (!o || o.metadata?.sedra_building_contribution) return { contributed: false, reason: o ? "already_done" : "not_found" }
-  const mark = async (m: Record<string, any>) => c.resolve(Modules.ORDER).updateOrders(o.id, { metadata: { ...(o.metadata ?? {}), sedra_building_contribution: { ...m, at: new Date().toISOString() } } })
+  const mark = async (m: Record<string, any>) => setOrderMetadataKey(c, o.id, "sedra_building_contribution", { ...m, at: new Date().toISOString() })
   const optionIds = (o.shipping_methods ?? []).map((m: any) => m.shipping_option_id).filter(Boolean)
   if (!optionIds.length) return { contributed: false, reason: "no_delivery_method" }
   const { data: options } = await query(c).graph({ entity: "shipping_option", fields: ["id", "data", "type.code"], filters: { id: optionIds } })

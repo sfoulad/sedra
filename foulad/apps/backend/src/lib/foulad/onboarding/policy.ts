@@ -82,13 +82,22 @@ const BAHRAIN: CountryConfigT = CountryConfig.parse({
 })
 
 export const POLICY_DEFAULTS = {
-  /** "public" lets any eligible verified account register; "invitation_only" needs a registration invitation. */
-  registration_mode: "invitation_only" as "public" | "invitation_only",
+  /** Platform pause of NEW accounting ledger starts for real merchants (HQ control; ledgers already running are never touched). */
+  accounting_provisioning_paused: false as boolean,
+  /**
+   * "public" lets any eligible verified account register (owner decision 2026-12-05: public self-service registration);
+   * "invitation_only" needs a registration invitation.
+   */
+  registration_mode: "public" as "public" | "invitation_only",
   /** Maximum free businesses one verified account may own. */
   free_business_limit: 1,
-  /** Subscription plan code for new businesses; null = the catalog's default plan. It must be free (no price). */
-  free_plan_code: null as string | null,
-  /** Staff phone requirement: off, onboarding_only (needed to create a business), enforced (all merchant staff). */
+  /** Subscription plan for new self-service businesses: the free Start package (owner decision 2026-12-05). It must be an active commercial plan without a price. */
+  free_plan_code: "start" as string | null,
+  /**
+   * Staff phone requirement: off, onboarding_only (needed to create a business), enforced (all merchant staff). It
+   * applies only while real phone numbers can be verified (phoneVerificationAvailable); until then a proven email from
+   * an Apple, Google or email sign-in is required instead (phoneRequiredToCreate).
+   */
   phone_requirement: "onboarding_only" as "off" | "onboarding_only" | "enforced",
   /** Commercial lock for unverified businesses: off, new_businesses (self-service registrations), all. */
   verification_enforcement: "new_businesses" as "off" | "new_businesses" | "all",
@@ -127,6 +136,7 @@ export const POLICY_DEFAULTS = {
 export type Policy = typeof POLICY_DEFAULTS
 
 const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
+  accounting_provisioning_paused: z.boolean(),
   registration_mode: z.enum(["public", "invitation_only"]),
   free_business_limit: z.number().int().min(0).max(100),
   free_plan_code: z.string().max(60).nullable(),
@@ -161,6 +171,29 @@ export async function getPolicy(c: C): Promise<Policy> {
   return v
 }
 
+/**
+ * Real phone numbers can be verified now: Core-sent SMS is configured, activated by the owner and within its limits
+ * (onboarding/phone.ts phoneProviderStatus), and Platform Admin confirmed it (phone_production_ready).
+ */
+export function phoneVerificationAvailable(p: Policy) {
+  const { phoneProviderStatus } = require("./phone")
+  return p.phone_production_ready === true && phoneProviderStatus().production === true
+}
+
+/**
+ * Whether creating a business needs a verified phone. Owner decision 2026-12-05: registration supports the configured
+ * Apple, Google, email and phone sign-in methods, so the phone is required only where phone verification works; otherwise
+ * a proven email is required (eligibility: email_verification_required). Never both missing.
+ */
+export function phoneRequiredToCreate(p: Policy) {
+  return p.phone_requirement !== "off" && phoneVerificationAvailable(p)
+}
+
+/** Whether merchant access needs a verified phone (phone_requirement enforced), on the same condition. */
+export function phoneRequiredForMerchantAccess(p: Policy) {
+  return p.phone_requirement === "enforced" && phoneVerificationAvailable(p)
+}
+
 export function countryOf(p: Policy, code: string | null | undefined) {
   return p.countries.find((x) => x.code === String(code ?? "").toLowerCase()) ?? null
 }
@@ -171,9 +204,6 @@ export async function setPolicy(c: C, actorId: string, key: string, value: unkno
   const parsed = Schemas[key as keyof Policy].safeParse(value)
   if (!parsed.success) throw new FouladError("invalid_input", "Invalid policy value", z.treeifyError(parsed.error))
   const current = await getPolicy(c)
-  if (key === "registration_mode" && parsed.data === "public" && !current.phone_production_ready) {
-    throw new FouladError("conflict", "Public merchant registration needs working production phone verification first", { reason: "phone_verification_not_production_ready" })
-  }
   if (key === "phone_production_ready" && parsed.data === true) {
     if (!phoneProviderStatus().production) throw new FouladError("conflict", "No production phone verification provider is configured", { reason: "phone_provider_not_configured" })
   }

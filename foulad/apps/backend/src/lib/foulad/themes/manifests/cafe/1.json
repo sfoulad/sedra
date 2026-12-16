@@ -1,0 +1,76 @@
+{
+  "id": "cafe",
+  "version": 1,
+  "name": {
+    "en": "Cafe and food",
+    "ar": "مقهى وطعام"
+  },
+  "description": {
+    "en": "Warm, appetising layout for tea, coffee, sweets and food brands.",
+    "ar": "تصميم دافئ للشاي والقهوة والحلويات والطعام."
+  },
+  "layout": "grid",
+  "modules": [
+    "commerce.physical"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "service_list",
+    "booking_cta",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#3F2A1D",
+      "accent": "#E0A458",
+      "background": "#FFFBF5",
+      "surface": "#F7EFE5",
+      "text": "#2B1D14",
+      "muted": "#7A6A5D"
+    },
+    "radius": "14px",
+    "font_latin": "DM Sans",
+    "font_arabic": "Tajawal"
+  },
+  "variants": {
+    "header": "classic",
+    "hero": "classic",
+    "product_card": "classic",
+    "product_collection": "classic",
+    "category_grid": "classic",
+    "features": "classic",
+    "announcement": "classic"
+  },
+  "limits": {
+    "default_sections_max": 6,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [],
+  "tags": {
+    "industries": [
+      "cafe",
+      "restaurant",
+      "grocery"
+    ],
+    "collections": [
+      "classic"
+    ]
+  },
+  "min_storefront_variants": 1,
+  "released_at": "2026-11-29"
+}

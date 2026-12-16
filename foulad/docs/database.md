@@ -14,6 +14,7 @@ schema (one set of tables per module, migrations shipped with Medusa). Foulad ad
 | `foulad_idempotency_record` | agent_governance | (actor, key) → request hash + stored response; unique; 7-day retention job |
 | `foulad_job_run` | agent_governance | Background job heartbeats |
 | `foulad_device`, `foulad_device_event`, `foulad_vend_transaction` | device | Machines, immutable events (unique nonce per device), vend lifecycle |
+| `foulad_erp_business`, `foulad_erp_outbox` | erp | ERP business id and provisioning state per business; durable Core to ERP financial event outbox (ADR 0021) |
 | `foulad_tenant_foulad_tenant_*` | links | Tenant ↔ sales_channel / stock_location / product / product_category / customer / promotion / api_key |
 
 Migrations are generated with `npx medusa db:generate <module>` (never hand-written)

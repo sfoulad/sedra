@@ -1,4 +1,4 @@
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
@@ -43,7 +43,7 @@ function fakeDb(rows: Inv[]) {
   return { raw, transaction: async (fn: any) => fn({ raw }), nextId: () => `rinv_${++n}` }
 }
 
-function container(o: { rows?: Inv[]; tenants?: any[]; listed?: (f: any) => Inv[] } = {}) {
+function container(o: { rows?: Inv[]; tenants?: any[]; users?: Record<string, string>; listed?: (f: any) => Inv[] } = {}) {
   const rows = o.rows ?? []
   const audit: any[] = []
   const tenantUpdates: any[] = []
@@ -51,7 +51,8 @@ function container(o: { rows?: Inv[]; tenants?: any[]; listed?: (f: any) => Inv[
   const services: Record<string, any> = {
     [ContainerRegistrationKeys.PG_CONNECTION]: pg,
     [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audit.push(a); return a } },
-    [TENANT_MODULE]: { listTenants: async () => o.tenants ?? [], updateTenants: async (u: any) => { tenantUpdates.push(u); return u } },
+    [TENANT_MODULE]: { listTenants: async (f: any = {}) => (o.tenants ?? []).filter((t) => !f.id || ([] as string[]).concat(f.id).includes(t.id)), updateTenants: async (u: any) => { tenantUpdates.push(u); return u } },
+    [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).filter((id: string) => o.users?.[id]).map((id: string) => ({ id, email: o.users![id] })) },
     [ONBOARDING_MODULE]: {
       listRegistrationInvitations: async (f: any) => (o.listed ? o.listed(f) : rows.filter((r) => r.status === f.status && (!f.email || f.email.includes(r.email)))).map((r) => ({ ...r })),
     },
@@ -140,50 +141,78 @@ describe("expireInvitation (code redeem)", () => {
 })
 
 describe("qaCleanup", () => {
+  const SUITE = "qa-sedra-suite-checklist-r1@example.com", SUITE2 = "qa-sedra-suite-checklist-r1-b@example.com"
+  const APP = "qa-sedra-app-applicant-2@example.com"
+  const users = { u_suite: SUITE, u_app: APP, u_owner: "qa-sedra-owner-1@example.com", u_real: "merchant@foulad.com" }
   const T = (id: string, handle: string, onboarding: any, extra: any = {}) => ({ id, handle, status: "active", settings: { onboarding, ...extra } })
   const tenants = [
-    T("t_qa", "qa-onb-a", { self_service: true, qa_plan: true }),
-    T("t_qa2", "shop-x", { self_service: true, qa_plan: true }, { test_business: true }),
-    T("t_noplan", "qa-onb-b", { self_service: true, qa_plan: false }),
+    T("t_run", "qa-onb-a", { self_service: true, qa_plan: true, created_by: "u_suite" }),
+    T("t_run2", "shop-x", { self_service: true, qa_plan: true, created_by: "u_suite" }, { test_business: true }),
+    // Sedra-App's QA business (the regression found suspended in production): a reserved QA identity outside the suites.
+    T("t_app", "qa-sedra-app-1", { self_service: true, qa_plan: true, created_by: "u_app" }),
+    T("t_owner", "qa-onb-owner", { self_service: true, qa_plan: true, created_by: "u_owner" }),
+    T("t_noplan", "qa-onb-b", { self_service: true, qa_plan: false, created_by: "u_suite" }),
     T("t_fixture", "qa-shop", {}),
     // A real business (not a test business) is never touched, even if its settings carry qa_plan.
-    T("t_real", "consulting-real", { self_service: true, qa_plan: true }),
+    T("t_real", "consulting-real", { self_service: true, qa_plan: true, created_by: "u_suite" }),
   ]
 
-  it("suspends only self-service test businesses on the QA plan, optionally only the listed ones", async () => {
-    const { c, tenantUpdates } = container({ tenants })
-    const all = await qaCleanup(c, { id: "u_rv" }, {})
-    expect(all.businesses.map((b) => b.tenant_id)).toEqual(["t_qa", "t_qa2"])
-    expect(tenantUpdates.map((u) => [u.id, u.status])).toEqual([["t_qa", "suspended"], ["t_qa2", "suspended"]])
-    const listed = await qaCleanup(c, { id: "u_rv" }, { dry_run: true, tenant_ids: ["t_qa2", "t_real", "t_noplan"] })
-    expect(listed.businesses.map((b) => b.tenant_id)).toEqual(["t_qa2"])
-    expect((await qaCleanup(c, { id: "u_rv" }, { dry_run: true, tenant_ids: [] })).businesses).toEqual([])
+  it("never suspends anything without an explicit list: no 'all QA businesses' mode (root cause of the qa-sedra-app-1 suspension)", async () => {
+    const { c, tenantUpdates } = container({ tenants, users })
+    await expect(qaCleanup(c, { id: "u_rv" }, {})).rejects.toMatchObject({ code: "invalid_input", details: { reason: "qa_cleanup_scope_required" } })
+    await expect(qaCleanup(c, { id: "u_rv" }, { tenant_ids: [] })).rejects.toMatchObject({ details: { reason: "qa_cleanup_scope_required" } })
+    expect((await qaCleanup(c, { id: "u_rv" }, { dry_run: true })).businesses).toEqual([])
+    expect(tenantUpdates).toEqual([])
   })
 
-  it("revokes only the listed identities' unused QA invitations (never real emails) and audits the revocation", async () => {
+  it("suspends exactly the listed businesses that a QA suite identity created; everything else is refused and untouched", async () => {
+    const { c, tenantUpdates, audit } = container({ tenants, users })
+    const r = await qaCleanup(c, { id: "u_rv" }, { tenant_ids: ["t_run", "t_app", "t_owner", "t_noplan", "t_fixture", "t_real", "t_missing", "t_run2"] })
+    expect(r.businesses.map((b) => b.tenant_id)).toEqual(["t_run", "t_run2"])
+    expect(tenantUpdates.map((u) => [u.id, u.status])).toEqual([["t_run", "suspended"], ["t_run2", "suspended"]])
+    expect(r.refused).toEqual([
+      { tenant_id: "t_app", reason: "not_created_by_qa_suite_identity" },
+      { tenant_id: "t_owner", reason: "not_created_by_qa_suite_identity" },
+      { tenant_id: "t_noplan", reason: "not_a_qa_business" },
+      // qa-shop is a designated permanent QA business (qa-permanent.ts): refused before any other rule.
+      { tenant_id: "t_fixture", reason: "permanent_qa_business" },
+      { tenant_id: "t_real", reason: "not_a_qa_business" },
+      { tenant_id: "t_missing", reason: "not_a_qa_business" },
+    ])
+    expect(audit.find((a) => a.capability === "qa.cleanup").input_redacted.businesses).toEqual(["qa-onb-a", "shop-x"])
+    // The Sedra-App business stays active whatever list a run sends.
+    expect(tenantUpdates.some((u) => u.id === "t_app")).toBe(false)
+  })
+
+  it("dry run lists without changing anything", async () => {
+    const { c, tenantUpdates } = container({ tenants, users })
+    const r = await qaCleanup(c, { id: "u_rv" }, { dry_run: true, tenant_ids: ["t_run", "t_app"] })
+    expect(r.businesses).toEqual([{ tenant_id: "t_run", handle: "qa-onb-a", status: "active" }])
+    expect(r.refused).toEqual([{ tenant_id: "t_app", reason: "not_created_by_qa_suite_identity" }])
+    expect(tenantUpdates).toEqual([])
+  })
+
+  it("revokes only the listed QA suite identities' unused invitations (never other QA identities or real emails)", async () => {
     const rows: Inv[] = [
-      { id: "a1", email: QA1, status: "pending", expires_at: days(1) },
-      { id: "b1", email: QA2, status: "pending", expires_at: days(1) },
+      { id: "a1", email: SUITE, status: "pending", expires_at: days(1) },
+      { id: "b1", email: SUITE2, status: "pending", expires_at: days(1) },
+      { id: "app", email: "qa-sedra-app-onboarding-1@example.com", status: "pending", expires_at: days(1) },
       { id: "real", email: "merchant@foulad.com", status: "pending", expires_at: days(1) },
     ]
     const { c, audit } = container({ rows, tenants: [] })
-    const dry = await qaCleanup(c, { id: "u_rv" }, { dry_run: true, emails: [QA1.toUpperCase()] })
+    const dry = await qaCleanup(c, { id: "u_rv" }, { dry_run: true, emails: [SUITE.toUpperCase()] })
     expect(dry).toMatchObject({ invitations_pending: 1, invitations_revoked: 0 })
-    expect(rows.map((r) => r.status)).toEqual(["pending", "pending", "pending"])
-    const r = await qaCleanup(c, { id: "u_rv" }, { emails: [QA1] })
+    expect(rows.map((r) => r.status)).toEqual(["pending", "pending", "pending", "pending"])
+    const r = await qaCleanup(c, { id: "u_rv" }, { emails: [SUITE, "qa-sedra-app-onboarding-1@example.com"] })
     expect(r.invitations_revoked).toBe(1)
-    expect(rows.map((x) => x.status)).toEqual(["revoked", "pending", "pending"])
-    expect(events(audit, "revoked")[0]).toMatchObject({ actor_id: "qa_reviewer:u_rv", input_redacted: { invitation_ids: ["a1"], emails: [QA1] } })
-    // Without emails or revoke_invitations nothing is revoked; with revoke_invitations every unused QA invitation is.
-    expect((await qaCleanup(c, { id: "u_rv" }, {})).invitations_revoked).toBe(0)
-    expect((await qaCleanup(c, { id: "u_rv" }, { revoke_invitations: true })).invitations_revoked).toBe(1)
-    expect(rows.map((x) => x.status)).toEqual(["revoked", "revoked", "pending"])
+    expect(rows.map((x) => x.status)).toEqual(["revoked", "pending", "pending", "pending"])
+    expect(events(audit, "revoked")[0]).toMatchObject({ actor_id: "qa_reviewer:u_rv", input_redacted: { invitation_ids: ["a1"], emails: [SUITE] } })
   })
 
   it("an invitation used between listing and revocation stays used and gets no revoked event", async () => {
-    const rows: Inv[] = [{ id: "a1", email: QA1, status: "pending", expires_at: days(1) }, { id: "a2", email: QA1, status: "pending", expires_at: days(1) }]
+    const rows: Inv[] = [{ id: "a1", email: SUITE, status: "pending", expires_at: days(1) }, { id: "a2", email: SUITE, status: "pending", expires_at: days(1) }]
     const { c, audit } = container({ rows, tenants: [], listed: () => { const snap = rows.map((r) => ({ ...r })); rows[0].status = "used"; return snap } })
-    const r = await qaCleanup(c, { id: "u_rv" }, { emails: [QA1] })
+    const r = await qaCleanup(c, { id: "u_rv" }, { emails: [SUITE] })
     expect(r.invitations_revoked).toBe(1)
     expect(rows.map((x) => x.status)).toEqual(["used", "revoked"])
     expect(events(audit, "revoked")[0].input_redacted.invitation_ids).toEqual(["a2"])

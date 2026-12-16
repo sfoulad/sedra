@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderFulfillmentWorkflow, getOrdersListWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
-import { OFFLINE_PROVIDER_ID, balanceOf, balanceView, recordsView } from "../offline-payments"
+import { OFFLINE_PROVIDER_ID, balanceOf, balanceView, orderPaymentSummaries, recordsView } from "../offline-payments"
 import { defineCapability } from "../registry"
 import { TenantScope, assertScopedOrder, vendorOrderShares } from "../scope"
 import { FouladError } from "../errors"
@@ -9,6 +9,9 @@ import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
+import { PREPARATION_STATUSES } from "../order-preparation"
+import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { kindCondition } from "../customer-business"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -50,7 +53,10 @@ export async function listTenantOrders(ctx: any, filters: Record<string, any>, t
       const share = shares.get(o.id)
       const ids = new Set<string>((share?.item_ids ?? []) as string[])
       const items = (o.items ?? []).filter((i: any) => ids.has(i.id))
-      return { ...o, items, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
+      // Tax lines are the vendor's own too: the tax on its own items; the order's shipping (and so its shipping tax and
+      // shipping discounts) belongs to the business, not to a vendor share.
+      const ownItemTax = items.reduce((s: number, i: any) => s + Number(i.tax_total ?? 0), 0)
+      return { ...o, items, shipping_methods: [], item_tax_total: ownItemTax, shipping_tax_total: 0, total: Number(share?.subtotal ?? 0), subtotal: Number(share?.subtotal ?? 0), shipping_total: 0, discount_total: 0, tax_total: 0, item_subtotal: Number(share?.subtotal ?? 0), shipping_subtotal: 0, discount_subtotal: 0, vendor_share: { vendor_id: share?.vendor_id, subtotal: Number(share?.subtotal ?? 0), commission: Number(share?.commission ?? 0), payout: Number(share?.payout ?? 0), status: share?.status }, payment_collections: undefined, email: null }
     })
   }
   return { rows, count: r.metadata?.count ?? rows.length }
@@ -60,7 +66,7 @@ defineCapability({
   name: "orders.list",
   vendorAware: true,
   title: "Review orders",
-  description: "Lists the selected business's orders, newest first, with payment and fulfillment status. Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
+  description: "Lists the selected business's orders, newest first, with payment, fulfillment and preparation status (preparation_status: placed, accepted, preparing, ready or canceled; an order with a fulfilment reads as ready). Customer emails are masked; for AI assistants they are withheld (has_customer_email).",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -73,6 +79,7 @@ defineCapability({
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
+    preparation_status: z.enum(PREPARATION_STATUSES).optional().describe("placed, accepted, preparing, ready (includes orders with a fulfilment) or canceled. Vendor seats filter on their own step"),
     from: z.iso.datetime().optional(),
     to: z.iso.datetime().optional(),
     environment: z.enum(["production", "sandbox"]).optional().describe("Omit for all orders"),
@@ -96,7 +103,10 @@ defineCapability({
       rows = rows.slice(input.offset, input.offset + input.limit)
     }
     const meta = await orderMeta(ctx, rows.map((o) => o.id))
-    const orders = rows.map((o) => ({ ...orderView(o), ...meta.get(o.id) }))
+    // payment_summary as orders.get returns it, for the whole page in one batch. Not for vendor seats (orders.get
+    // never shows them the order's payments either).
+    const sums = ctx.vendorId ? null : await orderPaymentSummaries(ctx, rows.map((o) => o.id))
+    const orders = rows.map((o) => ({ ...orderView(o), ...meta.get(o.id), ...(sums ? { payment_summary: sums.get(o.id) ?? null } : {}) }))
     return { orders: isPerson(ctx.actor) ? orders : withholdContact(orders), count: total }
   },
 })
@@ -105,7 +115,7 @@ defineCapability({
   name: "orders.get",
   vendorAware: true,
   title: "Get an order",
-  description: "Returns one order of the selected business including items, totals, payments and fulfillments. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
+  description: "Returns one order of the selected business including items, totals, payments, fulfillments and the preparation status with its timestamps. For AI assistants names and contact details are withheld (has_* booleans) and ship_to keeps city, province and country only.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -115,7 +125,7 @@ defineCapability({
   handler: async (ctx, input) => {
     await assertScopedOrder(ctx, input.id)
     const { rows } = await listTenantOrders(ctx, { id: input.id }, 1, 0, [
-      ...ORDER_FIELDS, "canceled_at", "metadata", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total", "summary.*",
+      ...ORDER_FIELDS, "canceled_at", "metadata", "item_subtotal", "shipping_subtotal", "discount_subtotal", "item_tax_total", "shipping_tax_total", "refunded_total", "paid_total", "summary.*",
       "items.tax_total", "items.subtotal", "items.total", "items.thumbnail", "items.variant_title", "items.adjustments.code", "items.adjustments.amount",
       "items.detail.fulfilled_quantity", "items.detail.shipped_quantity",
       "shipping_methods.name", "shipping_methods.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount",
@@ -140,11 +150,21 @@ defineCapability({
       ...orderView(o),
       ...meta,
       tax_total: Number(o.tax_total ?? 0),
+      // Additive (Build 15): Medusa's own computed order totals, before tax and before discounts: items
+      // (quantity x unit price), shipping methods, and the discounts' amount before tax. Medusa's identity:
+      // total = item_subtotal + shipping_subtotal + tax_total - discount_subtotal (- credit lines).
+      item_subtotal: Number(o.item_subtotal ?? 0),
+      shipping_subtotal: Number(o.shipping_subtotal ?? 0),
+      discount_subtotal: Number(o.discount_subtotal ?? 0),
       taxes: { items: Number(o.item_tax_total ?? 0), shipping: Number(o.shipping_tax_total ?? 0) },
       discounts: [...discounts].map(([code, amount]) => ({ code, amount })),
       // From Medusa's order summary (the top-level fields are not populated by the query engine).
-      refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
-      paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      // Whole-order payment figures: omitted for marketplace vendor seats (payments are the business's; a vendor sees
+      // only its share of items and amounts, and the order's payments, refunds and payment_summary are withheld).
+      ...(ctx.vendorId ? {} : {
+        refunded_total: Number(o.summary?.refunded_total ?? o.refunded_total ?? 0),
+        paid_total: Number(o.summary?.paid_total ?? o.paid_total ?? 0),
+      }),
       note: ctx.vendorId ? null : o.metadata?.note ?? null,
       items_detail: (o.items ?? []).map((i: any) => ({ id: i.id, title: i.title, variant_title: i.variant_title ?? null, thumbnail: i.thumbnail ?? null, quantity: Number(i.quantity), unit_price: Number(i.unit_price), subtotal: Number(i.subtotal ?? 0), tax_total: Number(i.tax_total ?? 0), total: Number(i.total ?? 0), fulfilled_quantity: Number(i.detail?.fulfilled_quantity ?? 0), shipped_quantity: Number(i.detail?.shipped_quantity ?? 0) })),
       shipping_methods: ctx.vendorId ? [] : (o.shipping_methods ?? []).map((m: any) => ({ name: m.name, amount: Number(m.amount ?? 0) })),
@@ -222,21 +242,23 @@ defineCapability({
   scope: "payments:sensitive",
   minRole: "manager",
   tenantScoped: true,
-  input: z.object({ order_id: z.string(), amount: z.number().positive().optional(), note: z.string().max(500).optional() }).strict(),
+  input: z.object({ order_id: z.string(), amount: z.union([z.number().positive(), z.string().trim().min(1).max(40)]).optional().describe("Amount in major units: a JSON number or an exact decimal string such as \"12.345\" (at most the currency's decimals)"), note: z.string().max(500).optional() }).strict(),
   preview: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "display_id", "total", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
     const o = rows[0]
+    const amount = moneyInput(input.amount, o.currency_code, "amount")
     const pay = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
-    return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: input.amount ?? (pay ? Number(pay.amount) : null) }
+    return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: amount ?? (pay ? Number(pay.amount) : null) }
   },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
-    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    const amount = moneyInput(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
-    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount: input.amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
-    return { payment_id: pay.id, refunded: input.amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
+    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+    return { payment_id: pay.id, refunded: amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
   },
 })
 
@@ -249,10 +271,19 @@ defineCapability({
   minRole: "viewer",
   tenantScoped: true,
   returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(100).optional(), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
+  input: z.object({ q: z.string().max(100).optional(), kind: z.enum(["all", "business", "retail", "business_only", "retail_only", "both_only"]).default("all"), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
     assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
-    const ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
+    let ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
+    if (input.kind && input.kind !== "all" && ids.length) {
+      // One left join: a customer with no relationship row reads as retail (coalesce in the condition), so no second lookup is needed.
+      const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+        `select c.id from jsonb_array_elements_text(?::jsonb) as c(id)
+           left join foulad_customer_relationship r on r.customer_id = c.id and r.tenant_id = ? and r.deleted_at is null
+          where ${kindCondition(input.kind)!}`, [JSON.stringify(ids), ctx.tenantId])
+      const keep = new Set(rows.map((x: any) => x.id))
+      ids = ids.filter((id) => keep.has(id))
+    }
     if (!ids.length) return { customers: [], count: 0 }
     const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
     return {

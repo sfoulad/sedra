@@ -1,6 +1,10 @@
 import { model } from "@medusajs/framework/utils"
 
-/** Append-only record of every capability invocation (AI, integration, device, admin). */
+/**
+ * Append-only record of every capability invocation (AI, integration, device, admin).
+ * The created_at index is built CONCURRENTLY by migration-scripts/audit-log-created-at-index.ts and is deliberately
+ * not declared here (see lib/foulad/audit-log-index.ts), so module migrations never lock this table to build it.
+ */
 export const AuditLog = model.define("foulad_audit_log", {
   id: model.id({ prefix: "aud" }).primaryKey(),
   actor_type: model.text(),

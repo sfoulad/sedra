@@ -4,15 +4,18 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
-import { FouladError } from "./errors"
+import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { tagActAs, actAsBlocksCapability } from "./act-as-audit"
 import { Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
-import { CapabilityContext, getCapability } from "./registry"
+import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
-import { activeModules, moduleOfCapability } from "./business-modules"
+import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
+import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
+import { resolveNotificationActions } from "./notification-meta"
 
 export type InvokeRequest = {
   capability: string
@@ -49,7 +52,7 @@ export async function resolveTenant(container: Container, ref?: string | null) {
   return t ?? null
 }
 
-async function audit(container: Container, row: Record<string, any>) {
+async function writeAudit(container: Container, row: Record<string, any>) {
   try {
     const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
     const created = await gov.createAuditLogs(row)
@@ -74,11 +77,17 @@ export async function invoke(
   opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
+  // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
+  if (mustBeMerchantOnly(actor, opts.channel)) actor = merchantOnlyActor(actor)
   const requestId = `req_${crypto.randomBytes(8).toString("hex")}`
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
   let vendorId: string | null = null
-  const base = { actor_type: actor.type, actor_id: actor.id, channel: actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel, request_id: requestId }
+  // QA sessions (qa-auth.ts) are tagged on every audit row with a ".qa" channel suffix.
+  const channel = `${actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel}${actor.qaSession ? ".qa" : ""}`
+  const base = { actor_type: actor.type, actor_id: actor.id, channel, request_id: requestId }
+  // "Act as Business": every audit row written while acting carries the grant (result_summary.act_as_grant, channel act_as).
+  const audit = (c: Container, row: Record<string, any>) => writeAudit(c, tagActAs(actor, row))
 
   const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
     const audit_id = await audit(container, {
@@ -97,6 +106,9 @@ export async function invoke(
 
   try {
     if (!cap) return await fail(new FouladError("not_found", `Unknown capability "${req.capability}"`), "denied", "read")
+    if (!isCapabilityEnabled(cap)) {
+      return await fail(new FouladError("forbidden", "This feature is not enabled", { reason: "feature_disabled", feature: cap.feature }), "denied")
+    }
     if (cap.humanOnly && actor.type !== "user") {
       return await fail(new FouladError("forbidden", "This operation is reserved for signed-in humans"), "denied")
     }
@@ -106,7 +118,7 @@ export async function invoke(
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
-    const rl = rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
+    const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
     }
@@ -114,7 +126,15 @@ export async function invoke(
     if (cap.tenantScoped) {
       if (!req.tenant) return await fail(new FouladError("tenant_required", "This capability requires a business (tenant) id or handle"), "denied")
       const t = await resolveTenant(container, req.tenant)
-      if (t && actor.context === "merchant" && !actor.memberships[t.id]) {
+      // QA scope (qa-scope.ts): a test credential's seat outside the permanent QA businesses is refused at request time.
+      if (t && actor.qaBlockedTenants?.includes(t.id)) {
+        tenantId = t.id
+        // One audit row: the pipeline's own denied row (error "forbidden: ... (qa_credential_scope)").
+        return await fail(require("./qa-scope").qaScopeError("be used"), "denied")
+      }
+      // A platform administrator is told plainly they are not a member; anyone else gets the same answer as an unknown
+      // business (no existence oracle).
+      if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) {
         return await fail(new FouladError("not_a_member", `You are not a team member of "${req.tenant}"`), "denied")
       }
       // Unknown and unauthorized tenants produce the same error to avoid tenant enumeration.
@@ -127,17 +147,47 @@ export async function invoke(
       if (vendorId && !cap.vendorAware) {
         return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
       }
+      if (actAsBlocksCapability(actor, t.id, cap)) {
+        return await fail(new FouladError("forbidden", "Administrators acting as a business cannot make financial changes", { reason: "act_as_financial_write" }), "denied")
+      }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
-      if (cap.permission && !proposal && !hasPermission(actor, t, cap.permission)) {
+      // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
+      if (cap.machineAccess && cap.machineMinRole && actor.type !== "user" && !hasRole(actor, t.id, cap.machineMinRole)) {
+        return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.machineMinRole}`), "denied")
+      }
+      // People need the permission; machines only where the capability grants machine access (handler-limited).
+      if (cap.permission && !proposal && !(cap.machineAccess && actor.type !== "user") && !hasPermission(actor, t, cap.permission)) {
         return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
       }
       if (t.status !== "active" && cap.action !== "read") {
-        return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled"), "denied")
+        return await fail(new FouladError("forbidden", "Business is suspended; writes are disabled", { reason: "business_suspended" }), "denied")
+      }
+      // Plan gates (commercial engine): external AI and API clients need features.ai_integrations for every call; a
+      // capability's planFeature gates its writes. Nothing is deleted; the request is refused with the feature name.
+      if (actor.type === "api_client" || (cap.planFeature && cap.action !== "read")) {
+        const ent = await cachedEntitlements(container, t.id)
+        if (actor.type === "api_client" && ent.features.ai_integrations !== true) {
+          return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations", plan: ent.plan?.code ?? null }), "denied")
+        }
+        if (cap.planFeature && cap.action !== "read" && ent.features[cap.planFeature] !== true) {
+          return await fail(new FouladError("forbidden", "This is not included in this business's plan", { reason: "not_in_plan", feature: cap.planFeature, plan: ent.plan?.code ?? null }), "denied")
+        }
       }
       // Module gate: a capability that belongs to a business module needs that module enabled AND entitled.
       const mod = moduleOfCapability(cap.name)
       if (mod && !(await activeModules(container, t.id)).has(mod.id)) {
         return await fail(new FouladError("forbidden", `The ${mod.name.en} module is not active for this business`, { module: mod.id }), "denied")
+      }
+    } else if (actor.type === "api_client") {
+      // External AI and API clients on a capability without a business (reports.compare_businesses, platform.whoami,
+      // tenants.list, ...): at least one of the credential's businesses must include features.ai_integrations, so a
+      // downgrade stops existing connections on every tool path. Handlers that read several businesses also skip each
+      // business whose plan does not include it.
+      const ids = Object.keys(actor.memberships ?? {})
+      let included = ids.length === 0
+      for (const id of ids) if ((await cachedEntitlements(container, id)).features.ai_integrations === true) { included = true; break }
+      if (!included) {
+        return await fail(new FouladError("forbidden", "External AI and integrations are not included in this business's plan", { reason: "not_in_plan", feature: "ai_integrations" }), "denied")
       }
     }
 
@@ -146,7 +196,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
     }
     const input = parsed.data
-    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null) }
+    const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
     const untrusted = cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}
 
     if (cap.action !== "read" && req.dry_run) {
@@ -173,7 +223,9 @@ export async function invoke(
     }
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
-    if ((cap.action === "sensitive" || asProposal) && !opts.approvedExecution) {
+    // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
+    const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
@@ -182,7 +234,8 @@ export async function invoke(
         input: input as any,
         preview: redactDeep(preview),
         reason: req.reason ?? null,
-        requested_by_type: actor.type,
+        // Confined requesters stay confined when the approved action runs (see decideApproval).
+        requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type === "user" && actor.actingAs ? "user.act_as" : actor.type,
         requested_by_id: actor.id,
         expires_at: new Date(Date.now() + APPROVAL_TTL_MS),
       })
@@ -225,7 +278,7 @@ export async function invoke(
     }
     return result
   } catch (e: any) {
-    const err = e instanceof FouladError ? e : new FouladError(e?.type === "not_found" ? "not_found" : e?.type === "invalid_data" ? "invalid_input" : "internal", e?.type ? e.message : "Operation failed")
+    const err = e instanceof FouladError ? e : new FouladError(codeForEngineErrorType(e?.type), e?.type ? e.message : "Operation failed")
     if (!(e instanceof FouladError) && !e?.type) container.resolve("logger")?.error?.(e)
     return await fail(err, "failed")
   }
@@ -244,39 +297,71 @@ function summarize(data: any) {
 /** Executes a previously requested sensitive operation after human approval. */
 export async function decideApproval(
   container: Container,
-  approver: Actor,
+  approverIn: Actor,
   approvalId: string,
   decision: "approve" | "reject"
-) {
+, reason?: string) {
+  // "Act as Business": an administrator acting in a business may propose, never decide: the business's own owners and managers decide.
+  if (approverIn.actingAs) throw new FouladError("forbidden", "An act-as session cannot decide approvals", { reason: "act_as_cannot_decide" })
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
   const tenants = container.resolve(TENANT_MODULE)
   const [apr] = await gov.listApprovalRequests({ id: approvalId }, { take: 1 })
+  // ADR 0015: an AI or integration proposal is decided, and its money actions run, with the approver's merchant
+  // permissions only. A platform administrator who is not a member of the business cannot approve it.
+  const approver = apr && apr.requested_by_type === "api_client" ? merchantOnlyActor(approverIn) : approverIn
+  if (apr && (approverIn.platformAdmin || approverIn.platformRole) && !approver.platformAdmin && !hasRole(approver, apr.tenant_id, "manager")) {
+    // A platform administrator sees the request but holds no merchant role here: say so (403), not "not found".
+    throw new FouladError("forbidden", "AI and integration proposals are decided by the business's owners or managers, by membership", { reason: "merchant_membership_required" })
+  }
   if (!apr || !hasRole(approver, apr.tenant_id, "viewer")) throw new FouladError("not_found", "Approval request not found")
   if (!hasRole(approver, apr.tenant_id, "manager")) throw new FouladError("forbidden", "Only managers or owners can decide approvals")
   const approverVendor = vendorScopeIn(approver, apr.tenant_id)
   if (approverVendor && apr.vendor_id !== approverVendor) throw new FouladError("not_found", "Approval request not found")
   if (approver.type !== "user") throw new FouladError("forbidden", "Approvals must be decided by a human user")
-  if (apr.status !== "pending") throw new FouladError("conflict", `Approval is already ${apr.status}`)
+  // Grouped notifications (CORE-105): once the approval is no longer pending, its notifications stop requiring action.
+  const resolved = () => resolveNotificationActions(container, [`approval:${apr.id}`])
+  if (apr.status !== "pending") {
+    await resolved()
+    throw new FouladError("conflict", `Approval is already ${apr.status}`)
+  }
   if (new Date(apr.expires_at).getTime() < Date.now()) {
     await gov.updateApprovalRequests({ id: apr.id, status: "expired" })
+    await resolved()
     throw new FouladError("conflict", "Approval request expired")
   }
   const decided = { decided_by: approver.id, decided_at: new Date() }
   if (decision === "reject") {
-    await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided })
-    await audit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision } })
+    const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
+    const onReject = getCapability(apr.capability)?.onReject
+    if (onReject) await onReject(container, approver, apr.input, why)
+    await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided, ...(why ? { result: { decision_reason: why } } : {}) })
+    await resolved()
+    await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })
     return { id: apr.id, status: "rejected" }
   }
 
-  // Rebuild the requesting actor at decision time so revoked clients cannot act.
+  const requester = await rebuildRequester(container, apr, approver)
+  await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
+  await resolved()
+  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
+  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
+  return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+}
+
+/** Rebuilds the requesting actor at decision time so revoked clients cannot act and confined requesters stay confined. */
+export async function rebuildRequester(container: Container, apr: any, approver: Actor): Promise<Actor> {
+  const tenants = container.resolve(TENANT_MODULE)
   let requester: Actor
   const capDef = getCapability(apr.capability)
-  if (capDef?.humanApproval) {
-    // Money actions proposed by AI run as the approving person (their own permission is checked).
+  if (capDef?.humanApproval || apr.requested_by_type === "user.act_as") {
+    // Money actions proposed by AI run as the approving person (their own permission is checked). So do requests made
+    // by a platform administrator acting in the business (no membership of their own): the deciding member runs them.
     requester = approver
   } else if (apr.requested_by_type === "api_client") {
     const [client] = await tenants.listApiClients({ id: apr.requested_by_id }, { take: 1 })
     if (!client || client.status !== "active") throw new FouladError("forbidden", "Requesting client is no longer active")
+    if (client.expires_at && new Date(client.expires_at).getTime() < Date.now()) throw new FouladError("forbidden", "Requesting client has expired")
+    if (client.scopes?.pending?.kind === "activation") throw new FouladError("forbidden", "Requesting client is awaiting activation")
     const members = await tenants.listTenantMembers({ actor_type: "api_client", actor_id: client.id })
     requester = {
       type: "api_client", id: client.id, scopes: (client.scopes as any)?.scopes ?? [], platformAdmin: false,
@@ -285,9 +370,11 @@ export async function decideApproval(
     }
   } else {
     requester = await actorFromUser(container, apr.requested_by_id)
+    // A request made by a QA session (or a confined developer session) runs confined, exactly as it was made.
+    if (apr.requested_by_type === "user.qa" || apr.requested_by_type === "user.test") {
+      const { confineToTestBusinesses } = require("./app-auth")
+      requester = { ...(await confineToTestBusinesses(container, requester)), ...(apr.requested_by_type === "user.qa" ? { qaSession: true } : {}) }
+    }
   }
-  await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
-  const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
-  await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
-  return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+  return requester
 }

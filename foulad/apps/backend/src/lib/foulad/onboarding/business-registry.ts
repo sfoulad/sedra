@@ -2,6 +2,7 @@ import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { countryOf, getPolicy } from "./policy"
 import { kvIncr } from "./kv"
+import { isLocalDevelopment } from "../runtime-env"
 
 /**
  * Sedra Business Registry: provider-independent, on-demand lookups of official business registrations.
@@ -85,7 +86,7 @@ const TEST_FIXTURES: Record<string, Omit<RegistryRecord, "registration_number">[
     { branch_number: "2", name_en: "QA Multi Branch", name_ar: null, status: "active", status_label: "Active", registered_at: "2021-05-01", expires_at: "2027-05-01", legal_entity_type: "Individual Establishment", activities: [{ code: "4719", name: "Retail sale" }], address: "Muharraq", official_reference: "QA-9900003-2" },
   ],
 }
-const testRegistryEnabled = () => process.env.NODE_ENV !== "production" || process.env.SEDRA_TEST_REGISTRY === "1"
+const testRegistryEnabled = () => isLocalDevelopment() || process.env.SEDRA_TEST_REGISTRY === "1"
 registerRegistryProvider({
   id: "test_registry", name: "Sedra test registry (fictional data)", country: "bh", publicUrl: null, unitCost: 0,
   mode: () => "authorized_api",

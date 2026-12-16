@@ -708,6 +708,15 @@
           "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_booking_tenant_id_idempotency_key_unique\" ON \"foulad_booking\" (\"tenant_id\", \"idempotency_key\") WHERE idempotency_key IS NOT NULL AND deleted_at IS NULL"
         },
         {
+          "keyName": "IDX_foulad_booking_hold_expires_at",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_booking_hold_expires_at\" ON \"foulad_booking\" (\"hold_expires_at\") WHERE status = 'hold' AND deleted_at IS NULL"
+        },
+        {
           "keyName": "foulad_booking_pkey",
           "columnNames": [
             "id"

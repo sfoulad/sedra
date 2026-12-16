@@ -56,7 +56,7 @@ Then see [docs/local-development.md](docs/local-development.md).
 - [Devices / Foulad ATM](docs/devices.md) · [Mobile apps and FluxStore](docs/mobile.md) · [Business OS modules](docs/business-os.md)
 - [Database](docs/database.md) · [Environment variables](docs/environment.md) · [API](docs/api.md)
 - [Deployment](docs/deployment.md) · [Operational runbook](docs/runbook.md) · [Upstream sync](docs/upstream-sync.md)
-- [Railway free features & observability](docs/railway-observability.md) · [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Capability matrix](docs/capability-matrix.md)
+- [Railway free features & observability](docs/railway-observability.md) · [Cost report](docs/cost-report.md) · [Test results](docs/test-results.md) · [Production capability registry](docs/capability-matrix.md)
 - [Naming (Sedra)](docs/naming.md) · [Production readiness](docs/production-readiness.md) · [Known limitations](docs/limitations.md) · [ADRs](docs/adr/)
 
 ## License

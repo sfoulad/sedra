@@ -1,0 +1,1 @@
+Helpdesk H3: customers can claim and manage a platform username on the storefront account (`/sedra/customer/account/username`, `.../check`), and the customer party in a conversation carries it (`parties[].username`). Additive.

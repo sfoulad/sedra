@@ -1,4 +1,4 @@
-import { type Gateway, type GatewayStatus, type Mode, GatewayError, fixed, http, safeEqual, sha256 } from "./types"
+import { type Gateway, type GatewayStatus, type Mode, GatewayError, fixed, http, localStandIn, safeEqual, sha256 } from "./types"
 
 /**
  * CrediMax (Mastercard Gateway, Hosted Checkout), checked against the Mastercard Gateway API reference for
@@ -40,8 +40,8 @@ export function assertMerchantMode(creds: Record<string, string>, mode: Mode) {
   if (mode === "sandbox" && !test) throw new GatewayError("A sandbox CrediMax account needs a TEST merchant id (Mastercard Gateway test profile); this id would reach the live merchant", "invalid_credentials")
   if (mode === "live" && test) throw new GatewayError("A live CrediMax account cannot use a TEST merchant id", "invalid_credentials")
 }
-// Tests may point at a local stand-in (never in production).
-const root = (creds: Record<string, string>) => (process.env.NODE_ENV !== "production" && process.env.CREDIMAX_API_BASE ? process.env.CREDIMAX_API_BASE.replace(/\/$/, "") : `https://${host(creds)}`)
+// Tests may point at a local stand-in (loopback host, local development only; see localStandIn).
+const root = (creds: Record<string, string>) => localStandIn(process.env.CREDIMAX_API_BASE) ?? `https://${host(creds)}`
 // Every outbound call builds its URL here, so the sandbox/live merchant-id rule runs before any request.
 const base = (creds: Record<string, string>, mode: Mode) => {
   assertMerchantMode(creds, mode)

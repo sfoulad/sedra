@@ -7893,7 +7893,8 @@
     "$.definitions[].value": {
      "types": [
       "boolean",
-      "null"
+      "null",
+      "number"
      ],
      "required": false
     }
@@ -16268,7 +16269,7 @@
     }
    }
   },
-  "/sedra/app/website-address?address=fouladstore": {
+  "/sedra/app/website-address?address=admin": {
    "status": 200,
    "shape": {
     "$": {

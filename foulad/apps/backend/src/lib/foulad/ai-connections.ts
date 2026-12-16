@@ -1,11 +1,14 @@
 import crypto from "crypto"
+import { assertNotPermanentQa, isPermanentQaBusiness, PERMANENT_QA_REASON } from "./onboarding/qa-permanent"
+import { qaSessionMayRevoke } from "./onboarding/qa-suite-identity"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import { generateSecret } from "./keys"
-import { issueApiClient, listApiClients, revokeApiClient } from "./api-clients"
-import type { Actor } from "./authz"
+import { apiClientsOfTenants, issueApiClient, listAllRows } from "./api-clients"
+import { hasRole, type Actor } from "./authz"
+import { blockedTenantsForCredential, credentialUseRefused } from "./qa-scope"
 
 /**
  * Connecting an AI assistant (Claude or another MCP client) to ONE business, without anyone handling a token:
@@ -31,6 +34,7 @@ export const normalizeCode = (s: string) => String(s ?? "").toUpperCase().replac
 const CODE_TTL_MS = 10 * 60_000
 
 export async function createConnection(c: C, actor: Actor, tenantId: string, b: { name?: string; access: Access; expires_in_days?: number }) {
+  await require("./business-modules").assertFeature(c, tenantId, "ai_integrations", "External AI and integrations are not included in this business's plan")
   const a = ACCESS[b.access]
   const r = await issueApiClient(c, actor, { name: b.name || "AI assistant", kind: "ai_assistant", preset: a.preset as any, tenants: [{ tenant: tenantId, role: a.role as any }], expires_in_days: b.expires_in_days ?? 90 })
   // The issued key is discarded: the connection has no usable key until the code is redeemed.
@@ -44,8 +48,8 @@ export async function createConnection(c: C, actor: Actor, tenantId: string, b: 
     connect_code: code, code_expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString(), mcp_url: MCP_URL,
     steps: [
       { en: "In Claude, open Settings > Connectors > Add custom connector.", ar: "في Claude افتح الإعدادات > الموصلات > إضافة موصل مخصص." },
-      { en: `Name it Sedra and paste ${MCP_URL}`, ar: `سمّه سدرة والصق ${MCP_URL}` },
-      { en: "Choose Connect. On the Sedra page, enter this code.", ar: "اختر اتصال، وفي صفحة سدرة أدخل هذا الرمز." },
+      { en: `Name it Sedra and paste ${MCP_URL}`, ar: `سمّه سيدرا والصق ${MCP_URL}` },
+      { en: "Choose Connect. On the Sedra page, enter this code.", ar: "اختر اتصال، وفي صفحة سيدرا أدخل هذا الرمز." },
     ],
   }
 }
@@ -61,6 +65,10 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   const [cl] = await svc.listApiClients({ id: rows[0].id }, { take: 1 })
   const conn = cl.scopes?.connect
   if (!conn || new Date(conn.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "This connect code expired. Create a new one in the Sedra app.", { reason: "expired" })
+  // QA scope (qa-scope.ts): a test credential's code is never redeemed for a business outside the permanent QA list.
+  const seatIds = (await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 100 })).map((m: any) => m.tenant_id)
+  const blocked = await blockedTenantsForCredential(c, cl, seatIds)
+  if (blocked.length) throw await credentialUseRefused(c, { type: "api_client", id: cl.id }, blocked[0], "connect_code.redeem", { blocked: blocked.length })
   const secret = generateSecret("ai")
   const { connect: _c, ...rest } = cl.scopes ?? {}
   // connect: null explicitly (JSON updates merge keys), so the code can never be used again.
@@ -70,34 +78,79 @@ export async function redeemConnectCode(c: C, code: string, clientName?: string)
   return { token: secret.token, api_client_id: cl.id, tenant: t ? { handle: t.handle, name: t.name } : null }
 }
 
+/**
+ * The AI connections of one business, newest first: every one of them, however many clients exist platform-wide.
+ * Compatibility (Sedra for iOS, builds 12 and 13): every earlier key keeps its type; `access` stays the access key
+ * string; `status` keeps its values. An OAuth approval whose code was not exchanged yet is left out (see below).
+ * Richer data lives under additive keys: `lifecycle`,
+ * `access_detail`, `permissions`, `group_key`, `authorized_by_me`, `metadata_host`.
+ */
 export async function listConnections(c: C, actor: Actor, tenantId: string) {
-  const all = await listApiClients(c, actor, {})
-  const svc = c.resolve(TENANT_MODULE)
-  const out: any[] = []
-  for (const x of all.filter((x: any) => x.kind === "ai_assistant" && x.tenants.some((m: any) => m.tenant_id === tenantId))) {
-    const [raw] = await svc.listApiClients({ id: x.id }, { take: 1 })
-    const pending = raw?.scopes?.connect
-    out.push({
-      id: x.id, name: x.name, client_name: raw?.scopes?.connected?.client ?? null, kind: raw?.scopes?.connected || pending ? "oauth" : "api_key",
-      access: raw?.scopes?.connected?.access ?? pending?.access ?? null, role: x.tenants.find((m: any) => m.tenant_id === tenantId)?.role, scopes: x.scopes,
-      status: x.status === "revoked" ? "revoked" : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant") : x.expires_at && new Date(x.expires_at).getTime() < Date.now() ? "expired" : "active",
-      connected_at: raw?.scopes?.connected?.at ?? null, last_used_at: x.last_used_at, expires_at: x.expires_at, created_at: x.created_at,
+  if (!hasRole(actor, tenantId, "owner")) return []
+  const { SCOPE_INFO, groupKey, isPendingConnection } = require("./ai-authorization")
+  const { clients, members } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant" })
+  const iso = (d: any) => (d ? new Date(d).toISOString() : null)
+  // An OAuth approval that was never activated is not a connection: still waiting for the code exchange (the apps'
+  // only waiting state reads "Waiting for sign-in", a connect code; APL-182), withdrawn because the choices changed,
+  // or expired. Such rows are left out, so abandoned flows add no visible "revoked" rows; the audit log keeps them.
+  return clients.filter((raw: any) => !isPendingConnection(raw)).map((raw: any) => {
+    const pending = raw.scopes?.connect
+    const connected = raw.scopes?.connected
+    const expired = !!raw.expires_at && new Date(raw.expires_at).getTime() < Date.now()
+    const status = raw.status === "revoked" ? "revoked"
+      : pending ? (new Date(pending.expires_at).getTime() < Date.now() ? "code_expired" : "waiting_for_assistant")
+      : expired ? "expired" : "active"
+    const lifecycle = status === "waiting_for_assistant" ? "pending" : status === "code_expired" ? "expired" : status
+    const accessKey: Access | null = connected?.access ?? pending?.access ?? null
+    const scopes: string[] = raw.scopes?.scopes ?? []
+    return {
+      id: raw.id, name: raw.name ?? null, client_name: connected?.client ?? null, kind: connected || pending ? "oauth" : "api_key",
+      access: accessKey, role: members.find((m: any) => m.actor_id === raw.id && m.tenant_id === tenantId)?.role ?? null, scopes,
+      status,
+      connected_at: connected?.at ?? null, last_used_at: iso(raw.last_used_at), expires_at: iso(raw.expires_at), created_at: iso(raw.created_at),
       // Additive (OAuth login & consent): how it was authorized, by whom, and the assistant's platform.
-      method: raw?.scopes?.connected?.method ?? (raw?.scopes?.connected ? "connect_code" : pending ? "connect_code" : "api_key"),
+      method: connected?.method ?? (connected ? "connect_code" : pending ? "connect_code" : "api_key"),
       // Records from before identity verification derived the platform from the redirect host alone: not shown.
-      platform: raw?.scopes?.connected?.identity === "verified_domain" ? raw.scopes.connected.verified_platform ?? null : null, redirect_host: raw?.scopes?.connected?.redirect_host ?? null,
+      platform: connected?.identity === "verified_domain" ? connected.verified_platform ?? null : null, redirect_host: connected?.redirect_host ?? null,
       // Additive: verified only for Client ID Metadata Document clients; older records count as unverified.
-      identity: raw?.scopes?.connected?.identity ?? "unverified", verified_domain: raw?.scopes?.connected?.verified_domain ?? null,
-      authorized_by: raw?.scopes?.connected?.authorized_by ?? null,
-    })
-  }
-  return out
+      identity: connected?.identity ?? "unverified", verified_domain: connected?.verified_domain ?? null, metadata_host: connected?.metadata_host ?? null,
+      authorized_by: connected?.authorized_by ?? null,
+      // Additive (connection management): normalized state, the access level and permissions in words, and the
+      // assistant group (client_id + redirect host) so apps can show "connected N times" and spot duplicates.
+      lifecycle,
+      access_detail: accessKey && ACCESS[accessKey] ? { key: accessKey, role: ACCESS[accessKey].role, label: ACCESS[accessKey].label } : null,
+      permissions: scopes.filter((x) => SCOPE_INFO[x]).map((x) => ({ scope: x, en: SCOPE_INFO[x].en, ar: SCOPE_INFO[x].ar, group: SCOPE_INFO[x].group })),
+      group_key: groupKey(connected?.client_id ?? null, connected?.redirect_host ?? null),
+      authorized_by_me: !!connected?.authorized_by && connected.authorized_by === actor.id,
+    }
+  })
 }
 
+/**
+ * Disconnects one AI connection from this business: checked by its seat in the business and the caller's owner role.
+ * When the connection also serves other businesses, only this business's seat is removed (`detached: true`).
+ */
 export async function revokeConnection(c: C, actor: Actor, tenantId: string, id: string) {
-  const list = await listConnections(c, actor, tenantId)
-  if (!list.some((x) => x.id === id)) throw new FouladError("not_found", "Connection not found")
-  return revokeApiClient(c, actor, id)
+  if (!hasRole(actor, tenantId, "owner")) throw new FouladError("not_found", "Connection not found")
+  const svc = c.resolve(TENANT_MODULE)
+  const [seat] = await svc.listTenantMembers({ actor_type: "api_client", actor_id: id, tenant_id: tenantId }, { take: 1 })
+  const [cl] = seat ? await svc.listApiClients({ id, kind: "ai_assistant" }, { take: 1 }) : []
+  if (!cl) throw new FouladError("not_found", "Connection not found")
+  // A QA session (QA secret) cannot disconnect a permanent QA business's connection, except one issued by a QA suite
+  // identity (qa-sedra-suite-*) or by this same QA session (as revokeApiClient). Normal owners and platform admins can.
+  if (actor.qaSession && !actor.platformAdmin && !(await qaSessionMayRevoke(c, actor, cl))) {
+    const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+    await assertNotPermanentQa(c, t ?? { id: tenantId }, "api_client.revoke", `user.qa:${actor.id}`)
+  }
+  // A connection that also serves other businesses loses only this business (as in revokeConnectionsAuthorizedBy):
+  // one business's owner cannot disconnect another business's assistant.
+  const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
+  if (cl.status !== "revoked" && seats.some((m: any) => m.tenant_id !== tenantId)) {
+    await svc.deleteTenantMembers(seats.filter((m: any) => m.tenant_id === tenantId).map((m: any) => m.id))
+    return { id: cl.id, status: "revoked" as const, detached: true }
+  }
+  if (cl.status !== "revoked") await svc.updateApiClients({ id: cl.id, status: "revoked" })
+  return { id: cl.id, status: "revoked" as const }
 }
 
 export type AuthorizerChange = "member_removed" | "owner_role_removed" | "account_deleted"
@@ -115,16 +168,31 @@ export function losesAuthorizerRight(previousRole: string | null | undefined, ne
  * A connection that serves only this business is revoked; one that also serves other businesses loses only this
  * business. Audited and the remaining owners are notified. Never throws into the caller's change.
  */
-export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange) {
-  const out = { revoked: [] as string[], detached: [] as string[] }
+export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange, actor?: Actor) {
+  const out: { revoked: string[]; detached: string[]; skipped?: string[] } = { revoked: [], detached: [] }
   try {
     const svc = c.resolve(TENANT_MODULE)
-    const members = await svc.listTenantMembers({ actor_type: "api_client", tenant_id: tenantId }, { take: 2000 })
-    if (!members.length) return out
-    const clients = await svc.listApiClients({ id: members.map((m: any) => m.actor_id), kind: "ai_assistant", status: "active" }, { take: 2000 })
-    const theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    const { clients } = await apiClientsOfTenants(c, [tenantId], { kind: "ai_assistant", status: "active" })
+    let theirs = clients.filter((cl: any) => cl.scopes?.connected?.authorized_by === userId || cl.created_by === userId)
+    // A QA session changing a permanent QA business's team (member removal, role change) does not stop connections
+    // others rely on: only clients issued by a QA suite identity or by this same QA session are revoked; the rest stay
+    // active and are audited.
+    // Real owners and platform admins keep the normal behaviour.
+    if (theirs.length && actor?.qaSession && !actor.platformAdmin) {
+      const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+      if (isPermanentQaBusiness(t ?? { id: tenantId })) {
+        const keep: any[] = []
+        const allowed: any[] = []
+        for (const cl of theirs) ((await qaSessionMayRevoke(c, actor, cl)) ? allowed : keep).push(cl)
+        if (keep.length) {
+          out.skipped = keep.map((cl: any) => cl.id)
+          await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: `user.qa:${actor.id}`, tenant_id: tenantId, capability: "qa.permanent_business.revocation_skipped", action_class: "sensitive", status: "denied", channel: "app.qa", input_redacted: { user_id: userId, reason, handle: t?.handle ?? null, kept_active: out.skipped, why: PERMANENT_QA_REASON }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
+        }
+        theirs = allowed
+      }
+    }
     for (const cl of theirs) {
-      const seats = await svc.listTenantMembers({ actor_type: "api_client", actor_id: cl.id }, { take: 100 })
+      const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
       const here = seats.filter((m: any) => m.tenant_id === tenantId)
       if (seats.length > here.length) {
         if (here.length) await svc.deleteTenantMembers(here.map((m: any) => m.id))

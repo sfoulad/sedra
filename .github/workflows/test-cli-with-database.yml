@@ -1,6 +1,13 @@
 name: CLI Pipeline
 on:
   pull_request:
+    # Sedra: runs only for upstream code and dependency changes (upstream syncs, dependency bumps), not for every PR.
+    # Not a required check and not part of ci-required. See foulad/docs/upstream-sync.md.
+    paths:
+      - "packages/**"
+      - "yarn.lock"
+      - "package.json"
+      - ".github/workflows/test-cli-with-database.yml"
 
 jobs:
   test-cli-with-database:

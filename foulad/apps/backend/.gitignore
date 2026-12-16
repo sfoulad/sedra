@@ -9,3 +9,4 @@ static
 .seed-secrets*.json
 *.log
 coverage
+.sedra-local-seed-complete

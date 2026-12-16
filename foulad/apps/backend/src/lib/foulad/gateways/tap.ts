@@ -1,5 +1,5 @@
 import crypto from "crypto"
-import { type Gateway, type GatewayStatus, type Mode, GatewayError, fixed, http, safeEqual } from "./types"
+import { type Gateway, type GatewayStatus, type Mode, GatewayError, fixed, http, localStandIn, safeEqual } from "./types"
 
 /**
  * Tap Payments (https://developers.tap.company), checked against Tap's public API reference and Tap's own
@@ -18,8 +18,8 @@ import { type Gateway, type GatewayStatus, type Mode, GatewayError, fixed, http,
  * - One API host for both environments; sk_test_ keys are sandbox and sk_live_ keys are live.
  * Status: aligned with the public documentation; pending confirmation with Tap test keys.
  */
-// Local stand-in only outside production: in production credentials always go to Tap.
-const BASE = () => (process.env.NODE_ENV !== "production" && process.env.TAP_API_URL ? process.env.TAP_API_URL : "https://api.tap.company").replace(/\/$/, "")
+// Local stand-in only (loopback host, local development): otherwise credentials always go to Tap.
+const BASE = () => localStandIn(process.env.TAP_API_URL) ?? "https://api.tap.company"
 const auth = (creds: Record<string, string>) => ({ authorization: `Bearer ${creds.secret_key}`, "content-type": "application/json", accept: "application/json" })
 
 /** Tap charge statuses (API reference, "Post Payment Response Details") plus AUTHORIZED for authorizations. */
