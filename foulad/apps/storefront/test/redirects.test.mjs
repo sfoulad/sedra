@@ -46,6 +46,7 @@ before(async () => {
     const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } })
     if (u.pathname === "/store/sedra/tenant") return json({ tenant: { name: "Test", default_locale: "en", region_id: "reg_1", currency_code: "bhd" } })
     if (u.pathname === "/store/sedra/site") return json({ site: null })
+    if (u.pathname === "/store/sedra/storefront-state") return json({ state: { state: "live", can_transact: true, cache_version: null, live_version: "lv" } })
     if (u.pathname === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
     if (u.pathname === "/auth/customer/emailpass/register" || u.pathname === "/auth/customer/emailpass") return json({ token: "tok_test" })
     if (u.pathname === "/sedra/sites/resolve") return json(u.searchParams.get("address") === "shop" ? { publishable_key: "pk_shop", address: "shop", redirect_to: null } : null)

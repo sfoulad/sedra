@@ -43,8 +43,10 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
   with a customer token or a `preview`/`cart_id` parameter, and never on cart, checkout, account or order pages or
   any POST (those read everything live, tenant included): tenant (30 s fresh: it carries Core's `cache_version`), site
   (60 s, never revalidated in the background), categories (120 s), product lists and product by handle (30 s),
-  delivery options (60 s), site resolution (60 s). Once the tenant is known, reads are keyed with its `cache_version`
-  too. The cached delivery list is for
+  delivery options (60 s), site resolution (60 s). These copies are **not authoritative for whether the site is public**:
+  every page render first reads Core's live state (see "Live publication gate" below) and keys the render's reads with its
+  live version, so a change of publication, suspension or the commercial lock is a different key (a fresh read) on the
+  very next request, not after the window. With the HTML cache on, reads are keyed with the gate's `cache_version`. The cached delivery list is for
   display only: the checkout POST handlers read delivery options live (`deliveryOptionsLive()`, no cache, no stale
   copy), so an option the business just disabled is refused. After the fresh window a copy
   is served once more while it refreshes in the background (same length again, except the site and the verification
@@ -96,6 +98,68 @@ Code: `apps/storefront/src/edge.ts` (cache, timings), `src/medusa.ts` (Store cli
 - **After deploy, check `cache_hit` per host.** The Cache API is a no-op on `workers.dev`, and its behaviour on custom
   domains and on `sedra.one/<address>` (reached through a service binding) should be confirmed from the logs:
   `cache_hit` should be above zero on repeated views of the same page in one colo.
+### Live publication gate (every page render, no flag)
+
+Code: `apps/storefront/src/publication-gate.ts` (middleware), `Store.gate()` in `src/medusa.ts`, and Core's
+`apps/backend/src/lib/foulad/storefront-state.ts` with the route `GET /store/sedra/storefront-state`
+(`store/foulad/storefront-state/route.ts`; both paths). Owner decisions of 2026-12-16 on PR 365: the Worker's cached site and
+tenant reads do not decide whether a site is public; Core's live state does.
+
+**Guarantee.** Every storefront page render (GET or HEAD of a page route, the 404 page and `/sitemap.xml` included) makes
+one live read of Core's storefront state before it renders or serves anything, **independently of `HTML_CACHE` and
+`EDGE_CACHE`**. So:
+
+- *Unpublishing* (`website.unpublish`) and *suspension* of the business take the storefront offline on the **very next
+  request**: the store-offline 503 (`Retry-After`, `no-store`, noindex; `offline.tsx`). No cached tenant, site or stored
+  HTML page, and no stale-if-error copy, can override it. (Exceptions by design, below: account, order and payment-return
+  pages, and a preview Core accepts.)
+- *Unknown* publication state **fails closed**: Core down or slow (2 s limit), any 5xx, 429, 403 (suspended), 404 (an old
+  Core without the route), a malformed or incomplete answer, an unknown state, a missing `live_version`: the store-offline
+  503 (`Retry-After: 60`), never stale content.
+- A *commercial lock* (`can_transact: false`: verification suspended, revoked, expired, not verified) blocks checkout and
+  commercial transactions (Core enforces it on carts, payments and bookings) but **does not take the public site
+  offline**. The gate only guarantees that the lock is current.
+- Prices, stock and checkout eligibility stay live: the gate adds to, and does not replace, the live stock read, the
+  checkout POST handlers' live delivery read and Core's own checks on every cart and checkout call.
+- `never_published`: rendered as before with every read live (there is no published site to hide).
+
+**How.** The state is `{ state, can_transact, cache_version, live_version }`. `live_version` is a hash of exactly the live
+parts (publication, lock, business status). The Worker keys its cached tenant, site, verification, categories, products
+and delivery reads with it (with the HTML cache on, with `cache_version`, which includes it), so after any change those
+reads are fresh at once while unchanged ones stay cached. The gate answer itself is never cached at the edge or in the
+isolate, never served stale on error (no edge rule), carries no signed shopper IP and is read at most once per request
+(the per-request memo; nothing is kept across requests). Without `HTML_CACHE=1` the Worker sends `?stamp=0` and Core skips
+the catalog stamp and the website URL, so the read is the cheap form.
+
+**Which requests.** Gated: GET and HEAD of page routes (home, products, product, pages, search, cart, checkout, order,
+account, sign-in, 404 page, sitemap). Not gated, no Core call at all: `/health`, `/robots.txt`, `/lang/<l>`, file requests
+by extension (`.ico .png .jpg .svg .css .js .map .txt .json .woff2` ...: tiny 404), `/_sedra/*`. POSTs (cart, checkout,
+sign-in) are not gated in the Worker: Core enforces publication, suspension and the lock on each of them, and their
+responses are redirects to gated pages. `/sitemap.xml` is gated because it renders the business's catalog.
+
+**Exceptions to the offline page for an unpublished site** (unchanged behaviour, kept on purpose): `offlineExempt` paths
+(account, order status, payment return, language switch), so customers can still follow orders; and a preview or private
+QA link, where Core's own site read decides: the draft shows only when Core accepts the token (`mode: "preview"`), any
+other answer is the 503. An unreadable gate closes these paths too.
+
+**Cost of the extra Core read.** One gate read per page view (not per asset, not per POST). Before this change a page view
+that hit the edge copies cost Core nothing; now Core load is linear in page views. Each read, without the HTML cache, is
+four unique-key lookups (sales channel to business, business row by primary key, website row by `tenant_id`, verification
+row by `tenant_id`; the enforcement policy has its 15 s process memo) run as two sequential steps and two parallel ones, no
+stamp. Requests for the same storefront that overlap in one Core process share one computation (single flight,
+including the business lookup), so a burst costs one set of lookups. Illustration, not a measurement: 50 page views a
+second across all storefronts is at most 50 gate reads and about 200 point lookups a second on Core. Bounds, all failing
+closed: 1.5 s computation limit (503 `unavailable`, reason `storefront_state_timeout`), at most 64 concurrent computations
+per Core process (503 `unavailable`, reason `storefront_state_busy`; 64 distinct storefronts at once, so normal load never
+reaches it), and no per-IP limit (the read is unsigned, so all shoppers share the Worker's address; 429 is never an
+expected answer). The Worker adds one serial Core round trip to each page render (Core is near the Worker through Smart
+Placement); this latency was not measured here. A Core outage now shows the 503 on public pages, where fresh edge copies
+used to cover it: that is the fail-closed choice.
+
+**Deploy order.** The route exists only in the Core that contains this change. A Worker deployed before Core has it
+answers 404 to the gate and takes its storefront offline (fail closed). Deploy Core first, check the route (`GET
+/store/sedra/storefront-state` with a publishable key answers 200 `{ "state": ... }`), then the Workers. See the runbook.
+
 ### Anonymous HTML cache (AR-03 phase B, development only)
 
 Code: `apps/storefront/src/html-cache.ts` (rules, key, middleware) and
@@ -121,28 +185,14 @@ with its own review.
   links are built from the request origin (or the website URL, which is in `cache_version`) and the raw path and
   query, so every input they use is in the key. Nothing is shared across businesses, domains, addresses, schemes,
   ports, locales or deploys.
-- **Publication gate (owner decision 2026-12-16: no stored copy of an unpublished, suspended or locked site).** A
-  cached page is never served on the strength of a version that could be old. For every cacheable request, hit or miss,
-  the Worker first makes **one live read** of Core's `GET /store/sedra/storefront-state` (never cached at the edge or
-  in the isolate, never served stale on error, no per-IP signature). Only if it answers `live` and `can_transact: true`
-  with a `cache_version` is a stored page looked at, served or written:
-  - *unreadable* (Core down or slow, 429, 403, an old Core without the route, a malformed or partial answer):
-    **fail closed**, the store-offline 503 (`Retry-After: 60`), no stored page, nothing stored;
-  - *suspended business*: Core answers 403 (`storeTenant`), so it is the unreadable case: the 503;
-  - *unpublished* (`website.unpublish`): every read of the request is live and the answer is the store-offline 503
-    of the business (`offline.tsx`); if the render does not end in that 503 (a failed site read), the middleware replaces
-    it with the 503 itself. Never stored, never replaced by a stored page (`c.get("storeOffline")`);
-  - *never published*, a *commercial lock* (`can_transact: false`: verification suspended, revoked, expired, not
-    verified) or *no version*: rendered as without the cache, never served from or stored in it. A lock does not take
-    the site offline today (it blocks checkout, payments and bookings), so these stay 200 pages, exactly as with the flag
-    off; the gate guarantees only that no stored copy answers them. Whether a lock should also take the site offline is
-    an open owner decision;
-  - a stale-if-error replacement needs the same gate to have passed on that request, so it is never used for an
-    unpublished, suspended, locked or unreadable site, nor in place of the store-offline 503.
-  Cost: one extra Core read per cacheable page view (a hit no longer avoids Core entirely). Core answers it from a few
-  small indexed reads (website row, verification row and policy, business row) plus the stamp memo, with single flight
-  per business and process.
-- **Invalidation.** `cache_version` now comes from the gate read, not from the edge-cached tenant. It is a hash of the
+- **Publication gate.** The live gate above runs first, with or without this cache. A stored page is looked at, served
+  or written only if it answered `live`, `can_transact: true` and a `cache_version`; a locked, never published or
+  versionless site is rendered as without the cache and never served from or stored in it; an unpublished or unreadable
+  one is the store-offline 503 (never stored, never replaced by a stored page, `c.get("storeOffline")`). A
+  stale-if-error replacement needs the gate to have passed on that request, so it is never used for an unpublished,
+  suspended, locked or unreadable site, nor in place of the store-offline 503. With the cache the gate asks Core for the
+  stamp too (no `?stamp=0`), so a hit costs exactly that one live read.
+- **Invalidation.** `cache_version` comes from the gate read, not from the edge-cached tenant. It is a hash of the
   stamp (below), the public website URL (primary domain), the publication state and version of the website, the
   commercial state (can transact, reason, verification status) and the business status, **the last three read live on
   every call** (not memoised). The stamp covers the business record (settings, theme, content, checkout policy), the published website,
@@ -176,17 +226,16 @@ with its own review.
     one signed bucket, but a tenant read reaches Core only when the edge copy is missing or being refreshed (at most
     about 2 a minute per Worker location and business) and on cart, checkout, account and order pages and every POST
     (live reads): see "Core load" below. The live state read of the HTML cache is not signed, so it never spends that bucket.
-  - GET /store/sedra/storefront-state has no per-IP limit (it runs once per cacheable page view when `HTML_CACHE=1`);
-    it is bounded by single flight per business and process, the stamp's memo, concurrency cap and statement timeout.
-- **Core load.** With `HTML_CACHE` unset (every deployment today) the only change is the tenant edge window, 60 s fresh +
-  60 s background refresh to 30 s + 30 s: a business's tenant is fetched from Core at most once per 30 s per Worker
-  location and key instead of once per 60 s, so tenant reads roughly double (at most 2 per minute per location and
-  business, was 1), and each tenant read now runs the stamp (memoised 10 s per business and process, at most 2 at a
-  time, 1.5 s statement timeout; null when it times out) plus the website URL read. Estimate for N businesses seen from L
-  Worker locations: at most N x L x 2 tenant reads per minute (was N x L); stamp computations at most 6 per minute per
-  business per process whatever the traffic. No extra queries for pages. With `HTML_CACHE=1`, add one state read per
-  cacheable page view (the cost of never serving an old publication state): at most the site's cacheable page views per
-  second, each a handful of indexed reads, collapsed per business and process by single flight.
+  - GET /store/sedra/storefront-state has no per-IP limit (it runs once per page view, see "Live publication gate");
+    it is bounded by single flight per business and process, a 1.5 s limit and a per-process cap of 64 (both 503, fail
+    closed), and, with the stamp, the stamp's memo, concurrency cap and statement timeout.
+- **Core load.** Two additions, both in Core's tenant and state reads. (1) The tenant edge window is 30 s fresh + 30 s
+  background refresh (was 60 s + 60 s): a business's tenant is fetched at most 2 times a minute per Worker location and
+  key (was 1), and each tenant read runs the stamp (memoised 10 s per business and process, at most 2 at a time, 1.5 s
+  statement timeout; null when it times out) plus the website URL read. At most N x L x 2 tenant reads per minute for N
+  businesses seen from L Worker locations (was N x L); stamp computations at most 6 per minute per business per process.
+  (2) One live gate read per page view, with or without `HTML_CACHE` (see "Live publication gate" for its cost and
+  bounds); with the HTML cache it also carries the stamp, which stays memoised for 10 s.
 - **Freshness.** Pages are fresh for 30 s and are then rendered again: no stale-while-revalidate for HTML. What the
   key does not cover is bounded by the reads' own windows (campaign overlay and verification badge 60 s, delivery
   options 60 s): up to 90 s.
@@ -208,27 +257,21 @@ with its own review.
   - Pages that set a cookie or carry `private` / `no-store` are never stored. A page rendered while any Core read
     failed, or from a stale-if-error Core answer, is not stored either, so staleness cannot chain past the hour.
 - **Worst-case staleness.**
-  - *As first reviewed (version from the edge-cached tenant), corrected:* about **100 s**, not 30 + 60 s: HTML fresh
-    30 s + tenant edge copy 30 s fresh + 30 s background refresh + Core's 10 s stamp memo. That bound would have let an
-    unpublished or suspended site answer 200 from a stored page for up to about 100 s. **The owner rejected that exposure
-    (2026-12-16)** and it is prevented by design, not by shortening windows: the version that keys a stored page comes
-    from the live gate read made on every request (publication, suspension and commercial lock take effect on the very
-    next request, 0 s; nothing is read from a stored page without that answer), and an unreadable answer fails closed.
-  - Now, with `HTML_CACHE=1`: publication, suspension, commercial lock: **next request**. Prices, merchant stock changes,
-    catalog, images, options, categories, website, domain, business settings: **up to 10 s** (Core's stamp memo; a
-    business-record change skips it), then new keys everywhere, rendered from live data. Pages that show prices or stock
-    (home, product list, product page) read live stock and are never stored.
-  - Not in the version: stock reserved by orders (stock is read live anyway), delivery options, payment methods, the
-    verification badge and booking services shown in sections, the campaign overlay: **90 s** (page 30 s plus the read's
-    60 s window). Checkout always reads delivery options live.
-  - **Unchanged by this work, flag off (open against owner condition 2):** pages not served from the HTML cache render from
-    the Worker's edge reads, which are older than Core: the site read (60 s, predates this change) shows an unpublish within
-    about 60 s, and the tenant read (30 s + 30 s now, was 60 s + 60 s) shows a suspension or policy change within about 60 s.
-    The offline page appears at the end of that window, not at once. Closing it for the uncached path needs a decision
-    (for example reading the live state on every request, with the load that implies); it is not part of this PR.
+  - *Publication, suspension, commercial lock:* **next request**, with or without `HTML_CACHE`: the live gate decides, and
+    the cached tenant, site and stored pages are keyed by its version or bypassed.
+    The only reuse is Core's single flight: a request can share a computation that started before an unpublish committed,
+    which is bounded by one in-flight read (at most the 1.5 s limit, normally milliseconds), never a stored answer.
+  - *Prices, merchant stock changes, catalog, images, options, categories, website, domain, business settings* (HTML cache
+    on): **up to 10 s** (Core's stamp memo; a business-record change skips it), then new keys everywhere, rendered from
+    live data. Pages that show prices or stock (home, product list, product page) read live stock and are never stored.
+    With the HTML cache off these reads keep their own edge windows (products 30 s + 30 s, categories 120 s + 120 s).
+  - *Not in any version:* stock reserved by orders (stock is read live anyway), delivery options, payment methods, the
+    verification badge and booking services shown in sections, the campaign overlay: **90 s** with the HTML cache (page
+    30 s plus the read's 60 s window); the site read's 60 s and the badge's 60 s without it. None of these decides whether
+    the site is public. Checkout always reads delivery options live.
   - During a Core outage: categories and site resolution reads up to 1 hour after their revalidation window (site
-    resolution 15 minutes); never prices, stock, the tenant, the site, checkout, payment, customer or personal data. With
-    `HTML_CACHE=1` an outage that makes the gate unreadable gives the 503, not a stored page.
+    resolution 15 minutes); never prices, stock, the tenant, the site, checkout, payment, customer or personal data. An
+    outage that makes the gate unreadable gives the store-offline 503, never a stored or stale page.
 - **Headers.** Shoppers always receive `Cache-Control: private, no-store` and `Vary: Cookie` for HTML, so no browser
   or proxy shares a page between people; the Worker's keyed cache is the only shared layer. `Server-Timing` has
   `html;desc="hit|miss|stale|stale-if-error|bypass"` (debug requests only, like all Server-Timing); the log line has `html` and `html_reason`.

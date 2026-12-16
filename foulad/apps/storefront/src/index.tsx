@@ -6,6 +6,7 @@ import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
 import { Obs, isPrivatePage, routeOf, staleIfErrorRequest } from "./edge"
 import { CLIENT_HEADERS, htmlCache } from "./html-cache"
+import { gateOf, publicationGate } from "./publication-gate"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, num, fmt, asciiDigits, numeralsOf, numeralsStore, type Locale } from "./i18n"
@@ -93,12 +94,17 @@ app.use("*", async (c, next) => {
   console.log(JSON.stringify({ msg: "storefront.session_ended", reason: rejected.reason }))
 })
 
-// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts.
+// Live publication gate: one live read of Core's storefront state before ANY page is rendered or served, whatever HTML_CACHE
+// says (publication-gate.ts). The state of the website could not be established: the store-offline page without business
+// details (fail closed).
+const failClosed = (c: C) => offlinePage(c, new StoreOffline(requestLocale(c), null, {}), "60")
+app.use("*", publicationGate({ store: (c) => storeOf(c), failClosed }))
+
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts. It runs after the gate and only ever
+// serves or stores a page the gate says is live.
 app.use("*", htmlCache({
-  store: (c) => storeOf(c),
   refetch: (req, env, ctx) => app.fetch(req, env, ctx),
-  // The state of the website could not be established: the store-offline page without business details (fail closed).
-  failClosed: (c) => offlinePage(c, new StoreOffline(requestLocale(c), null, {}), "60"),
+  failClosed,
 }))
 
 /** The language of a request before the tenant is known: ?lang, the language cookie, else English. */
@@ -195,6 +201,8 @@ async function context(c: C) {
   if (url.searchParams.get("added") === "1") ctx.added = true
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
+  // The live gate (publication-gate.ts) is the authority: unpublished there, and no preview Core accepted for this request.
+  if (gateOf(c)?.state === "unpublished" && site?.mode !== "preview" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any)?.unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
   return { store, ctx }
 }

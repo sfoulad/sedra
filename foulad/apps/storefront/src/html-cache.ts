@@ -11,14 +11,12 @@
  * Account, cart, checkout, order, sign-in, language switch, search results (`q`), previews and every other route are
  * never cached, because they are not on the allow-list.
  *
- * Publication gate (owner decision 2026-12-16: no stored copy of an unpublished, suspended or locked site, ever): every
- * cacheable request, hit or miss, first makes ONE live read of Core's GET /store/sedra/storefront-state (never cached, never
- * stale, see Store.gate), before any stored page is looked at. Nothing is served from or written to the cache unless that
- * read says the website is live and the business may transact:
+ * Publication gate (owner decisions 2026-12-16): the live gate of publication-gate.ts runs for every page render BEFORE this
+ * middleware, with or without this cache: one live, uncached read of Core's GET /store/sedra/storefront-state. Nothing is
+ * served from or written to the cache unless that read says the website is live and the business may transact:
  * - unreadable (Core down, timeout, 403 for a suspended business, 429, an old Core without the route, a malformed answer):
- *   FAIL CLOSED, the store-offline 503 (deps.failClosed), no stored copy;
- * - `unpublished`: all reads of this request are live and the page is the store-offline 503; a render that does not end in
- *   that 503 is replaced by it, so the site read's own failure cannot turn it into a 200;
+ *   FAIL CLOSED, the store-offline 503 (publication-gate.ts), no stored copy;
+ * - `unpublished`: the store-offline 503 (all reads live), never a stored page;
  * - `never_published`, or a commercial lock (`can_transact: false`): rendered as without the cache (the lock does not take
  *   the site offline, it blocks checkout), but never served from or stored in the cache;
  * - no `cache_version` (stamp failed): not cached, rendered as without the cache.
@@ -48,8 +46,12 @@
  * A page rendered with a live stock read (product lists, product pages) is never stored: availability is never stale.
  */
 import type { MiddlewareHandler } from "hono"
+import { gateOf, isStoreOffline } from "./publication-gate"
 import { Obs, STALE_IF_ERROR_S, staleEligibleCall, staleIfErrorRequest } from "./edge"
 import type { Env, KeyHints } from "./medusa"
+
+export { parseGate, isStoreOffline } from "./publication-gate"
+export type { Gate } from "./publication-gate"
 
 /**
  * Seconds a page is fresh. No stale-while-revalidate for HTML. Publication, lock, catalog, price and stock changes are
@@ -186,35 +188,18 @@ export function ageState(e: HtmlEntry, now: number): "fresh" | "stale" | "expire
 /** What shoppers receive for any page, cached or not: no shared cache may store it; the content varies by cookie. */
 export const CLIENT_HEADERS = { "cache-control": "private, no-store", vary: "Cookie" }
 
-/** What Core's live storefront-state read must answer; anything else is an unreadable state. */
-export type Gate = { state: "live" | "unpublished" | "never_published"; can_transact: boolean; cache_version: string | null }
-
-/** Strict reading of the gate: null (unreadable, fail closed) unless every field is exactly what Core documents. */
-export function parseGate(raw: any): Gate | null {
-  if (!raw || typeof raw !== "object") return null
-  const { state, can_transact, cache_version } = raw
-  if (state !== "live" && state !== "unpublished" && state !== "never_published") return null
-  if (typeof can_transact !== "boolean") return null
-  if (cache_version !== null && (typeof cache_version !== "string" || !cache_version)) return null
-  return { state, can_transact, cache_version }
-}
-
-type Store = { gate(): Promise<any>; hints?: KeyHints; live?: boolean }
 type HtmlCacheDeps = {
-  /** The request's Store client (shared with the page). */
-  store: (c: any) => Store
   /** Renders the same request again (background refresh). */
   refetch: (req: Request, env: Env, ctx: any) => Response | Promise<Response>
-  /** The store-offline 503 (offline.tsx), for a state that cannot be established. Must mark the context `storeOffline`. */
+  /** The store-offline 503 (offline.tsx), for a request that reaches the cache without a gate. Must mark the context `storeOffline`. */
   failClosed: (c: any) => Response | Promise<Response>
 }
 
-/** The store-offline 503 is the one response a stored page may never replace (the unpublished-site page is itself a 503). */
-export const isStoreOffline = (c: any) => c.get("storeOffline") === true
-
 /**
- * The HTML cache middleware. Order: request rules, then the live publication gate, then (only for a live, transacting
- * site with a version) the stored page or a render that is stored.
+ * The HTML cache middleware. It runs after publicationGate (publication-gate.ts), which has already read Core's live state
+ * for this request and answered for every unreadable or unpublished site. Order here: request rules, then (only for a live,
+ * transacting site with a version) the stored page or a render that is stored. A request that reaches it without the
+ * gate's verdict is answered with the store-offline 503: it never serves or stores anything without one.
  */
 export function htmlCache(deps: HtmlCacheDeps): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
@@ -227,28 +212,15 @@ export function htmlCache(deps: HtmlCacheDeps): MiddlewareHandler<{ Bindings: En
       if (obs) obs.html = { status: "bypass", reason: verdict.reason }
       return next()
     }
-    const store = deps.store(c)
-    let gate: Gate | null = null
-    try { gate = parseGate(await store.gate()) } catch { gate = null }
+    const gate = gateOf(c)
     if (!gate) {
-      if (obs) obs.html = { status: "bypass", reason: "gate-unreadable" }
+      if (obs) obs.html = { status: "bypass", reason: "gate-missing" }
       return deps.failClosed(c)
     }
     const version = gate.cache_version
-    // The Store API reads of this render are keyed by the live version, so a change shows at once in every read.
-    const h: KeyHints = { host: url.hostname.toLowerCase(), base: env.BASE_PATH ?? "", locale: "default", currency: "default", ...store.hints, ...(version ? { version } : {}) }
-    store.hints = h
-    if (gate.state === "unpublished") {
-      // Website taken offline: nothing from any cache, and the answer is the store-offline 503 whatever the render does.
-      store.live = true
-      await next()
-      if (!isStoreOffline(c)) c.res = await deps.failClosed(c)
-      if (obs) obs.html = { status: "bypass", reason: "unpublished" }
-      return
-    }
+    const h: KeyHints = (c as any).get("keyHints")
     if (gate.state !== "live" || !gate.can_transact || !version) {
       // Not live, commercially locked, or no version: rendered as without the cache, never read from or written to it.
-      if (gate.state !== "live") store.live = true
       if (obs) obs.html = { status: "bypass", reason: gate.state !== "live" ? gate.state : !gate.can_transact ? "commercial-lock" : "no-version" }
       return next()
     }

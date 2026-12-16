@@ -5,19 +5,27 @@ import { websiteUrl } from "../../../../lib/foulad/website-address"
 import { storefrontState } from "../../../../lib/foulad/storefront-state"
 
 /**
- * GET /store/sedra/storefront-state — live publication and commercial state of this storefront's business, for the
- * storefront Worker's anonymous HTML cache (HTML_CACHE; off by default). Never cached, never limited per IP (the Worker
- * does not sign the shopper's IP on this read: it runs once per page view, so it must not spend a shopper's tenant-read
- * budget); bounded by single flight per business and the stamp's own memo, concurrency cap and statement timeout.
+ * GET /store/sedra/storefront-state — live publication, suspension and commercial state of this storefront's business.
+ * The storefront Worker reads it once per page view, always (not only with the HTML cache), before it renders anything:
+ * it is the authority on whether the site is public, and the Worker's cached tenant and site reads are not. Never
+ * cached, never limited per IP (the Worker does not sign the shopper's IP on this read: it runs once per page view, so it
+ * must not spend a shopper's tenant-read budget, and unsigned reads all arrive from the Worker's addresses); bounded by
+ * single flight per storefront, a timeout and a per-process cap (503 `unavailable`, reason `storefront_state_timeout` /
+ * `storefront_state_busy`, fail closed), and the stamp's own memo, concurrency cap and statement timeout.
  * A suspended business answers 403 (storeTenant), exactly as GET /store/sedra/tenant does. Public fields only.
  *
- *   { state: { state: "live" | "unpublished" | "never_published", can_transact: boolean, cache_version: string | null } }
+ * `?stamp=0` (sent when the HTML cache is off) skips the catalog stamp and the website URL: `cache_version` is then null
+ * and the answer is just the live parts.
+ *
+ *   { state: { state: "live" | "unpublished" | "never_published", can_transact: boolean, cache_version: string | null, live_version: string } }
+ *
+ * `can_transact: false` (a commercial lock) blocks checkout and commercial transactions; it does not take the site offline.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenant: t, salesChannelIds } = await storeTenant(req)
-    const url = await websiteUrl(req.scope, t.id, t)
-    const state = await storefrontState(req.scope, t, salesChannelIds, url)
+    const scIds: string[] = (req as any).publishable_key_context?.sales_channel_ids ?? []
+    const stamp = (req.query as any)?.stamp !== "0"
+    const state = await storefrontState(req.scope, scIds, async () => (await storeTenant(req)).tenant, (t) => websiteUrl(req.scope, t.id, t), { stamp })
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("Vary", "x-publishable-api-key")
     res.json({ state })

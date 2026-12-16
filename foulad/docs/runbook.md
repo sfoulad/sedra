@@ -79,6 +79,25 @@ would share one limit.
 - **Check:** Sedra-Core confirms end to end that a shopper's IP reaches Core as `storefront_signed` (checklist §4.1
   step 4) before anything relies on it.
 
+## Storefront live publication gate (`GET /store/sedra/storefront-state`): deploy order, check, rollback
+
+Every storefront page render reads this route once (no flag; see `storefront.md`, "Live publication gate"). A Worker that
+cannot read it shows the store-offline 503, so the order matters.
+
+- **Deploy:** Core first, then the Workers. The route exists only in the Core that contains it: a Worker deployed against
+  an older Core gets 404 and takes its storefront offline (fail closed). The IP-secret order above (Workers first, Core
+  last) is about the secret only: if one release carries both, deploy Core with the secret still unset, then the Workers,
+  then set the secret on Core last.
+- **Check after Core, before any Worker:** `curl -s -H "x-publishable-api-key: <pk>" https://api.sedra.one/store/sedra/storefront-state?stamp=0`
+  answers 200 with `{"state":{"state":"live","can_transact":...,"cache_version":null,"live_version":"..."}}` and
+  `Cache-Control: no-store`. A suspended business answers 403 (its storefront is then the 503 by design).
+- **Watch:** the request log line has `gate` (`live`, `unpublished`, `never_published`, `unreadable`); a rise in `unreadable`
+  after a deploy means Core or the route is not reachable. Core's 503 reasons: `storefront_state_timeout`,
+  `storefront_state_busy`.
+- **Rollback:** roll back the Workers first, then Core (an older Worker does not call the route). Rolling back Core alone
+  takes every storefront offline.
+- **Not an incident:** an unpublish or suspension showing on the next request; a lock leaving the site online.
+
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.

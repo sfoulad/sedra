@@ -88,7 +88,8 @@ const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
  * A timeout or network failure becomes a 503 StoreApiError (after the edge layer's stale-if-error fallback for
  * public reads), which the Worker renders as a branded "try again" page. This is the only timeout mechanism.
  */
-export const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
+export const GATE_TIMEOUT_MS = 2_000
+export const timeoutFor = (method: string, path: string) => (method === "GET" ? (path.split("?")[0] === "/store/sedra/storefront-state" ? GATE_TIMEOUT_MS : 3_000) : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
 async function send(url: string, init: RequestInit, ms: number) {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
@@ -199,13 +200,16 @@ export class Store {
   }
 
   /**
-   * Live publication and commercial state of the business (Core's GET /store/sedra/storefront-state), for the HTML cache
-   * only. Never cached at the edge or in the isolate, never served stale on error (no edge rule), and sent WITHOUT the
-   * shopper's signed IP: it runs once per cacheable page view, so it must not spend the shopper's per-IP tenant budget
-   * (many shoppers share one address behind a carrier NAT). Throws on any failure, including an old Core without the route.
+   * Live publication, suspension and commercial state of the business (Core's GET /store/sedra/storefront-state), read once
+   * per page view by the publication gate (publication-gate.ts), whether or not the HTML cache is on. Never cached at the edge or
+   * in the isolate, never served stale on error (no edge rule), 2 s timeout, and sent WITHOUT the shopper's signed IP: it
+   * runs once per page view, so it must not spend the shopper's per-IP tenant budget (many shoppers share one address
+   * behind a carrier NAT). `stamp` asks Core for the catalog stamp too (only the HTML cache uses it). The per-request
+   * memo in call() makes a second call in the same request free; nothing is kept across requests.
+   * Throws on any failure, including an old Core without the route.
    */
-  gate() {
-    return this.call("GET", "/store/sedra/storefront-state", undefined, { publicCache: false, anonymousIp: true }).then((r) => r.state)
+  gate(stamp = true) {
+    return this.call("GET", `/store/sedra/storefront-state${stamp ? "" : "?stamp=0"}`, undefined, { publicCache: false, anonymousIp: true }).then((r) => r.state)
   }
   tenant() {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)

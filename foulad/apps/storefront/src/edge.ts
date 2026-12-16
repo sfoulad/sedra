@@ -35,10 +35,13 @@ export const RESOLVE_STALE_IF_ERROR_S = 15 * 60
 type Rule = { name: string; test: RegExp; fresh: number; swr: number; staleIfError?: number }
 /** The only Store API reads that may be cached at the edge (seconds). Anything not listed is never cached. */
 export const EDGE_RULES: Rule[] = [
-  // The tenant carries Core's cache_version, so its window bounds how long any versioned change takes to show (60 s).
+  // The tenant, site and verification reads are keyed by the live version of the publication gate (publication-gate.ts), so
+  // a change of publication, suspension or the commercial lock is a different key at once. These windows bound only what
+  // that version does not cover (settings, theme, campaign overlay, the badge), never whether the site is public.
   { name: "tenant", test: /^\/store\/sedra\/tenant$/, fresh: 30, swr: 30, staleIfError: 0 },
   // The site carries the campaign overlay (D5): at most 60 s old, never revalidated in the background or served stale
-  // on error, so a cancelled or ended campaign disappears within about a minute.
+  // on error, so a cancelled or ended campaign disappears within about a minute. Whether the site is public is not read
+  // from here: the live gate decides that.
   { name: "site", test: /^\/store\/sedra\/site$/, fresh: 60, swr: 0, staleIfError: 0 },
   { name: "categories", test: /^\/store\/sedra\/categories$/, fresh: 120, swr: 120, staleIfError: STALE_IF_ERROR_S },
   { name: "products", test: /^\/store\/products$/, fresh: 30, swr: 30 },
@@ -231,6 +234,8 @@ export class Obs {
   base = ""
   /** Anonymous HTML cache result (phase B): hit, miss, stale, stale-if-error or bypass, and why it was bypassed. */
   html?: { status: CacheStatus; reason?: string }
+  /** The live publication gate of this request (publication-gate.ts): the state Core reported, or why it could not be read. */
+  gate?: string
   /**
    * Whether this shopper request may be answered from stale-if-error copies (set from `staleIfErrorRequest` by the
    * Worker's entry point). Off unless set: a request of unknown origin never gets stale data on error.
@@ -288,6 +293,7 @@ export class Obs {
       cache_stale: count("stale") + count("stale-if-error"),
       html: this.html?.status ?? null,
       html_reason: this.html?.reason,
+      gate: this.gate ?? null,
       calls: this.calls.map((c) => ({ n: c.name, ms: c.ms, cache: c.cache, s: c.status })),
     }))
     return out
