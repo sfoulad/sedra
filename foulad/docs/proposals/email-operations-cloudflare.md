@@ -4,6 +4,13 @@ Status: **PROPOSAL for owner approval. Documentation only.** Nothing described h
 DNS record, Email Routing rule, Worker, bucket, database or queue was created or changed while writing it. The
 existing `privacy@sedra.one` forwarding stays exactly as it is until the owner approves a cut-over plan (§7).
 
+Update 2026-12-16: the owner approved Cloudflare as the architecture for operational email. That approval is for the
+direction only; each phase and decision D1 to D13 in §8 still needs the owner's explicit approval before anything is
+built or configured, and **this proposal makes no paid commitment** (see §1, "No paid commitment"). Facts refreshed
+against `foulad/main`, PR #49 (sender recommendation, merged), PR #40 (email provider adapter, merged on 2026-11-30)
+and PR #51 (Cloudflare audit): Workers Paid is an existing, confirmed plan; Email Sending onboarding, DMARC and the
+`sedra.one` DNS state in §2.1 were read on 2026-11-30 and have not been re-read since.
+
 Date: 2026-11-30. Prepared by Sedra-Core from a read-only inventory of the Cloudflare account and the official
 Cloudflare documentation listed in §9. Anything not confirmed in those sources is marked **verify**.
 
@@ -15,10 +22,10 @@ Personal addresses are masked (`s***@foulad.com`).
 
 | | Scope | In this proposal |
 | --- | --- | --- |
-| **A. Now** | Sedra's **own internal operational email** (`*@sedra.one`). Authorised Claude agents and named people securely monitor and manage Sedra's operational addresses through one centralised inbox, with **no mailbox purchases** (no Google Workspace, Microsoft 365 or similar seats). | Yes: everything below |
+| **A. Now** | One **centralised, shared email service**, first used for Sedra's **own internal operational email** (`*@sedra.one`) through Sedra's own house tenant. Authorised Claude agents and named people securely monitor and manage the operational addresses through one centralised inbox, with **no mailbox purchases** (no Google Workspace, Microsoft 365 or similar seats). The service is built to be reused by every Foulad business: tenant fields (`tenant_id` on every table and R2 key prefix, §3.14) are the reuse mechanism, so another Foulad business is added as a tenant with its own addresses and grants, not by rebuilding the service. | Yes: everything below |
 | **B. Later** | **Merchant-facing email** (businesses on Sedra receiving or sending mail through Sedra). | **No features, no scope.** Only the reuse points in §3.14, so A does not have to be rebuilt for B |
 
-Every component in A is built so that B could reuse it later, but nothing in this proposal adds a merchant feature,
+Every component in A is built so that other Foulad businesses and B could reuse it later, but nothing in this proposal adds a merchant feature,
 a merchant address, a merchant route or merchant data.
 
 ## 1. Executive summary
@@ -40,6 +47,12 @@ queues, agent routing and outbound sending; partially for security.**
   **verify**). We do not need it for this proposal: §4 compensates with deterministic controls (no execution,
   allowlisted types, quarantine, human review).
 
+**No paid commitment.** Nothing in this proposal buys, subscribes to or commits to a paid item. Workers Paid is the
+existing plan. Any paid item needs the owner's explicit approval first: Workers Paid overage (outbound above 3,000
+emails a month, R2 above its free tier, Workers usage above the included allowances), Cloudflare Email Security, Cloudflare
+Access beyond its free tier, a third-party malware scanner, extra mailbox seats, and Claude API credits beyond the
+product-intelligence budget.
+
 **Expected monthly cost at Sedra's current, very low volume: USD 0 on top of the existing Workers Paid
 subscription.** Every component stays inside the included quotas at 100 and 1,000 emails a month, and almost
 certainly at 10,000 (§5).
@@ -47,7 +60,7 @@ certainly at 10,000 (§5).
 What would cost money beyond that:
 
 1. Outbound above 3,000 emails a month: $0.35 per 1,000. Note: this quota is **per account** and is shared with
-   transactional mail (sign-in codes, order notifications) once PR #40 is switched to Cloudflare.
+   transactional mail (sign-in codes, order notifications) once the PR #40 adapter (merged) is switched to Cloudflare by configuration.
 2. R2 above the free tier. The free tier is **per account** and already shared with 9 existing buckets
    (`foulad-os-*`, `foulad-web-*`, `midad-core-*`), so headroom depends on their usage (**verify** in the billing
    dashboard before Phase 1).
@@ -242,7 +255,7 @@ Run in order; the first match decides the category. All are pure functions with 
   `E_DAILY_LIMIT_EXCEEDED`: the message stays queued and the owner is alerted.
 - `message.reply()` in the ingress Worker is **not** used for approved replies: it works only inside the inbound
   event, once per event, and needs a valid DMARC result. It may be used later for deterministic acknowledgements.
-- PR #40 stays the path for transactional mail from the backend. Both share one sending domain and one quota.
+- PR #40 (merged) stays the path for transactional mail from the backend. Both share one sending domain and one quota.
 
 ### 3.10 Living Office integration (PR #45 contracts only)
 
@@ -312,14 +325,14 @@ actor, denied attempts) goes to the manager specialist's feed.
 
 ### 3.13 Provider independence
 
-Four interfaces keep providers swappable; each has one Cloudflare implementation in scope A.
+Four interfaces keep providers swappable; each has one Cloudflare implementation in scope A. They are kept as written even though the owner approved Cloudflare as the architecture: the approval does not remove the swap paths below.
 
 | Interface | Responsibility | Implementation now | Swap path |
 | --- | --- | --- | --- |
 | `InboundSource` | Turn a provider event into `{ envelope, trusted_auth_results, raw_stream, size }`; reject or forward | Email Routing + Email Worker | Any provider that delivers raw MIME by webhook or object store; MX change only |
 | `MessageStore` | Put/get raw MIME and attachments by key | R2 (S3 API) | Any S3-compatible store |
 | `MailIndex` | Metadata, threads, grants, search, drafts, audit | D1 | Postgres in the backend (D1 decision) |
-| `OutboundSender` | Send an approved message from an address | Email Service `send_email` binding | Same contract as PR #40's adapter: Email Service REST or Resend, chosen by configuration, no automatic fallback |
+| `OutboundSender` | Send an approved message from an address | Email Service `send_email` binding | Same contract as PR #40's adapter (merged, `lib/foulad/email.ts`): Email Service REST or Resend, chosen only by configuration (`SEDRA_EMAIL_PROVIDER`). Independence means swapping by changing configuration; the adapter does not fail over to another provider at run time, so a provider outage is handled by an owner-approved configuration change, not automatically |
 
 The classifiers are pure functions over the parsed message and depend on none of these. The agent API (gateway
 tools) is defined over `MailIndex` and `MessageStore`, so agents see no provider detail. No subscription beyond
@@ -327,8 +340,8 @@ Workers Paid is needed for any implementation listed as "now".
 
 ### 3.14 Reuse points for scope B (later; not proposed now)
 
-Listed only so A is built in a reusable shape:
-- Every table carries `tenant_id` (scope A uses the house tenant only).
+Listed so A is built as one shared service that other Foulad businesses reuse by tenant, and so B can follow later:
+- Every table carries `tenant_id` (scope A starts with the house tenant; other Foulad businesses are added as tenants).
 - `address` has an owning `tenant_id`; grants are per tenant.
 - R2 keys are prefixed `t/<tenant_id>/…`; per-tenant data keys derived from a master secret, so one tenant's data can
   be exported or erased alone.
