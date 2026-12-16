@@ -151,6 +151,10 @@ export async function invoke(
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot make financial changes", { reason: "act_as_financial_write" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
+      // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
+      if (cap.machineAccess && cap.machineMinRole && actor.type !== "user" && !hasRole(actor, t.id, cap.machineMinRole)) {
+        return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.machineMinRole}`), "denied")
+      }
       // People need the permission; machines only where the capability grants machine access (handler-limited).
       if (cap.permission && !proposal && !(cap.machineAccess && actor.type !== "user") && !hasPermission(actor, t, cap.permission)) {
         return await fail(new FouladError("forbidden", `You do not have the "${cap.permission}" permission in this business`, { reason: "missing_permission", permission: cap.permission }), "denied")
@@ -189,7 +193,10 @@ export async function invoke(
 
     const parsed = cap.input.safeParse(req.input ?? {})
     if (!parsed.success) {
-      return await fail(new FouladError("invalid_input", "Input failed validation", z.treeifyError(parsed.error)), "denied")
+      // A validator that names a machine-readable reason (params.reason) has it surfaced as details.reason (additive),
+      // so clients can map it to a localized message without parsing the validation tree.
+      const reason = parsed.error.issues.find((i: any) => i.code === "custom" && typeof i.params?.reason === "string")?.params?.reason
+      return await fail(new FouladError("invalid_input", "Input failed validation", { ...z.treeifyError(parsed.error), ...(reason ? { reason } : {}) }), "denied")
     }
     const input = parsed.data
     const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
