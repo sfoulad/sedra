@@ -286,7 +286,10 @@ describe("specialist identity: review fixes", () => {
 
   it("the API applies the same rules and stores the NFC form", async () => {
     const { c, settings } = container()
-    expect((await set(c, manager, { specialists: { finance: { display_name: "\u0301\u0302" } } })).error.code).toBe("invalid_input")
+    const bad = await set(c, manager, { specialists: { finance: { display_name: "\u0301\u0302" } } })
+    expect(bad.error.code).toBe("invalid_input")
+    expect(bad.error.details.reason).toBe("no_letter_or_number") // machine-readable reason for clients
+    expect((await set(c, manager, { specialists: { finance: { display_name: "A\u2800B" } } })).error.details.reason).toBe("invisible_character")
     expect((await set(c, manager, { specialists: { finance: { display_name: "Rene\u0301" } } })).ok).toBe(true)
     expect(settings[0].office.specialists.finance.display_name).toBe("René")
   })

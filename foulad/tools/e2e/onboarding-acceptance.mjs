@@ -112,14 +112,16 @@ async function newMerchant(label, { phone = num(), invite = true, draft = {} } =
 
 const ctx = {}
 
-await check("routing: a new account without a business is routed (never a dead end) and needs a verified phone first", async () => {
+await check("routing: a new account without a business is routed (never a dead end); no phone is required while real phone verification is unavailable (PR 245)", async () => {
   ctx.tok = await signIn(`onb-new-${rid()}@example.com`)
   ctx.a = app(ctx.tok)
   const me = await ctx.a.get("/me")
   assert(me.status === 200 && me.json.status === "no_access" && me.json.experience === "applicant", `legacy fields kept ${show(me)}`)
-  assert(me.json.routing?.route === "verify_phone", `route ${me.json.routing?.route}`)
-  assert(me.json.routing.reasons.includes("phone_verification_required") && me.json.routing.reasons.includes("registration_invitation_required"), JSON.stringify(me.json.routing.reasons))
-  assert(me.json.routing.phone.verified === false && me.json.routing.registration_mode === "invitation_only", "phone + mode")
+  // Owner decision 2026-12-05 (PR 245): the phone applies only where real phone verification works (phone_production_ready
+  // and a production provider, neither true locally). The suite forces invitation_only above, so the invitation is what is missing.
+  assert(me.json.routing?.route === "invitation_required", `route ${me.json.routing?.route}`)
+  assert(me.json.routing.reasons.includes("registration_invitation_required") && !me.json.routing.reasons.includes("phone_verification_required"), JSON.stringify(me.json.routing.reasons))
+  assert(me.json.routing.phone.verified === false && me.json.routing.phone_required.create_business === false && me.json.routing.registration_mode === "invitation_only", "phone + mode")
 })
 
 await check("phone: only fictional numbers for the dev provider; verification is masked; one active owner per number", async () => {
@@ -215,7 +217,8 @@ await check("provisioned business: owner membership, free plan without card, mod
   assert(bill.status === 200 && bill.json.account.status === "complimentary" && bill.json.plan?.code === "qa-suite", show(bill))
   const setup = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/setup`)
   assert(setup.status === 200 && setup.json.ready_to_transact === false && setup.json.items.find((i) => i.key === "business_created").state === "done", show(setup))
-  assert(setup.json.items.find((i) => i.key === "services_configured").state === "not_applicable" && setup.json.next_actions.length > 0, "applicability and next actions")
+  // PR 245: a new business gets every available module its plan includes (the QA plan includes reservations), so services apply.
+  assert(setup.json.items.find((i) => i.key === "services_configured").state === "todo" && setup.json.next_actions.length > 0, "applicability and next actions")
   assert(!("percentage" in setup.json) && !("percent" in setup.json), "no artificial percentages")
   const v = await ctx.a.get(`/businesses/${ctx.biz.tenant_id}/verification`)
   assert(v.json.registration_number === "9900001" && v.json.legal_name_en === "QA Trading W.L.L." && v.json.registry.outcome === "found", show(v))
@@ -473,17 +476,18 @@ await check("incomplete onboarding recovery: a timed-out provisioning is retried
   await pol("qa_business_limit", 1)
 })
 
-await check("employees: mandatory verified mobile when enforced; restored without one when not", async () => {
+await check("employees: enforced mobile requirement is dormant while real phone verification is unavailable (PR 245); a verified mobile still works", async () => {
   const t = ctx.biz.tenant_id
   const empEmail = `onb-emp-${rid()}@example.com`
   const inv = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.tok, body: { tenant: t, input: { email: empEmail, role: "operator" }, idempotency_key: `i-${rid()}` } })
   assert(inv.status === 200, show(inv))
   const emp = app(await signIn(empEmail))
   await pol("phone_requirement", "enforced")
-  const blocked = await emp.get(`/businesses/${t}/dashboard`)
-  assert(blocked.status === 403 && reason(blocked) === "phone_verification_required", show(blocked))
+  // phoneRequiredForMerchantAccess needs phone_production_ready and a production provider (not available locally), so staff are not blocked.
+  const open = await emp.get(`/businesses/${t}/dashboard`)
+  assert(open.status === 200, show(open))
   const me = await emp.get("/me")
-  assert(me.json.routing.route === "verify_phone", me.json.routing.route)
+  assert(me.json.routing.route === "merchant" && me.json.routing.phone_required.merchant_access === false, JSON.stringify(me.json.routing))
   const empTok = await signIn(empEmail)
   await verifyPhone(empTok, num())
   const ok = await app(empTok).get(`/businesses/${t}/dashboard`)
@@ -526,12 +530,14 @@ await check("existing customer becomes a merchant: one identity, linked with pro
   const l = await a.post("/me/customer-account", { customer_token: c.json.token })
   assert(l.status === 200 && l.json.linked && l.json.customer_id, show(l))
   const me = await a.get("/me")
-  assert(me.json.routing.route === "verify_phone", "same person continues to merchant onboarding")
+  // No phone is required without real phone verification (PR 245); the proven email carries on, and only the invitation is missing here.
+  assert(me.json.routing.route === "invitation_required" && me.json.routing.reasons.includes("registration_invitation_required") && !me.json.routing.reasons.includes("phone_verification_required"), "same person continues to merchant onboarding")
 })
 
-await check("policy guardrails and history: public registration needs production phone verification", async () => {
+await check("policy guardrails and history: public registration needs no production phone verification (PR 245); phone_production_ready still does", async () => {
   const p = await pol("registration_mode", "public")
-  assert(p.status === 409 && reason(p) === "phone_verification_not_production_ready", show(p))
+  assert(p.status === 200, show(p))
+  await pol("registration_mode", "invitation_only")
   const r = await pol("phone_production_ready", true)
   assert(r.status === 409 && reason(r) === "phone_provider_not_configured", show(r))
   const h = await admin.get("/admin/onboarding/policy")

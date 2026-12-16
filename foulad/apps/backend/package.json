@@ -12,10 +12,14 @@
     "seed": "medusa exec ./src/scripts/seed.ts",
     "seed:demo": "medusa exec ./src/scripts/seed-demo.ts",
     "typecheck": "tsc --noEmit",
-    "test:unit": "TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit",
+    "test:unit": "TEST_TYPE=unit NODE_OPTIONS=\"--experimental-vm-modules --max-old-space-size=6144\" jest --silent --runInBand --forceExit",
     "test:unit:ci": "TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --forceExit",
     "test:integration:http":"TEST_TYPE=integration:http NODE_OPTIONS=\"--experimental-vm-modules --max-old-space-size=6144\" jest --silent=false --runInBand --forceExit",
-    "test:integration:modules": "TEST_TYPE=integration:modules NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit"
+    "test:integration:modules": "TEST_TYPE=integration:modules NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit",
+    "docs:registry": "REGISTRY_UPDATE=1 TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit src/lib/foulad/__tests__/production-registry.unit.spec.ts",
+    "perf:setup": "node ../../tools/perf/bench.mjs setup",
+    "perf:bench": "node ../../tools/perf/bench.mjs run",
+    "perf:gate": "node ../../tools/perf/bench.mjs gate --profile ci"
   },
   "dependencies": {
     "@medusajs/admin-sdk": "2.23.1",
@@ -54,6 +58,7 @@
   },
   "packageManager": "npm@11.19.1",
   "overrides": {
+    "dompurify": "3.5.1",
     "@rushstack/node-core-library": {
       "ajv": "8.18.0"
     },
