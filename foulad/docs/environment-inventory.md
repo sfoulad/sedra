@@ -173,7 +173,7 @@ Do not use `wrangler secret put` with dev values: that writes to the production 
 | BASE_URL | every e2e suite | Backend under test | `http://localhost:9000` |
 | ALLOW_DEMO_MUTATIONS | write suites, qa-fixtures | `1` required before writing to any non-local target (QA identities and QA businesses only) | unset |
 | SECRETS | every suite | Seed key file | `foulad/apps/backend/.seed-secrets.json` (local, gitignored) |
-| DEV_AUTH_SECRET | most suites | Developer sign-in secret (the backend's FOULAD_DEV_AUTH_SECRET) | unset |
+| DEV_AUTH_SECRET | most suites | Developer sign-in secret (the backend's FOULAD_DEV_AUTH_SECRET); qa-fixtures and compat-check fall back to FOULAD_DEV_AUTH_SECRET for a local target | unset |
 | SUPERADMIN_EMAIL | suites needing platform admin | Test super admin | `superadmin@foulad-os.test` |
 | PLATFORM_ADMIN_TESTS | acceptance suites | `1` runs platform-admin checks against a remote target | unset (local only) |
 | GATEWAY, MCP_TOKEN, MCP_URL | MCP suites, gateway tests | Gateway URL and token | `http://localhost:8790`; token from SECRETS |

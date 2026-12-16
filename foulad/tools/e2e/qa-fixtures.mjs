@@ -10,7 +10,8 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node qa-fixtures.mjs
  */
 import fs from "node:fs"
-import { FORMER_SUITE_BUSINESSES, QA_FIXTURE_BUSINESSES, assertWritable, installWriteGuard, isRealBusiness } from "./qa-allowlist.mjs"
+import { devSecret, signInHint } from "./lib/dev-secret.mjs"
+import { FORMER_SUITE_BUSINESSES, QA_FIXTURE_BUSINESSES, assertWritable, installWriteGuard, isLocalBase, isRealBusiness } from "./qa-allowlist.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 // Writes (creates QA businesses, issues keys): a non-local target needs ALLOW_DEMO_MUTATIONS=1.
@@ -20,6 +21,7 @@ const S = JSON.parse(fs.readFileSync(FILE, "utf8"))
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 installWriteGuard({ S, base: BASE }) // writes reach the permanent QA businesses only
 const H = "qa-shop"
+const DEV_SECRET = devSecret(BASE)
 const save = () => fs.writeFileSync(FILE, JSON.stringify(S, null, 2) + "\n", { mode: 0o600 })
 
 async function http(method, path, { token, body } = {}) {
@@ -32,7 +34,9 @@ async function http(method, path, { token, body } = {}) {
   throw new Error(`${path} rate limited`)
 }
 const must = (r, what) => { if (r.status !== 200) throw new Error(`${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`); return r.json }
-const tok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: SUPER, device_name: "qa-fixtures" } }), "sign-in").access_token
+const signIn = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV_SECRET, email: SUPER, device_name: "qa-fixtures" } })
+if (signIn.status !== 200) throw new Error(`sign-in: ${signIn.status} ${signIn.json?.error?.message ?? ""}. ${signInHint(signIn.status, signIn.json)}`)
+const tok = signIn.json.access_token
 const inv = (cap, input, key) => http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant: H, input, ...(key ? { idempotency_key: key } : {}) } })
 
 // 1. Business
@@ -105,7 +109,7 @@ async function consoleIssue(body, label) {
   for (const t of body.tenants) {
     assertWritable(t.tenant) // the fixture owner is only ever invited into a permanent QA business
     must(await http("POST", "/sedra/app/invoke/team.invitations.create", { token: tok, body: { tenant: t.tenant, input: { role: "owner", email: FIXTURE_OWNER }, idempotency_key: `qa-fix-owner-${t.tenant}-${Date.now()}` } }), `fixture owner of ${t.tenant}`)
-    fixtureOwnerTok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email: FIXTURE_OWNER, device_name: "qa-fixtures" } }), "fixture owner sign-in").access_token
+    fixtureOwnerTok = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV_SECRET, email: FIXTURE_OWNER, device_name: "qa-fixtures" } }), "fixture owner sign-in").access_token
     must(await http("POST", `/sedra/app/businesses/${t.tenant}/api-clients/${r.api_client.id}/approve`, { token: fixtureOwnerTok, body: {} }), `approve ${label} for ${t.tenant}`)
   }
   return r
@@ -150,7 +154,7 @@ if (!S.api_clients?.finance) {
   ]
   S.vendors = S.vendors ?? {}
   for (const [vh, name, email, rate, products] of VENDORS) {
-    const owner = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: process.env.DEV_AUTH_SECRET, email, device_name: "qa-fixtures" } }), `sign-in ${vh}`)
+    const owner = must(await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV_SECRET, email, device_name: "qa-fixtures" } }), `sign-in ${vh}`)
     const me = must(await http("GET", "/sedra/app/me", { token: owner.access_token }), "me")
     let seat = me.businesses.find((b) => b.handle === MH && b.vendor)
     if (!seat) {
@@ -170,6 +174,94 @@ if (!S.api_clients?.finance) {
     }
   }
 }
+
+// 4b2. Representative operational data (LOCAL databases only; never written to production). Reservations enabled with a
+// location, hours, staff, a resource and services; registered synthetic shoppers (created by
+// apps/backend/src/scripts/qa-local-shoppers.ts: shopper sign-in needs a phone provider, so the rows are written locally) with
+// orders and offline payments; a business customer; helpdesk conversations and a second promotion. Idempotent: every write
+// carries a fixed idempotency key and is looked up first. Everything uses fake data and no external provider.
+if (isLocalBase(BASE)) {
+  const okInv = (r, what) => { if (r.status !== 200 || r.json?.ok === false) throw new Error(`${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`); return r.json.data }
+  const call = async (cap, input, key, tenant = H) => okInv(await http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant, input, idempotency_key: `qa-fixture:${key}` } }), `${tenant} ${cap}`)
+  const read = async (cap, input, tenant = H) => okInv(await http("POST", `/sedra/app/invoke/${cap}`, { token: tok, body: { tenant, input } }), `${tenant} ${cap}`)
+
+  // Reservations: module on, one branch with a lunch break, two staff, a chair, two services and one confirmed booking.
+  must(await http("POST", `/sedra/app/businesses/${H}/modules/reservations`, { token: tok, body: { enabled: true } }), "module reservations")
+  const loc = await call("bookings.locations.upsert", { name: "QA Branch Manama", timezone: "Asia/Bahrain" }, "bk:loc")
+  const hours = [0, 1, 2, 3, 4, 6].flatMap((weekday) => [{ weekday, start_time: "09:00", end_time: "13:00" }, { weekday, start_time: "14:00", end_time: "18:00" }])
+  await call("bookings.schedule.set", { owner_type: "location", owner_id: loc.id, hours }, "bk:loc-hours")
+  const staff = []
+  for (const [k, name] of [["a", "QA Stylist A"], ["b", "QA Stylist B"]]) {
+    const st = await call("bookings.staff.upsert", { display_name: name, location_ids: [loc.id] }, `bk:staff-${k}`)
+    await call("bookings.schedule.set", { owner_type: "staff", owner_id: st.id, location_id: loc.id, hours }, `bk:staff-${k}-hours`)
+    staff.push(st)
+  }
+  await call("bookings.resources.upsert", { location_id: loc.id, name: "Chair 1", type: "qa-chair", capacity: 1 }, "bk:chair")
+  await call("bookings.resources.upsert", { location_id: loc.id, name: "Treatment room", type: "qa-room", capacity: 2 }, "bk:room")
+  const cut = await call("bookings.services.upsert", { name: "QA Haircut", name_ar: "قص شعر", price: "12.500", currency_code: "bhd", duration_min: 60, slot_interval_min: 30, min_notice_min: 0, location_ids: [loc.id], resource_requirements: [{ type: "qa-chair", quantity: 1 }] }, "bk:svc-cut")
+  await call("bookings.services.upsert", { name: "QA Massage", price: "20", currency_code: "bhd", duration_min: 30, slot_interval_min: 30, min_notice_min: 0, location_ids: [loc.id], resource_requirements: [{ type: "qa-room", quantity: 1 }] }, "bk:svc-massage")
+
+  // Customers: the registered shoppers (local script) plus one business customer.
+  const shoppers = (await read("customers.list", {})).customers
+  if (shoppers.filter((c) => c.has_account).length < 3) throw new Error("no registered QA shoppers on qa-shop: run apps/backend/src/scripts/qa-local-shoppers.ts (npx medusa exec) first")
+  await call("customers.business.create", { business: { company_name: "QA Trading WLL" }, kind: "business", contact: { first_name: "Omar", email: "omar@qa-trading.example.com" } }, "cust:biz-qa-trading")
+
+  const bookings = (await read("bookings.list", { from: new Date(Date.now() - 864e5).toISOString(), to: new Date(Date.now() + 60 * 864e5).toISOString() }, H)).bookings ?? []
+  if (!bookings.some((b) => b.status === "confirmed")) {
+    const day = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10)
+    const slot = (await read("bookings.availability.search", { service_id: cut.id, location_id: loc.id, from_date: day, days: 7 })).slots?.[0]
+    if (!slot) throw new Error("no availability for the fixture booking")
+    const hold = await call("bookings.hold", { service_id: cut.id, location_id: loc.id, starts_at: slot.starts_at, customer_id: shoppers.find((c) => c.has_account).id }, `bk:hold-${day}`)
+    await call("bookings.confirm", { id: hold.booking.id }, `bk:confirm-${day}`)
+  }
+
+  // Orders: one paid in full in cash, one half paid by bank transfer, one unpaid; all linked to registered shoppers.
+  const products = (await read("catalog.products.search", { limit: 20 })).products
+  const variants = products.flatMap((p) => p.variants ?? []).filter((v) => (v.stock ?? 1) > 5)
+  const plan = [["paid", 0, 2, "cash_in_store", 1], ["half", 1, 1, "bank_transfer", 0.5], ["unpaid", 2, 3, null, 0]]
+  for (const [tag, ci, vi, method, share] of plan) {
+    const cust = shoppers.filter((c) => c.has_account)[ci]
+    const o = await call("orders.create", { customer_id: cust.id, items: [{ variant_id: variants[vi].id, quantity: 2 }], note: `QA fixture order (${tag})` }, `order:${tag}`)
+    if (method) {
+      const total = (await read("orders.get", { id: o.order_id })).total
+      const amount = Math.round(total * share * 1000) / 1000
+      await call("payments.record", { order_id: o.order_id, amount, method, ...(method === "bank_transfer" ? { reference: "QA-TRF-0001" } : {}) }, `pay:${tag}`)
+    }
+  }
+
+  // Helpdesk and promotions.
+  await call("support.conversations.create", { kind: "business_sedra", subject: "QA question about payouts", category: "payments", text: "Fixture conversation: when are marketplace payouts released?" }, "support:payouts")
+  await call("support.conversations.create", { kind: "business_sedra", subject: "QA website change", category: "website", text: "Fixture conversation: how do I change the hero image?" }, "support:website")
+  const promo2 = await http("POST", "/sedra/app/invoke/promotions.create", { token: tok, body: { tenant: H, input: { code: "QAFIXED2", type: "fixed", value: 2, activate: true }, idempotency_key: "qa-fixture:promo:QAFIXED2" } })
+  if (promo2.status !== 200 && !/already exists/.test(JSON.stringify(promo2.json))) must(promo2, "promotion QAFIXED2")
+
+  // Marketplace participation (qa-shop sells in qa-market with a commission), a named operator, device telemetry and one
+  // authenticated use of the QA operator key, so the lists the apps read carry representative values.
+  must(await http("PATCH", "/sedra/app/me/profile", { token: tok, body: { first_name: "QA", last_name: "Platform Admin" } }), "operator profile name")
+  // Apply (409 "Already pending" names the existing request) and approve; deciding an approved request is skipped.
+  {
+    const a = await http("POST", `/sedra/app/businesses/${H}/marketplace/participations`, { token: tok, body: { marketplace: "qa-market", note: "QA fixture participation" } })
+    const pid = a.json?.participation?.id ?? a.json?.error?.details?.participation_id
+    if (pid && (a.status === 200 || a.json?.error?.message === "Already pending")) {
+      must(await http("POST", `/sedra/app/businesses/qa-market/marketplace/operator/participants/${pid}/decide`, { token: tok, body: { approve: true, commission_rate: 10 } }), "approve participation")
+    } else if (a.status !== 409) must(a, "apply to qa-market")
+  }
+  if (S.devices?.["QATM-001"]) {
+    const r = await fetch(`${BASE}/sedra/devices/telemetry`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${S.devices["QATM-001"]}`, "x-device-timestamp": String(Date.now()), "x-device-nonce": `qa${Math.random().toString(36).slice(2)}${Date.now()}` }, body: JSON.stringify({ temperature_c: 4.5, door_open: false, power: "mains", firmware: "qa-1.0" }) })
+    if (r.status !== 200) throw new Error(`device telemetry ${r.status}`)
+  }
+  if (S.api_clients?.operator?.token) must(await http("POST", "/sedra/agent/invoke/catalog.products.search", { token: S.api_clients.operator.token, body: { tenant: H, input: { limit: 1 } } }), "operator key use")
+  // Every QA API key is used once (read-only) so the key lists show last-used times; the fixture owner gets a display name.
+  for (const [name, c] of Object.entries(S.api_clients ?? {})) {
+    if (!c?.token) continue
+    const r = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: c.token, body: { input: {} } })
+    if (r.status !== 200) console.log(`note: could not use API key ${name} once (${r.status})`)
+  }
+  {
+    const own = await http("POST", "/sedra/app/auth/dev", { body: { secret: DEV_SECRET, email: "qa-fixture-owner@example.com", device_name: "qa-fixtures" } })
+    if (own.json?.access_token) must(await http("PATCH", "/sedra/app/me/profile", { token: own.json.access_token, body: { first_name: "QA", last_name: "Fixture Owner" } }), "fixture owner name")
+  }
+} else console.log("skipped the representative operational data (local databases only)")
 
 // 4c. The QA fixtures this script creates (qa-shop, qa-market) carry the authoritative flag settings.test_business
 // (hidden from public and from reports). noqat and arab-backup are REAL businesses (owner decision 2026-11-30): they are
