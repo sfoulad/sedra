@@ -1,8 +1,10 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
+import { DEVICE_MODULE } from "../../../modules/device"
 import { TenantScope } from "../scope"
 import { assertCanTransact } from "./verification"
 import { FouladError } from "../errors"
+import { assertSandboxProviderAllowed, isSandboxProvider } from "../sandbox-only"
 
 /**
  * Server-side commercial lock for every sales channel (own website, marketplace, API, MCP, POS, devices): a
@@ -55,4 +57,21 @@ export async function isSandboxTestCart(c: C, cartId: string) {
   if (cart?.metadata?.sedra_test_checkout !== true) return false
   const sessions = cart.payment_collection?.payment_sessions ?? []
   return sessions.length > 0 && sessions.every((s: any) => /sandbox/.test(String(s.provider_id)))
+}
+
+/**
+ * Completion-time backstop for the payment-session refusal (assertSandboxProviderAllowed): a cart with a sandbox
+ * payment session completes only when every business in it is a test business. Catches sessions created before the
+ * rule existed or by any path that skipped the store middleware (payment webhooks, server-side completion).
+ */
+export async function assertCartSandboxAllowed(c: C, cartId: string) {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["payment_collection.payment_sessions.provider_id"], filters: { id: cartId } })
+  const sandbox = (cart?.payment_collection?.payment_sessions ?? []).map((s: any) => String(s.provider_id)).find(isSandboxProvider)
+  if (!sandbox) return
+  // A vending machine's cart: the session is created server-side for the authenticated device (lib/foulad/devices.ts),
+  // standing in for the machine's own payment terminal. Not a shopper's choice, and out of this rule's scope.
+  const vends = await c.resolve(DEVICE_MODULE).listVendTransactions({ cart_id: cartId }, { take: 1 })
+  if (vends.length) return
+  await assertSandboxProviderAllowed(c, await tenantsOfCart(c, cartId, { strict: true }), sandbox)
 }

@@ -1,0 +1,89 @@
+/**
+ * Header navigation and footer link groups (pure, unit-tested).
+ *
+ * - A merchant's own header menu (website `navigation.header`) is always kept as it is. The one item the Sedra starter
+ *   draft adds by itself ("Contact", /#contact) is not a merchant choice: with nothing else in the menu, the store's active
+ *   categories from the real catalogue are shown, nested as the catalogue nests them, and that starter item stays last.
+ * - No duplicate links: the same address is listed once, and "Shop" (/products) is never repeated.
+ * - Footer links the merchant configured are grouped under Help or Policies by what they point at.
+ */
+import { loc, type Locale } from "./i18n"
+
+export type NavNode = { label: string; href: string; children: NavNode[] }
+export const STARTER_HREF = "/#contact"
+/**
+ * How many top-level items fit the inline header menu (from 1180 px, where the header is at most 1088 px wide): an estimate of each
+ * item's width (name capped at 12 characters, then an ellipsis) against the room left beside the logo, search, language, Account
+ * and cart. The rest go under "More"; the phone menu lists them all. Worst case (every name 12+ characters): three items.
+ */
+export const NAV_BUDGET = 540
+const itemWidth = (label: string) => Math.min([...label].length, 12) * 8.5 + 28
+export function visibleCount(labels: string[], shop: string, more: string): number {
+  let used = itemWidth(shop)
+  for (let i = 0; i < labels.length; i++) {
+    used += itemWidth(labels[i])
+    const rest = labels.length - i - 1
+    if (used + (rest ? itemWidth(more) + 14 : 0) > NAV_BUDGET) return i
+  }
+  return labels.length
+}
+const MAX_DEPTH = 3
+
+const tx = (l: Locale, v: { en?: string; ar?: string } | null | undefined) => (v ? (l === "ar" ? v.ar || v.en : v.en || v.ar) ?? "" : "")
+
+/** Active categories as a tree (parents first, the catalogue's order kept). A category whose parent is not in the list is top level. Cycle-safe. */
+export function categoryTree(cats: any[] | null | undefined, locale: Locale): NavNode[] {
+  const list = (cats ?? []).filter((c) => c && typeof c.id === "string" && (c.name || c.name_ar))
+  const ids = new Set(list.map((c) => c.id))
+  const kids = new Map<string, any[]>()
+  const top: any[] = []
+  for (const c of list) {
+    if (c.parent_category_id && ids.has(c.parent_category_id) && c.parent_category_id !== c.id) kids.set(c.parent_category_id, [...(kids.get(c.parent_category_id) ?? []), c])
+    else top.push(c)
+  }
+  const build = (c: any, depth: number, seen: Set<string>): NavNode => ({
+    label: loc(locale, c.name, c.name_ar),
+    href: `/products?category=${c.id}`,
+    children: depth >= MAX_DEPTH ? [] : (kids.get(c.id) ?? []).filter((k) => !seen.has(k.id)).map((k) => build(k, depth + 1, new Set([...seen, k.id]))),
+  })
+  return top.map((c) => build(c, 1, new Set([c.id])))
+}
+
+/** Every category id at or below `id` (a category page lists its sub-categories' products too). */
+export function descendantIds(cats: any[] | null | undefined, id: string): string[] {
+  const out = [id]
+  for (let i = 0; i < out.length && out.length < 200; i++) for (const c of cats ?? []) if (c?.parent_category_id === out[i] && !out.includes(c.id)) out.push(c.id)
+  return out
+}
+
+const dedupe = (nodes: NavNode[]): NavNode[] => {
+  const seen = new Set<string>(["/products"])
+  const out: NavNode[] = []
+  for (const n of nodes) {
+    if (!n.href || seen.has(n.href)) continue
+    seen.add(n.href)
+    out.push({ ...n, children: dedupe(n.children) })
+  }
+  return out
+}
+
+/** The header menu: the merchant's links when there are any of their own, else the catalogue's categories (then the starter item). */
+export function headerNav(site: any, categories: any[] | null | undefined, locale: Locale): { items: NavNode[]; auto: boolean } {
+  const configured: NavNode[] = (site?.navigation?.header ?? []).map((n: any) => ({ label: tx(locale, n.label), href: String(n.href ?? ""), children: [] })).filter((n: NavNode) => n.label && n.href)
+  const own = configured.filter((n) => n.href !== STARTER_HREF)
+  if (own.length) return { items: dedupe(configured), auto: false }
+  const tree = categoryTree(categories, locale)
+  return tree.length ? { items: dedupe([...tree, ...configured]), auto: true } : { items: dedupe(configured), auto: false }
+}
+
+const POLICY = /(terms|privacy|refund|return|shipping|deliver(y|ies)-?polic|polic(y|ies)|cookie|legal|warranty|exchange)/i
+const POLICY_AR = /(الشروط|الخصوصية|الاسترجاع|الإرجاع|الاستبدال|سياسة|السياسات|الشحن|الضمان)/
+export type FooterLinks = { shop: NavNode[]; help: NavNode[]; policies: NavNode[] }
+
+/** Footer link groups. `shop` is the store's top-level categories (at most `shopMax`); the merchant's footer links go to Help or Policies. */
+export function footerGroups(site: any, categories: any[] | null | undefined, locale: Locale, shopMax = 5): FooterLinks {
+  const links: NavNode[] = (site?.navigation?.footer ?? []).map((n: any) => ({ label: tx(locale, n.label), href: String(n.href ?? ""), children: [] })).filter((n: NavNode) => n.label && n.href)
+  const isPolicy = (n: NavNode) => POLICY.test(n.href) || POLICY.test(n.label) || POLICY_AR.test(n.label)
+  const tops = categoryTree(categories, locale).slice(0, shopMax).map((n) => ({ ...n, children: [] }))
+  return { shop: dedupe(tops), help: dedupe(links.filter((n) => !isPolicy(n))), policies: dedupe(links.filter(isPolicy)) }
+}

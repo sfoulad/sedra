@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { appRoute } from "../../_route"
-import { IssueApiClientBody, issueApiClient, listApiClients } from "../../../../../lib/foulad/api-clients"
+import { listApiClients } from "../../../../../lib/foulad/api-clients"
+import { ConsoleIssueBody, requestConsoleIssuance } from "../../../../../lib/foulad/api-client-consent"
 
 /** GET /sedra/app/admin/api-clients?status=active|revoked — AI assistant and integration credentials (super admin). */
 export const GET = appRoute({ superAdmin: true }, async (req, _b, ctx) => {
@@ -8,5 +9,8 @@ export const GET = appRoute({ superAdmin: true }, async (req, _b, ctx) => {
   return { api_clients: await listApiClients(req.scope, ctx!.actor, { status: status === "active" || status === "revoked" ? status : undefined }) }
 })
 
-/** POST /sedra/app/admin/api-clients — issue a credential (super admin). The token is in this response only. */
-export const POST = appRoute({ superAdmin: true, limit: 20, body: IssueApiClientBody }, async (req, b: z.infer<typeof IssueApiClientBody>, ctx) => issueApiClient(req.scope, ctx!.actor, b))
+/**
+ * POST /sedra/app/admin/api-clients { name, kind, purpose, preset, scopes?, tenants, expires_in_days } — super admin.
+ * ADR 0015: the key is PENDING until an owner of each business approves it in the Sedra app. Token in this response only.
+ */
+export const POST = appRoute({ superAdmin: true, limit: 20, body: ConsoleIssueBody }, async (req, b: z.infer<typeof ConsoleIssueBody>, ctx) => requestConsoleIssuance(req.scope, ctx!.actor, b))

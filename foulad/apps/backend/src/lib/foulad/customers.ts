@@ -8,8 +8,14 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
-import { isTestEmail, testEmailSql } from "./test-accounts"
+import { AMR_OF, assertCustomerTokenCurrent, assertHandoffCurrent } from "./customer-auth"
+import { jwtExpiresIn } from "./customer-session"
+import { customerAuthV2 } from "./customer-auth-v2"
+import { assertQaCustomerAllowed } from "./qa-customer"
+import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
+import { classificationView, kindCondition, kindCounts, shopperSuggestion, sortOf } from "./customer-business"
+import { SERVING_FILTER, isPlatformHost } from "./custom-domain-policy"
 
 /**
  * Central Sedra customers. One platform-wide identity: the Medusa customer (registered = has_account, signs in with
@@ -44,30 +50,37 @@ export async function platformCustomers(c: C, q: Record<string, any>) {
   const off = cursorOf(q)
   const l = like(q.q)
   const account = q.account === "guest" ? "and c.has_account = false" : q.account === "all" ? "" : "and c.has_account = true"
-  // QA identities (reserved test emails) are not customers: hidden from the directory and its totals unless
-  // include_test=1 asks for them (they are then labelled). Relationships with test businesses are not counted.
+  // QA identities are not customers: hidden from the directory and its totals unless include_test=1 asks for them (they
+  // are then labelled). A QA identity is a reserved test email or a customer whose every business relationship is with a
+  // test business (e.g. qa-shop, qa-market). Customer metadata is never trusted here: shoppers can write their own
+  // metadata through the Store API, so a metadata flag could hide a real customer. Relationships with test businesses
+  // are not counted.
   const includeTest = q.include_test === "1" || q.include_test === "true" || q.include_test === true
-  const notTest = `not ${testEmailSql("c.email")}`
+  const isTest = (a: string) => `(${testEmailSql(`${a}.email`)}
+    or (exists (select 1 from ${LINK} lq where lq.customer_id = ${a}.id and lq.deleted_at is null)
+        and not exists (select 1 from ${LINK} lq join foulad_tenant tq on tq.id = lq.foulad_tenant_id where lq.customer_id = ${a}.id and lq.deleted_at is null and not ${testBusinessSql("tq")})))`
+  const notTest = `not ${isTest("c")}`
   const where = `c.deleted_at is null ${account} ${includeTest ? "" : `and ${notTest}`} ${l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""}`
   const binds = l ? [l, l, l, l] : []
   const [{ rows }, { rows: [cnt] }, { rows: [tot] }] = await Promise.all([
     pg(c).raw(`select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at,
-                      (select count(distinct l.foulad_tenant_id)::int from ${LINK} l where l.customer_id = c.id and l.deleted_at is null) as businesses_count
+                      (select count(distinct l.foulad_tenant_id)::int from ${LINK} l where l.customer_id = c.id and l.deleted_at is null) as businesses_count,
+                      ${isTest("c")} as is_test
                  from customer c where ${where} order by c.created_at desc, c.id limit ? offset ?`, [...binds, limit, off]),
     pg(c).raw(`select count(*)::int as n from customer c where ${where}`, binds),
     pg(c).raw(`select count(*) filter (where c.has_account and ${notTest})::int as registered, count(*) filter (where not c.has_account and ${notTest})::int as guests,
-                      count(*) filter (where ${testEmailSql("c.email")})::int as test_identities,
+                      count(*) filter (where ${isTest("c")})::int as test_identities,
                       (select count(*)::int from ${LINK} lr join customer cr on cr.id = lr.customer_id join foulad_tenant tr on tr.id = lr.foulad_tenant_id
-                        where lr.deleted_at is null and not ${testEmailSql("cr.email")} and not ${testBusinessSql("tr")}) as relationships
+                        where lr.deleted_at is null and not ${isTest("cr")} and not ${testBusinessSql("tr")}) as relationships
                  from customer c where c.deleted_at is null`),
   ])
   return {
-    customers: rows.map((r: any) => ({ id: r.id, first_name: r.first_name, last_name: r.last_name, full_name: [r.first_name, r.last_name].filter(Boolean).join(" ") || null, email: visibleEmail(r.email), phone: r.phone, account_type: r.has_account ? "registered" : "guest", has_account: r.has_account, created_at: r.created_at, businesses_count: r.businesses_count, is_test_identity: isTestEmail(r.email) })),
+    customers: rows.map((r: any) => ({ id: r.id, first_name: r.first_name, last_name: r.last_name, full_name: [r.first_name, r.last_name].filter(Boolean).join(" ") || null, email: visibleEmail(r.email), phone: r.phone, account_type: r.has_account ? "registered" : "guest", has_account: r.has_account, created_at: r.created_at, businesses_count: r.businesses_count, is_test_identity: r.is_test === true })),
     count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
     totals: {
       unique_registered_customers: tot.registered, guest_records: tot.guests, business_relationships: tot.relationships,
       excluded_test_identities: tot.test_identities,
-      note: "unique_registered_customers counts platform accounts once; business_relationships counts each customer once per business. QA test identities and test businesses are excluded.",
+      note: "unique_registered_customers counts platform accounts once; business_relationships counts each customer once per business. QA test identities (reserved test email, QA flag, or customers of test businesses only) and test businesses are excluded.",
     },
   }
 }
@@ -119,11 +132,22 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 100)
   const off = cursorOf(q)
   const l = like(q.q)
-  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ?)" : ""
-  const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt}`
-  const binds = [tenantId, ...(l ? [l, l, l, l] : [])]
+  // Searching also matches the merchant's company name, CR and VAT number (business customers are found by company).
+  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ? or r.company_name ilike ? or r.cr_number ilike ? or r.vat_number ilike ?)" : ""
+  const kindSql = kindCondition(q.kind)
+  const sort = sortOf(q.sort)
+  const join = `left join foulad_customer_relationship r on r.tenant_id = lk.foulad_tenant_id and r.customer_id = c.id and r.deleted_at is null`
+  const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null ${join} where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt} ${kindSql ? `and ${kindSql}` : ""}`
+  const likeBinds = l ? [l, l, l, l, l, l, l] : []
+  const binds = [tenantId, ...likeBinds]
+  // Name, created and company sorts page in SQL first (so only the page is aggregated); activity sorts the aggregated set.
+  const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')), ''), c.email)), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""
+  const paged = presort ? `${presort} limit ${limit} offset ${off}` : ""
+  const finalOrder = presort ? `order by p.ord` : `order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`
   const { rows } = await pg(c).raw(
-    `with page as (select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at, lk.created_at as related_at ${base}),
+    `with page as (select c.id, c.first_name, c.last_name, c.email, c.phone, c.has_account, c.created_at, c.company_name as shopper_company, c.metadata as shopper_metadata, lk.created_at as related_at,
+                          r.customer_kind, r.kind_source, r.kind_updated_at, r.company_name, r.cr_number, r.vat_number, r.billing_address, r.payment_terms,
+                          row_number() over (${presort || "order by c.id"})::int as ord ${base} ${paged}),
           ord as (select o.customer_id, o.currency_code, count(*)::int as n, sum(${ORDER_TOTAL})::text as total, min(o.created_at) as first_at, max(o.created_at) as last_at
                     from "order" o join ${LATEST_SUMMARY} s on s.order_id = o.id join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?
                    where o.customer_id in (select id from page) and o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled' group by 1, 2),
@@ -137,8 +161,8 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
             r.marketing_consent, r.status as relationship_status
        from page p left join bk on bk.customer_id = p.id
        left join foulad_customer_relationship r on r.tenant_id = ? and r.customer_id = p.id and r.deleted_at is null
-      order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`,
-    [...binds, tenantId, tenantId, tenantId, limit, off]
+      ${finalOrder}`,
+    [...binds, tenantId, tenantId, tenantId, ...(presort ? [] : [limit, off])]
   )
   const { rows: [cnt] } = await pg(c).raw(`select count(*)::int as n ${base}`, binds)
   const full = canSeeContact(actor, tenantId)
@@ -149,14 +173,18 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
       account_type: r.has_account ? "registered" : "guest", orders_count: r.orders_count, reservations_count: r.reservations_count,
       total_spent: r.total_spent, first_activity_at: r.first_activity_at, last_activity_at: r.last_activity_at,
       marketing_consent: r.marketing_consent ?? false, relationship_status: r.relationship_status ?? "active",
+      ...classificationView(r, actor, tenantId),
+      // Company details the shopper wrote on their own record: unverified, shown to managers only, never used as the classification.
+      ...(full && (r.customer_kind ?? "retail") === "retail" ? { business_suggestion: shopperSuggestion({ company_name: r.shopper_company, metadata: r.shopper_metadata }) } : {}),
     })),
-    count: cnt.n, next_cursor: next(off, rows.length, cnt.n),
-    note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected.",
+    count: cnt.n, next_cursor: next(off, rows.length, cnt.n), kind: q.kind ?? "all", sort,
+    counts: await kindCounts(c, tenantId, LINK, filt, likeBinds),
+    note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected. kind=business returns business and both; kind=retail returns retail and both; a customer with no classification is retail.",
   }
 }
 
 async function assertRelated(c: C, tenantId: string, customerId: string) {
-  if (!(await TenantScope.customerIds(c, tenantId)).includes(customerId)) throw new FouladError("not_found", "Customer not found")
+  if (!(await TenantScope.hasCustomer(c, tenantId, customerId))) throw new FouladError("not_found", "Customer not found")
 }
 
 export async function businessCustomer(c: C, actor: Actor, tenantId: string, customerId: string) {
@@ -179,6 +207,8 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
       email: full ? visibleEmail(cu.email) : maskEmail(visibleEmail(cu.email)), phone: full ? cu.phone : maskPhone(cu.phone), contact_masked: !full,
       account_type: cu.has_account ? "registered" : "guest",
     },
+    classification: classificationView(rel, actor, tenantId),
+    business_suggestion: full && (rel?.customer_kind ?? "retail") === "retail" ? shopperSuggestion(cu) : null,
     relationship: {
       status: rel?.status ?? "active", notes: rel?.notes ?? null, marketing_consent: rel?.marketing_consent ?? false,
       consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,
@@ -189,7 +219,13 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
   }
 }
 
-export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked" }) {
+/** Reason codes for withdrawing consent or blocking a customer (audited; never shown to the customer). */
+export const CUSTOMER_CHANGE_REASONS = ["customer_request", "abuse", "fraud_risk", "chargeback_risk", "staff_error", "other"] as const
+
+export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked"; reason?: string }) {
+  // Marketing consent is given by the customer (account preferences). Staff can only record a withdrawal, with a reason.
+  if (p.marketing_consent === true) throw new FouladError("forbidden", "Marketing consent can only be given by the customer. Staff can record a withdrawal.", { reason: "consent_customer_only" })
+  if ((p.marketing_consent === false || p.status === "blocked") && !p.reason) throw new FouladError("invalid_input", "A reason is required to withdraw consent or block a customer", { reason: "reason_required", allowed: CUSTOMER_CHANGE_REASONS })
   await assertRelated(c, tenantId, customerId)
   const svc = c.resolve(TENANT_MODULE)
   const [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
@@ -201,7 +237,7 @@ export async function updateRelationship(c: C, actor: Actor, tenantId: string, c
     updated_by: `${actor.type}:${actor.id}`,
   }
   const row = rel ? await svc.updateCustomerRelationships({ id: rel.id, ...patch }) : await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId, ...patch })
-  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p) }, { relationship_id: row.id })
+  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p), reason: p.reason ?? null }, { relationship_id: row.id })
   return businessCustomer(c, actor, tenantId, customerId)
 }
 
@@ -287,8 +323,9 @@ export async function tenantOfHost(c: C, host: string) {
   const addr = /^sedra\.one\/([a-z0-9-]{3,40})$/.exec(host.toLowerCase())
   if (addr) { const r = await resolveAddress(c, addr[1]); return r?.tenantId ?? null }
   const h = host.toLowerCase().replace(/:\d+$/, "")
-  const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, status: ["active", "verified", "provisioning"] }, { take: 1 })
-  if (d) return d.tenant_id as string
+  // A custom domain is a handoff target only while active (its own business's domain); legacy Sedra subdomain rows keep working.
+  const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, ...SERVING_FILTER }, { take: 1 })
+  if (d && !(d.kind === "custom" && isPlatformHost(h))) return d.tenant_id as string
   const m = /^([a-z0-9-]+)\.sedra\.one$/.exec(h)
   if (m) {
     const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle: m[1] === "foulad" ? "foulad-store" : m[1] === "midad" ? "midad-store" : m[1] === "market" ? "foulad-market" : m[1] }, { take: 1 })
@@ -298,12 +335,16 @@ export async function tenantOfHost(c: C, host: string) {
   return null
 }
 
-export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string) {
+export async function startHandoff(c: C, authCtx: { actor_id: string; auth_identity_id: string }, host: string, codeChallenge: string, authTime: number | null = null, sfSince: number | null = null, authorization?: string) {
+  // A revoked token (support recovery) cannot carry its session to another store.
+  await assertCustomerTokenCurrent(c, authCtx.actor_id, authorization)
   if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
   const dest = await tenantOfHost(c, host)
   if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })
+  // Identity containment: a customer whose only proof is a test number cannot carry its session to a real business.
+  if (dest !== "local") await assertQaCustomerAllowed(c, authCtx.actor_id, null, dest)
   const code = `sdr_ho_${crypto.randomBytes(24).toString("base64url")}`
-  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge })
+  await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge, auth_time: authTime, sf_since: sfSince })
   return { code, expires_in: HANDOFF_TTL_S, host: host.toLowerCase() }
 }
 
@@ -313,16 +354,25 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   if (h.host !== host.toLowerCase() || sha256url(String(verifier)) !== h.challenge) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
   const dest = await tenantOfHost(c, host)
   if (dest !== "local" && dest !== tenantId) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
+  // Identity containment: no session and no business link for a test-number-only (QA) customer at a real business.
+  if (tenantId && tenantId !== "local") await assertQaCustomerAllowed(c, h.customer_id, null, tenantId)
   const auth = c.resolve(Modules.AUTH)
   const ai = await auth.retrieveAuthIdentity(h.auth_identity_id, { relations: ["provider_identities"] })
   if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
+  // A sign-out (or support recovery) after the code was issued: the code cannot bring the old session to this store.
+  assertHandoffCurrent(ai.app_metadata, typeof h.auth_time === "number" ? h.auth_time : null)
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const pi = ai.provider_identities?.[0]
+  // sedra_amr is derived from the auth identity's method here (never copied from the inbound token). A phone session
+  // keeps its window (sf_since); a phone method without one gets the sign-in time, or now (nothing older visible).
+  const amr = pi ? AMR_OF[pi.provider] : undefined
+  const sfSince = amr === "phone" ? (typeof h.sf_since === "number" ? h.sf_since : typeof h.auth_time === "number" ? h.auth_time : Math.floor(Date.now() / 1000)) : null
   const token = generateJwtToken(
-    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
-    { secret: http.jwtSecret!, expiresIn: http.jwtExpiresIn, jwtOptions: http.jwtOptions } as any
+    { actor_id: h.customer_id, actor_type: "customer", auth_identity_id: ai.id, ...(pi ? { auth_provider: pi.provider } : {}), ...(typeof h.auth_time === "number" ? { auth_time: h.auth_time } : {}), ...(amr ? { sedra_amr: amr } : {}), ...(sfSince ? { sf_since: sfSince } : {}), mfa_enabled: false, mfa_challenge_completed_at: null, app_metadata: { ...(ai.app_metadata ?? {}), customer_id: h.customer_id }, user_metadata: pi?.user_metadata ?? {} },
+    { secret: http.jwtSecret!, expiresIn: jwtExpiresIn(http.jwtExpiresIn, typeof h.auth_time === "number" ? h.auth_time : Math.floor(Date.now() / 1000)), jwtOptions: http.jwtOptions } as any
   )
-  if (tenantId && tenantId !== "local" && !(await TenantScope.customerIds(c, tenantId)).includes(h.customer_id)) {
+  if (customerAuthV2()) { try { void (require("./customer-lifecycle") as typeof import("./customer-lifecycle")).touchLastSignIn(c, h.customer_id).catch(() => undefined) } catch { /* ignore */ } }
+  if (tenantId && tenantId !== "local" && !(await TenantScope.hasCustomer(c, tenantId, h.customer_id))) {
     await c.resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.CUSTOMER]: { customer_id: h.customer_id } })
   }
   return { token, token_type: "Bearer", customer_id: h.customer_id }

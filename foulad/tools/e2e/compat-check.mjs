@@ -13,6 +13,8 @@
  * testers' and customers' devices. Add a new field instead, and announce removals before they happen.
  */
 import fs from "node:fs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
+import { installWriteGuard, isLocalBase, isPermanentQaBusiness } from "./qa-allowlist.mjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
@@ -20,21 +22,29 @@ import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE = path.join(HERE, "compat-baseline.json")
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || path.join(HERE, "../../apps/backend/.seed-secrets.json"), "utf8"))
+const S = await loadFixtures({ defaultFile: path.join(HERE, "../../apps/backend/.seed-secrets.json") }) // see lib/env-fixtures.mjs
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
+installWriteGuard({ S, base: BASE }) // refuses any session request naming a real business on a non-local target
 const WRITE = process.argv.includes("--write")
 // Production has no test platform administrator: developer sessions there see test businesses only. So against
 // production the check reads the QA businesses and skips platform-admin endpoints (checked locally, same build).
 const PLATFORM = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE) || process.env.PLATFORM_ADMIN_TESTS === "1"
 // Read-only (GET and read capabilities). It never writes; the baseline was recorded on these stable businesses.
-const T = process.env.COMPAT_TENANT || (PLATFORM ? "midad-store" : "qa-shop")
+// Real businesses (qa-allowlist.mjs): at most public, unauthenticated storefront GETs, never in a QA session. So a
+// non-local target always reads the QA businesses with the session, even with PLATFORM_ADMIN_TESTS=1, and the real
+// business is only reached through its public publishable key (GET /store/sedra/*) and the public site resolver.
+const LOCAL_TARGET = isLocalBase(BASE)
+// Merchant routes never run in the platform context (P0 2026-12-05): the suite reads the QA businesses its operator
+// owns, locally as on production.
+const T = process.env.COMPAT_TENANT || "qa-shop"
+if (!LOCAL_TARGET && !isPermanentQaBusiness(T)) { console.error(`Refusing: COMPAT_TENANT ${T} is not a permanent QA business`); process.exit(2) }
 // Publishable keys are public; Midad Store is a real business and is not in test secrets.
 const PUBLIC_PK = { "midad-store": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
 // Public storefront reads always use a real business's public key (test businesses are hidden from the public).
 // Locally the production key does not exist, so a seeded key is used.
 const LOCAL_BASE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
 const PK = LOCAL_BASE ? (S.tenants[T]?.publishable_key ?? S.tenants["qa-shop"].publishable_key) : PUBLIC_PK["midad-store"]
-const MKT = PLATFORM ? "foulad-market" : "qa-market"
+const MKT = "qa-market"
 // Reservation reads use a QA business with reservations enabled (read only); real businesses may switch modules off.
 const BOOKING_T = process.env.COMPAT_BOOKING_TENANT || "qa-shop"
 
@@ -121,7 +131,10 @@ const ADMIN_FIELDS = new Set(["/sedra/app/me $.pending_applications"])
 const skippedKeys = new Set()
 const selfId = (await http("/sedra/app/me", { token: tok })).json?.user?.id
 // A customer related to the compat business (read-only detail endpoints).
-const customerId = (await http("/sedra/app/admin/customers?limit=20", { token: tok })).json?.customers?.find((c) => c.businesses_count > 0)?.id ?? "cus_none"
+// The production directory hides QA customers (e.g. customers of test businesses only); the detail endpoints do not, so
+// the record used for their shape is found with include_test=1 (a real customer first, else a QA one).
+const listed = (await http("/sedra/app/admin/customers?limit=50&include_test=1", { token: tok })).json?.customers ?? []
+const customerId = (listed.find((c) => c.businesses_count > 0 && !c.is_test_identity) ?? listed.find((c) => c.businesses_count > 0))?.id ?? "cus_none"
 const customerBusiness = (await http(`/sedra/app/admin/customers/${customerId}`, { token: tok })).json?.businesses?.[0]?.handle ?? T
 for (const ep of ENDPOINTS) {
   if (!PLATFORM && adminOnly(ep)) { skippedKeys.add(ep.key ?? ep.path.replace(new RegExp(T, "g"), "{tenant}")); continue }

@@ -1,15 +1,22 @@
+import { inventoryByVariant } from "../inventory-by-variant"
+import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createPromotionsWorkflow, updatePromotionsStatusWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
-import { TenantScope } from "../scope"
+import { TenantScope, scopedProductIds } from "../scope"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { listTenantOrders } from "./orders"
 import { tenantInventory } from "./inventory"
 import { hasRole, hasScope, vendorScopeIn } from "../authz"
+import { draftRevision, getSite, updateDraft } from "../website"
+import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
+import { contentView, storefrontContentPatch } from "../storefront-content"
+import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { entitlementsOf } from "../business-modules"
 
 /* ---------------- Promotions ---------------- */
 
@@ -26,14 +33,23 @@ defineCapability({
     const ids = await TenantScope.promotionIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return []
     const rows = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: ids }, { relations: ["application_method"], take: 200 })
-    return rows.map((p: any) => ({ id: p.id, code: p.code, status: p.status, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type }))
+    return rows.map((p: any) => ({ id: p.id, code: p.code, status: p.status, created_at: p.created_at ? new Date(p.created_at).toISOString() : null, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type }))
   },
 })
+
+/** Promotion value as a number: a fixed discount is money in the business currency (exact decimals); a percentage is not money. */
+function promotionValue(ctx: any, i: { type: "percentage" | "fixed"; value: number | string }, currency?: string): any {
+  if (i.type === "fixed") {
+    if (currency !== undefined) return moneyInput(i.value, currency, "value")
+    return ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!).then((t: any) => moneyInput(i.value, t.default_currency_code, "value"))
+  }
+  return currency !== undefined ? Number(i.value) : Promise.resolve(Number(i.value))
+}
 
 defineCapability({
   name: "promotions.create",
   title: "Create a promotion code",
-  description: "Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Supports dry_run.",
+  description: "Creates an order-level discount code for the selected business (percentage or fixed amount in the business currency). Created as draft unless activate=true. Creating it active by an AI assistant or integration only creates an approval request for a manager or owner. Supports dry_run.",
   action: "write",
   scope: "promotions:write",
   minRole: "manager",
@@ -41,12 +57,22 @@ defineCapability({
   input: z.object({
     code: z.string().regex(/^[A-Z0-9_-]{3,32}$/).describe("Upper-case code, 3-32 chars"),
     type: z.enum(["percentage", "fixed"]),
-    value: z.number().positive().max(100000),
+    value: z.union([z.number().positive().max(100000), z.string().trim().regex(/^\d{1,6}(\.\d+)?$/)]).describe("A JSON number or an exact decimal string; a fixed value has at most the currency's decimals"),
     activate: z.boolean().default(false),
-  }).strict().refine((v) => v.type !== "percentage" || v.value <= 90, "Percentage promotions are capped at 90%"),
+  }).strict()
+    .refine((v) => Number(v.value) > 0 && Number(v.value) <= 100000, { message: "The value must be more than zero and at most 100000", path: ["value"] })
+    .refine((v) => v.type !== "percentage" || Number(v.value) <= 90, "Percentage promotions are capped at 90%"),
+  // An active discount code lowers what customers pay: activating needs approval for API clients (MCP-S-02 review).
+  apiClientApproval: { reason: "creating an active promotion", when: (_ctx, i) => i.activate === true },
+  preview: async (ctx, i) => {
+    // A fixed discount is money in the business currency; a percentage is not.
+    const value = await promotionValue(ctx, i)
+    return { will_create: { code: i.code, type: i.type, value, status: i.activate ? "active" : "draft" } }
+  },
   handler: async (ctx, input) => {
     const c = ctx.container
     const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const value = promotionValue(null, input, t.default_currency_code)
     // Promotion codes are global in Medusa; prefix with the tenant handle to avoid collisions
     // and to make sure a code can only be redeemed where it was created (see cart guard).
     const code = `${t.handle.toUpperCase().replace(/-/g, "")}-${input.code}`
@@ -60,7 +86,7 @@ defineCapability({
           application_method: {
             type: input.type,
             target_type: "order",
-            value: input.value,
+            value,
             allocation: "across",
             ...(input.type === "fixed" ? { currency_code: t.default_currency_code } : {}),
           },
@@ -76,12 +102,19 @@ defineCapability({
 defineCapability({
   name: "promotions.set_status",
   title: "Activate or deactivate a promotion",
-  description: "Changes a promotion's status (active / inactive / draft) in the selected business.",
+  description: "Changes a promotion's status (active / inactive / draft) in the selected business. Activating by an AI assistant or integration only creates an approval request for a manager or owner. Supports dry_run.",
   action: "write",
   scope: "promotions:write",
   minRole: "manager",
   tenantScoped: true,
   input: z.object({ id: z.string(), status: z.enum(["active", "inactive", "draft"]) }).strict(),
+  // Activating a discount lowers what customers pay: needs approval for API clients (MCP-S-02 review).
+  apiClientApproval: { reason: "activating a promotion", when: (_ctx, i) => i.status === "active" },
+  preview: async (ctx, input) => {
+    if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
+    const [p] = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: input.id }, { relations: ["application_method"], take: 1 })
+    return { promotion: { id: input.id, code: p?.code, current_status: p?.status, value: Number(p?.application_method?.value ?? 0), value_type: p?.application_method?.type }, new_status: input.status }
+  },
   handler: async (ctx, input) => {
     if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
     await updatePromotionsStatusWorkflow(ctx.container).run({ input: { promotionsData: [{ id: input.id, status: input.status }] } as any })
@@ -154,7 +187,7 @@ defineCapability({
   name: "reports.inventory",
   vendorAware: true,
   title: "Inventory report",
-  description: "Stock totals per variant for the selected business plus a list of low-stock items at or below the threshold (default 5).",
+  description: "Stock totals for the selected business. out_of_stock and summary use the business overview's definition: per variant of a published product that tracks inventory, available quantity summed across the business's locations (out = 0, low = 1 to 5). low_stock_variants lists variants at or below the threshold (default 5) with their per-location rows; low_stock keeps the per-location rows at or below the threshold.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -162,13 +195,17 @@ defineCapability({
   returnsUntrustedContent: true,
   input: z.object({ low_stock_threshold: z.number().int().min(0).default(5) }).strict(),
   handler: async (ctx, input) => {
-    const rows = await tenantInventory(ctx)
+    const [rows, summary] = await Promise.all([tenantInventory(ctx), scopedProductIds(ctx).then((ids) => stockAttention(ctx.container, ctx.tenantId!, ids))])
+    const variants = inventoryByVariant(rows)
     return {
-      variants_tracked: new Set(rows.map((r) => r.variant_id)).size,
+      variants_tracked: variants.length,
       total_units_stocked: rows.reduce((s, r) => s + r.stocked_quantity, 0),
       total_units_reserved: rows.reduce((s, r) => s + r.reserved_quantity, 0),
       low_stock: rows.filter((r) => r.available_quantity <= input.low_stock_threshold),
-      out_of_stock: rows.filter((r) => r.available_quantity <= 0).length,
+      low_stock_variants: variants.filter((v) => v.available_quantity <= input.low_stock_threshold),
+      // The overview's definition (catalog-extras stockAttention): per variant, summed across locations, not per location row.
+      out_of_stock: summary.out_of_stock,
+      summary,
     }
   },
 })
@@ -189,6 +226,8 @@ defineCapability({
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
+      // External AI and API clients see only businesses whose plan includes them (the pipeline gate is per business).
+      if (ctx.actor.type === "api_client" && (await entitlementsOf(ctx.container, t.id)).features.ai_integrations !== true) continue
       // Vendor seats only ever see their own share of a marketplace.
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push({ tenant: t.handle, name: t.name, currency_code: s.currency_code ?? t.default_currency_code, orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value })
@@ -204,7 +243,7 @@ const localized = z.object({ en: z.string().max(500).optional(), ar: z.string().
 defineCapability({
   name: "storefront.content.get",
   title: "Get storefront content",
-  description: "Returns the selected business's editable storefront content (announcement bar, hero texts, SEO description) and theme tokens.",
+  description: "Returns the selected business's LIVE (published) storefront content (announcement bar, hero texts, SEO description) and theme tokens. The unpublished draft is website.get.",
   action: "read",
   scope: "storefront:read",
   minRole: "viewer",
@@ -219,12 +258,13 @@ defineCapability({
 
 defineCapability({
   name: "storefront.content.update",
-  title: "Update storefront content",
-  description: "Updates bilingual storefront content (announcement, hero title/subtitle, SEO description) for the selected business. Theme colors are changed with theme_tokens (hex colors only). Supports dry_run.",
+  title: "Update storefront content (deprecated: use website.update_draft)",
+  description: "DEPRECATED: use website.update_draft. Kept for compatibility, with the same input and response plus draft fields. It no longer writes the live storefront: the announcement, hero title/subtitle, SEO description and theme colours (hex only) go into the website DRAFT through the same validation as website.update_draft (schema, content safety, colour contrast 4.5:1), and go live only when the draft is published (website.publish, a person approves). Supports dry_run.",
   action: "write",
   scope: "storefront:write",
   minRole: "manager",
   tenantScoped: true,
+  returnsUntrustedContent: true,
   input: z.object({
     announcement: localized.optional(),
     hero_title: localized.optional(),
@@ -233,19 +273,20 @@ defineCapability({
     theme_tokens: ThemeTokens.optional(),
   }).strict(),
   preview: async (ctx, input) => {
-    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
-    return { before: { content: t.content, theme_colors: t.theme?.colors }, change: input }
+    const site = await getSite(ctx.container, ctx.tenantId!)
+    const patch = storefrontContentPatch(site.draft, input)
+    const v = await draftOutcome(ctx, { patch })
+    return { before: { content: contentView(site.draft), theme_colors: site.draft?.branding?.colors }, change: input, ...v, draft_patch_keys: Object.keys(patch), applies_to: "draft" }
   },
   handler: async (ctx, input) => {
-    const svc = ctx.container.resolve(TENANT_MODULE)
-    const t = await svc.retrieveTenant(ctx.tenantId!)
-    const { theme_tokens, ...content } = input
-    const updated = await svc.updateTenants({
-      id: t.id,
-      content: { ...(t.content ?? {}), ...content, updated_at: new Date().toISOString() },
-      ...(theme_tokens ? { theme: { ...(t.theme ?? {}), colors: { ...(t.theme?.colors ?? {}), ...theme_tokens } } } : {}),
-    })
-    return { content: updated.content, theme_colors: updated.theme?.colors }
+    const site = await getSite(ctx.container, ctx.tenantId!)
+    const patch = storefrontContentPatch(site.draft, input)
+    const v = await draftOutcome(ctx, { patch, if_revision: draftRevision(site.draft) })
+    if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
+    const assisted = effectiveAssistedBy(ctx.actor)
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as Record<string, unknown>, undefined, draftRevision(site.draft), { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
+    const d: any = r.site.draft
+    return { content: contentView(d), theme_colors: d?.branding?.colors, applies_to: "draft", published: false, draft_revision: r.revision, warnings: v.warnings, note: "Saved to the website draft. It goes live when the draft is published (website.publish)." }
   },
 })
 

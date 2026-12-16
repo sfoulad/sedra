@@ -1,6 +1,7 @@
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { isTestBusiness } from "./test-business"
+import { PROVIDERS } from "./payment-providers"
 
 /**
  * S4: test businesses are sandbox-only, permanently: they never take real money, even once live processing is
@@ -38,4 +39,34 @@ export const testBusinessMayUseProvider = (providerId: string) => /sandbox/.test
 export async function assertPaymentProviderAllowed(c: C, tenantIds: string[], providerId: string) {
   if (testBusinessMayUseProvider(providerId)) return
   for (const t of tenantIds) if ((await businessKind(c, t)) === "test") throw new FouladError("forbidden", "Test businesses can only take sandbox payments", { reason: "test_business_sandbox_only" })
+}
+
+/**
+ * Sandbox-mode payment providers: the platform sandbox (pp_sedra_sandbox) and every gateway's sandbox provider
+ * (medusa_provider_ids.sandbox). Any provider id containing "sandbox" counts too, so a new sandbox provider is never
+ * treated as a real one.
+ */
+export const SANDBOX_PROVIDER_IDS: ReadonlySet<string> = new Set(
+  PROVIDERS.flatMap((p) => [p.medusa_provider_ids?.sandbox, p.modes.length === 1 && p.modes[0] === "sandbox" ? p.medusa_provider_id : null]).filter((x): x is string => !!x)
+)
+export const isSandboxProvider = (providerId: string) => SANDBOX_PROVIDER_IDS.has(providerId) || /sandbox/.test(providerId)
+
+const realSandboxRefusal = () =>
+  new FouladError("forbidden", "Sandbox (test) payment methods are only available on test businesses", { reason: "sandbox_not_available_for_real_business" })
+
+/**
+ * The reverse of S4: a real business never takes a sandbox payment. Its public storefront would otherwise accept a
+ * test card and the business would fulfil an order nobody paid for. Merchants may still connect, verify and enable
+ * sandbox accounts; only checkout refuses them. Fails closed like businessKind (503 while the business cannot be read).
+ * Every business in the cart (marketplace owner and listed merchants) must be a test business.
+ */
+export async function assertSandboxProviderAllowed(c: C, tenantIds: string[], providerId: string) {
+  if (!isSandboxProvider(providerId)) return
+  for (const t of tenantIds) if ((await businessKind(c, t)) === "real") throw realSandboxRefusal()
+}
+
+/** Same rule by account mode, for a gateway at the point of use (initiatePayment). */
+export async function assertNotRealSandbox(c: C, tenantId: string, mode: string) {
+  if (mode !== "sandbox") return
+  if ((await businessKind(c, tenantId)) === "real") throw realSandboxRefusal()
 }

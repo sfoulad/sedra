@@ -4,7 +4,13 @@
 # database, seeds it if empty, starts the backend (medusa develop) and refreshes the QA fixtures.
 # It only ever touches LOCAL services: it refuses to run when the database, Redis or NODE_ENV
 # point anywhere else. It never fails the session: problems are reported in one line and logged.
+# Session-start pointer for every Sedra engineering agent (local and cloud); the policy itself lives in the skill.
+echo "Sedra: before work, load sedra-quality-gates; check PR ownership and existing evidence (its scripts); routine gate decisions come from the scripts."
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
+# EG-001: report whether the pinned engineering skills (v1.14.0) are installed in this cloud session. The
+# environment setup script installs them before Claude starts; this line is the evidence a fresh session records.
+SKILLS_N=$(timeout 30 claude plugin list 2>/dev/null | grep -oE 'sedra-(platform|methodology|engineering|commerce|merchant)@sedra' | sort -u | wc -l || true)
+echo "Sedra skills: ${SKILLS_N:-0}/5 pinned plugins installed (v1.14.0)$([ "${SKILLS_N:-0}" = 5 ] || echo '; see /tmp/sedra-skills-setup.log and foulad/docs/environment-inventory.md')"
 
 REPO="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 BACKEND="$REPO/foulad/apps/backend"
@@ -31,8 +37,9 @@ step() { local t="$1"; shift; timeout "$t" "$@" >>"$LOG" 2>&1; }
 
 # Development secrets: created once outside the repo (normally by the environment setup script, so the seeded
 # database and the keys match), then loaded for every step below; loaded before the guards so its values are
-# checked too. Values are never printed.
-SEDRA_DEV_ENV="$DEV_ENV" bash "$REPO/foulad/tools/cloud/dev-secrets.sh" >>"$LOG" 2>&1 || fail "could not create $DEV_ENV"
+# checked too. Values are never printed. dev-secrets.sh is taken from the directory of this script, so the pinned
+# copy under /opt/sedra-bootstrap runs its own pinned sibling, not the checked-out branch's.
+SEDRA_DEV_ENV="$DEV_ENV" bash "$(cd "$(dirname "$0")" && pwd)/dev-secrets.sh" >>"$LOG" 2>&1 || fail "could not create $DEV_ENV"
 set -a; . "$DEV_ENV"; set +a
 
 # 0. Local-only guards: never migrate, seed or write fixtures anywhere but this VM.

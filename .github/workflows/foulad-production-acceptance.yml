@@ -1,0 +1,357 @@
+# Sedra production acceptance: the production checklist, then the full production regression, against
+# https://api.sedra.one and https://mcp.sedra.one, using dedicated QA credentials only.
+# Runbook, credential matrix and owner set-up: foulad/docs/release-and-qa-runbook.md.
+#
+# Where it lives: here, in sfoulad/sedra (PUBLIC). Not in the private sfoulad/sedra-internal-contracts: on GitHub
+# Free a private repository has no environments, environment secrets, required reviewers or deployment-branch rules,
+# so any actor with push access (including automation) could run a modified workflow on a branch and read the
+# secrets. Here, the secrets sit in the `production-qa` environment, released only to foulad/main (deployment-branch
+# rule). The run needs no manual approval (owner decision 2026-12-03): the secrets are QA-only (QA businesses, a
+# QA operator token without payments:sensitive, Firebase test numbers that send no SMS). Logs are PUBLIC, so every suite's output goes through the redactor below and reports are
+# uploaded only after a leak scan.
+#
+# Safety rules (do not relax without the owner):
+# - Triggers: workflow_dispatch, workflow_call and Railway's deployment_status. Never pull_request /
+#   pull_request_target / push / schedule.
+# - Secrets only in the `acceptance` job (environment `production-qa`), written to a mode-600 file under
+#   $RUNNER_TEMP, removed at the end. No Railway, Cloudflare or database credential is used.
+# - One run at a time across the repository (production rate limits key on the client IP).
+# - Actions pinned to full commit SHAs.
+name: foulad-production-acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Which part to run"
+        type: choice
+        options: [all, checklist, regression]
+        default: all
+      wait_for_deploy:
+        description: "First wait until Railway reports this commit deployed (commit status 'Sedra - sedra-backend')"
+        type: boolean
+        default: true
+  # Chained after Railway: its GitHub integration creates a deployment "Sedra / production" and reports its status.
+  # A success starts the run; the acceptance job still waits for the owner's approval of production-qa.
+  deployment_status:
+  workflow_call:
+    inputs:
+      suites: { type: string, default: all }
+      wait_for_deploy: { type: boolean, default: true }
+
+permissions: {}
+
+env:
+  NODE_VERSION: "22.22"
+  RAILWAY_STATUS_CONTEXT: "Sedra - sedra-backend"
+
+jobs:
+  # No secrets here. Its summary is what the reviewer reads before approving the `production-qa` deployment.
+  # On deployment_status, GITHUB_REF is the deployment's ref; check on the first chained run that the environment's
+  # foulad/main branch rule accepts it (otherwise dispatch manually).
+  preflight:
+    # A manual or called run on any ref other than foulad/main is skipped (not failed): the acceptance job needs this one,
+    # so it is skipped too. The shell check below stays as a second guard.
+    if: >-
+      github.repository == 'sfoulad/sedra' &&
+      (github.event_name == 'deployment_status' || github.ref == 'refs/heads/foulad/main') &&
+      (github.event_name != 'deployment_status' ||
+       (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Sedra / production'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+    steps:
+      - name: Only foulad/main
+        id: ref
+        env:
+          DEP_REF: ${{ github.event.deployment.ref }}
+          DEP_SHA: ${{ github.event.deployment.sha }}
+          WAIT_INPUT: ${{ inputs.wait_for_deploy }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "deployment_status" ]; then
+            # Railway labels a deployment with the branch or with the commit sha it built; accept foulad/main or the
+            # deployment's own sha (the compare below proves that commit is on foulad/main either way).
+            case "$DEP_REF" in foulad/main|refs/heads/foulad/main|"$DEP_SHA") ;; *) echo "::error::This deployment is not of foulad/main."; exit 1 ;; esac
+            # Keep this sha check immediately after the ref case above: two empty values (ref and sha) match the sha arm.
+            [[ "$DEP_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected deployment sha."; exit 1; }
+            # The ref is only a label the deployment's creator chose: the commit itself must be on foulad/main.
+            rel=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEP_SHA...foulad/main" --jq .status 2>/dev/null || echo error)
+            case "$rel" in identical|ahead) ;; *) echo "::error::Deployment commit $DEP_SHA is not on foulad/main (compare: $rel)."; exit 1 ;; esac
+            echo "sha=$DEP_SHA" >> "$GITHUB_OUTPUT"; echo "wait=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/foulad/main" ]; then
+            echo "::error::Production acceptance runs only on foulad/main (got $GITHUB_REF)."; exit 1
+          fi
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; echo "wait=$WAIT_INPUT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 50 }
+      - name: What will run (review before approving)
+        env:
+          SUITES: ${{ inputs.suites || 'all' }}
+          WAIT: ${{ steps.ref.outputs.wait }}
+          RUN_SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          {
+            echo "## Production acceptance preflight"
+            echo "- commit: \`$RUN_SHA\` (started by @$GITHUB_ACTOR, event $GITHUB_EVENT_NAME)"
+            echo "- suites: \`$SUITES\`, wait for deploy: \`$WAIT\`"
+            echo "- workflow file sha256: \`$(sha256sum .github/workflows/foulad-production-acceptance.yml | cut -c1-64)\`"
+            echo "- last change to this workflow: \`$(git log -1 --format='%h %an %ad %s' --date=short -- .github/workflows/foulad-production-acceptance.yml)\`"
+            echo "- last change to foulad/tools/e2e: \`$(git log -1 --format='%h %an %ad %s' --date=short -- foulad/tools/e2e)\`"
+            echo ""
+            echo "Approve only if the workflow file is the one you reviewed (compare the sha256 with the last approved run)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for the Railway deployment of this commit
+        if: steps.ref.outputs.wait == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Railway's GitHub integration posts a commit status for every backend deployment. No Railway token needed.
+          seen=0
+          for i in $(seq 1 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" \
+              --jq "[.[] | select(.context == \"$RAILWAY_STATUS_CONTEXT\")][0].state // \"none\"")
+            case "$state" in
+              success) echo "Railway reports $GITHUB_SHA deployed."; exit 0 ;;
+              failure|error) echo "::error::Railway deployment of $GITHUB_SHA is '$state'."; exit 1 ;;
+              none) seen=$((seen+1)); if [ "$seen" -ge 10 ]; then
+                      echo "::error::No Railway status for $GITHUB_SHA after 5 minutes (commit without backend changes?). Re-run with wait_for_deploy=false."; exit 1
+                    fi ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Railway deployment still '$state' after 30 minutes."; exit 1
+
+  acceptance:
+    needs: preflight
+    if: github.repository == 'sfoulad/sedra'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: production-qa
+    # One run at a time against production (rate limits key on the client IP). On the job, so a skipped
+    # deployment_status run (for another environment or state) never displaces a pending real one.
+    concurrency:
+      group: sedra-production-acceptance
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      BASE_URL: https://api.sedra.one
+      GATEWAY: https://mcp.sedra.one
+      # Production runs never claim platform-admin tests and never touch a database directly.
+      PLATFORM_ADMIN_TESTS: "0"
+      RUN_CHECKLIST: ${{ github.event_name == 'deployment_status' || inputs.suites == 'all' || inputs.suites == 'checklist' }}
+      RUN_REGRESSION: ${{ github.event_name == 'deployment_status' || inputs.suites == 'all' || inputs.suites == 'regression' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+
+      - name: Write the redactor and the suite runner
+        run: |
+          umask 077
+          Q="$RUNNER_TEMP/qa"; mkdir -p "$Q/logs" "$Q/reports/raw" "$Q/reports/out"
+          echo "QA_DIR=$Q" >> "$GITHUB_ENV"
+          # The redactor is the reviewed file of this commit (foulad/tools/e2e/lib/redact.mjs), copied out of the checkout.
+          cp "$GITHUB_WORKSPACE/foulad/tools/e2e/lib/redact.mjs" "$Q/redact.mjs"
+          cat > "$Q/run-suite.sh" <<'SH'
+          #!/usr/bin/env bash
+          # run-suite.sh <suite.mjs> [--optional] : runs one suite from foulad/tools/e2e, output redacted.
+          set -uo pipefail
+          suite="$1"; optional="${2:-}"; name="${suite%.mjs}"
+          cd "$GITHUB_WORKSPACE/foulad/tools/e2e"
+          if [ ! -f "$suite" ]; then
+            if [ "$optional" = "--optional" ]; then
+              echo "| $name | not in repository (skipped) | |" >> "$QA_DIR/summary.md"; echo "$suite is not tracked in this commit; skipped."; exit 0
+            fi
+            echo "| $name | MISSING | |" >> "$QA_DIR/summary.md"; echo "::error::$suite is not in this commit."; exit 1
+          fi
+          # Suites that sign in a QA customer are held (owner decision 2026-12-03: not run) until QA_PHONE_NUMBER and
+          # QA_PHONE_CODE are set in production-qa. Reported as HELD, never as PASS.
+          case " onboarding-prod-acceptance address-acceptance core-acceptance customer-accounts-acceptance booking-acceptance offline-payments-acceptance " in
+            *" $name "*)
+              if ! grep -q '^QA_PHONE_NUMBER=' "$QA_DIR/qa.env" || ! grep -q '^QA_PHONE_CODE=' "$QA_DIR/qa.env"; then
+                echo "| $name | HELD (QA customer credentials not configured) | |" >> "$QA_DIR/summary.md"
+                echo "::warning::$name held: it signs in a QA customer and QA_PHONE_NUMBER / QA_PHONE_CODE are not set (production-qa)."; exit 0
+              fi ;;
+          esac
+          start=$(date +%s)
+          set -a; . "$QA_DIR/qa.env"; set +a   # QA secrets for this suite's process only
+          timeout 45m node "$suite" 2>&1 < /dev/null | node "$QA_DIR/redact.mjs" --log "$QA_DIR/logs/$name.log"
+          rc=${PIPESTATUS[0]}
+          last=$(grep -E 'passed|PASS|breaking change' "$QA_DIR/logs/$name.log" | tail -1 | tr -d '|' | cut -c1-160)
+          result=$([ "$rc" = 0 ] && echo PASS || echo "FAIL (exit $rc)")
+          echo "| $name | $result | $last ($(( $(date +%s) - start ))s) |" >> "$QA_DIR/summary.md"
+          sleep 20   # pause between suites, as in the owner's run-regression.sh (production rate limits key on the client IP)
+          exit "$rc"
+          SH
+          chmod 700 "$Q/run-suite.sh"
+          printf '| Suite | Result | Last line |\n| --- | --- | --- |\n' > "$Q/summary.md"
+
+      - name: Materialise QA secrets (mode 600, masked)
+        id: materialise
+        env:
+          QA_SECRET: ${{ secrets.SEDRA_QA_AUTH_SECRET }}
+          QA_PK_QA_SHOP: ${{ secrets.QA_PK_QA_SHOP }}
+          QA_PK_QA_MARKET: ${{ secrets.QA_PK_QA_MARKET }}
+          QA_OPERATOR_TOKEN: ${{ secrets.QA_OPERATOR_TOKEN }}
+          # Optional: the signed-in QA customer for businesses on customer authentication v2 (foulad/tools/e2e/lib/qa-customer.mjs).
+          # Firebase test numbers only (no SMS is sent); without them the suites that sign in a QA customer are held (run-suite.sh).
+          QA_PHONE_NUMBER: ${{ secrets.QA_PHONE_NUMBER }}
+          QA_PHONE_CODE: ${{ secrets.QA_PHONE_CODE }}
+          QA_PHONE_NUMBER_2: ${{ secrets.QA_PHONE_NUMBER_2 }}
+          QA_PHONE_CODE_2: ${{ secrets.QA_PHONE_CODE_2 }}
+        run: |
+          # Individual environment secrets; the suites build their fixtures from QA_* variables
+          # (foulad/tools/e2e/lib/env-fixtures.mjs). Only run-suite.sh loads this mode-600 file; it is shredded at the end.
+          umask 077
+          node --input-type=module - <<'JS'
+          import fs from "node:fs"
+          const Q = process.env.QA_DIR
+          const die = (m) => { console.log(`::error::${m}`); process.exit(1) }
+          // Permanent QA businesses only (qa-shop, qa-market). noqat and arab-backup are real businesses (owner decision
+          // 2026-11-30): their keys are no longer read, and the suites refuse them (foulad/tools/e2e/qa-allowlist.mjs).
+          const names = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_OPERATOR_TOKEN", "QA_PHONE_NUMBER", "QA_PHONE_CODE", "QA_PHONE_NUMBER_2", "QA_PHONE_CODE_2"]
+          const required = ["QA_PK_QA_SHOP", "QA_PK_QA_MARKET", "QA_OPERATOR_TOKEN"]
+          if ((process.env.QA_SECRET ?? "").length < 32) die("Environment secret SEDRA_QA_AUTH_SECRET is missing or shorter than 32 characters.")
+          const missing = required.filter((k) => !process.env[k])
+          if (missing.length) die(`Missing environment secrets (production-qa): ${missing.join(", ")}`)
+          const vals = { DEV_AUTH_SECRET: process.env.QA_SECRET, ...Object.fromEntries(names.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) }
+          for (const [k, v] of Object.entries(vals)) if (!/^[\x21-\x7e]+$/.test(v) || v.includes("'")) die(`${k} has an unexpected character`)
+          for (const v of Object.values(vals)) process.stdout.write(`::add-mask::${v}\n`)
+          if (!process.env.QA_PHONE_NUMBER || !process.env.QA_PHONE_CODE) console.log("::warning::QA_PHONE_NUMBER / QA_PHONE_CODE are not set (production-qa): the suites that sign in a QA customer are held.")
+          fs.writeFileSync(`${Q}/qa.env`, Object.entries(vals).map(([k, v]) => `${k}='${v}'`).join("\n") + "\n", { mode: 0o600 })
+          fs.writeFileSync(`${Q}/redact.list`, Object.values(vals).join("\n"), { mode: 0o600 })
+          console.log(`QA secrets loaded (${Object.keys(vals).length} values masked).`)
+          JS
+          echo "REDACT_LIST=$QA_DIR/redact.list" >> "$GITHUB_ENV"
+
+      # ---- Production checklist -------------------------------------------------------------------------------
+      - name: "Checklist: onboarding A1-A20 and QA safeguards S1-S6"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh onboarding-checklist-production.mjs
+      - name: "Checklist: MCP merchant experience M1-M8"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        # Reads only BASE_URL, GATEWAY and DEV_AUTH_SECRET. Optional until the onboarding release that adds it is on
+        # foulad/main; then drop --optional.
+        run: $QA_DIR/run-suite.sh mcp-merchant-acceptance-production.mjs --optional
+      - name: "Checklist: Claude production flow (only if tracked)"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_CHECKLIST == 'true' }}
+        timeout-minutes: 50
+        run: $QA_DIR/run-suite.sh prod-claude-flow.mjs --optional
+
+      # ---- Full production regression (sequential) ----------------------------------------------------------
+      - name: "Regression: compat-check (read-only)"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        run: $QA_DIR/run-suite.sh compat-check.mjs
+      - name: "Regression: onboarding-prod-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh onboarding-prod-acceptance.mjs
+      - name: "Regression: address-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh address-acceptance.mjs
+      - name: "Regression: core-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh core-acceptance.mjs
+      - name: "Regression: app-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: REPORT="$QA_DIR/reports/raw/app-acceptance.json" $QA_DIR/run-suite.sh app-acceptance.mjs
+      - name: "Regression: customer-accounts-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh customer-accounts-acceptance.mjs
+      - name: "Regression: booking-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: REPORT="$QA_DIR/reports/raw/booking-acceptance.json" $QA_DIR/run-suite.sh booking-acceptance.mjs
+      - name: "Regression: merchant-ai-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh merchant-ai-acceptance.mjs
+      - name: "Regression: offline-payments-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh offline-payments-acceptance.mjs
+      - name: "Regression: payments-acceptance"
+        if: ${{ !cancelled() && steps.materialise.outcome == 'success' && env.RUN_REGRESSION == 'true' }}
+        timeout-minutes: 50
+        env: { ALLOW_DEMO_MUTATIONS: "1" }
+        run: $QA_DIR/run-suite.sh payments-acceptance.mjs
+
+      # ---- Results ---------------------------------------------------------------------------------------------
+      - name: Summary and leak-scanned reports
+        id: reports
+        if: ${{ always() && env.QA_DIR != '' }}
+        run: |
+          { echo "## Production acceptance ($GITHUB_SHA)"; cat "$QA_DIR/summary.md"; echo ""
+            echo "Automated regression on QA identities and test businesses only; MANUAL real-merchant acceptance is separate."; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$QA_DIR/upload"
+          cp "$QA_DIR/summary.md" "$QA_DIR/upload/"
+          for f in "$QA_DIR"/reports/raw/*.json "$QA_DIR"/logs/*.log; do
+            [ -f "$f" ] || continue
+            out="$QA_DIR/upload/$(basename "$f")"
+            node "$QA_DIR/redact.mjs" --file "$f" "$out"
+            if ! node "$QA_DIR/redact.mjs" --scan "$out"; then rm -f "$out"; echo "::warning::$(basename "$f") withheld from the artifact (leak scan)."; fi
+          done
+          node "$QA_DIR/redact.mjs" --scan "$QA_DIR"/upload/* && echo "ok=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && steps.reports.outputs.ok == 'true' }}
+        with:
+          name: production-acceptance-${{ github.run_id }}
+          path: ${{ env.QA_DIR }}/upload/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Remove QA secrets
+        if: ${{ always() }}
+        run: |
+          [ -n "${QA_DIR:-}" ] || exit 0
+          shred -u "$QA_DIR/qa.env" "$QA_DIR/redact.list" 2>/dev/null || true
+          rm -rf "$QA_DIR"
+
+  # A failed production acceptance run is reported, not left red: one open issue, commented on by every later failure.
+  # No secrets here; only this job holds issues: write (no pushes, no pull requests).
+  notify-failure:
+    needs: [preflight, acceptance]
+    if: ${{ always() && (needs.preflight.result == 'failure' || needs.acceptance.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the production acceptance failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Production acceptance is failing"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          body="foulad-production-acceptance failed (event: $EVENT, commit $GITHUB_SHA): $RUN_URL"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == env.TITLE and (.pull_request | not))][0].number // empty")
+          if [ -n "$number" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" > /dev/null
+            echo "Commented on issue #$number"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" --jq '"Opened issue #\(.number)"'
+          fi

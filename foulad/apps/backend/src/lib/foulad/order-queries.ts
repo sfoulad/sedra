@@ -5,6 +5,8 @@ import { DEVICE_MODULE } from "../../modules/device"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { isTestBusiness } from "./test-business"
 import { isPerson } from "./ai-disclosure"
+import { identitiesOrNull, requestSummary } from "./customer-requests"
+import { preparationEvents, preparationFilterSql, preparationOf, storedPreparation, type PreparationStatus, type PreparationView } from "./order-preparation"
 
 /**
  * Merchant order search (Sedra app Orders tab). Filters run in SQL on the business's own sales channels;
@@ -20,6 +22,7 @@ export const SANDBOX = `exists (select 1 from order_payment_collection opc
 export type OrderFilters = {
   q?: string; status?: string; since?: string; from?: string; to?: string
   channel?: "website" | "marketplace" | "vending" | "manual"; environment?: "production" | "sandbox"
+  preparation_status?: PreparationStatus
 }
 
 async function deviceChannelIds(c: any, tenantId: string) {
@@ -69,6 +72,11 @@ export async function findOrderIds(ctx: Ctx, f: OrderFilters, limit: number, off
     if (testBiz) { if (f.environment === "production") where.push("false") }
     else where.push(f.environment === "sandbox" ? SANDBOX : `not ${SANDBOX}`)
   }
+  if (f.preparation_status) {
+    const p = preparationFilterSql(f.preparation_status, ctx.vendorId)
+    where.push(p.sql)
+    b.push(...p.bindings)
+  }
   b.push(limit, offset)
   const { rows } = await pg(c).raw(
     `select o.id, count(*) over() as total from "order" o
@@ -79,28 +87,38 @@ export async function findOrderIds(ctx: Ctx, f: OrderFilters, limit: number, off
   return { ids: rows.map((r: any) => r.id as string), count: Number(rows[0]?.total ?? 0) }
 }
 
-/** Per order: channel, sales channel {id, name, kind} and is_sandbox. */
+/**
+ * Per order: channel, sales channel {id, name, kind}, is_sandbox, the preparation status (additive, D8b), and the
+ * customer requests summary (additive: customer_requests[] and open_customer_requests; customer-requests.ts).
+ * One query for all the orders, plus one specialist-identity read when any order has a request.
+ */
 export async function orderMeta(ctx: Ctx, ids: string[]) {
-  const out = new Map<string, { channel: string; sales_channel: { id: string; name: string | null; kind: string } | null; is_sandbox: boolean }>()
+  const out = new Map<string, { channel: string; sales_channel: { id: string; name: string | null; kind: string } | null; is_sandbox: boolean; preparation_status: PreparationStatus; preparation: PreparationView & { vendors?: any[] } } & ReturnType<typeof requestSummary>>()
   if (!ids.length) return out
   const c = ctx.container
   const t = await c.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
   const devices = new Set(await deviceChannelIds(c, ctx.tenantId!))
+  const prep = await preparationOf(ctx, ids)
   const { rows } = await pg(c).raw(
-    `select o.id, o.sales_channel_id, sc.name as sc_name, coalesce(o.metadata->>'channel', '') as meta_channel, ${SANDBOX} as sandbox
+    `select o.id, o.sales_channel_id, sc.name as sc_name, coalesce(o.metadata->>'channel', '') as meta_channel, ${SANDBOX} as sandbox,
+            o.metadata->'customer_requests' as creqs, o.metadata->'sedra_customer_requests' as creq_staff
        from "order" o left join sales_channel sc on sc.id = o.sales_channel_id where o.id = any(?)`, [ids])
+  const people = rows.some((r: any) => Array.isArray(r.creqs) && r.creqs.length) ? await identitiesOrNull(c, ctx.tenantId!) : null
   for (const r of rows) {
     const channel = r.meta_channel === "manual" ? "manual" : devices.has(r.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website"
     out.set(r.id, {
       channel,
       sales_channel: r.sales_channel_id ? { id: r.sales_channel_id, name: r.sc_name ?? null, kind: devices.has(r.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website" } : null,
       is_sandbox: !!r.sandbox || isTestBusiness(t),
+      preparation_status: prep.get(r.id)?.status ?? "placed",
+      preparation: prep.get(r.id) ?? { status: "placed", ready_for: null, accepted_at: null, preparing_at: null, ready_at: null, implied_by_fulfillment: false },
+      ...requestSummary({ customer_requests: r.creqs, sedra_customer_requests: r.creq_staff }, people),
     })
   }
   return out
 }
 
-/** Timeline of an order: placed, payments, refunds, fulfillments, cancellation, plus who did it (from the Sedra audit log). */
+/** Timeline of an order: placed, preparation steps, payments, refunds, fulfillments, cancellation, plus who did it (from the Sedra audit log). */
 export async function orderHistory(ctx: Ctx, o: any) {
   const ev: { type: string; at: string; actor: string | null; amount?: number; note?: string | null; id?: string }[] = []
   const at = (d: any) => (d ? new Date(d).toISOString() : null)
@@ -125,11 +143,16 @@ export async function orderHistory(ctx: Ctx, o: any) {
     if (f.canceled_at) ev.push({ type: "fulfillment_canceled", at: at(f.canceled_at)!, actor: null, id: f.id })
   }
   if (o.canceled_at) ev.push({ type: "canceled", at: at(o.canceled_at)!, actor: null })
+  // Preparation steps recorded by the business (accepted, preparing, ready; note = ready_for). Who did each step
+  // comes from the audit log below (metadata holds no identities: shoppers can read it).
+  ev.push(...preparationEvents(storedPreparation(o.metadata?.sedra_preparation)))
   // Attribute actions taken through Sedra (app, AI, integrations) to their actor.
   try {
-    const logs = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: ctx.tenantId, status: "success", capability: ["orders.fulfillment.create", "orders.refund", "orders.cancel", "orders.create"] }, { take: 200, order: { created_at: "DESC" } })
+    const logs = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: ctx.tenantId, status: "success", capability: ["orders.fulfillment.create", "orders.refund", "orders.cancel", "orders.create", "orders.accept", "orders.prepare", "orders.ready"] }, { take: 200, order: { created_at: "DESC" } })
     const mine = logs.filter((l: any) => (l.input_redacted as any)?.order_id === o.id || (l.result_summary as any)?.order_id === o.id)
-    const map: Record<string, string> = { "orders.fulfillment.create": "fulfilled", "orders.refund": "refunded", "orders.cancel": "canceled", "orders.create": "placed" }
+      // A repeated preparation step (already=true) changed nothing; a vendor seat's step is its own share, not the order's.
+      .filter((l: any) => !(l.result_summary as any)?.already && !(l.result_summary as any)?.vendor_id)
+    const map: Record<string, string> = { "orders.fulfillment.create": "fulfilled", "orders.refund": "refunded", "orders.cancel": "canceled", "orders.create": "placed", "orders.accept": "accepted", "orders.prepare": "preparing", "orders.ready": "ready" }
     for (const l of mine) {
       const type = map[l.capability]
       const target = ev.filter((e) => e.type === type && !e.actor).sort((a, b) => Math.abs(+new Date(a.at) - +new Date(l.created_at)) - Math.abs(+new Date(b.at) - +new Date(l.created_at)))[0]

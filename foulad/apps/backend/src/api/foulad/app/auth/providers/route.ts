@@ -1,24 +1,30 @@
 import { appRoute } from "../../_route"
 import "../../../../../lib/foulad/app-auth"
 import { listIdentityProviders } from "../../../../../lib/foulad/identity"
-import { emailConfigured } from "../../../../../lib/foulad/email"
+import { offeredSignInMethods } from "../../../../../lib/foulad/customer-auth-status"
+import { refreshEmailBudget } from "../../../../../lib/foulad/email-budget"
 import { phoneProviderStatus } from "../../../../../lib/foulad/onboarding/phone"
-import { isLocalDevelopment } from "../../../../../lib/foulad/runtime-env"
 
 /**
  * GET /sedra/app/auth/providers — sign-in methods enabled in this deployment (render buttons from this).
- * Additive: `email` (6-digit email codes) and `phone` (merchant phone sign-in; `web` carries the public Firebase web
- * configuration only when merchant phone verification is enabled).
+ * Additive: `email` (6-digit email codes) and `phone` (merchant phone sign-in through Core-sent SMS: `config`, `start` and
+ * `verify` are the endpoints). No Firebase web configuration is returned (ADR 0018: clients never send SMS themselves).
  */
-export const GET = appRoute({ auth: false, limit: 60 }, async () => {
+export const GET = appRoute({ auth: false, limit: 60 }, async (req: any) => {
+  // Email codes are off once the monthly sending cap is reached (email-budget.ts), for merchants as for shoppers.
+  await refreshEmailBudget(req.scope).catch(() => undefined)
   const ph = phoneProviderStatus()
-  const firebase = ph.providers.includes("firebase")
+  const sedra = ph.providers.includes("sedra")
   return {
     providers: listIdentityProviders(),
-    email: { available: emailConfigured() || isLocalDevelopment() },
+    email: { available: offeredSignInMethods().email },
+    // ADR 0018: Core sends the SMS. Clients do not use Firebase Auth, so no Firebase web configuration is returned here;
+    // the public reCAPTCHA and App Check values are at the `config` endpoint.
     phone: {
-      available: firebase, production: ph.production,
-      web: firebase && process.env.FIREBASE_WEB_API_KEY ? { api_key: process.env.FIREBASE_WEB_API_KEY, auth_domain: process.env.FIREBASE_AUTH_DOMAIN || `${process.env.FIREBASE_PROJECT_ID}.firebaseapp.com`, project_id: process.env.FIREBASE_PROJECT_ID } : null,
+      available: sedra, production: ph.production,
+      config: sedra ? "/sedra/app/auth/phone/config" : null,
+      start: sedra ? "/sedra/app/auth/phone/start" : null,
+      verify: sedra ? "/sedra/app/auth/phone/verify" : null,
     },
   }
 })

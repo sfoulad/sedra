@@ -79,7 +79,8 @@ Legend for the tables:
 | FOULAD_DEV_AUTH_SECRET | Developer sign-in for simulators and automated tests (32+ chars). On production: test addresses only, test businesses only, never platform admin | D, T; P opt (QA against production) | env (cloud) or dev.env | Railway | yes |
 | FOULAD_SUPERADMIN_EMAILS | Emails promoted to platform admin on verified sign-in (never via developer sign-in in production) | P | env (`superadmin@foulad-os.test`) | Railway | no |
 | APPLE_AUDIENCES | Sign in with Apple audiences (bundle ids / services ids) | P opt (Apple off without it) | env | Railway | no |
-| GOOGLE_AUDIENCES | Google ID-token audiences | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_AUDIENCES | Google ID-token audiences (iOS and web clients); a token's `azp`, when present, must also be listed | P opt (Google off without it) | env | Railway | no |
+| GOOGLE_WEB_AUDIENCES | Extra Google **web** client ids (also in GOOGLE_AUDIENCES) whose tokens are accepted only with the raw nonce whose hex SHA-256 is the token's nonce. The Sedra MCP web client `159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com` and `CUSTOMER_GOOGLE_CLIENT_ID` are always included, so unset never turns the check off | P opt | unset | Railway | no |
 | CUSTOMER_GOOGLE_CLIENT_ID / CUSTOMER_GOOGLE_CLIENT_SECRET | Shopper Google web sign-in (code flow) | opt | unset | not set (feature off) | secret: yes |
 | CUSTOMER_APPLE_SERVICES_ID, APPLE_TEAM_ID, CUSTOMER_APPLE_KEY_ID, CUSTOMER_APPLE_PRIVATE_KEY | Shopper Sign in with Apple (web) | opt | unset | not set (feature off) | private key: yes |
 | FIREBASE_PROJECT_ID | Firebase phone tokens (audience pin) | P opt | unset | Railway | no |
@@ -87,6 +88,7 @@ Legend for the tables:
 | CUSTOMER_PHONE_SIGNIN | `1` enables shopper phone sign-in | opt | unset | Railway | no |
 | SEDRA_PHONE_VERIFICATION | `1` enables Firebase merchant phone verification | opt | unset | not set | no |
 | SEDRA_PHONE_PRODUCTION | `1` confirms live SMS for real numbers | opt | unset | not set | no |
+| SEDRA_CUSTOMER_AUTH_V2 | On by default (unset, empty or `1`): customer authentication v2 everywhere (ADR 0019): sign-in required on every checkout, mobile number / Apple / Google only, customer email codes and passwords closed. `qa` applies every D15 behaviour ONLY to businesses flagged `settings.test_business = true`, carts made up only of them, and QA-context requests (test business's store key, or a signed QA storefront link); every real business behaves as with the switch off. Anything else (`0`, `QA`, `true`) is off: `0` is the explicit opt-out for development and tests only.  `qa` needs no method to be live for real shoppers | opt | unset (on) | `1` | no |
 | SEDRA_ACCOUNT_URL | Shopper account page URL | opt | default | unset (default) | no |
 
 ### Payments
@@ -95,6 +97,8 @@ Legend for the tables:
 | --- | --- | --- | --- | --- | --- |
 | SANDBOX_PAYMENT_WEBHOOK_SECRET | HMAC for the Sedra sandbox provider's webhooks | P (32+ chars, refuses to start otherwise) | dev.env | Railway | yes |
 | SEDRA_LIVE_PAYMENTS_ENABLED | `1` allows live merchant accounts to take payments | opt | unset | not set (live payments not authorized) | no |
+| SEDRA_LIVE_PAYMENTS_BUSINESSES | Comma list of business tenant ids (not handles) allowed live payments (needs SEDRA_LIVE_PAYMENTS_ENABLED=1); empty = none (D18, docs/payments.md) | opt | unset | not set | no |
+| SEDRA_LIVE_PAYMENT_MAX | Per-transaction live amount cap, decimal string in BHD major units (e.g. `1.000`); live is BHD only; unset = every live charge refused | opt | unset | not set | no |
 | SEDRA_PAYOUTS_ENABLED | `1` enables vendor payout settlement | opt | unset | not set | no |
 | SEDRA_PUBLIC_API_URL | Public API base for provider return/webhook URLs | opt | env (`http://localhost:9000`) | unset (default api.sedra.one) | no |
 | TAP_API_URL | Local stand-in for Tap (loopback only, local development only) | T | env (`http://localhost:9311`) | never | no |
@@ -102,6 +106,8 @@ Legend for the tables:
 | CREDIMAX_API_VERSION | Mastercard Gateway API version | opt | default 100 | unset | no |
 | BENEFIT_SANDBOX_HOST / BENEFIT_LIVE_HOST | Local stand-ins for BENEFIT (loopback only, local development only) | opt | unset (real BENEFIT test host) | never | no |
 | SEDRA_BILLING_TAX_RATE | Tax rate on Sedra's own invoices | opt | default 0 | unset | no |
+| SEDRA_BILLING_TAP_SECRET_KEY | Sedra's OWN Tap secret key for platform subscription billing (sk_test_ in sandbox). Not a merchant gateway key. Read by `subscriptions/tap-billing.ts`; live mode is refused while `SUBSCRIPTION_CHARGING_LIVE` is false | opt | unset (Tap billing off, the internal sandbox provider is used) | not set | yes |
+| SEDRA_BILLING_TAP_MODE | `sandbox` or `live` for Tap subscription billing. `live` is refused by the charging guard in code; there is no switch for it | opt | unset | not set (never `live`) | no |
 
 Merchant gateway credentials (Tap secret keys, CrediMax API passwords, BENEFIT tranportal password and resource
 key) are not environment variables: each business enters its own, and they are sealed in the database with
@@ -149,8 +155,8 @@ SEDRA_SECRETS_KEY.
 | PUBLIC_URL | var | The gateway's own origin (https in production) | P, D | `npm run dev` passes `http://localhost:8790` | Worker var (wrangler.jsonc) | no |
 | MCP_GATEWAY_SHARED_SECRET | secret | Signs forwarded client IP and CIMD attestation (32+ chars); same value as Core | P opt | dev.env | Worker secret (present) | yes |
 | SESSION_ENCRYPTION_KEY | secret | Encrypts browser-session tokens in KV (32+ chars). On https, sign-in is refused (503) without it | P | dev.env (http localhost works without it) | Worker secret (present) | yes |
-| GOOGLE_WEB_CLIENT_ID | secret/var | Google button on the authorization page | opt | unset | **not set** (button hidden) | no |
-| APPLE_SERVICES_ID | secret/var | Apple button on the authorization page | opt | unset | **not set** (button hidden) | no |
+| GOOGLE_WEB_CLIENT_ID | var (wrangler.jsonc) | Google button on the authorization page (public web client id; also in Core GOOGLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
+| APPLE_SERVICES_ID | var (wrangler.jsonc) | Apple button on the authorization page (Services ID com.sedra.web; also in Core APPLE_AUDIENCES) | opt | wrangler.jsonc | wrangler.jsonc var (CORE-030; live after the next deploy) | no |
 | OAUTH_KV | KV binding | OAuth grants, sessions, state | P | wrangler dev local KV | Worker binding | n/a |
 | MCP_OBJECT, AUTHZ_CLAIM | Durable Object bindings | MCP sessions; single-use authorization claims | P | wrangler dev | Worker binding | n/a |
 | RATE_LIMITER, AUTH_RATE_LIMITER | rate-limit bindings | Request and sign-in-code limits | P | wrangler dev | Worker binding | n/a |
@@ -176,6 +182,7 @@ Do not use `wrangler secret put` with dev values: that writes to the production 
 | DATABASE_URL, PG_CONTAINER, PG_USER | booking-acceptance (local DB edits) | Local database | local compose defaults |
 | BACKUP_ENCRYPTION_KEY, TARGET_DATABASE_URL | tools/backup (decrypt, restore) | Restore a backup | owner only, never in the cloud environment |
 | SEDRA_PORT, SEDRA_DEV_ENV | foulad/tools/cloud/session-start.sh | Test the hook on another port / dev.env path | 9000; `/root/.config/sedra/dev.env` |
+| CLAUDE_CODE_SUBAGENT_MODEL | .claude/settings.json `env` | Model for subagents (EG-001 §6: Sonnet by default). It applies to all subagents, overriding an agent definition's own model; Opus by exception runs in the main session, whose model is unchanged | `sonnet` |
 
 GitHub Actions (`.github/workflows/foulad-ci.yml`) sets test-only values inline for DATABASE_URL, REDIS_URL,
 JWT_SECRET, COOKIE_SECRET, SANDBOX_PAYMENT_WEBHOOK_SECRET, FOULAD_DEV_AUTH_SECRET, FOULAD_SUPERADMIN_EMAILS,
@@ -202,7 +209,8 @@ Features that stay off until the owner sets them:
 - SEDRA_PHONE_VERIFICATION, SEDRA_PHONE_PRODUCTION: merchant phone verification stays test-only.
 - BH_LOCATOR_TOKEN / SEDRA_BH_LOCATOR, SEDRA_REGISTRY_BH_SIJILAT: official registries not connected.
 - SEDRA_LIVE_PAYMENTS_ENABLED, SEDRA_PAYOUTS_ENABLED: intentionally off.
-- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: Google/Apple buttons hidden on the authorization page.
+- SEDRA_BILLING_TAP_SECRET_KEY, SEDRA_BILLING_TAP_MODE: Tap subscription billing off; subscriptions run on the internal sandbox provider and nothing is charged.
+- Worker: GOOGLE_WEB_CLIENT_ID, APPLE_SERVICES_ID: set in wrangler.jsonc by CORE-030; buttons appear after the next gateway deploy.
 
 Everything else missing in production falls back to a documented default or is a local/test-only override
 (TAP_API_URL, CREDIMAX_API_BASE, BENEFIT_*_HOST, SEDRA_SECRETS_OLD_KEYS, script switches).
@@ -222,3 +230,24 @@ Everything else missing in production falls back to a documented default or is a
   everywhere it is read.
 - environment.md mentions MEDUSA_URL, PUBLISHABLE_KEY, UPLOAD_TOKEN and INGEST_TOKEN: they belong to the media
   and backup Workers, which are not in this repository.
+
+## Engineering skills in cloud sessions (EG-001)
+
+The pinned Sedra Agent Skills (v1.14.0, commit `e4d6028`, tag `v1.14.0`, declared in `.claude/settings.json`) are installed by the
+cloud **environment setup script**, before Claude starts. That is the only point early enough for them to load in the
+session; the SessionStart hook runs too late. The setup script:
+- reads the attached `sfoulad/sedra-agent-skills` checkout (the environment must list that repository);
+- copies the pinned commit to `/opt/sedra-skills`;
+- adds it as the `sedra` marketplace and installs the five enabled plugins at user scope;
+- never fails the setup, and logs to `/tmp/sedra-skills-setup.log`.
+
+The setup script also installs `claude-security@claude-plugins-official` (verified 0.13.1, Live scan view off) and copies
+`session-start.sh` and `dev-secrets.sh` from a pinned `foulad/main` commit (read from git objects, never from the working tree)
+to the root-owned, read-only `/opt/sedra-bootstrap`. The SessionStart hook in `.claude/settings.json` runs only that copy; if it
+is absent the hook prints one line and starts nothing, so a branch cannot change what runs at session start. After this
+script changes under `foulad/tools/cloud/`, update the pinned commit in the setup script (reviewed change), because the
+checked-out copy is no longer what runs. The script still executes repository code that the backend itself needs (npm
+scripts, `medusa`, `qa-fixtures.mjs`) against the local database only, behind the pinned local-only guards.
+
+The SessionStart hook prints `Sedra skills: N/5 pinned plugins installed (v1.14.0)` as the evidence a fresh session
+records. `sedra-apple` is not enabled for this repository.

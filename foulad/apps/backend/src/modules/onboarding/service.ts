@@ -7,9 +7,10 @@ import { VerificationDocument } from "./models/verification-document"
 import { RegistryLookup } from "./models/registry-lookup"
 import { OnboardingSetting, OnboardingSettingRevision } from "./models/onboarding-setting"
 import { RegistrationInvitation } from "./models/registration-invitation"
+import { SmsCounter } from "./models/sms-counter"
 
 class OnboardingModuleService extends MedusaService({
-  PhoneVerification, OnboardingApplication, BusinessVerification, VerificationEvent, VerificationDocument, RegistryLookup, OnboardingSetting, OnboardingSettingRevision, RegistrationInvitation,
+  PhoneVerification, OnboardingApplication, BusinessVerification, VerificationEvent, VerificationDocument, RegistryLookup, OnboardingSetting, OnboardingSettingRevision, RegistrationInvitation, SmsCounter,
 }) {}
 
 export default OnboardingModuleService

@@ -1,0 +1,1 @@
+Helpdesk H3: platform usernames for people. Claim and change (once per 30 days, released names held 30 days), availability check, opt out of being found, and an exact lookup for support staff (30 per hour, name and type only). Adds the `foulad_username` table.
