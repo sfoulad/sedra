@@ -19,7 +19,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
  * (Gateway exposure: apps/mcp-gateway/test/coverage-rows.test.mjs.)
  */
 type Kind = "proposal" | "approval_on_ai" | "direct_write" | "read"
-type Row = { name: string; scope: string; minRole: Role; permission?: string; kind: Kind; flag?: string; untrusted: boolean; route?: string }
+type Row = { name: string; scope: string; minRole: Role; machineMin?: Role; permission?: string; kind: Kind; flag?: string; untrusted: boolean; route?: string }
 const ROWS: Row[] = [
   { name: "accounting.setup_configure", scope: "orders:write", minRole: "viewer", permission: "banking.manage", kind: "proposal", flag: "erp_sync", untrusted: false, route: "POST accounting/setup/settings" },
   { name: "accounting.opening_balances.capture", scope: "orders:write", minRole: "viewer", permission: "banking.manage", kind: "proposal", flag: "erp_sync", untrusted: false, route: "POST accounting/setup/opening-balances" },
@@ -38,10 +38,10 @@ const ROWS: Row[] = [
   { name: "finance.quotations.list", scope: "reports:read", minRole: "operator", kind: "read", untrusted: true, route: "GET finance/quotations" },
   { name: "finance.quotations.get", scope: "reports:read", minRole: "operator", kind: "read", untrusted: true, route: "GET finance/quotations/[id]" },
   { name: "finance.quotations.pdf", scope: "reports:read", minRole: "operator", kind: "read", untrusted: false, route: "GET finance/quotations/[id]/pdf" },
-  { name: "finance.quotations.save", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: true, route: "POST finance/quotations" },
-  { name: "finance.quotations.lost", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/lost" },
-  { name: "finance.quotations.convert", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/convert" },
-  { name: "finance.quotations.send", scope: "orders:write", minRole: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/send" },
+  { name: "finance.quotations.save", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: true, route: "POST finance/quotations" },
+  { name: "finance.quotations.lost", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "direct_write", untrusted: false, route: "POST finance/quotations/[id]/lost" },
+  { name: "finance.quotations.convert", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/convert" },
+  { name: "finance.quotations.send", scope: "orders:write", minRole: "viewer", machineMin: "operator", permission: "quotations.manage", kind: "approval_on_ai", untrusted: false, route: "POST finance/quotations/[id]/send" },
   { name: "media.library.search", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
   { name: "media.library.get", scope: "storefront:read", minRole: "viewer", kind: "read", untrusted: true },
 ]
@@ -104,6 +104,8 @@ describe("registry contract of the rows documented on 2026-12-16", () => {
     expect(c.scope).toBe(r.scope)
     expect(c.minRole).toBe(r.minRole)
     expect(c.permission).toBe(r.permission)
+    expect(c.machineMinRole).toBe(r.machineMin)
+    expect(!!c.machineAccess).toBe(!!r.machineMin)
     expect(c.feature).toBe(r.flag)
     expect(!!c.returnsUntrustedContent).toBe(r.untrusted)
     expect(c.tenantScoped).toBe(true)
@@ -200,9 +202,9 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
       expect(handler).not.toHaveBeenCalled()
     })
 
-    const lower = below(r.minRole)
+    const lower = below(r.machineMin ?? r.minRole)
     if (lower) {
-      it(`role: a ${lower} seat is refused (minimum ${r.minRole})`, async () => {
+      it(`role: a ${lower} seat is refused (minimum ${r.machineMin ?? r.minRole} for assistants)`, async () => {
         const { c } = world()
         const res = await call(c, ai(r.scope, lower))
         expect(res.ok).toBe(false)
@@ -214,7 +216,7 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
     if (r.kind === "read") {
       it("a read runs for the right scope and role, in the caller's business only, and flags untrusted content", async () => {
         const { c } = world()
-        const res: any = await call(c, ai(r.scope, r.minRole))
+        const res: any = await call(c, ai(r.scope, r.machineMin ?? r.minRole))
         expect(res.status).toBe("success")
         expect(handler).toHaveBeenCalledTimes(1)
         expect((handler.mock.calls[0][0] as any).tenantId).toBe("ten_a")
@@ -297,24 +299,68 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
   })
 })
 
-describe("quotation writes: the role is the AI gate (machineAccess skips the permission)", () => {
+describe("quotation writes: people keep viewer + quotations.manage; assistants need the operator floor (machineMinRole)", () => {
   const writes = ["finance.quotations.save", "finance.quotations.lost", "finance.quotations.convert", "finance.quotations.send"]
-  it.each(writes)("%s: a viewer-seat AI credential is refused and nothing runs; an operator seat is accepted", async (name) => {
+  const stub = (name: string) => {
     const cap = getCapability(name)!
-    const handler = jest.spyOn(cap, "handler").mockResolvedValue({ stubbed: true })
-    const preview = jest.spyOn(cap, "preview").mockResolvedValue({ stubbed_preview: true })
+    return { handler: jest.spyOn(cap, "handler").mockResolvedValue({ stubbed: true }), preview: jest.spyOn(cap, "preview").mockResolvedValue({ stubbed_preview: true }) }
+  }
+  /** A world whose business grants quotations.manage to the viewer "user_granted" only (the owner's per-person grant). */
+  const grantedWorld = () => {
+    const w = world()
+    const granted = { id: "ten_a", handle: "shop", status: "active", settings: { permission_overrides: { "quotations.manage": { user_granted: true } } } }
+    const tenants = { listTenants: async () => [granted, { id: "ten_b", handle: "other", status: "active", settings: {} }], retrieveTenant: async (id: string) => ({ id, settings: granted.settings }) }
+    const base = w.c.resolve
+    return { ...w, c: { resolve: (k: string) => (k === TENANT_MODULE ? tenants : base(k)) } }
+  }
+  const viewerPerson = (id: string): Actor => ({ type: "user", id, scopes: "*", platformAdmin: false, memberships: { ten_a: "viewer" } })
+
+  it.each(writes)("%s: a viewer person granted quotations.manage is accepted; a viewer without it is refused (missing_permission)", async (name) => {
+    const { handler, preview } = stub(name)
+    const { c } = grantedWorld()
+    const req = () => ({ capability: name, tenant: "ten_a", input: INPUT[name], idempotency_key: key() })
+    const granted: any = await invoke(c, viewerPerson("user_granted"), req(), { channel: "app" })
+    expect(granted.ok).toBe(true)
+    expect(handler).toHaveBeenCalledTimes(1)
+    handler.mockClear()
+    const refused: any = await invoke(c, viewerPerson("user_plain"), req(), { channel: "app" })
+    expect([refused.ok, refused.error.code, refused.error.details.reason, refused.error.details.permission]).toEqual([false, "forbidden", "missing_permission", "quotations.manage"])
+    expect(handler).not.toHaveBeenCalled()
+    handler.mockRestore(); preview.mockRestore()
+  })
+
+  it.each(writes)("%s: a viewer-seat AI credential is refused (tenant_forbidden); an operator seat is accepted", async (name) => {
+    const { handler, preview } = stub(name)
     const { c } = world()
     const req = { capability: name, tenant: "ten_a", input: INPUT[name], idempotency_key: key() }
     const denied: any = await invoke(c, ai("orders:write", "viewer"), req, { channel: "mcp" })
     expect([denied.ok, denied.error.code]).toEqual([false, "tenant_forbidden"])
+    expect(denied.error.message).toMatch(/role >= operator/)
     expect(handler).not.toHaveBeenCalled()
     const ok: any = await invoke(c, ai("orders:write", "operator"), { ...req, idempotency_key: key() }, { channel: "mcp" })
     expect(ok.ok).toBe(true)
-    // Sending is the only one an assistant cannot complete: it becomes an approval request.
-    expect(ok.status).toBe(name === "finance.quotations.send" ? "pending_approval" : "success")
-    expect(handler).toHaveBeenCalledTimes(name === "finance.quotations.send" ? 0 : 1)
-    handler.mockRestore()
-    preview.mockRestore()
+    // Sending and converting commit the business to a customer: an assistant cannot complete them, they become approval requests.
+    const approvalOnly = name === "finance.quotations.send" || name === "finance.quotations.convert"
+    expect(ok.status).toBe(approvalOnly ? "pending_approval" : "success")
+    expect(handler).toHaveBeenCalledTimes(approvalOnly ? 0 : 1)
+    handler.mockRestore(); preview.mockRestore()
+  })
+
+  it("the floor is audited like a role refusal and the descriptor surfaces it", async () => {
+    const { handler, preview } = stub("finance.quotations.save")
+    const { c, gov } = world()
+    await invoke(c, ai("orders:write", "viewer"), { capability: "finance.quotations.save", tenant: "ten_a", input: INPUT["finance.quotations.save"], idempotency_key: key() }, { channel: "mcp" })
+    expect(gov.createAuditLogs).toHaveBeenCalledWith(expect.objectContaining({ status: "denied", capability: "finance.quotations.save" }))
+    expect(describeCapability(getCapability("finance.quotations.save")!)).toMatchObject({ machine_access: true, machine_min_role: "operator", min_role: "viewer" })
+    handler.mockRestore(); preview.mockRestore()
+  })
+
+  it("Helpdesk machine access is unchanged: no floor beyond minRole viewer", () => {
+    for (const n of ["support.conversations.list", "support.conversations.get", "support.messages.send"]) {
+      const c = getCapability(n)!
+      expect([c.machineAccess, c.machineMinRole, c.minRole === "viewer" || c.minRole === "operator"]).toEqual([true, undefined, true])
+    }
+    expect(describeCapability(getCapability("support.conversations.list")!)).not.toHaveProperty("machine_min_role")
   })
 })
 

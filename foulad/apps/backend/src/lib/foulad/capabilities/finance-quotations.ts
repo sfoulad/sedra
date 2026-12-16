@@ -14,12 +14,11 @@ import { QUOTE_STATES, convertQuotation, getQuotation, listQuotations, markQuota
  */
 // Writes need the quotations.manage permission (default: operator and above; the business owner can change it per person).
 // Reads need the operator role, the same people who prepare quotations by default. Vendor seats are refused.
+// People: minRole viewer plus quotations.manage (default operator; the owner can grant it to a viewer per person), exactly as before.
 // machineAccess: AI assistants hold no people permissions, so without it every assistant call was refused (403 missing_permission) although
-// this file's contract says AI may draft, mark lost and convert, and that sending becomes an approval request. Because machineAccess skips the
-// quotations.manage check for assistants, the role is the gate for them: minRole operator (the permission's default), so a viewer-seat
-// assistant credential is refused. Consequence for people: a viewer granted quotations.manage by the owner no longer reaches these four
-// writes; give that person the operator role.
-const quoteGate = { minRole: "operator" as const, permission: "quotations.manage" as const, machineAccess: true as const }
+// this file's contract says AI may draft, mark lost and convert, and that sending becomes an approval request. Machines skip the permission
+// check, so machineMinRole (operator, the permission's default) is their gate: a viewer-seat assistant credential is refused.
+const quoteGate = { minRole: "viewer" as const, permission: "quotations.manage" as const, machineAccess: true as const, machineMinRole: "operator" as const }
 const quoteRead = { minRole: "operator" as const }
 const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 const Id = z.string().regex(/^quo_[a-f0-9]{20}$/, "A quotation id (quo_...)")
@@ -80,8 +79,9 @@ defineCapability({
 defineCapability({
   name: "finance.quotations.convert",
   title: "Convert a quotation to an order",
-  description: "Links a SENT quotation to the Sedra order that fulfils it (create the order first, for example with orders.create from the quotation's lines, then give its order_id). ERP marks the quotation converted; it does not create a second invoice: the order's own invoice is the single accounting record and is reported on the quotation once it exists. The order must belong to this business and, when the quotation has a customer, to the same customer. A lost quotation cannot be converted. Beta.",
+  description: "Links a SENT quotation to the Sedra order that fulfils it (create the order first, for example with orders.create from the quotation's lines, then give its order_id). ERP marks the quotation converted; it does not create a second invoice: the order's own invoice is the single accounting record and is reported on the quotation once it exists. The order must belong to this business and, when the quotation has a customer, to the same customer. A lost quotation cannot be converted. When an AI assistant or integration calls it, it creates an approval request that a manager or owner decides in the Sedra app. Beta.",
   action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
+  apiClientApproval: { reason: "converting a quotation commits the business to the customer", when: () => true },
   input: z.object({ id: Id, order_id: z.string().min(8).max(96) }).strict(),
   preview: async (_ctx, i) => ({ quotation_id: i.id, will: "link_to_order", order_id: i.order_id }),
   handler: async (ctx, i) => convertQuotation(qctx(ctx), i.id, i.order_id),
