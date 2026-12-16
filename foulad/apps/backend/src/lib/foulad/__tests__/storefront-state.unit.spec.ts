@@ -68,14 +68,15 @@ describe("storefront state (live publication and commercial state)", () => {
     expect(back).toEqual(live)
   })
 
-  it("a commercial lock (verification suspended, revoked, expired, not verified) changes cache_version and can_transact", async () => {
+  it("a commercial lock (verification suspended, revoked, expired, not verified) changes cache_version and live_version, and the answer carries no lock state", async () => {
     const ok = await read()
-    expect(ok.can_transact).toBe(true)
+    expect(Object.keys(ok).sort()).toEqual(["cache_version", "live_version", "state"])
     for (const [reason, status] of [["verification_suspended", "suspended"], ["verification_revoked", "revoked"], ["licence_expired", "expired"], ["business_not_verified", "not_started"]]) {
       commercial = { can_transact: false, reason, verification_status: status }
       const locked = await read()
-      expect(locked.can_transact).toBe(false)
+      expect(Object.keys(locked).sort()).toEqual(["cache_version", "live_version", "state"])
       expect(locked.state).toBe("live")
+      expect(locked.live_version).not.toBe(ok.live_version)
       expect(locked.cache_version).not.toBe(ok.cache_version)
     }
     // Lifting the lock gives the original version back.
@@ -125,7 +126,7 @@ describe("storefront state: live_version, cost and bounds", () => {
   it("live_version covers publication, lock and tenant status only, and moves at once (also without the stamp)", async () => {
     const a = await read(tenant, false)
     expect(a.cache_version).toBeNull()
-    expect(a.live_version).toMatch(/^[0-9a-f]{16}$/)
+    expect(a.live_version).toMatch(/^[0-9a-f]{32}$/)
     expect((await read(tenant, false)).live_version).toBe(a.live_version)
     site = { ...site, unpublished_at: new Date(1_700_000_500_000) }
     expect((await read(tenant, false)).live_version).not.toBe(a.live_version)
@@ -202,6 +203,41 @@ describe("suspension (storeTenant, in front of the state)", () => {
   })
 })
 
+describe("storefront state: live_version is keyed (HMAC), not a plain hash of its inputs", () => {
+  const crypto = require("crypto")
+  const parts = (over: Partial<{ state: string; v: string; at: string; ct: string; reason: string; vs: string; ts: string }> = {}) => {
+    const p = { state: "live", v: "3", at: "", ct: "true", reason: "verified", vs: "verified", ts: "active", ...over }
+    return [p.state, p.v, p.at, p.ct, p.reason, p.vs, p.ts]
+  }
+  const plain = (p: string[]) => ["sha256", "sha1", "md5"].flatMap((a) => [16, 32, 64].map((n) => crypto.createHash(a).update(p.join(";")).digest("hex").slice(0, n)))
+  it("is not any plain truncated hash of the live parts, so lock reason and verification status cannot be recovered offline", async () => {
+    const live = (await read(tenant, false)).live_version
+    // Every candidate (reason x verification status x lock) hashed without the secret: none equals the published value.
+    const reasons = ["verified", "verification_suspended", "verification_revoked", "licence_expired", "business_not_verified", "test_business", "enforcement_off", "existing_business_transition", "licence_grace_period"]
+    const statuses = ["verified", "suspended", "revoked", "expired", "not_started", "expiring_soon", "rejected", "draft"]
+    for (const reason of reasons) for (const vs of statuses) for (const ct of ["true", "false"]) {
+      expect(plain(parts({ reason, vs, ct }))).not.toContain(live)
+    }
+  })
+  it("depends on the server secret and on the domain-separation label", async () => {
+    const { liveVersionOf, liveVersionKey, LIVE_VERSION_LABEL } = require("../storefront-state")
+    const p = parts()
+    const a = liveVersionOf(p, { JWT_SECRET: "secret-one" })
+    expect(liveVersionOf(p, { JWT_SECRET: "secret-two" })).not.toBe(a)
+    expect(liveVersionOf(p, { JWT_SECRET: "secret-one" })).toBe(a)
+    expect(liveVersionOf(p, { APP_JWT_SECRET: "app-secret", JWT_SECRET: "secret-one" })).not.toBe(a)
+    // The key is derived with a label: the raw secret is never the HMAC key itself.
+    const direct = crypto.createHmac("sha256", "secret-one").update(p.join(";")).digest("hex").slice(0, 32)
+    expect(direct).not.toBe(a)
+    expect(liveVersionKey({ JWT_SECRET: "secret-one" }).equals(crypto.createHmac("sha256", "secret-one").update(LIVE_VERSION_LABEL).digest())).toBe(true)
+  })
+  it("fails closed in production without a configured secret", () => {
+    const { liveVersionOf } = require("../storefront-state")
+    expect(() => liveVersionOf(parts(), { NODE_ENV: "production" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "storefront_state_unconfigured" }) }))
+    expect(() => liveVersionOf(parts(), { NODE_ENV: "production", JWT_SECRET: "x" })).not.toThrow()
+  })
+})
+
 describe("GET /store/sedra/storefront-state (route)", () => {
   const { GET } = require("../../../api/store/foulad/storefront-state/route")
   const { GET: ALIAS } = require("../../../api/store/sedra/storefront-state/route")
@@ -221,8 +257,11 @@ describe("GET /store/sedra/storefront-state (route)", () => {
   it("answers the live state, never cacheable; ?stamp=0 leaves cache_version out; the sedra alias is the same handler", async () => {
     const full = await call({})
     expect(full.headers["Cache-Control"]).toBe("no-store")
-    expect(full.body.state).toMatchObject({ state: "live", can_transact: true })
-    expect(full.body.state.live_version).toMatch(/^[0-9a-f]{16}$/)
+    expect(full.body.state).toMatchObject({ state: "live" })
+    // Public body: nothing about the commercial lock, verification or the business status.
+    expect(JSON.stringify(full.body)).not.toMatch(/can_transact|reason|verification|suspended|licence/)
+    expect(Object.keys(full.body.state).sort()).toEqual(["cache_version", "live_version", "state"])
+    expect(full.body.state.live_version).toMatch(/^[0-9a-f]{32}$/)
     const live = await call({ stamp: "0" })
     expect(live.body.state.cache_version).toBeNull()
     expect(live.body.state.live_version).toBe(full.body.state.live_version)

@@ -1,0 +1,154 @@
+/**
+ * Server-side enforcement of suspension and of the enforcement policy on native Medusa checkout routes (the publishable
+ * key alone reaches them): commercialCartGuard, the registered guard of cart completion and payment-session creation,
+ * runs the real commercialState. A suspended business (tenant.status other than "active") never completes a cart or
+ * starts a payment session, whatever its verification says, and a policy change is seen by the very next call (no memo).
+ */
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ONBOARDING_MODULE } from "../../modules/onboarding"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { WEBSITE_MODULE } from "../../modules/website"
+import { DEVICE_MODULE } from "../../modules/device"
+import { MARKETPLACE_MODULE } from "../../modules/marketplace"
+import { BOOKING_MODULE } from "../../modules/booking"
+import config from "../middlewares"
+import { commercialState } from "../../lib/foulad/onboarding/verification"
+
+jest.mock("../../lib/foulad/scope", () => {
+  const actual = jest.requireActual("../../lib/foulad/scope")
+  return { ...actual, TenantScope: { ...actual.TenantScope, tenantOfSalesChannel: async () => "ten_1" } }
+})
+jest.mock("@medusajs/framework/http", () => {
+  const actual = jest.requireActual("@medusajs/framework/http")
+  return { ...actual, authenticate: (...a: any[]) => actual.authenticate(...a) }
+})
+
+let tenant: any
+let settings: Array<{ key: string; value: { value: unknown } }>
+let verification: any
+let policyReads = 0
+let tenantReads = 0
+let cartExtra: any = {}
+
+const scope: any = {
+  resolve: (k: string) => {
+    if (k === ONBOARDING_MODULE) return { listOnboardingSettings: async () => { policyReads++; return settings }, listBusinessVerifications: async () => (verification ? [verification] : []) }
+    if (k === TENANT_MODULE) return { retrieveTenant: async () => { tenantReads++; return tenant } }
+    if (k === WEBSITE_MODULE) return { listWebsites: async () => [] }
+    if (k === DEVICE_MODULE) return { listVendTransactions: async () => [] }
+    if (k === MARKETPLACE_MODULE) return { listMarketplaceListings: async () => [] }
+    if (k === BOOKING_MODULE) return { listBookings: async () => [] }
+    if (k === ContainerRegistrationKeys.QUERY) {
+      return {
+        graph: async ({ entity }: any) => {
+          if (entity === "cart_payment_collection") return { data: [{ cart_id: "cart_1" }] }
+          return { data: [{ id: "cart_1", sales_channel_id: "sc_1", items: [{ product_id: "prod_1" }], completed_at: null, metadata: {}, payment_collection: null, ...cartExtra }] }
+        },
+      }
+    }
+    throw new Error(`unexpected ${String(k)}`)
+  },
+}
+
+const guardOf = (matcher: string) => {
+  const routes: any[] = (config as any).routes
+  const chain = routes.filter((r) => r.matcher === matcher && (r.methods ?? []).includes("POST")).flatMap((r) => r.middlewares)
+  const g = chain.find((m: any) => m.name === "commercialCartGuard")
+  if (!g) throw new Error(`commercialCartGuard is not registered on ${matcher}`)
+  return g
+}
+function run(guard: any, req: any) {
+  const out: any = { status: 200, body: undefined, next: false }
+  const res: any = { status: (s: number) => ((out.status = s), res), json: (b: any) => ((out.body = b), res), setHeader: () => res }
+  return Promise.resolve(guard(req, res, () => (out.next = true))).then(() => out)
+}
+const complete = () => run(guardOf("/store/carts/:id/complete"), { scope, params: { id: "cart_1" }, path: "/store/carts/cart_1/complete", body: {}, headers: {} })
+const paymentSession = (provider = "pp_tap_tap") => run(guardOf("/store/payment-collections/:id/payment-sessions"), { scope, params: { id: "pc_1" }, path: "/store/payment-collections/pc_1/payment-sessions", body: { provider_id: provider }, headers: {} })
+
+beforeEach(() => {
+  tenant = { id: "ten_1", handle: "shop", status: "active", settings: { onboarding: { self_service: true } } }
+  settings = [{ key: "verification_enforcement", value: { value: "all" } }]
+  verification = { id: "ver_1", tenant_id: "ten_1", status: "verified", grace_until: null }
+  policyReads = 0
+  tenantReads = 0
+  cartExtra = {}
+})
+
+describe("suspension is enforced by Core on the native checkout routes", () => {
+  it("an active verified business completes carts and starts payment sessions (control)", async () => {
+    expect((await complete()).next).toBe(true)
+    expect((await paymentSession()).next).toBe(true)
+  })
+
+  it("a suspended business with a verified row is refused on cart completion and on payment-session creation", async () => {
+    tenant = { ...tenant, status: "suspended" }
+    for (const run_ of [complete, () => paymentSession()]) {
+      const r = await run_()
+      expect(r.next).toBe(false)
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ error: { details: { reason: "business_suspended", code: "business_not_commercially_active" } } })
+    }
+  })
+
+  it("fails closed for any status that is not exactly active, including a missing one", async () => {
+    for (const status of ["suspended", "closed", "", undefined, null]) {
+      tenant = { ...tenant, status }
+      expect((await complete()).next).toBe(false)
+    }
+  })
+
+  it("suspension wins over the test-business, enforcement-off and legacy-transition exemptions", async () => {
+    tenant = { ...tenant, status: "suspended" }
+    for (const [s, pol] of [[{ test_business: true, onboarding: { self_service: true } }, "all"], [{}, "off"], [{}, "new_businesses"]] as const) {
+      tenant = { ...tenant, settings: s }
+      settings = [{ key: "verification_enforcement", value: { value: pol } }]
+      expect((await commercialState(scope, tenant)).can_transact).toBe(false)
+    }
+  })
+
+  it("the sandbox payment-session and test-checkout paths (outside the verification lock) refuse a suspended test business too", async () => {
+    tenant = { ...tenant, settings: { test_business: true, qa_created: true } }
+    expect((await paymentSession("pp_sandbox_tap")).next).toBe(true)
+    tenant = { ...tenant, status: "suspended" }
+    const r = await paymentSession("pp_sandbox_tap")
+    expect(r.next).toBe(false)
+    expect(r.body).toMatchObject({ error: { details: { reason: "business_suspended" } } })
+  })
+
+  it("a sandbox test checkout completes for an active test business and is refused once it is suspended", async () => {
+    cartExtra = { metadata: { sedra_test_checkout: true }, payment_collection: { payment_sessions: [{ provider_id: "pp_sandbox_tap" }] } }
+    tenant = { ...tenant, settings: { test_business: true, qa_created: true } }
+    expect((await complete()).next).toBe(true)
+    tenant = { ...tenant, status: "suspended" }
+    const r = await complete()
+    expect(r.next).toBe(false)
+    expect(r.body).toMatchObject({ error: { details: { reason: "business_suspended" } } })
+  })
+
+  it("reinstating the business (status active) allows it again at once", async () => {
+    tenant = { ...tenant, status: "suspended" }
+    expect((await complete()).next).toBe(false)
+    tenant = { ...tenant, status: "active" }
+    expect((await complete()).next).toBe(true)
+  })
+})
+
+describe("the enforcement policy is read live (no process memo)", () => {
+  it("two successive commercialState calls see a policy flip", async () => {
+    verification = null
+    settings = [{ key: "verification_enforcement", value: { value: "all" } }]
+    expect(await commercialState(scope, tenant)).toMatchObject({ can_transact: false, reason: "business_not_verified" })
+    settings = [{ key: "verification_enforcement", value: { value: "off" } }]
+    expect(await commercialState(scope, tenant)).toMatchObject({ can_transact: true, reason: "enforcement_off" })
+    settings = [{ key: "verification_enforcement", value: { value: "all" } }]
+    expect(await commercialState(scope, tenant)).toMatchObject({ can_transact: false })
+    expect(policyReads).toBe(3)
+  })
+
+  it("the checkout guard sees the flip on the next request", async () => {
+    verification = null
+    expect((await complete()).next).toBe(false)
+    settings = [{ key: "verification_enforcement", value: { value: "off" } }]
+    expect((await complete()).next).toBe(true)
+  })
+})

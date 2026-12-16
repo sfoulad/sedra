@@ -6,7 +6,7 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
 import { assertCartStoreOnline } from "../lib/foulad/website-availability"
 import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
@@ -118,7 +118,11 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
     }
     // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
     await assertCartStoreOnline(req.scope, cartId, { allowPaid: req.path.endsWith("/complete") })
-    if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
+    if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) {
+      // Outside the verification lock on purpose (test checkout), but never for a suspended business.
+      await assertTenantsActive(req.scope, await tenantsOfCart(req.scope, cartId), "checkout")
+      return next()
+    }
     let tenants: string[] | undefined
     if (req.path.includes("/payment-sessions")) {
       const providerId = String((req.body as any)?.provider_id ?? "")
@@ -126,7 +130,9 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
         // A real business never takes a sandbox payment (its storefront would fulfil an unpaid order): every business
         // in the cart must be a test business. Strict lookup, so a failure fails closed. Test-business sandbox
         // sessions stay outside the commercial lock, as before.
-        await assertSandboxProviderAllowed(req.scope, await tenantsOfCart(req.scope, cartId, { strict: true }), providerId)
+        const sandboxTenants = await tenantsOfCart(req.scope, cartId, { strict: true })
+        await assertSandboxProviderAllowed(req.scope, sandboxTenants, providerId)
+        await assertTenantsActive(req.scope, sandboxTenants, "checkout")
         return next()
       }
       if (!testBusinessMayUseProvider(providerId)) {

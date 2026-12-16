@@ -55,7 +55,7 @@ export function fixtures() {
     tenant: { handle: "qa-shop", name: "QA Shop", name_ar: "متجر الاختبار", demo_data: true, is_test_business: true, default_locale: "en", supported_locales: ["en", "ar"], currency_code: "bhd", region_id: "reg_bh", theme: {}, content: {}, website_url: null },
     site: null,
     /** The live publication gate (GET /store/sedra/storefront-state): what Core answers on every page view. */
-    gate: { state: "live", can_transact: true, cache_version: null, live_version: "lv-default" },
+    gate: { state: "live", cache_version: null, live_version: "lv-default" },
     categories: [],
     products: [product("in-stock-a", 10, 8), product("sold-out-b", 5, 0), product("in-stock-c", 2.5, 3)],
     payment: { payment_providers: [], offline_methods: [] },

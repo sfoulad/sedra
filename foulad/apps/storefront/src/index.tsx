@@ -1386,6 +1386,8 @@ app.get("/sitemap.xml", async (c) => {
 app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))
 
 app.notFound(async (c) => {
+  // Only GET and HEAD render a page (and pass the publication gate). Anything else that matched no route (OPTIONS, PUT, ...) is a bare 404: no render from cached reads, no Core call.
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.body(null, 404, { "cache-control": "no-store" })
   // Files a browser asks for on its own (favicon.ico, apple-touch-icon.png, source maps): a tiny 404 with no Core
   // calls, so every page view does not render a second, full store page in the background.
   if (/\.(ico|png|jpe?g|gif|svg|webp|css|js|map|txt|json|woff2?)$/i.test(new URL(c.req.url).pathname)) return c.body(null, 404, { "cache-control": "public, max-age=3600" })

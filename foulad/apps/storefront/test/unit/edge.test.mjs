@@ -84,7 +84,7 @@ function core({ delay = 20, fail = {}, headers = {} } = {}) {
     if (f === "throw") throw Object.assign(new Error("timed out"), { name: "TimeoutError" })
     if (f) return json({ message: "boom" }, { status: f })
     const hd = headers[u.pathname] ?? {}
-    if (u.pathname === "/store/sedra/storefront-state") return json({ state: { state: "live", can_transact: true, cache_version: null, live_version: "lv" } })
+    if (u.pathname === "/store/sedra/storefront-state") return json({ state: { state: "live", cache_version: null, live_version: "lv" } })
     if (u.pathname === "/store/sedra/tenant") return json({ tenant: { name: `Shop ${pk}`, default_locale: "en", region_id: `reg_${pk}`, currency_code: "bhd" } }, { headers: hd })
     if (u.pathname === "/store/sedra/site") return json({ site: null }, { headers: hd })
     if (u.pathname === "/store/sedra/categories") return json({ product_categories: [{ id: `cat_${pk}`, name: `Cat ${pk}` }] }, { headers: hd })

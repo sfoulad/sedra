@@ -8,7 +8,7 @@ import { clientIpDetails } from "./client-ip"
 type C = any
 
 /**
- * Storefront cache version for one business (additive `cache_version` on GET /store/sedra/tenant).
+ * Storefront cache version for one business (additive `cache_version` on GET /store/sedra/tenant?stamp=1 and in the live gate's `cache_version`).
  *
  * The storefront Worker puts it into its edge cache keys (public Store API reads and anonymous HTML), so any change
  * below produces new keys at once instead of waiting for TTLs. It changes when any of these change:
@@ -28,8 +28,8 @@ type C = any
  * - at most STAMP_MAX_CONCURRENT computations at a time per process: when full, the previous value (even if older than
  *   the memo window) or null is returned;
  * - the query runs with a statement_timeout of STAMP_STATEMENT_TIMEOUT_MS; on timeout or any error it returns null.
- * GET /store/sedra/tenant also has a per-IP limit for signed storefront requests (see tenantRateLimit). Null means the Worker does not cache HTML for that
- * business.
+ * GET /store/sedra/tenant computes the stamp only when asked (`?stamp=1`, see tenantRateLimit for its limits); otherwise `cache_version` is null.
+ * Null also means the Worker does not cache HTML for that business.
  */
 export const STAMP_TTL_MS = 10_000
 export const STAMP_MEMO_MAX = 1000
@@ -97,20 +97,35 @@ export function withExtras(stamp: string | null, extras: Array<string | null | u
 }
 
 /**
- * Per-IP limit for GET /store/sedra/tenant (public, and it computes the stamp). It counts ONLY requests that carry a valid
- * storefront signature of the shopper's IP (SEDRA_STOREFRONT_IP_SECRET, at least 32 characters, on Core and the Worker;
- * clientIpDetails source "storefront_signed"). Any other request is never limited here: an unsigned Worker (or one whose
- * secret does not match) arrives from its egress address, which every one of its shoppers shares, so counting it would
- * put all shoppers of a Worker into one bucket. The stamp itself stays bounded for unsigned callers (memo, two
- * computations at a time, statement timeout). Returns null when allowed.
+ * Limits for GET /store/sedra/tenant.
+ *
+ * - A read WITHOUT the stamp (every read the storefront Worker makes: page, cart, checkout, account, order, preview, and
+ *   the reads after a POST) is cheap (point lookups) and is NEVER limited per shopper IP. Many shoppers share one address
+ *   behind a carrier NAT or an office network; a per-IP count would 429 them at checkout (owner decision c, PR 365). It
+ *   only has a high per-publishable-key ceiling (TENANT_KEY_LIMIT a minute, per process), which no normal store reaches
+ *   and which bounds abuse of the key.
+ * - A read WITH `?stamp=1` computes the catalog stamp (expensive, bounded by the memo, the concurrency cap and the
+ *   statement timeout) and keeps the per-IP limit (TENANT_RATE_LIMIT a minute), counted ONLY for requests that carry a
+ *   valid storefront signature of the shopper's IP (SEDRA_STOREFRONT_IP_SECRET, at least 32 characters; clientIpDetails
+ *   source "storefront_signed"). Unsigned stamp reads are never counted per IP (they all arrive from one egress address);
+ *   the stamp's own bounds still apply to them. The Worker never asks for the stamp on this route.
+ * Returns null when allowed.
  */
 export const TENANT_RATE_LIMIT = 60
-export function tenantRateLimit(req: { headers: Record<string, string | string[] | undefined>; ip?: string; socket?: { remoteAddress?: string } }, env: Record<string, string | undefined> = process.env, limiter = rateLimit) {
-  if ((env.SEDRA_STOREFRONT_IP_SECRET ?? "").length < 32 || !req?.headers) return null
+export const TENANT_KEY_LIMIT = 3000
+type LimitedReq = { headers: Record<string, string | string[] | undefined>; ip?: string; socket?: { remoteAddress?: string } }
+export function tenantRateLimit(req: LimitedReq, env: Record<string, string | undefined> = process.env, limiter = rateLimit, opts: { stamp?: boolean } = {}) {
+  if (!req?.headers) return null
+  const deny = (rl: { allowed: boolean; retryAfterMs?: number }) => (rl.allowed ? null : { retryAfterS: Math.ceil((rl.retryAfterMs ?? 60_000) / 1000) })
+  const pk = String([req.headers["x-publishable-api-key"]].flat()[0] ?? "")
+  if (pk) {
+    const byKey = deny(limiter(`store-tenant-key:${pk}`, TENANT_KEY_LIMIT))
+    if (byKey) return byKey
+  }
+  if (!opts.stamp || (env.SEDRA_STOREFRONT_IP_SECRET ?? "").length < 32) return null
   const d = clientIpDetails(req, env)
   if (d.source !== "storefront_signed") return null
-  const rl = limiter(`store-tenant:${d.ip}`, TENANT_RATE_LIMIT)
-  return rl.allowed ? null : { retryAfterS: Math.ceil((rl.retryAfterMs ?? 60_000) / 1000) }
+  return deny(limiter(`store-tenant:${d.ip}`, TENANT_RATE_LIMIT))
 }
 
 const ts = (v: unknown) => (v ? String(new Date(v as any).getTime()) : "")

@@ -200,7 +200,7 @@ export class Store {
   }
 
   /**
-   * Live publication, suspension and commercial state of the business (Core's GET /store/sedra/storefront-state), read once
+   * Live publication and suspension of the business, and a keyed version covering its commercial lock (Core's GET /store/sedra/storefront-state: `{ state, cache_version, live_version }`, no lock state), read once
    * per page view by the publication gate (publication-gate.ts), whether or not the HTML cache is on. Never cached at the edge or
    * in the isolate, never served stale on error (no edge rule), 2 s timeout, and sent WITHOUT the shopper's signed IP: it
    * runs once per page view, so it must not spend the shopper's per-IP tenant budget (many shoppers share one address

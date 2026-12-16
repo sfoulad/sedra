@@ -17,9 +17,12 @@ import { storefrontState } from "../../../../lib/foulad/storefront-state"
  * `?stamp=0` (sent when the HTML cache is off) skips the catalog stamp and the website URL: `cache_version` is then null
  * and the answer is just the live parts.
  *
- *   { state: { state: "live" | "unpublished" | "never_published", can_transact: boolean, cache_version: string | null, live_version: string } }
+ *   { state: { state: "live" | "unpublished" | "never_published", cache_version: string | null, live_version: string } }
  *
- * `can_transact: false` (a commercial lock) blocks checkout and commercial transactions; it does not take the site offline.
+ * The body is public, so it carries no commercial-lock state at all (no can_transact, no reason, no verification
+ * status): a commercial lock is enforced by Core on carts, payments and orders (commercialState) and does not take the
+ * site offline, so the Worker has no use for it. `live_version` is an HMAC under a server secret (storefront-state.ts), so
+ * the lock cannot be recovered from it.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {

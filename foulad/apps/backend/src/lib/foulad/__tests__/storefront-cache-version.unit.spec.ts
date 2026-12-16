@@ -1,6 +1,6 @@
 /** Storefront cache version: changes with any stamped input, stable otherwise, memoised, null when it cannot be computed. */
 import crypto from "crypto"
-import { storefrontCacheVersion, withExtras, resetStampMemo, tenantRateLimit, STAMP_COLUMNS, STAMP_SQL, STAMP_TTL_MS, STAMP_MEMO_MAX, STAMP_MAX_CONCURRENT, STAMP_STATEMENT_TIMEOUT_MS, TENANT_RATE_LIMIT } from "../storefront-cache-version"
+import { storefrontCacheVersion, withExtras, resetStampMemo, tenantRateLimit, STAMP_COLUMNS, STAMP_SQL, STAMP_TTL_MS, STAMP_MEMO_MAX, STAMP_MAX_CONCURRENT, STAMP_STATEMENT_TIMEOUT_MS, TENANT_RATE_LIMIT, TENANT_KEY_LIMIT } from "../storefront-cache-version"
 
 let catIds = ["pcat_1"]
 jest.mock("../scope", () => ({ tenantCategoryIds: async () => catIds }))
@@ -141,15 +141,16 @@ describe("storefront cache version", () => {
     expect(STAMP_SQL).toMatch(/product_variant_product_image/)
   })
 
-  describe("per-IP limit of GET /store/sedra/tenant", () => {
+  describe("limits of GET /store/sedra/tenant", () => {
     const SECRET = "x".repeat(32)
-    const signed = (ip: string, secret = SECRET, now = Date.now()) => {
+    const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
+    const signed = (ip: string, secret = SECRET, now = Date.now(), pk = "pk_a") => {
       const ts = String(Math.floor(now / 1000))
       const sig = crypto.createHmac("sha256", secret).update(`storefront:${ip}.${ts}`).digest("base64url")
-      return { headers: { "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": sig, "x-forwarded-for": "198.51.100.9" } }
+      return { headers: { "x-publishable-api-key": pk, "x-sedra-client-ip": ip, "x-sedra-client-ip-ts": ts, "x-sedra-client-ip-sig": sig, "x-forwarded-for": "198.51.100.9" } }
     }
     // What a Worker without the secret sends: only the platform proxy's x-forwarded-for entry, the Worker's egress address.
-    const unsigned = () => ({ headers: { "x-forwarded-for": "198.51.100.9" } })
+    const unsigned = (pk = "pk_a") => ({ headers: { "x-publishable-api-key": pk, "x-forwarded-for": "198.51.100.9" } })
     const counting = () => {
       const keys: string[] = []
       const buckets = new Map<string, number>()
@@ -157,32 +158,47 @@ describe("storefront cache version", () => {
       return { keys, limiter: limiter as any }
     }
 
-    it("enforces nothing without the secret on Core, whatever the traffic", () => {
+    it("N shoppers behind one NAT address at checkout (live tenant reads, signed with the same IP) are never 429: no per-IP count without the stamp", () => {
       const { keys, limiter } = counting()
-      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), {}, limiter)).toBeNull()
-      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), { SEDRA_STOREFRONT_IP_SECRET: "short" }, limiter)).toBeNull()
-      expect(keys).toHaveLength(0)
+      for (let i = 0; i < TENANT_RATE_LIMIT * 20; i++) expect(tenantRateLimit(signed("203.0.113.7"), env, limiter)).toBeNull()
+      expect(keys.some((k) => k.startsWith("store-tenant:"))).toBe(false)
+      // Same with the real limiter (not an injected one): 1200 reads from one signed address.
+      for (let i = 0; i < TENANT_RATE_LIMIT * 20; i++) expect(tenantRateLimit(signed("203.0.113.7", SECRET, Date.now(), "pk_nat_real"), env)).toBeNull()
     })
 
-    it("with the secret set, unsigned Worker traffic (all shoppers on the Worker's egress address) is never limited", () => {
+    it(`keeps a high per-publishable-key ceiling for abuse (${TENANT_KEY_LIMIT} a minute), independent of the shopper address`, () => {
+      const { limiter } = counting()
+      for (let i = 0; i < TENANT_KEY_LIMIT; i++) expect(tenantRateLimit(unsigned(), env, limiter)).toBeNull()
+      expect(tenantRateLimit(unsigned(), env, limiter)).toEqual({ retryAfterS: 30 })
+      expect(tenantRateLimit(signed("203.0.113.9"), env, limiter)).toEqual({ retryAfterS: 30 })
+      // Another business's key has its own bucket.
+      expect(tenantRateLimit(unsigned("pk_b"), env, limiter)).toBeNull()
+    })
+
+    it("a stamp read enforces nothing per IP without the secret on Core, whatever the traffic", () => {
       const { keys, limiter } = counting()
-      const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
-      for (let i = 0; i < 500; i++) expect(tenantRateLimit(unsigned(), env, limiter)).toBeNull()
+      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), {}, limiter, { stamp: true })).toBeNull()
+      for (let i = 0; i < 200; i++) expect(tenantRateLimit(signed("203.0.113.7"), { SEDRA_STOREFRONT_IP_SECRET: "short" }, limiter, { stamp: true })).toBeNull()
+      expect(keys.some((k) => k.startsWith("store-tenant:"))).toBe(false)
+    })
+
+    it("with the secret set, unsigned stamp reads (all shoppers on the Worker's egress address) are never limited per IP", () => {
+      const { keys, limiter } = counting()
+      for (let i = 0; i < 500; i++) expect(tenantRateLimit(unsigned(), env, limiter, { stamp: true })).toBeNull()
       // A signature made with another secret, a stale one and a malformed one are unsigned too.
-      expect(tenantRateLimit(signed("203.0.113.7", "y".repeat(32)), env, limiter)).toBeNull()
-      expect(tenantRateLimit(signed("203.0.113.7", SECRET, Date.now() - 120_000), env, limiter)).toBeNull()
-      expect(tenantRateLimit({ headers: {} }, env, limiter)).toBeNull()
-      expect(keys).toHaveLength(0)
+      expect(tenantRateLimit(signed("203.0.113.7", "y".repeat(32)), env, limiter, { stamp: true })).toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.7", SECRET, Date.now() - 120_000), env, limiter, { stamp: true })).toBeNull()
+      expect(tenantRateLimit({ headers: {} }, env, limiter, { stamp: true })).toBeNull()
+      expect(keys.some((k) => k.startsWith("store-tenant:"))).toBe(false)
     })
 
-    it(`counts signed requests per shopper IP: ${TENANT_RATE_LIMIT} a minute, each IP its own bucket`, () => {
+    it(`counts signed STAMP reads per shopper IP: ${TENANT_RATE_LIMIT} a minute, each IP its own bucket`, () => {
       const { keys, limiter } = counting()
-      const env = { SEDRA_STOREFRONT_IP_SECRET: SECRET }
-      for (let i = 0; i < TENANT_RATE_LIMIT; i++) expect(tenantRateLimit(signed("203.0.113.7"), env, limiter)).toBeNull()
-      expect(tenantRateLimit(signed("203.0.113.7"), env, limiter)).toEqual({ retryAfterS: 30 })
+      for (let i = 0; i < TENANT_RATE_LIMIT; i++) expect(tenantRateLimit(signed("203.0.113.7"), env, limiter, { stamp: true })).toBeNull()
+      expect(tenantRateLimit(signed("203.0.113.7"), env, limiter, { stamp: true })).toEqual({ retryAfterS: 30 })
       // Another shopper (another signed IP) is unaffected.
-      expect(tenantRateLimit(signed("203.0.113.8"), env, limiter)).toBeNull()
-      expect(keys[0]).toBe(`store-tenant:203.0.113.7`)
+      expect(tenantRateLimit(signed("203.0.113.8"), env, limiter, { stamp: true })).toBeNull()
+      expect(keys).toContain("store-tenant:203.0.113.7")
     })
   })
 })

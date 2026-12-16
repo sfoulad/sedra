@@ -13,13 +13,15 @@ import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    // Per shopper IP, counted only for requests the storefront Worker signed (see tenantRateLimit); unsigned traffic is never limited here.
-    const limited = tenantRateLimit(req as any)
+    // `?stamp=1` asks for the catalog stamp (cache_version). Without it the read is cheap: no per-IP limit (shoppers share NAT
+    // addresses), only a high per-publishable-key ceiling. See tenantRateLimit.
+    const wantStamp = (req.query as any)?.stamp === "1"
+    const limited = tenantRateLimit(req as any, process.env, undefined, { stamp: wantStamp })
     if (limited) { res.setHeader("Retry-After", String(limited.retryAfterS)); throw new FouladError("rate_limited", "Too many requests") }
     const { tenant: t, salesChannelIds } = await storeTenant(req)
     const [[region], stamp, url] = await Promise.all([
       (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 }),
-      storefrontCacheVersion(req.scope, t, salesChannelIds),
+      wantStamp ? storefrontCacheVersion(req.scope, t, salesChannelIds) : Promise.resolve(null),
       websiteUrl(req.scope, t.id, t),
     ])
     res.setHeader("Cache-Control", "private, max-age=60")
@@ -54,9 +56,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         // Show a VAT line only when tax_total > 0.
         vat_registered: vatRegistrationOf(t).registered,
         charges_vat: await chargesVat(req.scope, t),
-        // Additive: changes whenever the catalog, prices, stock, categories, website or settings change (null if unknown).
-        // The storefront Worker keys its edge caches on it, so changes show without waiting for TTLs.
-        // The public website URL is part of it, so a primary-domain change gives new keys (canonical links change).
+        // Additive: changes whenever the catalog, prices, stock, categories, website or settings change. Only computed when the
+        // caller sends `?stamp=1`; null otherwise (and when unknown). The storefront Worker does not read it (its keys use the
+        // live gate's versions), so it never asks. The public website URL is part of it, so a primary-domain change gives new keys.
         cache_version: withExtras(stamp, [url]),
       },
     })

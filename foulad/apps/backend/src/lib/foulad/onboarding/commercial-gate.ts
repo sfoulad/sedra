@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { TenantScope } from "../scope"
+import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertCanTransact } from "./verification"
 import { FouladError } from "../errors"
 import { assertSandboxProviderAllowed, isSandboxProvider } from "../sandbox-only"
@@ -34,6 +35,18 @@ export async function tenantsOfCart(c: C, cartId: string, opts: { strict?: boole
     for (const l of listings) ids.add(l.merchant_tenant_id)
   }
   return [...ids]
+}
+
+/**
+ * Suspension alone (tenant.status), for the checkout paths that deliberately skip the verification lock (sandbox payment
+ * sessions and the test-checkout completion of test businesses): a suspended business takes no payment session and no
+ * order there either. Same refusal as assertCanTransact (reason business_suspended). Fails closed on any status but "active".
+ */
+export async function assertTenantsActive(c: C, tenantIds: string[], channel: string) {
+  for (const id of tenantIds) {
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(id)
+    if (t.status !== "active") throw new FouladError("forbidden", "This business is not accepting orders, payments or reservations yet.", { reason: "business_suspended", code: "business_not_commercially_active", channel })
+  }
 }
 
 /** `tenants` reuses an already computed tenantsOfCart result. */

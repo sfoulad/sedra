@@ -52,7 +52,7 @@ before(async () => {
     import { publicationGate } from ${JSON.stringify(fileURLToPath(new URL("../../src/publication-gate.ts", import.meta.url)))}
     const app = new Hono()
     const failClosed = (c) => { c.set("storeOffline", true); return c.text("offline", 503) }
-    app.use("*", publicationGate({ store: () => ({ gate: async () => ({ state: "live", can_transact: true, cache_version: "v1", live_version: "lv1" }) }), failClosed }))
+    app.use("*", publicationGate({ store: () => ({ gate: async () => ({ state: "live", cache_version: "v1", live_version: "lv1" }) }), failClosed }))
     app.use("*", htmlCache({ refetch: (r, e, x) => app.fetch(r, e, x), failClosed }))
     app.get("/", (c) => { setCookie(c, "fos_recent", "tea", { path: "/" }); return c.html("<p>sets a cookie</p>") })
     app.get("/products", (c) => c.html("<p>no cookie</p>"))
@@ -68,7 +68,7 @@ before(async () => {
     import { htmlCache } from ${JSON.stringify(fileURLToPath(new URL("../../src/html-cache.ts", import.meta.url)))}
     import { publicationGate } from ${JSON.stringify(fileURLToPath(new URL("../../src/publication-gate.ts", import.meta.url)))}
     export { Obs } from ${JSON.stringify(fileURLToPath(new URL("../../src/edge.ts", import.meta.url)))}
-    export const ctl = { fail: false, offline: false, reads: [], cacheControl: null, gate: () => ({ state: "live", can_transact: true, cache_version: "v1", live_version: "lv1" }), gateCalls: 0, live: [] }
+    export const ctl = { fail: false, offline: false, reads: [], cacheControl: null, gate: () => ({ state: "live", cache_version: "v1", live_version: "lv1" }), gateCalls: 0, live: [] }
     const app = new Hono()
     const failClosed = (c) => { c.set("storeOffline", true); return c.text("offline-503", 503) }
     app.use("*", publicationGate({ store: () => { const s = { get live() { return false }, set live(v) { ctl.live.push(v) }, gate: async () => { ctl.gateCalls++; const g = ctl.gate(); if (g instanceof Error) throw g; return g } }; return s }, failClosed }))
@@ -119,7 +119,7 @@ function core() {
     if (u.pathname === "/store/sedra/tenant") return json({ tenant: { name: `${state.name} ${pk}`, default_locale: "en", region_id: `reg_${pk}`, currency_code: "bhd", cache_version: state.version } }, { headers: state.tenantHeaders })
     if (u.pathname === "/store/sedra/storefront-state") {
       if (state.suspended) return json({ message: "This store is not available" }, { status: 403 })
-      return json({ state: { state: state.publication, can_transact: state.canTransact, cache_version: u.searchParams.get("stamp") === "0" ? null : state.version, live_version: `lv-${state.publication}-${state.canTransact}` } }, { headers: { "cache-control": "no-store" } })
+      return json({ state: { state: state.publication, cache_version: u.searchParams.get("stamp") === "0" ? null : state.version, live_version: `lv-${state.publication}-${state.canTransact}` } }, { headers: { "cache-control": "no-store" } })
     }
     if (u.pathname === "/store/sedra/site") {
       if (state.publication === "unpublished") return json({ site: { mode: "unpublished", published_state: "unpublished", theme: {}, config: null, unavailable: { since: "2026-12-16T10:00:00.000Z", branding: { store_name: { en: "Closed Shop", ar: null }, logo_url: null }, contact: { phone: "+97312345678" } } } })
@@ -559,26 +559,17 @@ test("suspended business: the request after the suspension is the store-offline 
   for (const path of ["/", "/products", "/pages/about"]) assert.equal((await get(w, path)).res.status, 503, path)
 })
 
-test("commercial lock: the request after the lock is never the stored page and is rendered live as without the cache (the lock blocks checkout; it does not take the site offline)", async () => {
+test("commercial lock: renders a normal page (the lock blocks checkout in Core, not the site); the gate carries no lock state, a lock only changes the version, so the old stored page is never served for it", async () => {
   core()
   const w = (await fresh(workerFile)).default
   await warm(w)
-  const puts = cache.htmlPuts().length
   state.canTransact = false; state.version = "v2"
   const a = await get(w, "/search")
-  assert.equal(a.html, "bypass")
-  assert.match(a.res.headers.get("server-timing") ?? "", /html;desc="bypass"/)
-  assert.equal(cache.htmlPuts().length, puts, "a locked business's pages are not stored")
-  // Same version as the stored page (lock flag alone): still never the stored copy.
-  state.version = "v1"
-  const b = await get(w, "/search")
-  assert.equal(b.html, "bypass")
-  assert.equal(cache.htmlPuts().length, puts)
-  // What flag-off does for the same state, so the flag adds no difference for a locked business.
-  const off = await get(w, "/search", { env: { ...ON, HTML_CACHE: undefined } })
-  assert.equal(off.res.status, a.res.status)
-  // Lock lifted: cached again.
-  state.canTransact = true
+  assert.equal(a.res.status, 200)
+  assert.equal(a.html, "miss", "a new version is a new key: not the page stored before the lock")
+  assert.equal((await get(w, "/search")).html, "hit", "the locked store's page is a normal cacheable page")
+  // Lock lifted: the original version again, and its stored page.
+  state.canTransact = true; state.version = "v1"
   assert.equal((await get(w, "/search")).html, "hit")
 })
 
@@ -601,7 +592,6 @@ test("an unreadable state fails closed: Core down, 429, 403, an old Core without
     "forbidden 403": () => { state.fail = { "/store/sedra/storefront-state": 403 } },
     "old core 404": () => { state.fail = { "/store/sedra/storefront-state": 404 } },
     "malformed state": () => { state.publication = "maybe" },
-    "can_transact missing": () => { state.canTransact = undefined },
     "empty version": () => { state.version = "" },
   }
   for (const [name, break_] of Object.entries(cases)) {
@@ -697,7 +687,7 @@ test("the store-offline 503 is never replaced by a stored page, even one marked 
   assert.equal(e.html, "stale-if-error")
 })
 
-test("stale-if-error: never for an unpublished, suspended, unreadable or locked site, even with an eligible stored page and a failing render", async () => {
+test("stale-if-error: never for an unpublished, never published, suspended or unreadable site, even with an eligible stored page and a failing render", async () => {
   const mod = await fresh(sieAppFile)
   mod.ctl.reads = ["categories"]
   assert.equal((await sieCall(mod, "/search")).html, "miss")
@@ -707,10 +697,9 @@ test("stale-if-error: never for an unpublished, suspended, unreadable or locked 
   mod.ctl.fail = true
   assert.equal((await sieCall(mod, "/search")).html, "stale-if-error", "control: eligible when the site is live")
   const cases = [
-    ["unpublished", { state: "unpublished", can_transact: true, cache_version: "v1", live_version: "lv1" }, "offline-503"],
-    ["never published", { state: "never_published", can_transact: true, cache_version: "v1", live_version: "lv1" }, "down"],
-    ["locked", { state: "live", can_transact: false, cache_version: "v1", live_version: "lv1" }, "down"],
-    ["no version", { state: "live", can_transact: true, cache_version: null, live_version: "lv1" }, "down"],
+    ["unpublished", { state: "unpublished", cache_version: "v1", live_version: "lv1" }, "offline-503"],
+    ["never published", { state: "never_published", cache_version: "v1", live_version: "lv1" }, "down"],
+    ["no version", { state: "live", cache_version: null, live_version: "lv1" }, "down"],
     ["suspended or unreadable", new Error("403"), "offline-503"],
   ]
   for (const [name, g, body] of cases) {
@@ -725,7 +714,7 @@ test("stale-if-error: never for an unpublished, suspended, unreadable or locked 
 
 test("an unpublished site is answered with the store-offline 503 even when its own render returns 200 or fails", async () => {
   const mod = await fresh(sieAppFile)
-  mod.ctl.gate = () => ({ state: "unpublished", can_transact: true, cache_version: "v2", live_version: "lv1" })
+  mod.ctl.gate = () => ({ state: "unpublished", cache_version: "v2", live_version: "lv1" })
   mod.ctl.reads = []
   const a = await sieCall(mod, "/search")
   assert.equal(a.status, 503)

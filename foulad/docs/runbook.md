@@ -64,9 +64,9 @@ bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise n
 
 ## Storefront IP secret (`SEDRA_STOREFRONT_IP_SECRET`): first setup and rotation
 
-Storefront Workers sign each shopper's IP for Core with this shared secret; Core's per-IP limits (for example 60 a
-minute on `GET /store/sedra/tenant`) are enforced only while Core has the secret. The tenant limit counts only requests
-with a valid signature: a Worker that does not sign (or signs with a different value) is not limited there. Other limits
+Storefront Workers sign each shopper's IP for Core with this shared secret; Core's per-IP limits (for example the email-code limits; `GET /store/sedra/tenant` has one only for the stamp read
+`?stamp=1`, 60 a minute, which the Worker never sends, so shoppers behind one NAT are never limited at checkout) are
+enforced only while Core has the secret. The stamp limit counts only requests with a valid signature. Other limits
 that read the address (email codes, sign-in) see such a Worker by its Cloudflare egress address, so all its shoppers
 would share one limit.
 
@@ -89,7 +89,7 @@ cannot read it shows the store-offline 503, so the order matters.
   last) is about the secret only: if one release carries both, deploy Core with the secret still unset, then the Workers,
   then set the secret on Core last.
 - **Check after Core, before any Worker:** `curl -s -H "x-publishable-api-key: <pk>" https://api.sedra.one/store/sedra/storefront-state?stamp=0`
-  answers 200 with `{"state":{"state":"live","can_transact":...,"cache_version":null,"live_version":"..."}}` and
+  answers 200 with `{"state":{"state":"live","cache_version":null,"live_version":"..."}}` (no `can_transact`) and
   `Cache-Control: no-store`. A suspended business answers 403 (its storefront is then the 503 by design).
 - **Watch:** the request log line has `gate` (`live`, `unpublished`, `never_published`, `unreadable`); a rise in `unreadable`
   after a deploy means Core or the route is not reachable. Core's 503 reasons: `storefront_state_timeout`,

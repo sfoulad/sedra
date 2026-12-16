@@ -13,14 +13,15 @@
  *
  * Publication gate (owner decisions 2026-12-16): the live gate of publication-gate.ts runs for every page render BEFORE this
  * middleware, with or without this cache: one live, uncached read of Core's GET /store/sedra/storefront-state. Nothing is
- * served from or written to the cache unless that read says the website is live and the business may transact:
+ * served from or written to the cache unless that read says the website is live:
  * - unreadable (Core down, timeout, 403 for a suspended business, 429, an old Core without the route, a malformed answer):
  *   FAIL CLOSED, the store-offline 503 (publication-gate.ts), no stored copy;
  * - `unpublished`: the store-offline 503 (all reads live), never a stored page;
- * - `never_published`, or a commercial lock (`can_transact: false`): rendered as without the cache (the lock does not take
- *   the site offline, it blocks checkout), but never served from or stored in the cache;
+ * - `never_published`: rendered as without the cache, never served from or stored in the cache;
+ * - a commercial lock: the gate does not carry it (the answer has no lock state); a lock renders a normal page, checkout is
+ *   blocked by Core, and a change of the lock changes the version, hence the key;
  * - no `cache_version` (stamp failed): not cached, rendered as without the cache.
- * The gate's own `cache_version` (stamp + website URL + publication + commercial state, all read live) is part of the key, so
+ * The gate's own `cache_version` (stamp + website URL + an HMAC of publication, lock and business status, all read live) is part of the key, so
  * any change of publication, lock, catalog, price or stock gives a new key at once (bounded by Core's 10 s stamp memo for
  * catalog, price and stock; publication and lock are not memoised). It also keys the Store API reads of the render.
  *
@@ -219,9 +220,10 @@ export function htmlCache(deps: HtmlCacheDeps): MiddlewareHandler<{ Bindings: En
     }
     const version = gate.cache_version
     const h: KeyHints = (c as any).get("keyHints")
-    if (gate.state !== "live" || !gate.can_transact || !version) {
-      // Not live, commercially locked, or no version: rendered as without the cache, never read from or written to it.
-      if (obs) obs.html = { status: "bypass", reason: gate.state !== "live" ? gate.state : !gate.can_transact ? "commercial-lock" : "no-version" }
+    if (gate.state !== "live" || !version) {
+      // Not live, or no version: rendered as without the cache, never read from or written to it. A commercial lock is no
+      // reason to bypass: it renders a normal page, and a change of it changes the version (hence the key).
+      if (obs) obs.html = { status: "bypass", reason: gate.state !== "live" ? gate.state : "no-version" }
       return next()
     }
     const keyUrl = await htmlKeyUrl({ scheme: url.protocol, host: h.host, port: url.port, base: h.base, path: url.pathname, query: verdict.query, locale: h.locale, currency: h.currency, build: env.CF_VERSION_METADATA?.id ?? RENDERER_VERSION, version, pk: env.PUBLISHABLE_KEY })

@@ -288,7 +288,7 @@ Item keys:
 `commercial` (also in `/me` and in the verification response) is
 `{ can_transact, reason, verification_status, grace_until, enforcement }`. `reason` is one of: `verified`,
 `licence_grace_period`, `business_not_verified`, `licence_expired`, `verification_suspended`,
-`verification_revoked`, `test_business`, `enforcement_off`, `existing_business_transition`.
+`verification_revoked`, `test_business`, `enforcement_off`, `existing_business_transition`, and (additive, 2026-12-16) `business_suspended` (the business's `tenant.status` is not `active`; checked first, whatever the verification says).
 
 When `can_transact` is false, the platform refuses with 403 `reason: business_not_verified` (or the specific
 reason) and `code: business_not_commercially_active`. This applies to:
