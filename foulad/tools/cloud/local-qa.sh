@@ -27,7 +27,7 @@ mkdir -p "$LOG_DIR"
 die() { echo "local-qa: $1" >&2; exit 1; }
 step() { local label="$1"; shift; echo "== $label"; "$@" >"$LOG_DIR/$(echo "$label" | tr ' /' '__').log" 2>&1 || { echo "local-qa: '$label' failed; see $LOG_DIR/$(echo "$label" | tr ' /' '__').log" >&2; exit 1; }; }
 
-case "$DB" in sedra_qa_?*) ;; *) die "SEDRA_QA_DB must start with sedra_qa_ (never a plain sedra_qa or another session's database)";; esac
+[[ "$DB" =~ ^sedra_qa_[a-z0-9_]+$ ]] || die "SEDRA_QA_DB must match sedra_qa_[a-z0-9_]+ (never a plain sedra_qa or another session's database)"
 [ "${NODE_ENV:-development}" = "production" ] && die "NODE_ENV=production; refusing"
 # CLI credentials are not used here and must not reach any child process; deployment variables mean production values.
 unset RAILWAY_TOKEN RAILWAY_API_TOKEN
