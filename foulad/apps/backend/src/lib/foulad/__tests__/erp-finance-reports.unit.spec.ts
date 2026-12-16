@@ -167,6 +167,21 @@ describe("VAT return and closed periods (ERP stand-in, sedra-erp docs/core-contr
     const out: any = await run({ report: "vat_return", from: "2026-10-01", to: "2026-12-31" }, reply(200, { message: vatReturn }))
     expect(out).toMatchObject({ available: false, reason: "erp_not_active", detail: "not_in_plan" })
   })
+  it("gates closed_periods on the accounting plan feature like vat", async () => {
+    active()
+    ents.mockResolvedValue({ features: { erp_accounting: false } })
+    const out: any = await run({ report: "closed_periods", to: "2026-12-31" }, reply(200, { message: { ok: true, report: "closed_periods", currency: "BHD", to_date: "2026-12-31", periods: [] } }))
+    expect(out).toMatchObject({ available: false, reason: "erp_not_active", detail: "not_in_plan", data: null })
+  })
+  it("a period that straddles the VAT registration date is sent unchanged and answered as ERP computed it (Core clamps and recomputes nothing)", async () => {
+    active()
+    const seen: any[] = []
+    const erpAnswer = { ...vatReturn, from_date: "2026-09-01", to_date: "2026-12-31", sales: { standard_rated: { net: 40, tax: 4, documents: 2 } }, lifecycle: undefined }
+    const out: any = await run({ report: "vat_return", from: "2026-09-01", to: "2026-12-31" }, reply(200, { message: erpAnswer }, seen))
+    expect(JSON.parse(seen[0].init.body)).toMatchObject({ report: "vat_return", from_date: "2026-09-01", to_date: "2026-12-31" })
+    expect(out.period).toMatchObject({ from_date: "2026-09-01", to_date: "2026-12-31" })
+    expect(out.data.sales.standard_rated).toEqual({ net: "40.000", tax: "4.000", documents: 2 })
+  })
   it("surfaces an ERP that does not know the report yet as a refused request, not a crash", async () => {
     active()
     await expect(run({ report: "vat_return", from: "2026-10-01", to: "2026-12-31" }, reply(422, { message: { ok: false, error: "invalid", detail: "unknown report" } }))).rejects.toMatchObject({ details: { reason: "erp_report_invalid" } })

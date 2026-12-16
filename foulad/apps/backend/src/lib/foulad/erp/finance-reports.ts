@@ -16,6 +16,8 @@ import { erpEligible } from "./outbox"
  */
 
 /** The reports offered (ERP also has inventory_valuation, which Core does not expose: Core supplies availability). */
+/** Reports of the VAT family: they need the VAT plan features (erp_accounting here, vat_reports in the capability). closed_periods exposes the VAT filing calendar, so it is gated like the VAT reports. */
+export const VAT_FAMILY: ReadonlySet<string> = new Set(["vat", "vat_return", "closed_periods"])
 export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return", "closed_periods"] as const satisfies readonly ErpReportName[]
 export type FinanceReport = (typeof FINANCE_REPORTS)[number]
 export const FINANCE_REPORT_PERIODS = ["today", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year"] as const
@@ -152,7 +154,7 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   const period = { preset: dates.preset, from_date: dates.from, to_date: dates.to }
   // The VAT report needs the plan feature features.erp_accounting. PR256: also vat_reports (planned, depends on erp_accounting).
   // A fresh entitlement read, not the "ledger exists" shortcut: an existing ledger keeps receiving records, but VAT is a plan feature.
-  if (b.ok && (input.report === "vat" || input.report === "vat_return") && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
+  if (b.ok && VAT_FAMILY.has(input.report) && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
     return { available: false, status: "beta", reason: "erp_not_active", detail: "not_in_plan", report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
   }
   if (!b.ok) return { available: false, status: "beta", reason: "erp_not_active", detail: b.detail, report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }

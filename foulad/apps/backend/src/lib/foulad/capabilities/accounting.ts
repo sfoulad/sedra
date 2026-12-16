@@ -7,7 +7,7 @@ import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
 import { outstandingOf } from "../erp/installments"
-import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
+import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
  * Accounting sync with the ERP ledger (ADR 0021), behind SEDRA_ERP_SYNC (unlisted and refused while it is off).
@@ -95,7 +95,7 @@ defineCapability({
   handler: async (ctx, input) => {
     // Plan gate (2026-12-05): a plan that explicitly sets vat_reports or banking to false refuses that report. Unset means
     // included, so a business on a normal plan reaches runFinanceReport and gets the ledger reason when it has no ledger.
-    const feature = input.report === "vat" || input.report === "vat_return" ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
+    const feature = VAT_FAMILY.has(input.report) ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
     if (feature) await assertFeature(ctx.container, ctx.tenantId!, feature, "This report is not included in this business's plan")
     return runFinanceReport(ctx.container, ctx.tenantId!, input)
   },

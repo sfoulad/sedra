@@ -1,6 +1,6 @@
 jest.mock("../plans", () => ({ resolvePlan: async () => null }))
 jest.mock("../erp/finance-reports", () => ({
-  FINANCE_REPORTS: ["vat", "bank_reconciliation", "cash_flow"], FINANCE_REPORT_PERIODS: ["today"],
+  FINANCE_REPORTS: ["vat", "vat_return", "closed_periods", "bank_reconciliation", "cash_flow"], VAT_FAMILY: new Set(["vat", "vat_return", "closed_periods"]), FINANCE_REPORT_PERIODS: ["today"],
   runFinanceReport: jest.fn(async () => ({ available: false, reason: "erp_not_active", detail: "no_ledger" })),
 }))
 jest.mock("../erp/emit", () => ({ rebuildUnbuilt: jest.fn() }))
@@ -22,6 +22,16 @@ describe("finance.erp_report plan gate", () => {
     await expect(run({ report: "vat", period: "today" })).rejects.toMatchObject({ details: { reason: "not_in_plan", feature: "vat_reports" } })
     planWith({ banking: false })
     await expect(run({ report: "bank_reconciliation", period: "today" })).rejects.toMatchObject({ details: { reason: "not_in_plan", feature: "banking" } })
+  })
+  it("vat_return and closed_periods are gated by vat_reports like vat (and reachable when it is true or unset)", async () => {
+    planWith({ vat_reports: false })
+    for (const report of ["vat_return", "closed_periods"]) {
+      await expect(run({ report, period: "last_quarter" })).rejects.toMatchObject({ details: { reason: "not_in_plan", feature: "vat_reports" } })
+    }
+    planWith({ vat_reports: true })
+    for (const report of ["vat_return", "closed_periods"]) expect(await run({ report, period: "last_quarter" })).toMatchObject({ reason: "erp_not_active" })
+    planWith({})
+    expect(await run({ report: "closed_periods", period: "last_quarter" })).toMatchObject({ reason: "erp_not_active" })
   })
   it("a plan that leaves them unset or true reaches the report, so a business without a ledger gets the ledger reason", async () => {
     planWith({})
