@@ -1,3 +1,5 @@
+import { inboxVisibilityFilter } from "./notification-scope"
+import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
 import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
@@ -9,7 +11,7 @@ import { ingestImage } from "./media-library"
 import { audit } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
-import { restrictedTestCredential } from "./app-auth"
+import { emailProven, restrictedTestCredential } from "./app-auth"
 import { isTestEmail } from "./test-accounts"
 
 /**
@@ -28,7 +30,8 @@ export const NOTIFICATION_CATEGORIES = [
   { id: "payments", name: { en: "Payments and billing", ar: "المدفوعات والفواتير" }, types: ["payment_recorded", "billing"] },
   { id: "applications", name: { en: "Seller applications", ar: "طلبات البائعين" }, types: ["application"] },
   { id: "devices", name: { en: "Devices", ar: "الأجهزة" }, types: ["device"] },
-  { id: "platform", name: { en: "Sedra announcements", ar: "إعلانات سدرة" }, types: ["general"] },
+  { id: "workforce", name: { en: "Specialist updates", ar: "تحديثات المختصين" }, types: ["workforce"] },
+  { id: "platform", name: { en: "Sedra announcements", ar: "إعلانات سيدرا" }, types: ["general"] },
 ] as const
 const CATEGORY_OF_TYPE = new Map<string, string>(NOTIFICATION_CATEGORIES.flatMap((c) => c.types.map((t) => [t, c.id] as [string, string])))
 
@@ -216,7 +219,8 @@ export async function linkIdentity(c: C, actor: Actor, sessionId: string, provid
     await audit(c, actor, null, "me.identities.link_refused", "sensitive", { provider: id.provider }, { reason: "identity_in_use" })
     throw new FouladError("conflict", "This sign-in is already used by another Sedra account", { reason: "identity_in_use" })
   }
-  const row = existing ?? (await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: id.emailVerified, is_private_relay: id.privateRelay, user_id: actor.id, display_name: id.name ?? null }))
+  // email_verified records whether the email is PROVEN to Sedra (verified and authoritative), as at sign-in.
+  const row = existing ?? (await access.createAppIdentities({ provider: id.provider, subject: id.subject, email: id.email, email_verified: emailProven(id), is_private_relay: id.privateRelay, user_id: actor.id, display_name: id.name ?? null }))
   if (!existing) await audit(c, actor, null, "me.identities.link", "sensitive", { provider: id.provider }, { identity_id: row.id, private_relay: id.privateRelay })
   return { identity: identityView(row), already_linked: !!existing }
 }
@@ -274,12 +278,20 @@ export async function revokeAllSessions(c: C, actor: Actor, current: string, kee
 
 /* ---------------------------------------------------------------- data requests and deletion */
 
+async function exportableNotifications(c: C, actor: Actor) {
+  const hide = (await seesTestBusinesses(c, actor)) ? [] : await testTenantIds(c)
+  const guard: any[] = [inboxVisibilityFilter(actor), ...(hide.length ? [{ $or: [{ tenant_id: null }, { tenant_id: { $nin: hide } }] }] : [])]
+  return c.resolve(APP_ACCESS_MODULE).listAppNotifications({ user_id: actor.id, $and: guard }, { take: 500, order: { created_at: "DESC" } })
+}
+
 export async function exportMyData(c: C, actor: Actor) {
   const access = c.resolve(APP_ACCESS_MODULE)
   const [profile, identities, sessions, memberships, notifications] = await Promise.all([
     getProfile(c, actor.id), listIdentities(c, actor.id), listSessions(c, actor.id, "", true),
     c.resolve(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 }),
-    access.listAppNotifications({ user_id: actor.id }, { take: 500, order: { created_at: "DESC" } }),
+    // Same visibility as the inbox (P0 2026-12-05): businesses the person belongs to now, their account items, never
+    // rows of another business (old fan-out or a revoked membership) and never hidden test-business rows.
+    exportableNotifications(c, actor),
   ])
   await audit(c, actor, null, "me.data_export", "sensitive", {}, { identities: identities.length })
   return {
@@ -297,7 +309,8 @@ export async function exportMyData(c: C, actor: Actor) {
  */
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
-  if (actor.platformAdmin) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
+  // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
+  if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
   const tenants = c.resolve(TENANT_MODULE)
   const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
   const soleOwner: string[] = []
@@ -312,7 +325,7 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
   // AI connections this person authorized stop with the account.
   const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
-  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted")
+  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
   const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })

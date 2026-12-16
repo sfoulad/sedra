@@ -1,0 +1,115 @@
+{
+  "id": "market",
+  "version": 1,
+  "name": {
+    "en": "Market",
+    "ar": "سوق"
+  },
+  "description": {
+    "en": "Many categories and repeat buying: sticky search, category chips and a dense product grid.",
+    "ar": "لأقسام كثيرة وشراء متكرر: بحث ثابت وأزرار أقسام وشبكة منتجات كثيفة."
+  },
+  "layout": "grid",
+  "modules": [
+    "commerce.physical"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#0F4C3A",
+      "accent": "#F2B705",
+      "background": "#FFFFFF",
+      "surface": "#F3F5F4",
+      "text": "#101418",
+      "muted": "#59636B"
+    },
+    "radius": "12px",
+    "font_latin": "Readex Pro",
+    "font_arabic": "Readex Pro",
+    "button_style": "pill",
+    "type_scale": "comfortable",
+    "motion": "none"
+  },
+  "variants": {
+    "header": "search",
+    "hero": "compact",
+    "product_card": "dense",
+    "product_collection": "dense_grid",
+    "category_grid": "chips",
+    "features": "inline",
+    "announcement": "slim"
+  },
+  "limits": {
+    "default_sections_max": 5,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [
+    {
+      "type": "category_grid",
+      "limit": 12
+    },
+    {
+      "type": "product_collection",
+      "limit": 12,
+      "layout": "grid"
+    },
+    {
+      "type": "product_collection",
+      "limit": 12,
+      "layout": "grid"
+    },
+    {
+      "type": "features",
+      "items": [
+        {
+          "icon": "delivery",
+          "title": {
+            "en": "Delivery",
+            "ar": "توصيل"
+          }
+        }
+      ]
+    },
+    {
+      "type": "contact",
+      "anchor": "contact",
+      "title": {
+        "en": "Visit or contact us",
+        "ar": "زورونا أو تواصلوا معنا"
+      }
+    }
+  ],
+  "tags": {
+    "industries": [
+      "grocery",
+      "cafe",
+      "restaurant",
+      "general_retail",
+      "home_garden"
+    ],
+    "collections": [
+      "new_releases",
+      "market"
+    ]
+  },
+  "min_storefront_variants": 2,
+  "released_at": "2026-12-08"
+}

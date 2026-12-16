@@ -1,10 +1,11 @@
 import { Modules } from "@medusajs/framework/utils"
 import { parseFilters, salesReport } from "./reporting"
+import { currencyDecimals } from "./money-precision"
 import { TenantScope, scopedProductIds } from "./scope"
 import { vendorScopeIn } from "./authz"
 import { findOrderIds } from "./order-queries"
 import { listTenantOrders } from "./capabilities/orders"
-import { variantStock, stockState } from "./catalog-extras"
+import { stockAttention } from "./catalog-extras"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { MARKETPLACE_MODULE } from "../../modules/marketplace"
 import { WEBSITE_MODULE } from "../../modules/website"
@@ -30,7 +31,7 @@ export async function buildDashboard(c: any, actor: any, t: any, q: Record<strin
   const todayStart = new Date(new Date(`${parts}T00:00:00Z`).getTime() - offsetMs)
   const ft = await parseFilters(c, { tenant: undefined, timezone: tz, environment: env, from: todayStart.toISOString(), to: new Date(Math.max(Date.now(), todayStart.getTime() + 1000)).toISOString() }, t.id)
   const [period, today] = vendorId ? [null, null] : await Promise.all([salesReport(c, f, { breakdowns: false }), salesReport(c, ft, { breakdowns: false })])
-  const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(r.currency_code === "bhd" || r.currency_code === "kwd" || r.currency_code === "omr" ? 3 : 2) : null }))
+  const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(currencyDecimals(r.currency_code)) : null }))
 
   // Attention: open orders (production unless environment=sandbox), stock, bookings, marketplace, domains, billing.
   const open = await findOrderIds(octx, { status: "pending", environment: env }, 300, 0)
@@ -47,11 +48,7 @@ export async function buildDashboard(c: any, actor: any, t: any, q: Record<strin
     }
   }
   const productIds = await scopedProductIds(octx)
-  const { data: variants } = productIds.length ? await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "manage_inventory", "product.status"], filters: { product_id: productIds } }) : { data: [] }
-  const live = (variants as any[]).filter((v) => v.manage_inventory && v.product?.status === "published")
-  const stock = await variantStock(c, t.id, live.map((v) => v.id))
-  const states = live.map((v) => stockState(true, stock.get(v.id)))
-  const low = states.filter((s) => s === "low_stock").length, out = states.filter((s) => s === "out_of_stock").length
+  const { low_stock: low, out_of_stock: out } = await stockAttention(c, t.id, productIds)
   const soon = new Date(Date.now() + 864e5)
   const bookings = vendorId ? [] : await c.resolve(BOOKING_MODULE).listBookings({ tenant_id: t.id, status: ["confirmed", "pending_confirmation"], starts_at: { $gte: new Date(), $lt: soon } }, { take: 200 }).catch(() => [])
   const mk = c.resolve(MARKETPLACE_MODULE)

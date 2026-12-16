@@ -19,6 +19,18 @@ import { invalidateModuleGate } from "./business-modules"
  * Memberships and API-client grants are removed so nobody keeps access by accident. dry_run reports counts.
  */
 type C = any
+
+/**
+ * Refusals that protect a real business from the destructive conversion (run before even a dry run, so a mistaken call on a live
+ * merchant is stopped, not previewed): the business must still be demonstration data, and must have no accounting ledger.
+ * Returns the refusal reason or null. Pure.
+ */
+export function conversionRefusal(tenant: { settings?: any }, erpBusiness: unknown): "already_a_merchant" | "has_accounting_ledger" | null {
+  if (tenant?.settings?.demo_data === false) return "already_a_merchant"
+  if (erpBusiness) return "has_accounting_ledger"
+  return null
+}
+
 const BOOKING_MODELS = ["BookingAllocations", "BookingEvents", "Bookings", "BookingExceptions", "BookingRules", "BookingServices", "BookingResources", "BookingStaffs", "BookingLocations"] as const
 
 export async function purgeDemoData(c: C, tenantId: string, o: { dryRun: boolean }) {

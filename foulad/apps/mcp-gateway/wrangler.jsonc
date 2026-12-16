@@ -3,6 +3,8 @@
   "name": "foulad-os-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // CPU time per request (cost control).
+  "limits": { "cpu_ms": 200 },
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // Runs the Worker close to the Railway backend (Amsterdam) to minimize round trips.
   "placement": { "mode": "smart" },
@@ -17,7 +19,26 @@
     // Email sign-in codes on the authorization page: per IP and per authorization.
     { "name": "AUTH_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } }
   ],
-  // Secrets (wrangler secret put): MCP_GATEWAY_SHARED_SECRET (same value as Core's), SESSION_ENCRYPTION_KEY,
-  // GOOGLE_WEB_CLIENT_ID and APPLE_SERVICES_ID (optional).
-  "vars": { "FOULAD_API_URL": "https://api.sedra.one", "PUBLIC_URL": "https://mcp.sedra.one" }
+  // Secrets (wrangler secret put): MCP_GATEWAY_SHARED_SECRET (same value as Core's), SESSION_ENCRYPTION_KEY.
+  // Google and Apple sign-in ids are PUBLIC identifiers (they appear in the sign-in page), so they live here as vars,
+  // reviewed in git. Never add a client secret or private key here. Each id must ALSO be listed in Core's
+  // GOOGLE_AUDIENCES / APPLE_AUDIENCES (Railway) before this deploys. See foulad/docs/mcp-authorization.md (CORE-030).
+  "vars": {
+    "FOULAD_API_URL": "https://api.sedra.one",
+    "PUBLIC_URL": "https://mcp.sedra.one",
+    // Google OAuth "Web application" client. JS origin https://mcp.sedra.one; redirect https://mcp.sedra.one/authorize/google.
+    "GOOGLE_WEB_CLIENT_ID": "159424665790-ppahc0jvo883a5gf6k11rhd8altb8sl2.apps.googleusercontent.com",
+    // Sign in with Apple Services ID (NOT the App ID com.sedra.app, which is its primary App ID: same team, so the
+    // same Apple `sub` as the iOS app). Domain mcp.sedra.one; return URL https://mcp.sedra.one/authorize/apple.
+    "APPLE_SERVICES_ID": "com.sedra.web",
+    // Token validation monitoring (foulad/docs/security-standards.md). Changing these needs no code change; they apply
+    // with the next deploy of this config (or `wrangler versions upload --var` + deploy).
+    "USAGE_DAILY_DO_ALLOWANCE": "100000",
+    "USAGE_DAILY_KV_READ_ALLOWANCE": "100000",
+    "USAGE_DAILY_KV_WRITE_ALLOWANCE": "1000",
+    "USAGE_ALERT_PERCENTS": "50,80",
+    "LOG_SAMPLE_RATE": "0.01",
+    "LEGACY_REGISTRY_REBUILD_MINUTES": "15",
+    "LEGACY_REGISTRY_REFRESH_MINUTES": "5"
+  }
 }

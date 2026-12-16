@@ -1,0 +1,438 @@
+{
+  "tool": "Lighthouse 12.8.2, mobile defaults (simulated 4G, 4x CPU slowdown), local evidence store",
+  "runs": 3,
+  "pages": [
+    {
+      "page": "home",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "list",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "category",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "product-in-stock",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "product-sold-out",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "search",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "no-results",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "content-page",
+      "lang": "en",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "home",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "list",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "category",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "product-in-stock",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "product-sold-out",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "search",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "no-results",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    },
+    {
+      "page": "content-page",
+      "lang": "ar",
+      "runs": {
+        "accessibility": [
+          100,
+          100,
+          100
+        ],
+        "best-practices": [
+          100,
+          100,
+          100
+        ],
+        "seo": [
+          100,
+          100,
+          100
+        ]
+      },
+      "median": {
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 100
+      },
+      "notPerfect": []
+    }
+  ]
+}

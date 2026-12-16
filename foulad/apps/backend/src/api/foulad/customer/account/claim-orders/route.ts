@@ -6,4 +6,4 @@ import { FouladError } from "../../../../../lib/foulad/errors"
 void z; void A; void Auth; void FouladError
 
 /** POST /sedra/customer/account/claim-orders — attaches past guest orders placed with an email you have proved. */
-export const POST = route({ limit: 10 }, async (req, _b, id) => A.claimGuestOrders(req.scope, id!))
+export const POST = route({ limit: 10, stepUp: "phone_strong" }, async (req, _b, id) => A.claimGuestOrders(req.scope, id!))

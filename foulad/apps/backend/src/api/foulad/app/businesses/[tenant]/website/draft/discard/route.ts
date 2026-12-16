@@ -6,6 +6,6 @@ import { FouladError } from "../../../../../../../../lib/foulad/errors"
 /** POST …/website/draft/discard — revert the draft to the published website (website.discard_draft; managers). */
 export const POST = appRoute({ limit: 20 }, async (req, b: any, ctx) => {
   const r: any = await invoke(req.scope, ctx!.actor, { capability: "website.discard_draft", tenant: req.params.tenant, input: {}, idempotency_key: typeof b?.idempotency_key === "string" ? b.idempotency_key : `discard-${Date.now()}-${Math.random().toString(36).slice(2)}` }, { channel: "app" })
-  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details)
+  if (!r.ok) throw new FouladError(r.error.code, r.error.message, r.error.details, r.error.user_message)
   return r.data
 })

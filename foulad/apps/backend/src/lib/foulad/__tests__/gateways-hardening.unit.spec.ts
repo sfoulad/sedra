@@ -115,6 +115,12 @@ describe("Tap: webhook hashstring", () => {
     // Missing gateway reference is an empty value.
     expect(tapHashString({ ...charge("BHD", 1), reference: { payment: "p1" } })).toContain("x_gateway_referencex_payment_referencep1")
   })
+  it("provider amounts are independent of the platform precision table (signed strings stay byte-identical)", () => {
+    // 2-decimal currency and a 0-decimal currency: Tap formats both with two decimals, as before the shared table existed.
+    expect(tapHashString(charge("SAR", 10))).toBe("x_idchg_W1x_amount10.00x_currencySARx_gateway_referenceg1x_payment_referencep1x_statusCAPTUREDx_created1700000000000")
+    expect(tapHashString(charge("JPY", 500))).toBe("x_idchg_W1x_amount500.00x_currencyJPYx_gateway_referenceg1x_payment_referencep1x_statusCAPTUREDx_created1700000000000")
+    expect(tapHashString(charge("IQD", 2))).toContain("x_amount2.000x_currencyIQD")
+  })
   it("accepts a genuine charge notification and rejects tampering", () => {
     const body = charge("BHD", 3)
     const good = hmac(creds.secret_key, tapHashString(body))

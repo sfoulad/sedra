@@ -7893,7 +7893,8 @@
     "$.definitions[].value": {
      "types": [
       "boolean",
-      "null"
+      "null",
+      "number"
      ],
      "required": false
     }

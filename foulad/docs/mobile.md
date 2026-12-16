@@ -6,7 +6,7 @@ Mobile apps use the same **Medusa Store API** as the web storefronts:
 | --- | --- |
 | Customer auth | `POST /auth/customer/emailpass` (JWT), register `/auth/customer/emailpass/register` + `POST /store/customers` |
 | Catalog | `GET /store/products?region_id=…` (publishable key selects the brand), `GET /store/sedra/categories` |
-| Cart & checkout | `/store/carts`, `/line-items`, `/shipping-options`, `/payment-collections`, `/complete` |
+| Cart & checkout | `/store/carts`, `/line-items`, `/shipping-options`, `/payment-collections`, `/complete`; before asking for contact and address details, `GET /store/sedra/carts/{id}/checkout-policy` (sign-in required, reason, businesses; [ADR 0016](adr/0016-checkout-authentication-policy.md)) |
 | Orders | `GET /store/sedra/orders` (brand-scoped history) |
 | Availability | `variants.inventory_quantity` (Medusa) |
 | Brand config | `GET /store/sedra/tenant` (theme tokens, content, locales) |
