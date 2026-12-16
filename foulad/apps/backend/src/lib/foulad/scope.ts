@@ -41,6 +41,10 @@ export const TenantScope = {
     const rows = await linkIds(c, TenantCustomerLink, { foulad_tenant_id: tenantId, customer_id: customerId }, "customer_id")
     return rows.some((r) => r.foulad_tenant_id === tenantId && r.customer_id === customerId)
   },
+  /** Every business a customer is linked to (an account used at several businesses has several). */
+  async tenantsOfCustomer(c: Container, customerId: string): Promise<string[]> {
+    return (await linkIds(c, TenantCustomerLink, { customer_id: customerId }, "customer_id")).filter((r) => r.customer_id === customerId).map((r) => r.foulad_tenant_id)
+  },
   async promotionIds(c: Container, tenantId: string): Promise<string[]> {
     return (await linkIds(c, TenantPromotionLink, { foulad_tenant_id: tenantId }, "promotion_id")).map((r) => r.promotion_id)
   },

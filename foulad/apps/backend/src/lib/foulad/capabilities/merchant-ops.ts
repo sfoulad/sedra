@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
 import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
-import { BusinessProfileInput, CUSTOMER_KINDS, CUSTOMER_SORTS, KIND_FILTERS, createBusinessCustomer, saveClassification } from "../customer-business"
+import { BusinessProfileInput, CUSTOMER_KINDS, CUSTOMER_SORTS, KIND_FILTERS, createBusinessCustomer, saveClassification, updateBusinessCustomerContact } from "../customer-business"
 import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
@@ -86,6 +86,24 @@ defineCapability({
     .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
   preview: async (_ctx, i) => ({ will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) }),
   handler: async (ctx, i) => mask(ctx, await saveClassification(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { kind: i.kind, profile: i.business, reason: i.reason })),
+})
+
+defineCapability({
+  name: "customers.contact.update",
+  title: "Edit a customer's contact details",
+  description: "Corrects the first name, last name, email or phone of a customer record this business created itself (a business customer or contact entered by staff: no sign-in, linked to this business only). A customer who has their own Sedra account is refused with 409 customer_owns_identity: they change their name, email and phone in their account, where their email and phone are verified; no verification is bypassed here. Send only the fields to change; null clears an email (a placeholder is kept) or a phone. 409 contact_in_use (generic message) when another customer of this business already has the email (any letter case) or the phone; it never says whether the contact exists elsewhere. Clearing an email that is already a placeholder changes nothing. Needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with the field names only. Supports dry_run.",
+  action: "write", scope: "customers:read", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({
+    customer_id: z.string().min(3).max(64),
+    first_name: z.string().max(80).nullable().optional(), last_name: z.string().max(80).nullable().optional(),
+    email: z.string().max(190).nullable().optional(), phone: z.string().max(24).nullable().optional(),
+  }).strict().refine((b) => b.first_name !== undefined || b.last_name !== undefined || b.email !== undefined || b.phone !== undefined, "Send at least one of first_name, last_name, email or phone"),
+  preview: async (_ctx, i) => ({ will_update_customer: i.customer_id, fields: ["first_name", "last_name", "email", "phone"].filter((k) => (i as any)[k] !== undefined) }),
+  handler: async (ctx, i) => {
+    const { customer_id, ...patch } = i
+    const out = await updateBusinessCustomerContact(ctx.container, ctx.actor, ctx.tenantId!, customer_id, patch)
+    return { ...out, customer: mask(ctx, await businessCustomer(ctx.container, ctx.actor, ctx.tenantId!, customer_id)) }
+  },
 })
 
 defineCapability({
