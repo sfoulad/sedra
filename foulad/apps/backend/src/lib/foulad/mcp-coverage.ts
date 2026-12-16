@@ -151,6 +151,27 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "office.ai_run.start": "Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app.",
 }
 
+/**
+ * Hand-written "Limitation / exemption" notes for capabilities that are offered to AI (people-only ones carry
+ * `mcpExempt` on the capability or an entry above). The generated docs/mcp-coverage.md prints these; it is never edited
+ * by hand (__tests__/mcp-coverage-doc.unit.spec.ts). Keys must be registered capabilities (checked by the same test).
+ */
+export const COVERAGE_NOTES: Record<string, string> = {
+  "accounting.setup_configure": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
+  "accounting.opening_balances.capture": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
+  "accounting.opening_balances.list": "Release flag erp_sync; opening balances are business data (references are untrusted content)",
+  "finance.bank.clear": "Beta; needs an active ERP binding",
+  "finance.purchases.invoice": "Beta; needs an active ERP binding",
+  "finance.purchases.pay": "Beta; needs an active ERP binding",
+  "finance.purchases.status": "Beta; empty state without an ERP binding",
+  "finance.purchases.suppliers": "Beta; supplier ids for the supplier statement; names are untrusted content",
+  "finance.bank.clearable": "Beta; empty state without an ERP binding; party names are untrusted content",
+  "support.conversations.list": "AI assistants read (machine access).",
+  "support.messages.send": "An AI assistant's call only creates a draft a person sends.",
+  "finance.quotations.pdf": "Assistants read the download link; the PDF download route itself needs manager or owner.",
+  "tax.registration.get": "The registration number is a format check, not verified by the authority.",
+}
+
 /** Money and irreversible actions AI can only request (they become approvals that run as the approving person). */
 export const APPROVAL_ONLY_NOTE = "Recording, confirming, refunding and reversing payments, cancelling orders, publishing the website and other sensitive changes are approvals for AI assistants."
 
