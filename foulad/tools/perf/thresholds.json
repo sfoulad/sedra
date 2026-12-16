@@ -1,0 +1,21 @@
+{
+  "_comment": "Regression gate thresholds per dataset profile (bench.mjs gate), server limited to 50% of one core and 750 MB. ci profile: 3000 orders, about 1700 in the default 30-day finance window. Measured 2026-11-30 at 10 req/s: foulad/main 12f1745b4 finance warm 39.8 s and Store p95 30 s (timeouts) while admin reports run; PR #66 (1a17ef22b) finance warm 3.2 s, Store p95 3.8 s with admin reports, max event-loop delay 0.7 s. Thresholds are about 2x the PR #66 numbers (shared CI runners are noisy): they fail foulad/main and pass the fix. Tighten them as finance gets faster; the product targets are in foulad/docs/performance.md.",
+  "ci": {
+    "finance_warm_ms": 8000,
+    "overview_warm_ms": 1000,
+    "store_p95_ms": 1000,
+    "store_p95_with_admin_ms": 8000,
+    "el_max_ms": 2000,
+    "store_errors": 0,
+    "admin_errors": 0
+  },
+  "full": {
+    "finance_warm_ms": 30000,
+    "overview_warm_ms": 2000,
+    "store_p95_ms": 1000,
+    "store_p95_with_admin_ms": 15000,
+    "el_max_ms": 4000,
+    "store_errors": 0,
+    "admin_errors": 0
+  }
+}

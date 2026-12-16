@@ -1952,7 +1952,10 @@
             "quotation.lost",
             "quotation.converted",
             "inventory.movement",
-            "order.fulfilled"
+            "order.fulfilled",
+            "supplier.upserted",
+            "purchase.returned",
+            "purchase.refunded"
           ],
           "mappedType": "enum"
         },

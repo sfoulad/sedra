@@ -474,7 +474,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -492,6 +492,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "profile.updated": ["type", "event_id", "profile"],
   "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat"],
   "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
+  // sedra-erp docs/core-contracts/erp-expenses.md (supplier.upserted) and erp-purchasing-banking.md (returns and refunds), on ERP main; available once ERP posts "deployed".
+  "supplier.upserted": ["type", "event_id", "supplier_id", "version", "name_en", "name_ar", "vat_number", "commercial_registration", "billing_address", "email", "phone"],
+  "purchase.returned": ["type", "event_id", "date", "purchase_event_id", "lines", "reason"],
+  "purchase.refunded": ["type", "event_id", "date", "purchase_return_event_id", "amount", "paid_to"],
   "bank.cleared": ["type", "event_id", "date", "items"],
   "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
@@ -527,7 +531,7 @@ export function erpContractViolation(ev: any): string | null {
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
   const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
-  const DATELESS = ["customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"]
+  const DATELESS = ["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"]
   if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
   const party = () => {
     const c = ev.customer_id, w = ev.walkin_key
@@ -605,6 +609,32 @@ export function erpContractViolation(ev: any): string | null {
     case "purchase.paid":
       if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
       if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "supplier.upserted": {
+      if (!SHORT_RE.test(String(ev.supplier_id ?? ""))) return "supplier_id: invalid"
+      if (!Number.isInteger(ev.version) || ev.version < 1) return "version: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.name_ar != null && (typeof ev.name_ar !== "string" || ev.name_ar.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_ar))) return "name_ar: invalid"
+      if (ev.email != null && (typeof ev.email !== "string" || ev.email.length > 190 || !/^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/.test(ev.email))) return "email: invalid"
+      if (ev.phone != null && (typeof ev.phone !== "string" || !/^\+?[0-9 ()-]{6,24}$/.test(ev.phone))) return "phone: invalid"
+      if (ev.vat_number != null && (typeof ev.vat_number !== "string" || !VAT_NUMBER_ERP.test(ev.vat_number))) return "vat_number: invalid"
+      if (ev.commercial_registration != null && (typeof ev.commercial_registration !== "string" || !/^[A-Za-z0-9/-]{3,30}$/.test(ev.commercial_registration))) return "commercial_registration: invalid"
+      const b = ev.billing_address
+      if (b != null) {
+        if (typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["line1", "line2", "city", "po_box"].includes(k))) return "billing_address: invalid"
+        for (const k of ["line1", "city"]) if (typeof b[k] !== "string" || !b[k].trim() || b[k].length > 140) return `billing_address.${k}: required`
+        for (const k of ["line2", "po_box"]) if (b[k] != null && (typeof b[k] !== "string" || b[k].length > 140)) return `billing_address.${k}: invalid`
+      }
+      return null
+    }
+    case "purchase.returned":
+      if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
+      if (ev.event_id.length > 90) return "event_id: at most 90 characters for a purchase return"
+      if (ev.reason != null && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
+      return skuLines(false)
+    case "purchase.refunded":
+      if (typeof ev.purchase_return_event_id !== "string" || !ID_RE.test(ev.purchase_return_event_id)) return "purchase_return_event_id: invalid"
+      if (ev.paid_to !== undefined && !["bank", "cash"].includes(ev.paid_to)) return "paid_to: bank or cash"
       return money(ev.amount) ? null : "amount: invalid"
     case "bank.cleared":
       if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
