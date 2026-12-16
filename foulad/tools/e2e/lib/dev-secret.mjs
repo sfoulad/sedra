@@ -9,12 +9,12 @@
  * With no secret, JSON.stringify drops the field and the backend answers 400 "Invalid request" (not 401), which hides the
  * cause; this fails early with the actual reason instead. Values are never printed.
  */
-const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/
+import { isLocalBase } from "../qa-allowlist.mjs"
 
 export function devSecret(base, env = process.env) {
   const explicit = env.DEV_AUTH_SECRET
   if (explicit) return explicit
-  if (LOCAL.test(String(base ?? "")) && env.FOULAD_DEV_AUTH_SECRET) return env.FOULAD_DEV_AUTH_SECRET
+  if (isLocalBase(base) && env.FOULAD_DEV_AUTH_SECRET) return env.FOULAD_DEV_AUTH_SECRET
   throw new Error("No developer sign-in secret: set DEV_AUTH_SECRET (against a local backend FOULAD_DEV_AUTH_SECRET is used when it is set). See foulad/docs/release-and-qa-runbook.md, section Local QA from a clean database.")
 }
 
