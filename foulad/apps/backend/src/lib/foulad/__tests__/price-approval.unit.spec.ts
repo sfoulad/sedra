@@ -5,6 +5,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { listCapabilities, getCapability } from "../capabilities"
 import { defineCapability, type Capability } from "../registry"
 import { decideApproval, invoke } from "../pipeline"
+import { fakeApprovalPg } from "./fake-approval-pg"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -324,7 +325,7 @@ describe("approver consent end to end: decideApproval -> pipeline ctx.approvedEx
       listApiClients: async (f: any) => (f.id === "apic_1" ? [{ id: "apic_1", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
       listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
     }
-    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
+    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, __pg_connection__: fakeApprovalPg(() => approvals), logger: { error: () => undefined } } as any)[k]) }
     return { c, approvals }
   }
   const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }

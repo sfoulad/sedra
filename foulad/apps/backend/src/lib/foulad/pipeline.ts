@@ -7,7 +7,7 @@ import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { tagActAs, actAsBlocksCapability } from "./act-as-audit"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
 import { redactDeep } from "./redact"
@@ -316,9 +316,10 @@ export async function decideApproval(
   if (approver.type !== "user") throw new FouladError("forbidden", "Approvals must be decided by a human user")
   // Grouped notifications (CORE-105): once the approval is no longer pending, its notifications stop requiring action.
   const resolved = () => resolveNotificationActions(container, [`approval:${apr.id}`])
+  const decidedStatus = decision === "approve" ? "approved" : "rejected"
   if (apr.status !== "pending") {
     await resolved()
-    throw new FouladError("conflict", `Approval is already ${apr.status}`)
+    return replayOrConflict(apr, approver.id, decision)
   }
   if (new Date(apr.expires_at).getTime() < Date.now()) {
     await gov.updateApprovalRequests({ id: apr.id, status: "expired" })
@@ -326,22 +327,69 @@ export async function decideApproval(
     throw new FouladError("conflict", "Approval request expired")
   }
   const decided = { decided_by: approver.id, decided_at: new Date() }
+  // Single conditional update: of two simultaneous decisions exactly one wins the claim; the loser gets a conflict
+  // (or, for an identical retry by the same approver, the stored outcome) and nothing runs twice.
+  const claimed = await claimApproval(container, apr.id, decidedStatus, decided)
+  if (!claimed) {
+    const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+    await resolved()
+    return replayOrConflict(latest ?? apr, approver.id, decision)
+  }
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
     const onReject = getCapability(apr.capability)?.onReject
-    if (onReject) await onReject(container, approver, apr.input, why)
-    await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided, ...(why ? { result: { decision_reason: why } } : {}) })
+    if (onReject) {
+      try {
+        await onReject(container, approver, apr.input, why)
+      } catch (e) {
+        await releaseApprovalClaim(container, apr.id, "rejected")
+        throw e
+      }
+    }
+    if (why) await gov.updateApprovalRequests({ id: apr.id, result: { decision_reason: why } })
     await resolved()
     await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })
     return { id: apr.id, status: "rejected" }
   }
 
-  const requester = await rebuildRequester(container, apr, approver)
-  await gov.updateApprovalRequests({ id: apr.id, status: "approved", ...decided })
+  let requester: Actor
+  try {
+    requester = await rebuildRequester(container, apr, approver)
+  } catch (e) {
+    await releaseApprovalClaim(container, apr.id, "approved")
+    throw e
+  }
   await resolved()
   const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
   await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: redactDeep(result) })
   return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+}
+
+
+/** Atomically moves a pending approval to its decided status. Returns false when another decision already won. */
+async function claimApproval(container: Container, id: string, status: "approved" | "rejected", decided: { decided_by: string; decided_at: Date }): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const res = await pg.raw(
+    "update foulad_approval_request set status = ?, decided_by = ?, decided_at = ?, updated_at = now() where id = ? and status = 'pending' and deleted_at is null returning id",
+    [status, decided.decided_by, decided.decided_at, id]
+  )
+  return (res?.rows?.length ?? 0) > 0
+}
+
+/** Puts a claimed approval back to pending when its decision could not be carried out (nothing ran). */
+async function releaseApprovalClaim(container: Container, id: string, from: "approved" | "rejected") {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  await pg.raw("update foulad_approval_request set status = 'pending', decided_by = null, decided_at = null, updated_at = now() where id = ? and status = ?", [id, from])
+}
+
+/** A retry of the same decision by the same approver returns the stored outcome (nothing re-runs); anything else is a conflict. */
+function replayOrConflict(apr: any, approverId: string, decision: "approve" | "reject") {
+  if (apr.status === "approved") throw new FouladError("conflict", "Approval is being executed", { reason: "approval_in_progress" })
+  if (apr.decided_by === approverId) {
+    if (decision === "approve" && (apr.status === "executed" || apr.status === "failed")) return { id: apr.id, status: apr.status, result: apr.result ?? null, replayed: true }
+    if (decision === "reject" && apr.status === "rejected") return { id: apr.id, status: "rejected", replayed: true }
+  }
+  throw new FouladError("conflict", `Approval is already ${apr.status}`, { reason: "approval_already_decided", status: apr.status })
 }
 
 /** Rebuilds the requesting actor at decision time so revoked clients cannot act and confined requesters stay confined. */

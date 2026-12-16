@@ -22,6 +22,7 @@ import { assistant, ctxOf, fakeContainer, person, run } from "./business-memory-
  * Regression tests for the independent review of PR #45 at c82feb6471 (findings 1-6, and the reviewer's live probes
  * in r45/probe.mjs turned into unit tests). Everything runs on in-memory fakes with the fake provider: no model call.
  */
+import { fakeApprovalPg } from "./fake-approval-pg"
 const { getCapability } = capabilities
 const SHA = "abc1234"
 // Owner directive 2026-12-05: the switches are on by default; "flags off" below means the SEDRA_DISABLE_* kill switches are set.
@@ -51,6 +52,11 @@ function setup(o: { control?: any; provider?: any } = {}) {
   gov.listIdempotencyRecords = async (q: any) => idem.filter((x) => x.actor_id === q.actor_id && x.key === q.key)
   gov.createIdempotencyRecords = async (d: any) => { idem.push(d); return d }
   gov.updateApprovalRequests = async (d: any) => Object.assign(f.approvals.find((a) => a.id === d.id)!, d)
+  const base = f.c.resolve.bind(f.c)
+  const basePg: any = base("__pg_connection__")
+  const approvalPg = fakeApprovalPg(() => f.approvals)
+  const pg = { ...basePg, raw: (sql: string, a?: any[]) => (sql.includes("foulad_approval_request") ? approvalPg.raw(sql, a) : basePg.raw(sql, a)) }
+  f.c.resolve = (k: string) => (k === "__pg_connection__" ? pg : base(k))
   return { ...f, ledger, provider, audits }
 }
 const manager = (c: any): any => ({ ...ctxOf(c, person), channel: "app" })
