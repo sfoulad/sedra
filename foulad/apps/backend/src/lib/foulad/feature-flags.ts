@@ -11,11 +11,14 @@
  *   manager of the business enables it: that is the merchant's choice, not a platform gate.
  * - erp_sync: Core to ERP financial event outbox (ADR 0021) and accounting.*. Real merchants are eligible by plan and
  *   country (lib/foulad/erp/outbox.ts erpEligible); automatic provisioning has its own switch SEDRA_DISABLE_ERP_AUTO_PROVISION.
+ * - policy_gate: Business policy enforcement gate (lib/foulad/business-policy-gate.ts). On by default, but it only acts where
+ *   an active business policy applies to the capability; a business can also be switched out by a platform administrator
+ *   (setting policy_gate_disabled, POST /sedra/app/admin/policy-gate).
  * Feature access is still decided by authentication, tenant isolation, roles, plan entitlements and spend ceilings.
  */
-export type FeatureFlag = "business_workspace" | "living_office" | "campaigns" | "living_workforce" | "erp_sync"
+export type FeatureFlag = "business_workspace" | "living_office" | "campaigns" | "living_workforce" | "erp_sync" | "policy_gate"
 
-const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_DISABLE_BUSINESS_WORKSPACE", living_office: "SEDRA_DISABLE_LIVING_OFFICE", campaigns: "SEDRA_DISABLE_CAMPAIGNS", living_workforce: "SEDRA_DISABLE_LIVING_WORKFORCE", erp_sync: "SEDRA_DISABLE_ERP_SYNC" }
+const ENV: Record<FeatureFlag, string> = { business_workspace: "SEDRA_DISABLE_BUSINESS_WORKSPACE", living_office: "SEDRA_DISABLE_LIVING_OFFICE", campaigns: "SEDRA_DISABLE_CAMPAIGNS", living_workforce: "SEDRA_DISABLE_LIVING_WORKFORCE", erp_sync: "SEDRA_DISABLE_ERP_SYNC", policy_gate: "SEDRA_DISABLE_POLICY_GATE" }
 
 /** On unless its kill switch is set (`SEDRA_DISABLE_<NAME>=1|true|on|yes`). */
 export function featureEnabled(f: FeatureFlag, env: NodeJS.ProcessEnv = process.env): boolean {

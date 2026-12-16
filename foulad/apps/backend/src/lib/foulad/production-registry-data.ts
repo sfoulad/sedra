@@ -52,6 +52,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_DISABLE_CAMPAIGNS: e("Campaigns", "kill_switch", "Emergency kill switch for Commerce Calendar and campaigns (capabilities, routes, storefront overlay, jobs)."),
   SEDRA_DISABLE_LIVING_WORKFORCE: e("Workspace and AI", "kill_switch", "Emergency kill switch for the Living Workforce engine. Each skill still runs only after a manager of the business enables it."),
   SEDRA_DISABLE_ERP_SYNC: e("Accounting (ERP)", "kill_switch", "Emergency kill switch for the Core to ERP financial event outbox and the accounting.* capabilities."),
+  SEDRA_DISABLE_POLICY_GATE: e("Workspace and AI", "kill_switch", "Emergency kill switch for the business policy enforcement gate (assistants' promotions.create and catalog.prices.bulk_update are no longer checked against active business policies). On by default; the gate acts only where an applicable active policy exists. A single business is switched out by a platform administrator (POST /sedra/app/admin/policy-gate)."),
   SEDRA_DISABLE_ERP_AUTO_PROVISION: e("Accounting (ERP)", "kill_switch", "Always wins over SEDRA_ERP_REAL_MERCHANT_ACTIVATION: no new ledger is started for a real merchant."),
   SEDRA_DISABLE_SCHEDULED_JOBS: e("Platform", "kill_switch", "Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off."),
 
