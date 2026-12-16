@@ -3,6 +3,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import type { Actor } from "./authz"
 import { hasRole, vendorScopeIn } from "./authz"
+import { actorPermissions } from "./permissions"
 import { businessRoles, channelsFor, operatorOf } from "./architecture"
 
 /**
@@ -11,8 +12,9 @@ import { businessRoles, channelsFor, operatorOf } from "./architecture"
  *  - sales channels (where it sells),
  *  - entitlements (what its plan allows),
  *  - staff roles and platform-administrator permissions.
- * Status is honest: only "available" modules can be enabled; "preview" needs an entitlement override;
- * "planned" modules are listed for the roadmap and cannot be enabled.
+ * Status is honest: "available" and "preview" modules can be enabled where the plan includes them; "preview" modules
+ * are built but not production-proven and are shown with `beta: true` (owner directive 2026-12-05: label unfinished
+ * functionality Beta instead of hiding it). "planned" modules are listed for the roadmap and cannot be enabled.
  */
 export type ModuleStatus = "available" | "preview" | "planned"
 export type ModuleDef = {
@@ -91,10 +93,8 @@ const setPath = (o: any, key: string, value: unknown) => {
 
 export async function entitlementsOf(container: any, tenantId: string): Promise<Entitlements> {
   const svc = container.resolve(BUSINESS_MODULE)
-  const tenant = await container.resolve(TENANT_MODULE).retrieveTenant(tenantId)
-  const planCode = tenant.settings?.plan_code as string | undefined
-  const plans = await svc.listPlans(planCode ? { code: planCode, status: "active" } : { is_default: true, status: "active" }, { take: 1, order: { version: "DESC" } })
-  const plan = plans[0]
+  // Pinned plan version (plans.ts); lazy require: plans.ts imports this file.
+  const plan = await require("./plans").resolvePlan(container, tenantId)
   const base = plan?.entitlements ?? FALLBACK
   const out: Entitlements = {
     plan: plan ? { code: plan.code, version: plan.version, name: plan.name } : null,
@@ -110,7 +110,18 @@ export async function entitlementsOf(container: any, tenantId: string): Promise<
     setPath(out, o.key, o.value)
     out.overrides.push({ key: o.key, value: o.value, reason: o.reason, expires_at: o.expires_at ? new Date(o.expires_at).toISOString() : null })
   }
+  // Features enforced after plans existed: a plan that does not set them keeps them (entitlement-catalog unset_value).
+  for (const [k, v] of Object.entries(require("./entitlement-catalog").FEATURE_UNSET_VALUES as Record<string, boolean>)) {
+    if (out.features[k] === undefined) out.features[k] = v
+  }
   return out
+}
+
+/** Refuses an action whose feature the business's plan does not include (same envelope as website publishing). */
+export async function assertFeature(container: any, tenantId: string, feature: string, message: string) {
+  const ent = await entitlementsOf(container, tenantId)
+  if (ent.features[feature] !== true) throw new FouladError("forbidden", message, { reason: "not_in_plan", feature, plan: ent.plan?.code ?? null })
+  return ent
 }
 
 /* ------------------------------------------------------------------ plan limits */
@@ -157,7 +168,9 @@ export async function moduleStates(container: any, tenantId: string) {
         category: MODULE_CATEGORY[m.id] ?? "other", availability: m.status, depends_on: m.requires ?? [], sales_channels: m.sales_channels, screens: m.screens,
         enabled, entitled, active: enabled && entitled && m.status !== "planned",
         config: row?.config ?? null, enabled_at: row?.enabled_at ?? null, disabled_at: row?.disabled_at ?? null,
-        can_enable: !enabled && m.status !== "planned" && (m.status === "available" ? entitled : entitled),
+        can_enable: !enabled && m.status !== "planned" && entitled,
+        beta: m.status === "preview",
+        label: m.status === "planned" ? "coming" : m.status === "preview" ? "beta" : "available",
       }
     }),
   }
@@ -173,7 +186,17 @@ export async function activeModules(container: any, tenantId: string): Promise<S
   gateCache.set(tenantId, { at: Date.now(), active })
   return active
 }
-export const invalidateModuleGate = (tenantId: string) => gateCache.delete(tenantId)
+/** Entitlements for the per-request plan gates in the pipeline: cached 15 s, cleared with the module gate. */
+const entCache = new Map<string, { at: number; ent: Promise<Entitlements> }>()
+export function cachedEntitlements(container: any, tenantId: string): Promise<Entitlements> {
+  const c = entCache.get(tenantId)
+  if (c && Date.now() - c.at < 15_000) return c.ent
+  const ent = entitlementsOf(container, tenantId)
+  entCache.set(tenantId, { at: Date.now(), ent })
+  ent.catch(() => entCache.delete(tenantId))
+  return ent
+}
+export const invalidateModuleGate = (tenantId: string) => { gateCache.delete(tenantId); entCache.delete(tenantId) }
 
 /** Enable or disable a module. Disabling keeps every record; dependants must be disabled first. */
 export async function setModule(container: any, actor: Actor, tenantId: string, moduleId: string, enable: boolean, config?: Record<string, unknown>) {
@@ -233,10 +256,14 @@ export async function experienceFor(container: any, actor: Actor, tenantId: stri
     screens: [...new Set(screens)],
     active_modules: modules.filter((m) => m.active).map((m) => m.id),
     sales_channels: await channelsFor(container, tenant, modules),
-    entitlements: { plan: entitlements.plan, features: entitlements.features, limits: entitlements.limits },
+    // Vendor seats see what the plan allows (features, limits) but not which subscription the business is on, nor the
+    // business's own accounting features (invoices, banking, VAT, ...), which a vendor seat can never use.
+    entitlements: { plan: vendorId ? null : entitlements.plan, features: vendorId ? withoutAccountingFeatures(entitlements.features) : entitlements.features, limits: entitlements.limits },
     // Additive: the business's roles; operator mode is reported apart from marketplace participation.
     business_roles: await businessRoles(container, tenant, modules),
     marketplace_operator: await operatorOf(container, tenant, modules),
+    // Additive (2026-12-02): my effective business permissions, same shape as /me businesses[].permissions.
+    permissions: actorPermissions(actor, tenant),
   }
 }
 
@@ -247,7 +274,7 @@ export function salesChannelsFor(modules: Array<{ id: string; active: boolean }>
   return [
     { id: "website", name: "Own website", status: "available", active: has("commerce.physical") || has("reservations") },
     { id: "marketplace", name: "Sedra Marketplace", status: "available", active: has("marketplace") },
-    { id: "vending", name: "Vending machines", status: "preview", active: has("devices.vending") },
+    { id: "vending", name: "Vending machines", status: "preview", beta: true, active: has("devices.vending") },
     { id: "pos", name: "Point of sale", status: "planned", active: false },
     { id: "external", name: "External integrations (Agent API, MCP)", status: "available", active: has("commerce.physical") },
   ]
@@ -263,4 +290,10 @@ export async function syncMarketplaceModule(container: any, tenantId: string, mo
   }
   if (mode === "single" && row?.status === "enabled") await svc.updateBusinessModules({ id: row.id, status: "disabled", disabled_at: new Date(), changed_by: "system:mode" })
   invalidateModuleGate(tenantId)
+}
+
+const ACCOUNTING_FEATURES = () => new Set(require("./entitlement-catalog").entitlementCatalog().filter((d: any) => d.kind === "feature" && d.category === "accounting").map((d: any) => String(d.key).replace(/^features\./, "")))
+function withoutAccountingFeatures(features: Record<string, unknown>) {
+  const hidden = ACCOUNTING_FEATURES()
+  return Object.fromEntries(Object.entries(features ?? {}).filter(([k]) => !hidden.has(k)))
 }

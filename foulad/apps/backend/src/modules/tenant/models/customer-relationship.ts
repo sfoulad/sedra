@@ -18,5 +18,16 @@ export const CustomerRelationship = model
     communication_preferences: model.json().nullable(),
     loyalty: model.json().nullable(),
     updated_by: model.text().nullable(),
+    // Business classification, per merchant (the same person can be retail at one shop and a business client at another).
+    customer_kind: model.enum(["retail", "business", "both"]).default("retail"),
+    // Who set it: "default" (never classified), "merchant" (a person at this business), "migrated" (historical B2B signal).
+    kind_source: model.text().default("default"),
+    // Merchant-entered business profile, private to this business. Never taken from shopper-written customer data.
+    company_name: model.text().nullable(),
+    cr_number: model.text().nullable(),
+    vat_number: model.text().nullable(),
+    billing_address: model.json().nullable(),
+    payment_terms: model.text().nullable(),
+    kind_updated_at: model.dateTime().nullable(),
   })
-  .indexes([{ on: ["tenant_id", "customer_id"], unique: true, where: "deleted_at IS NULL" }])
+  .indexes([{ on: ["tenant_id", "customer_id"], unique: true, where: "deleted_at IS NULL" }, { on: ["tenant_id", "customer_kind"], where: "deleted_at IS NULL" }])

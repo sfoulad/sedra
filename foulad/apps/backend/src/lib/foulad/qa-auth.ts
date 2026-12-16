@@ -19,6 +19,10 @@ import { isLocalDevelopment } from "./runtime-env"
 type Env = Record<string, string | undefined>
 export type TestCredential = "dev" | "qa"
 
+/** QA Apple/Google sign-in identities live in their own provider namespace (customer-auth.ts signInWithProviderTokenQa). Dependency-free on purpose. */
+export const QA_OAUTH_PROVIDER = { apple: "sedra_qa_apple", google: "sedra_qa_google" } as const
+export const isQaOAuthProvider = (p: unknown) => p === QA_OAUTH_PROVIDER.apple || p === QA_OAUTH_PROVIDER.google
+
 export const QA_HASH_VAR = "SEDRA_QA_AUTH_SECRET_SHA256"
 const MIN_SECRET = 32
 const MAX_SECRET = 512

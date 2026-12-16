@@ -36,4 +36,8 @@ export const Booking = model.define("foulad_booking", {
   cancellation: model.json().nullable(),
   idempotency_key: model.text().nullable(),
   created_by: model.text().nullable(),
-}).indexes([{ on: ["tenant_id", "idempotency_key"], unique: true, where: "idempotency_key IS NOT NULL AND deleted_at IS NULL" }])
+}).indexes([
+  { on: ["tenant_id", "idempotency_key"], unique: true, where: "idempotency_key IS NOT NULL AND deleted_at IS NULL" },
+  // Hold expiry job (expireHolds): only live holds, so the index stays small whatever the booking history.
+  { on: ["hold_expires_at"], where: "status = 'hold' AND deleted_at IS NULL" },
+])

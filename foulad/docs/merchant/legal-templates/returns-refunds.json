@@ -1,0 +1,118 @@
+{
+  "slug": "returns-refunds",
+  "title": {
+    "en": "Returns and Refunds Policy",
+    "ar": "سياسة الإرجاع والاسترداد"
+  },
+  "seo": {
+    "title": {
+      "en": "Returns and Refunds Policy",
+      "ar": "سياسة الإرجاع والاسترداد"
+    },
+    "description": {
+      "en": "How to return products bought from {{trading_name}} and how refunds work.",
+      "ar": "كيفية إرجاع المنتجات المشتراة من {{trading_name}} واسترداد قيمتها."
+    }
+  },
+  "sections": [
+    {
+      "type": "text",
+      "title": {
+        "en": "Overview",
+        "ar": "نظرة عامة"
+      },
+      "body": {
+        "en": "This policy explains how to return products bought from {{trading_name}}, operated by {{legal_name}}, and how refunds work. It does not affect your rights under the consumer protection laws of the Kingdom of Bahrain, including the Consumer Protection Law (Law No. 35 of 2012).\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "توضّح هذه السياسة كيفية إرجاع المنتجات المشتراة من {{trading_name}}، التابع لـ {{legal_name}}، وكيفية استرداد قيمتها. ولا تمسّ هذه السياسة بحقوقك المقررة بموجب قوانين حماية المستهلك في مملكة البحرين، ومنها قانون حماية المستهلك (القانون رقم 35 لسنة 2012).\n\nآخر تحديث: [EFFECTIVE DATE]."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Return window",
+        "ar": "مدة الإرجاع"
+      },
+      "body": {
+        "en": "You can return most products within [RETURN WINDOW DAYS] days of receiving them. To start a return, contact us at {{contact_phone}} or {{contact_email}} with your order number and the reason for the return.",
+        "ar": "يمكنك إرجاع معظم المنتجات خلال [RETURN WINDOW DAYS] يومًا من تاريخ استلامها. ولبدء الإرجاع، تواصل معنا على {{contact_phone}} أو {{contact_email}}، مع ذكر رقم الطلب وسبب الإرجاع."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Condition of returned products",
+        "ar": "حالة المنتجات المرتجعة"
+      },
+      "body": {
+        "en": "Returned products must be unused, in the condition you received them, in their original packaging with all labels and accessories, and with proof of purchase (your order number).",
+        "ar": "يجب أن يكون المنتج المرتجع غير مستخدم، وبالحالة التي استلمته بها، وفي عبوته الأصلية مع جميع الملصقات والملحقات، مع إثبات الشراء (رقم الطلب)."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Products that cannot be returned",
+        "ar": "منتجات لا يمكن إرجاعها"
+      },
+      "body": {
+        "en": "For reasons of hygiene, safety or freshness, the following products cannot be returned unless they are damaged, defective or not what you ordered: [NON-RETURNABLE ITEMS].",
+        "ar": "لأسباب تتعلق بالنظافة أو السلامة أو صلاحية المنتج، لا يمكن إرجاع المنتجات التالية إلا إذا كانت تالفة أو معيبة أو مختلفة عمّا طلبته: [NON-RETURNABLE ITEMS]."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Damaged, defective or wrong items",
+        "ar": "المنتجات التالفة أو المعيبة أو غير المطابقة"
+      },
+      "body": {
+        "en": "Please check your order when you receive it. If a product is damaged, defective or not what you ordered, contact us within [DAMAGE REPORT HOURS] hours of delivery or pickup, with your order number and a photo if you can. We will replace the product or refund it in full, including the delivery fee where one applies, at no extra cost to you.\n\nIf a defect appears later, contact us and we will deal with it in line with your rights under Bahraini law.",
+        "ar": "يُرجى فحص طلبك عند استلامه. وإذا كان المنتج تالفًا أو معيبًا أو مختلفًا عمّا طلبته، فتواصل معنا خلال [DAMAGE REPORT HOURS] ساعة من التوصيل أو الاستلام، مع رقم الطلب وصورة للمنتج إن أمكن. وسنستبدل المنتج أو نردّ قيمته كاملة، بما في ذلك رسوم التوصيل إن وُجدت، دون أي تكلفة إضافية عليك.\n\nوإذا ظهر عيب في وقت لاحق، فتواصل معنا وسنعالجه وفق حقوقك المقررة في القانون البحريني."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "How to return a product",
+        "ar": "طريقة الإرجاع"
+      },
+      "body": {
+        "en": "Once we agree the return, we will arrange to collect the product from your address or ask you to bring it to [PICKUP ADDRESS AND HOURS]. For returns that are not due to our error, we may ask you to pay the cost of collecting the product; we will tell you the amount before you return it.",
+        "ar": "بعد الموافقة على الإرجاع، نرتّب استلام المنتج من عنوانك أو نطلب منك إحضاره إلى [PICKUP ADDRESS AND HOURS]. وفي حالات الإرجاع التي لا تعود إلى خطأ منا، قد نطلب منك تحمّل تكلفة استلام المنتج، وسنبلغك بالمبلغ قبل الإرجاع."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Refunds",
+        "ar": "استرداد المبلغ"
+      },
+      "body": {
+        "en": "Once we have received and checked the returned product, we will refund you within [REFUND DAYS] days.\n• If you paid in cash, we refund you in cash or by bank transfer to an account in your name, as agreed with you.\n• If you paid online (when available), we refund you to the same card or account you used.\n\nThe original delivery fee is refunded only if the product was damaged, defective or not what you ordered, or where the law requires it.",
+        "ar": "بعد استلام المنتج المرتجع وفحصه، نردّ إليك المبلغ خلال [REFUND DAYS] يومًا.\n• إذا دفعت نقدًا، نردّ المبلغ نقدًا أو بتحويل بنكي إلى حساب باسمك، بحسب ما نتفق عليه معك.\n• إذا دفعت إلكترونيًا (عند إتاحة ذلك)، نردّ المبلغ إلى البطاقة أو الحساب نفسه الذي استخدمته.\n\nلا تُردّ رسوم التوصيل الأصلية إلا إذا كان المنتج تالفًا أو معيبًا أو مختلفًا عمّا طلبته، أو إذا اشترط القانون ذلك."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Exchanges",
+        "ar": "الاستبدال"
+      },
+      "body": {
+        "en": "If you would like a different size or product, contact us. We will exchange it if it is in stock; otherwise we will refund you as described above.",
+        "ar": "إذا رغبت في مقاس أو منتج آخر، فتواصل معنا. وسنستبدله إن كان متوفرًا، وإلا رددنا إليك المبلغ كما هو موضّح أعلاه."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Contact us",
+        "ar": "تواصل معنا"
+      },
+      "body": {
+        "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+      }
+    }
+  ]
+}

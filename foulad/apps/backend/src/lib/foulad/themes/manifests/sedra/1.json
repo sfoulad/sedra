@@ -1,0 +1,39 @@
+{
+  "id": "sedra",
+  "version": 1,
+  "name": { "en": "Sedra", "ar": "سيدرا" },
+  "description": {
+    "en": "The Sedra default: calm, neutral and fast on a phone. Starts from your industry, with artwork, copy and sections ready to edit.",
+    "ar": "التصميم الافتراضي من سيدرا: هادئ ومحايد وسريع على الجوال. يبدأ من مجال نشاطك بأعمال فنية ونصوص وأقسام جاهزة للتعديل."
+  },
+  "layout": "grid",
+  "modules": ["commerce.physical"],
+  "sections": ["hero", "announcement", "product_collection", "service_list", "booking_cta", "text", "image_banner", "locations", "contact", "faq", "gallery", "features", "split", "category_grid", "testimonials", "cta_band"],
+  "defaults": {
+    "colors": { "primary": "#18181B", "accent": "#0F766E", "background": "#FFFFFF", "surface": "#F4F4F5", "text": "#09090B", "muted": "#52525B" },
+    "radius": "12px",
+    "font_latin": "Inter",
+    "font_arabic": "IBM Plex Sans Arabic",
+    "heading_font": "Inter",
+    "button_style": "rounded",
+    "type_scale": "comfortable",
+    "motion": "subtle",
+    "spacing": "comfortable",
+    "art": "retail"
+  },
+  "variants": { "header": "classic", "hero": "classic", "product_card": "classic", "product_collection": "classic", "category_grid": "classic", "features": "classic", "announcement": "classic" },
+  "limits": { "default_sections_max": 8, "banner_max_height_mobile_px": 220, "announcement_max_chars": 90, "featured_max_products": 12, "home_sections_max": 30 },
+  "starter_sections": [
+    { "type": "hero", "title": { "en": "Your store", "ar": "متجرك" } },
+    { "type": "features", "items": [{ "icon": "delivery", "title": { "en": "Delivery", "ar": "توصيل" } }] },
+    { "type": "category_grid", "limit": 8 },
+    { "type": "product_collection", "limit": 8, "layout": "grid" },
+    { "type": "contact", "anchor": "contact", "title": { "en": "Visit or contact us", "ar": "زورونا أو تواصلوا معنا" } }
+  ],
+  "tags": {
+    "industries": ["electronics", "fashion", "beauty_salon", "barber", "spa_wellness", "fitness", "personal_training", "consulting", "clinic", "education", "restaurant", "cafe", "bookstore", "grocery", "home_garden", "arts_crafts", "general_retail", "services_other"],
+    "collections": ["new_releases", "essentials"]
+  },
+  "min_storefront_variants": 2,
+  "released_at": "2026-12-02"
+}

@@ -7,14 +7,17 @@
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node merchant-ai-acceptance.mjs
  */
 import fs from "node:fs"
+import { guardSecrets } from "./qa-allowlist.mjs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+  guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 }
 const T = "qa-shop"
 const OP = S.api_clients.operator.token
@@ -41,6 +44,8 @@ async function signIn(email) {
   throw new Error("sign-in failed")
 }
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "merchant-ai-acceptance" })
+await approvals_.snapshot()
 const app = (cap, input = {}, write = false) => http("POST", `/sedra/app/invoke/${cap}`, { token: owner, body: { tenant: T, input, ...(write ? { idempotency_key: `app-${rid()}` } : {}) } })
 const ctx = {}
 
@@ -63,8 +68,32 @@ await check("catalog: new merchant tools are offered; money tools are proposals;
   const by = Object.fromEntries(r.json.capabilities.map((c) => [c.name, c]))
   for (const n of ["reports.business_overview", "reports.product_performance", "finance.sales_report", "finance.offline_summary", "website.schema", "website.apply_template", "website.diff", "media.import_url", "media.upload_url.create", "customers.search", "orders.shipment.create", "delivery.options.update"]) assert(by[n]?.usable, `${n} not usable`)
   assert(by["payments.record"].usable && by["payments.record"].requires_approval && by["payments.record"].approval_executes_as === "approver", "payments.record must be a proposal")
-  for (const n of ["team.members.set_role", "team.permissions.set", "payments.offline_methods.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  for (const n of ["team.members.set_role", "team.permissions.set"]) assert(!by[n].usable, `${n} offered to AI`)
+  // Offline payment methods (cash on delivery, ...): AI may only PROPOSE; an owner approves and it runs as the owner.
+  const om = by["payments.offline_methods.set"]
+  assert(om.usable && om.requires_approval && om.approval_executes_as === "approver", "payments.offline_methods.set must be an owner-approved proposal")
   assert(by["reports.business_overview"].domain === "reports", "domain")
+})
+
+await check("offline payment methods: AI proposes, nothing changes until an owner approves; bank details never from AI", async () => {
+  const before = (await ai("payments.offline_methods.get")).json.data.methods
+  const p = await ai("payments.offline_methods.set", { methods: { cash_on_delivery: { enabled: !before.find((m) => m.method === "cash_on_delivery").enabled } } }, true)
+  assert(p.status === 202 && p.json.status === "pending_approval", `proposal ${p.status} ${JSON.stringify(p.json).slice(0, 200)}`)
+  const after = (await ai("payments.offline_methods.get")).json.data.methods
+  assert(JSON.stringify(after) === JSON.stringify(before), "methods changed before approval")
+  const ap = (await http("GET", `/sedra/app/approvals?tenant=${T}`, { token: owner })).json.approvals.find((a) => a.id === p.json.approval_id)
+  assert(ap && ap.capability === "payments.offline_methods.set", JSON.stringify(ap).slice(0, 200))
+  const rej = await http("POST", `/sedra/app/approvals/${p.json.approval_id}/decide`, { token: owner, body: { decision: "reject" } })
+  assert(rej.json.status === "rejected", JSON.stringify(rej.json).slice(0, 200))
+  const bank = await ai("payments.offline_methods.set", { methods: { bank_transfer: { enabled: true, bank: { bank_name: "QA Bank", account_name: "QA", iban: "BH67BMAG00001299123456" } } } }, true)
+  assert(!bank.json.ok && bank.json.error?.details?.reason === "bank_details_human_only", `bank from AI ${bank.status}`)
+})
+
+await check("website: contact details belong to the business profile (refused to AI in the draft); branding edits the draft directly", async () => {
+  const g = (await ai("website.get")).json.data
+  const c = await ai("website.update_draft", { patch: { contact: { email: "qa-proposal@example.com" } }, if_revision: g.draft_revision }, true)
+  assert(c.status === 400 && c.json.error?.details?.reason === "draft_validation_failed" && c.json.error.details.issues.some((i) => i.code === "profile_owned_key"), `contact ${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  assert((await ai("website.get")).json.data.draft_revision === g.draft_revision, "draft changed by a refused write")
 })
 
 await check("business overview: per-currency sales with comparison, attention, top products, website status", async () => {
@@ -74,7 +103,7 @@ await check("business overview: per-currency sales with comparison, attention, t
   assert(Array.isArray(d.sales) && Array.isArray(d.attention) && Array.isArray(d.top_products) && d.website && d.is_sedra_revenue === false && d.previous_period, JSON.stringify(d).slice(0, 300))
   const p = await ai("reports.product_performance", { period: "last_30_days", limit: 5 })
   assert(p.json.ok && Array.isArray(p.json.data.products), "product performance")
-  const other = await ai("reports.business_overview", {}, false, "foulad-store")
+  const other = await ai("reports.business_overview", {}, false, "qa-isolation-probe") // reserved probe handle, never a real business
   assert(other.status === 403, `another business ${other.status}`)
 })
 
@@ -99,7 +128,7 @@ await check("payment proposal: AI only proposes; nothing recorded until a person
   assert(p.status === 202 && p.json.status === "pending_approval" && /Nothing was recorded/.test(p.json.data.message), `${p.status} ${JSON.stringify(p.json).slice(0, 300)}`)
   const before = await app("payments.records.list", { order_id: ctx.order })
   assert(before.json.data.records.length === 0 && before.json.data.balance.payment_state === "not_paid", "recorded before approval")
-  const list = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === p.json.approval_id)
+  const list = (await http("GET", `/sedra/app/approvals?tenant=${T}`, { token: owner })).json.approvals.find((a) => a.id === p.json.approval_id)
   assert(list && list.kind === "payment_proposal" && list.target.type === "order" && list.summary.en, JSON.stringify(list).slice(0, 300))
   const d = await http("POST", `/sedra/app/approvals/${p.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
   assert(d.json.status === "executed", JSON.stringify(d.json).slice(0, 300))
@@ -120,7 +149,7 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   assert(stale.json.error?.details?.reason === "revision_conflict", JSON.stringify(stale.json).slice(0, 200))
   const bad = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: 5 } }] } }, if_revision: rev }, true)
   assert(bad.json.error?.details?.issues?.[0]?.pointer?.startsWith("/home/sections/0"), JSON.stringify(bad.json.error?.details).slice(0, 200))
-  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "stagger" } }]
+  const sections = [...(g.json.data.draft.home.sections ?? []), { type: "features", items: [{ icon: "delivery", title: { en: "QA feature", ar: "ميزة" } }], style: { animation: "rise" } }]
   const ok = await ai("website.update_draft", { patch: { home: { sections } }, if_revision: rev }, true)
   assert(ok.json.ok && ok.json.data.draft_revision !== rev, JSON.stringify(ok.json).slice(0, 200))
   const w = (await http("GET", `/sedra/app/businesses/${T}/website`, { token: owner })).json.website
@@ -137,11 +166,11 @@ await check("website: schema, revision check, provenance, diff, discard", async 
   }
   const pv = await ai("website.preview_link", {}, true)
   assert(pv.json.ok && /\?preview=/.test(pv.json.data.preview_url ?? "?preview=") , JSON.stringify(pv.json).slice(0, 200))
-  const tpl = await http("POST", "/sedra/agent/invoke/website.apply_template", { token: OP, body: { tenant: T, input: { theme_id: "cafe" }, idempotency_key: `ai-${rid()}`, dry_run: true } })
+  const tpl = await http("POST", "/sedra/agent/invoke/website.apply_template", { token: OP, body: { tenant: T, input: { theme_id: "sedra" }, idempotency_key: `ai-${rid()}`, dry_run: true } })
   assert(tpl.json.status === "dry_run" && Array.isArray(tpl.json.data.preview.facts_used) && tpl.json.data.preview.draft.home.sections[0].type === "hero", JSON.stringify(tpl.json).slice(0, 300))
   const pub = await ai("website.publish", {}, true)
   assert(pub.status === 202 && pub.json.status === "pending_approval", `publish ${pub.status}`)
-  const ap = (await http("GET", "/sedra/app/approvals", { token: owner })).json.approvals.find((a) => a.id === pub.json.approval_id)
+  const ap = (await http("GET", `/sedra/app/approvals?tenant=${T}`, { token: owner })).json.approvals.find((a) => a.id === pub.json.approval_id)
   assert(ap?.kind === "website_publish" && ap.target.type === "website", JSON.stringify(ap).slice(0, 200))
 })
 
@@ -154,7 +183,7 @@ await check("media: import from a link, optimised and deduplicated; alt text; up
   assert(again.json.data.deduplicated === true && again.json.data.asset.id === ctx.asset.id, "not deduplicated")
   const ssrf = await ai("media.import_url", { url: "https://127.0.0.1/x.png" }, true)
   assert(!ssrf.json.ok && ssrf.json.error.details?.reason === "url_not_allowed", "private address imported")
-  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سدرة" }, tags: ["brand"] }, true)
+  const u = await ai("media.update", { id: ctx.asset.id, alt: { ar: "شعار سيدرا" }, tags: ["brand"] }, true)
   assert(u.json.data.alt.en === "Sedra logo" && u.json.data.alt.ar, "alt")
   const link = await ai("media.upload_url.create", {}, true)
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
@@ -184,6 +213,61 @@ await check("customers: AI gets no names or contact values (has_* only), cannot 
   assert(byNumber.json.ok, `AI order search by number -> ${byNumber.status}`)
   const bad = await ai("customers.notes.update", { customer_id: "cus_x", notes: "x", marketing_consent: true }, true)
   assert(bad.status === 400, `consent accepted ${bad.status}`)
+})
+
+await check("price change (MCP-S-02): AI only proposes a variant price; other variant edits apply; a person's own price edit applies", async () => {
+  const p = (await app("catalog.products.search", { limit: 20 })).json.data.products.filter(NOT_SHARED)[0]
+  const cv = await app("catalog.variants.create", { product_id: p.id, title: `QA price ${rid()}`, price: 2, manage_inventory: false }, true)
+  assert(cv.json.ok, JSON.stringify(cv.json).slice(0, 200))
+  const id = cv.json.data.id
+  const priceOf = async () => (await app("catalog.products.get", { id: p.id })).json.data.variants.find((x) => x.id === id)?.prices?.map((x) => x.amount)
+  const pr = await ai("catalog.variants.update", { id, price: 0.01 }, true)
+  assert(pr.status === 202 && pr.json.status === "pending_approval" && pr.json.approval_id, `${pr.status} ${JSON.stringify(pr.json).slice(0, 300)}`)
+  assert((await priceOf()).includes(2) && !(await priceOf()).includes(0.01), "price changed before approval")
+  const sku = await ai("catalog.variants.update", { id, sku: `QA-AI-${rid()}` }, true)
+  assert(sku.status === 200 && sku.json.status === "success", `non-price edit ${sku.status} ${JSON.stringify(sku.json).slice(0, 200)}`)
+  const ap = (await http("GET", `/sedra/app/approvals?tenant=${T}`, { token: owner })).json.approvals.find((a) => a.id === pr.json.approval_id)
+  assert(ap && ap.kind === "price_change" && ap.capability === "catalog.variants.update", JSON.stringify(ap).slice(0, 300))
+  const d = await http("POST", `/sedra/app/approvals/${pr.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+  assert(d.json.status === "executed", JSON.stringify(d.json).slice(0, 300))
+  assert((await priceOf()).includes(0.01), "approved price not applied")
+  const own = await app("catalog.variants.update", { id, price: 3 }, true)
+  assert(own.json.ok && own.json.status === "success" && (await priceOf()).includes(3), `person's own price edit ${JSON.stringify(own.json).slice(0, 200)}`)
+  const del = await app("catalog.variants.delete", { id }, true)
+  if (del.json.approval_id) await http("POST", `/sedra/app/approvals/${del.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+})
+
+await check("approver consent (MCP-S-02): an approved price change is refused when the price changed since the request", async () => {
+  const p = (await app("catalog.products.search", { limit: 20 })).json.data.products.filter(NOT_SHARED)[0]
+  const cv = await app("catalog.variants.create", { product_id: p.id, title: `QA consent ${rid()}`, price: 2, manage_inventory: false }, true)
+  const id = cv.json.data.id
+  const pr = await ai("catalog.variants.update", { id, price: 1 }, true)
+  assert(pr.json.status === "pending_approval", JSON.stringify(pr.json).slice(0, 200))
+  const ap = (await http("GET", `/sedra/app/approvals?tenant=${T}`, { token: owner })).json.approvals.find((a) => a.id === pr.json.approval_id)
+  assert(ap.preview.changes[0].old_amount === 2 && ap.preview.changes[0].new_amount === 1, JSON.stringify(ap.preview))
+  await app("catalog.variants.update", { id, price: 5 }, true)
+  const d = await http("POST", `/sedra/app/approvals/${pr.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+  assert(d.json.status === "failed" && d.json.result?.error?.details?.reason === "price_changed" && /price changed since this was requested/.test(d.json.result.error.message), JSON.stringify(d.json).slice(0, 300))
+  const now = (await app("catalog.products.get", { id: p.id })).json.data.variants.find((x) => x.id === id).prices.map((x) => x.amount)
+  assert(now.includes(5) && !now.includes(1), `price after refused approval: ${now}`)
+  const del = await app("catalog.variants.delete", { id }, true)
+  if (del.json.approval_id) await http("POST", `/sedra/app/approvals/${del.json.approval_id}/decide`, { token: owner, body: { decision: "approve" } })
+})
+
+await check("create-then-swap (MCP-S-02): visible creates, enabling and activation are proposals; hidden ones are free", async () => {
+  const en = await ai("delivery.options.create", { kind: "delivery", name: `QA free ${rid()}`, amount: 0, enabled: true }, true)
+  assert(en.status === 202 && en.json.status === "pending_approval", `enabled create ${en.status}`)
+  const off = await ai("delivery.options.create", { kind: "delivery", name: `QA hidden ${rid()}`, amount: 0, enabled: false }, true)
+  assert(off.json.status === "success", `disabled create ${off.status} ${JSON.stringify(off.json).slice(0, 200)}`)
+  const on = await ai("delivery.options.update", { id: off.json.data.option.id, enabled: true }, true)
+  assert(on.status === 202 && on.json.status === "pending_approval", `enable ${on.status}`)
+  const promo = await ai("promotions.create", { code: `QA${rid().slice(0, 6).toUpperCase()}`, type: "percentage", value: 90, activate: true }, true)
+  assert(promo.status === 202 && promo.json.status === "pending_approval", `active promotion ${promo.status}`)
+  const draft = await ai("promotions.create", { code: `QD${rid().slice(0, 6).toUpperCase()}`, type: "percentage", value: 5 }, true)
+  assert(draft.json.status === "success", `draft promotion ${draft.status}`)
+  const act = await ai("promotions.set_status", { id: draft.json.data.id, status: "active" }, true)
+  assert(act.status === 202 && act.json.status === "pending_approval", `activate ${act.status}`)
+  await app("delivery.options.delete", { id: off.json.data.option.id }, true)
 })
 
 await check("AI connection: one-time code, redeemed once, listed, revoked access stops working", async () => {
@@ -241,5 +325,6 @@ await check("write tools: order note, image replacement in the draft, rollback i
   await http("POST", `/sedra/app/businesses/${T}/website/draft/discard`, { token: owner, body: {} })
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)

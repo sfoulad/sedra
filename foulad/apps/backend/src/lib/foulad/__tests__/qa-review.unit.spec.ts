@@ -27,36 +27,39 @@ function setEnv(vars: Record<string, string>) {
   Object.assign(process.env, vars)
 }
 afterAll(() => setEnv({}))
-const TENANTS: Record<string, any> = { t_qa: { id: "t_qa", handle: "qa-shop", settings: {} }, t_real: { id: "t_real", handle: "midad-store", settings: {} } }
+const TENANTS: Record<string, any> = { t_qa: { id: "t_qa", handle: "qa-shop", settings: { test_business: true } }, t_real: { id: "t_real", handle: "midad-store", settings: {} } }
 const tenantModule = { listTenants: async (f: any) => (Array.isArray(f.id) ? f.id : [f.id]).map((id: string) => TENANTS[id]).filter(Boolean), retrieveTenant: async (id: string) => { if (!TENANTS[id]) throw Object.assign(new Error("Tenant not found"), { type: "not_found" }); return TENANTS[id] }, listPlatformAdmins: async () => [], createPlatformAdmins: jest.fn() }
 
 describe("QA-obtained email codes, merchant app", () => {
   function container(user = { id: "u1", email: "qa-owner@example.com" }) {
     const createAppSessions = jest.fn(async (r: any) => ({ id: "s1", ...r }))
     const createAuditLogs = jest.fn(async () => ({}))
+    const updateUsers = jest.fn(async (u: any) => u)
     const access = { listAppIdentities: async () => [{ id: "idn_1", user_id: user.id }], updateAppIdentities: async () => ({}), listInvitations: async () => [], createAppSessions }
     const c = { resolve: (k: string) => {
       if (k === Modules.CACHE) throw new Error("no cache")
-      return ({ [APP_ACCESS_MODULE]: access, [TENANT_MODULE]: tenantModule, [AGENT_GOVERNANCE_MODULE]: { createAuditLogs }, [Modules.USER]: { listUsers: async () => [user] } } as any)[k]
+      return ({ [APP_ACCESS_MODULE]: access, [TENANT_MODULE]: tenantModule, [AGENT_GOVERNANCE_MODULE]: { createAuditLogs }, [Modules.USER]: { listUsers: async () => [user], updateUsers }, } as any)[k]
     } }
-    return { c, createAppSessions, createAuditLogs }
+    return { c, createAppSessions, createAuditLogs, updateUsers }
   }
   it("issue a confined, tagged QA session and never run the super-admin bootstrap", async () => {
     setEnv({ NODE_ENV: "development", SEDRA_QA_AUTH_SECRET_SHA256: HASH, FOULAD_SUPERADMIN_EMAILS: "qa-owner@example.com", APP_JWT_SECRET: "a".repeat(64) })
-    const { c, createAppSessions, createAuditLogs } = container()
+    const { c, createAppSessions, createAuditLogs, updateUsers } = container()
     const s = await startEmailSignIn(c, "qa-owner@example.com", "en", QA, "app")
     expect(s.delivery).toBe("test")
     await (appEmailVerify as any)({ scope: c }, { email: "qa-owner@example.com", code: (s as any).test_code })
     expect(createAppSessions).toHaveBeenCalledWith(expect.objectContaining({ provider: "qa" }))
     expect(tenantModule.createPlatformAdmins).not.toHaveBeenCalled()
     expect((createAuditLogs.mock.calls as any[])[0][0]).toMatchObject({ capability: "auth.qa_session.create", channel: "app.qa" })
+    expect(updateUsers).toHaveBeenCalledWith({ id: "u1", metadata: { sedra_qa_identity: true } })
   })
   it("a development-obtained code locally keeps the ordinary email session", async () => {
     setEnv({ NODE_ENV: "development", FOULAD_DEV_AUTH_SECRET: DEV, APP_JWT_SECRET: "a".repeat(64) })
-    const { c, createAppSessions } = container()
+    const { c, createAppSessions, updateUsers } = container()
     const s = await startEmailSignIn(c, "qa-owner@example.com", "en", DEV, "app")
     await (appEmailVerify as any)({ scope: c }, { email: "qa-owner@example.com", code: (s as any).test_code })
     expect(createAppSessions).toHaveBeenCalledWith(expect.objectContaining({ provider: "email" }))
+    expect(updateUsers).not.toHaveBeenCalled() // an ordinary email session never sets the test-identity flag
   })
   it("a QA code is never returned for a real address", async () => {
     setEnv({ NODE_ENV: "production", SEDRA_QA_AUTH_SECRET_SHA256: HASH })

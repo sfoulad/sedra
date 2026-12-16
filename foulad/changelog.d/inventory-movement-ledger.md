@@ -1,0 +1,4 @@
+accounting: insert-only inventory movement ledger (off by default)
+
+- Core: new table `foulad_erp_inventory_movement` (insert-only; deterministic movement id, signed quantity, reason, source reference, per inventory item and location sequence, reversal as a new movement) and recording of manual stock sets, bulk sets, fulfilments, cancelled fulfilments and received returns, behind `SEDRA_ERP_INVENTORY_EMITTER` (default off; with it off nothing is read, written or locked differently).
+- Each movement gets an outbox row with status `held` (new) and a provisional event type; nothing is sent to ERP and `order.invoiced` stock posting is unchanged. Script-only reconciliation `src/scripts/reconcile-inventory-movements.ts` (dry run by default, never scheduled) counts missing, duplicated and misordered movements per variant. No API field changes. Contract: docs/contracts/inventory-movement-ledger.md.

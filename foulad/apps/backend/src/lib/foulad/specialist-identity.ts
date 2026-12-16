@@ -19,18 +19,39 @@ export type SpecialistDefault = { key: SpecialistKey; default_name: Localized; r
 
 /**
  * Defaults (POLICY §2b and the Build 13 merchant information architecture; #47 D7, D10, D15: Arabic names and short
- * role titles approved by the owner). Personal names are customisable per business; role titles are standardised and
- * localised and never merchant-editable.
+ * role titles approved by the owner). Permanent defaults per owner decision 2026-12-02: Khalid Business Operations
+ * Manager (manager), Sara Sales (sales), Zain Finance (finance), Ali Operations & Inventory (inventory), Maryam
+ * Customer Support (support), Noor Marketing (marketing). Personal names are customisable per business; role titles
+ * are standardised and localised and never merchant-editable. Routing and storage use the key, never a name.
  */
 export const SPECIALIST_DEFAULTS: SpecialistDefault[] = [
-  { key: "manager", default_name: { en: "Khalid", ar: "خالد" }, role: { en: "Business Manager", ar: "المدير" }, default_appearance: "look:v1:2,0,ghutra,7,none" },
-  { key: "sales", default_name: { en: "Sara", ar: "سارة" }, role: { en: "Sales & Orders", ar: "المبيعات" }, default_appearance: "look:v1:0,1,hijab,2,none" },
-  { key: "finance", default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance & Payments", ar: "المالية" }, default_appearance: "look:v1:2,0,short,4,glasses" },
-  { key: "inventory", default_name: { en: "Ali", ar: "علي" }, role: { en: "Inventory & Operations", ar: "المخزون" }, default_appearance: "look:v1:4,3,short,3,none" },
-  { key: "marketing", default_name: { en: "Maryam", ar: "مريم" }, role: { en: "Marketing", ar: "التسويق" }, default_appearance: "look:v1:3,2,hijab,5,none" },
-  { key: "support", default_name: { en: "Noor", ar: "نور" }, role: { en: "Customer Support", ar: "الدعم" }, default_appearance: "look:v1:1,4,long,6,headset" },
+  { key: "manager", default_name: { en: "Khalid", ar: "خالد" }, role: { en: "Business Operations Manager", ar: "مدير العمليات" }, default_appearance: "look:v1:2,0,ghutra,7,none" },
+  { key: "sales", default_name: { en: "Sara", ar: "سارة" }, role: { en: "Sales", ar: "المبيعات" }, default_appearance: "look:v1:0,1,hijab,2,none" },
+  { key: "finance", default_name: { en: "Zain", ar: "زين" }, role: { en: "Finance", ar: "المالية" }, default_appearance: "look:v1:2,0,short,4,glasses" },
+  { key: "inventory", default_name: { en: "Ali", ar: "علي" }, role: { en: "Operations & Inventory", ar: "العمليات والمخزون" }, default_appearance: "look:v1:4,3,short,3,none" },
+  { key: "marketing", default_name: { en: "Noor", ar: "نور" }, role: { en: "Marketing", ar: "التسويق" }, default_appearance: "look:v1:3,2,hijab,5,none" },
+  { key: "support", default_name: { en: "Maryam", ar: "مريم" }, role: { en: "Customer Support", ar: "دعم العملاء" }, default_appearance: "look:v1:1,4,long,6,headset" },
 ]
 export const SPECIALIST_KEYS = SPECIALIST_DEFAULTS.map((s) => s.key) as [SpecialistKey, ...SpecialistKey[]]
+
+/**
+ * Availability (owner decision 2026-12-02). Every specialist is reachable 24/7. Only the manager's VISUAL office
+ * presence follows the business's configured working hours; every other specialist is always shown as available.
+ * No artificial breaks, no random office activity, no "working" indicator that is not backed by a real run.
+ */
+export type Availability = { reachable: "24/7"; visual_presence: "business_hours" | "always" }
+export const availabilityOf = (key: SpecialistKey): Availability => ({ reachable: "24/7", visual_presence: key === "manager" ? "business_hours" : "always" })
+
+/**
+ * Visual office presence. `withinWorkingHours` is whether the business is inside its configured working hours now
+ * (null when none are configured: always present, never guessed). Core has no structured business working-hours
+ * setting yet (free-text profile `opening_hours` is never parsed; booking location schedules are service
+ * availability, not business hours), so callers pass null until the setting ships in Build 17. Only the manager can be "out_of_hours"; that is a
+ * presentation state, the manager still answers and works around the clock.
+ */
+export function visualPresence(key: SpecialistKey, withinWorkingHours: boolean | null): "in_office" | "out_of_hours" {
+  return availabilityOf(key).visual_presence === "business_hours" && withinWorkingHours === false ? "out_of_hours" : "in_office"
+}
 
 /** Personalisation options (Sedra-Apple's fixed lists). */
 export const PERSONALISATION = {
@@ -101,6 +122,8 @@ export type Identity = {
   palette: Appearance | null
   default_appearance: string
   customised: boolean
+  /** Additive (2026-12-02): reachability and visual presence rule; never merchant-editable. */
+  availability: Availability
 }
 
 /** The identity of one specialist from the business's stored overrides (pure). */
@@ -112,6 +135,7 @@ export function identityOf(tenantId: string, d: SpecialistDefault, office: Offic
   return {
     key: d.key, specialist_id: specialistId(tenantId, d.key), role: d.role, default_name: d.default_name, display_name: display,
     name: { resolved: name[lang], ...name }, palette, default_appearance: d.default_appearance, customised: !!display || !!palette,
+    availability: availabilityOf(d.key),
   }
 }
 

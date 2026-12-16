@@ -12,7 +12,7 @@ test("reads are read-only and never destructive", () => {
   assert.ok(t.title && t.annotations.title)
 })
 test("deleting, cancelling, refunding, publishing, unpublishing and sensitive actions are destructive", () => {
-  for (const n of ["catalog.products.delete", "orders.cancel_request", "orders.refund", "website.publish", "participation.listings.unpublish", "website.rollback", "inventory.levels.set", "bookings.cancel"]) assert.equal(isDestructive({ name: n, action: "write" }), true, n)
+  for (const n of ["catalog.products.delete", "orders.cancel_request", "orders.refund", "website.publish", "participation.listings.unpublish", "website.rollback", "inventory.levels.set", "inventory.levels.bulk_set", "bookings.cancel"]) assert.equal(isDestructive({ name: n, action: "write" }), true, n)
   assert.equal(isDestructive({ name: "payments.record", action: "sensitive" }), true)
 })
 test("additive creates and draft edits are not destructive", () => {

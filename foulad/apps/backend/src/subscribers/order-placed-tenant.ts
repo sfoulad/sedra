@@ -9,7 +9,7 @@ export default async function orderPlacedTenant({ event, container }: Subscriber
   if (!order?.customer_id || !order.sales_channel_id) return
   const tenantId = await TenantScope.tenantOfSalesChannel(container, order.sales_channel_id)
   if (!tenantId) return
-  if ((await TenantScope.customerIds(container, tenantId)).includes(order.customer_id)) return
+  if (await TenantScope.hasCustomer(container, tenantId, order.customer_id)) return
   await container.resolve(ContainerRegistrationKeys.LINK).create({ foulad_tenant: { foulad_tenant_id: tenantId }, [Modules.CUSTOMER]: { customer_id: order.customer_id } })
   container.resolve("logger").info(`[foulad] linked customer ${order.customer_id} to tenant ${tenantId}`)
 }

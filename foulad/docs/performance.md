@@ -137,7 +137,8 @@ Postgres, `node_modules` and the build, so only the gate's own time is added):
 ```yaml
       - name: Performance gate (opt-in; ci dataset, 0.5 CPU / 750 MB)
         if: contains(github.event.pull_request.labels.*.name, 'perf') || github.event_name == 'workflow_dispatch'
-        env: { PERF_DB_URL: "postgres://foulad:foulad_dev_only@localhost:55432", REDIS_URL: "" }
+        # CI_PG_USER / CI_PG_PASSWORD: the credentials of this job's Postgres service (set in the job env; never written here).
+        env: { PERF_DB_URL: "postgres://${{ env.CI_PG_USER }}:${{ env.CI_PG_PASSWORD }}@localhost:55432", REDIS_URL: "" }
         # The seed secrets (throwaway sessions) stay outside the uploaded directory.
         run: npm run perf:gate -- --out /tmp/perf-results --secrets /tmp/perf-seed-secrets.json
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,5 @@
+customers: retail, business and both classification per merchant
+
+- Core: each merchant can classify its customers as retail, business or both (owners and managers), with private business details (company name, CR number, VAT number, billing address, payment terms). One global customer identity is kept; enabling a retail customer for business creates no second profile and nothing is visible to other merchants. Shopper-written company data is only an unverified suggestion.
+- Server-side filters (`kind`), sorting (`sort`), search by company, CR and VAT, per-classification counts and paging on `customers.search`, `customers.list` and `GET customers`. New `customers.kind.set` and `customers.business.create` capabilities and routes. Additive: all new inputs and fields are optional or have unchanged defaults. Migration adds columns to the customer relationship table; no customer is reclassified.
+- Books: a separate company accounting party (`<id>:biz`) and `orders.create` `bill_to`, off until ERP confirms (`SEDRA_ERP_BUSINESS_PARTY`). See docs/contracts/customer-classification.md.

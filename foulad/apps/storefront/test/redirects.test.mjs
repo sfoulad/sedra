@@ -36,7 +36,7 @@ before(async () => {
   const out = join(dir, "worker.mjs")
   await build({
     entryPoints: [fileURLToPath(new URL("../src/index.tsx", import.meta.url))],
-    bundle: true, format: "esm", platform: "neutral", target: "es2022", outfile: out, logLevel: "silent",
+    bundle: true, format: "esm", platform: "neutral", target: "es2022", external: ["node:*"], outfile: out, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "hono/jsx", mainFields: ["module", "main"], conditions: ["workerd", "worker", "import"],
   })
   worker = (await import(pathToFileURL(out).href)).default
@@ -47,6 +47,7 @@ before(async () => {
     if (u.pathname === "/store/sedra/tenant") return json({ tenant: { name: "Test", default_locale: "en", region_id: "reg_1", currency_code: "bhd" } })
     if (u.pathname === "/store/sedra/site") return json({ site: null })
     if (u.pathname === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
+    if (u.pathname === "/auth/customer/emailpass/register" || u.pathname === "/auth/customer/emailpass") return json({ token: "tok_test" })
     if (u.pathname === "/sedra/sites/resolve") return json(u.searchParams.get("address") === "shop" ? { publishable_key: "pk_shop", address: "shop", redirect_to: null } : null)
     return json({})
   }
@@ -136,4 +137,22 @@ test("central account: next stays under /account", async () => {
   }
   const ok = await call("/account/signin/email/verify", { env: ADDRESS_ENV, origin: o, method: "POST", form: { email: "a@b.test", code: "123456", next: "/account/orders?x=1" } })
   assert.equal(ok.location, "/account/orders?x=1")
+})
+
+test("password registration: next returns to checkout; hostile next goes to My account", async () => {
+  const form = { email: "a@b.test", password: "password123", first_name: "A", last_name: "B" }
+  assert.equal((await call("/account/register", { method: "POST", form: { ...form, next: "/checkout" } })).location, "/checkout")
+  assert.equal((await call("/account/register", { method: "POST", form })).location, "/account")
+  for (const [name, v] of Object.entries(HOSTILE)) {
+    const r = await call("/account/register", { method: "POST", form: { ...form, next: v } })
+    assert.equal(r.status, 303, name)
+    assert.equal(r.location, "/account", `${name}: ${JSON.stringify(r.location)}`)
+    assert.ok(!offSite(r.location), name)
+  }
+})
+
+test("password registration page: carries a safe next only", async () => {
+  const page = async (q) => (await worker.fetch(new Request(`${ORIGIN}/account/register${q}`), ENV, {})).text()
+  assert.match(await page("?next=%2Fcheckout"), /<input type="hidden" name="next" value="\/checkout"\/?>/)
+  for (const [name, v] of Object.entries(HOSTILE)) assert.doesNotMatch(await page(`?next=${encodeURIComponent(v)}`), /name="next"/, name)
 })

@@ -13,6 +13,9 @@ export type CapabilityDescriptor = {
   returns_untrusted_content: boolean
   input_schema: any
   usable: boolean
+  /** Platform administration only. Core never describes these to a credential (ADR 0015); refused here too. */
+  platform_only?: boolean
+  human_only?: boolean
 }
 
 export type Catalog = {

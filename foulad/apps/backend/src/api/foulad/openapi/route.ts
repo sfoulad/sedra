@@ -1,10 +1,10 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { describeCapability, listCapabilities } from "../../../lib/foulad/capabilities"
+import { describeCapability, listEnabledCapabilities } from "../../../lib/foulad/capabilities"
 
 /** GET /foulad/openapi — OpenAPI 3.1 for the Foulad Agent API, generated from the capability registry. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const paths: Record<string, any> = {}
-  for (const c of listCapabilities()) {
+  for (const c of listEnabledCapabilities()) {
     const d = describeCapability(c)
     paths[`/sedra/agent/invoke/${d.name}`] = {
       post: {

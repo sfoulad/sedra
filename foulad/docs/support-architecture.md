@@ -29,7 +29,7 @@ No new service and no paid dependency.
 3. **Customer escalation → Platform Admin:** when a merchant inquiry is unresolved (rules in section 5).
 
 Customer cancel and return requests on orders, which exist today in `order.metadata.customer_requests`, stay a
-separate, structured operation. A support thread can link to them, but never replaces cancel, return or refund decisions.
+separate, structured operation. A support thread can link to them, but never replaces cancel, return or refund decisions. Since D1 they are tracked and notified (`orders.customer_requests.*`, contracts/customer-requests.md).
 
 ## 3. Data model (module `foulad_support`)
 

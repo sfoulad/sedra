@@ -7,6 +7,7 @@ import { isPerson, withholdContact, withholdText } from "../ai-disclosure"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { computeSlots } from "../booking/availability"
+import { assertStaffConfirmable, isStaffRecorded, resolveStaffBookingIdentity } from "../booking/staff-customer"
 import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHold, createHold, paymentPlan, rescheduleBooking, transition } from "../booking/engine"
 import { bookingReport, windowFor } from "../booking/reports"
 import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
@@ -14,6 +15,9 @@ import { AddressInput, validateAddress } from "../address/core"
 import { assertWithinLimit } from "../business-modules"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
+import { stableHash } from "../keys"
+import { assertPriceUnchangedSinceRequest } from "../price-approval"
+import { assertChangedCurrencyPrecision } from "../money-precision"
 
 /**
  * Sedra Bookings capabilities (module "reservations"). One implementation serves the Sedra app (invoke),
@@ -41,6 +45,7 @@ export function publicBooking(b: any, opts: { includeContact?: boolean } = {}) {
     customer: b.customer_id ? { customer_id: b.customer_id } : b.guest ? {
       name: b.guest.name, email: opts.includeContact ? b.guest.email ?? null : maskEmail(b.guest.email), phone: opts.includeContact ? b.guest.phone ?? null : maskPhone(b.guest.phone),
     } : null,
+    identity: b.customer_id ? "customer" : isStaffRecorded(b) ? "staff_recorded" : b.guest ? "legacy_guest" : null,
     customer_note: b.customer_note, policy: b.policy_snapshot, cancellation: b.cancellation, rescheduled_from_id: b.rescheduled_from_id, rescheduled_to_id: b.rescheduled_to_id,
     created_at: b.created_at,
   }
@@ -114,14 +119,37 @@ defineCapability({
   },
 })
 
+/** The money terms customers pay for a service (compared for approval and re-checked when it runs). */
+/**
+ * Price, fixed deposit and fixed cancellation fee of a service being written, against the service currency
+ * (`i.currency_code`, else the stored one on update, else bhd on create). Percent values are not money. On update a
+ * value equal to the stored one is not being changed, so a legacy over-precise value never blocks an unrelated edit;
+ * when the currency itself changes, every amount is re-validated.
+ */
+export function assertServiceMoney(i: any, stored?: any) {
+  const currency = i.currency_code ?? stored?.currency_code ?? "bhd"
+  const same = stored && currency === (stored.currency_code ?? "bhd")
+    assertChangedCurrencyPrecision(Number(i.price), same ? Number(stored.price) : null, currency, "price")
+  if (i.deposit?.type === "fixed") assertChangedCurrencyPrecision(i.deposit.value, same && stored.deposit?.type === "fixed" ? stored.deposit.value : null, currency, "deposit.value")
+  if (i.cancellation_policy?.fee_type === "fixed") assertChangedCurrencyPrecision(i.cancellation_policy.fee_value, same && stored.cancellation_policy?.fee_type === "fixed" ? stored.cancellation_policy.fee_value : null, currency, "cancellation_policy.fee_value")
+}
+const moneyTerms = (x: any) => ({ price: Number(x.price), currency_code: x.currency_code ?? "bhd", tax_inclusive: x.tax_inclusive ?? true, deposit: x.deposit ?? null, cancellation_policy: x.cancellation_policy ?? null })
+/** Customers can book it: active and offered online or on the marketplace (model defaults: active, online). */
+const serviceVisible = (x: any) => (x.status ?? "active") === "active" && ((x.online_bookable ?? true) === true || x.marketplace_visible === true)
+const definedOnly = (o: any) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+async function storedService(ctx: any, id: string) {
+  const [cur] = await svcOf(ctx).listBookingServices({ id, tenant_id: ctx.tenantId }, { take: 1 })
+  return cur ?? null
+}
+
 defineCapability({
   name: "bookings.services.upsert", title: "Create or update a service",
-  description: "Creates or updates a bookable service: bilingual name/description, category, images, price (exact decimal), duration, preparation/cleanup/buffer minutes, slot interval, notice and advance limits, locations, eligible staff, required resources, deposit, cancellation and rescheduling policies, online and marketplace visibility. Supports dry_run.",
+  description: "Creates or updates a bookable service: bilingual name/description, category, images, price (exact decimal), duration, preparation/cleanup/buffer minutes, slot interval, notice and advance limits, locations, eligible staff, required resources, deposit, cancellation and rescheduling policies, online and marketplace visibility. By an AI assistant or integration, changing an existing service's price, currency, tax-inclusive setting, deposit or cancellation fee, creating a service customers can book at once, making a hidden service bookable, or hiding a paid service only creates an approval request for a manager or owner; hidden services can be prepared freely. Supports dry_run.",
   action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     id: id("bsvc").optional(), ...localized, description: z.string().max(4000).optional(), description_ar: z.string().max(4000).optional(),
     category: z.string().max(80).optional(), images: z.array(z.string().url()).max(10).optional(),
-    price: money, currency_code: z.enum(["bhd", "usd", "sar", "aed", "kwd", "qar", "omr"]).default("bhd"), tax_inclusive: z.boolean().optional(),
+    price: money, currency_code: z.enum(["bhd", "usd", "sar", "aed", "kwd", "qar", "omr"]).optional().describe("Defaults to bhd when creating; an update keeps the stored currency unless this is sent"), tax_inclusive: z.boolean().optional(),
     duration_min: z.number().int().min(5).max(24 * 60), prep_min: z.number().int().min(0).max(240).optional(), cleanup_min: z.number().int().min(0).max(240).optional(), buffer_min: z.number().int().min(0).max(240).optional(),
     slot_interval_min: z.number().int().min(5).max(240).optional(), min_notice_min: z.number().int().min(0).max(43200).optional(), max_advance_days: z.number().int().min(1).max(365).optional(),
     location_ids: z.array(id("bloc")).min(1).max(50), staff_ids: z.array(id("bstf")).max(200).nullable().optional(),
@@ -129,13 +157,42 @@ defineCapability({
     deposit: Deposit.optional(), cancellation_policy: Cancellation.optional(), reschedule_policy: z.object({ allowed_until_hours: z.number().int().min(0).max(720).optional() }).strict().optional(),
     online_bookable: z.boolean().optional(), marketplace_visible: z.boolean().optional(), requires_confirmation: z.boolean().optional(), status: z.enum(["active", "inactive"]).optional(),
   }).strict(),
-  preview: async (ctx, i) => ({ would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code }) }),
+  // MCP-S-02 (and its review): for API clients, approval is needed to change an existing service's money terms
+  // (price, currency, tax-inclusive, deposit, cancellation fee), to create a service customers can book at once
+  // (active and online or marketplace visible), to make a hidden service visible, and to hide a paid one
+  // (create-then-swap). Hidden services stay free to prepare.
+  apiClientApproval: { reason: "money terms of an existing service, a visible new service, or changing a service's visibility", when: async (ctx, i) => {
+    if (!i.id) return serviceVisible(i)
+    const cur = await storedService(ctx, i.id)
+    if (!cur) return false // the handler answers not_found
+    if (stableHash(moneyTerms(cur)) !== stableHash(moneyTerms({ ...cur, ...definedOnly(i) }))) return true
+    const before = serviceVisible(cur)
+    const after = serviceVisible({ ...cur, ...definedOnly(i) })
+    if (!before && after) return true
+    return before && !after && Number(cur.price) > 0
+  } },
+  preview: async (ctx, i) => {
+    const cur = i.id ? await storedService(ctx, i.id) : null
+    assertServiceMoney(i, cur)
+    return {
+      would: i.id ? "update" : "create", payment_plan: paymentPlan({ price: i.price, deposit: i.deposit, currency_code: i.currency_code ?? cur?.currency_code ?? "bhd" }),
+      ...(cur ? { money: { old: moneyTerms(cur), new: moneyTerms({ ...cur, ...definedOnly(i) }) }, visible: { old: serviceVisible(cur), new: serviceVisible({ ...cur, ...definedOnly(i) }) }, price_check: moneyTerms(cur) } : { visible: { new: serviceVisible(i) } }),
+    }
+  },
   handler: async (ctx, i) => {
     await owned(ctx, "BookingLocation", i.location_ids)
     if (i.staff_ids?.length) await owned(ctx, "BookingStaff", i.staff_ids)
-    const data: any = { ...i, price: String(i.price) }
-    if (i.id) { await owned(ctx, "BookingService", [i.id]); return serviceOut(await svcOf(ctx).updateBookingServices(data)) }
-    return serviceOut(await svcOf(ctx).createBookingServices({ ...data, tenant_id: ctx.tenantId }))
+    // No currency in an update means "keep the stored one": the key is left out so it is never overwritten.
+    const data: any = { ...definedOnly(i), price: String(i.price) }
+    if (i.id) {
+      await owned(ctx, "BookingService", [i.id])
+      const cur = await storedService(ctx, i.id)
+      assertServiceMoney(i, cur)
+      if (cur) await assertPriceUnchangedSinceRequest(ctx, "bookings.services.upsert", moneyTerms(cur))
+      return serviceOut(await svcOf(ctx).updateBookingServices(data))
+    }
+    assertServiceMoney(i, null)
+    return serviceOut(await svcOf(ctx).createBookingServices({ ...data, currency_code: i.currency_code ?? "bhd", tenant_id: ctx.tenantId }))
   },
 })
 
@@ -273,19 +330,33 @@ defineCapability({
   },
 })
 
+/** The customer's contact as signed-in staff enter it: resolved like orders.create (a verified contact of a customer this business already has, else staff_recorded). */
+const BookingContact = z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict()
+/** Deprecated alias of contact: the shipped Sedra app sends it. */
+const GuestAlias = z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict()
+
 defineCapability({
   name: "bookings.hold", title: "Create a booking hold",
-  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer or guest. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key.",
+  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key. "
+    + "Staff-assisted bookings are not a way round the prohibition of online guest checkout (owner decision 2026-12-04, interim rules until the next Apple build adds a customer picker and a controlled walk-in process). "
+    + "API credentials, AI connections and devices send customer_id only, and that customer must already be linked to the business (409 customer_identification_required otherwise); contact and guest are refused with 403 staff_only. "
+    + "Signed-in staff in the Sedra app (operator or higher) send customer_id, or contact (guest is its deprecated alias; the shipped app sends it) with a phone and/or an email (staff_identification_required otherwise), resolved exactly like orders.create: the booking is linked only when the contact is a verified contact of a customer this business already has; in every other case (no match, unverified, a customer of another business) it is recorded with identity staff_recorded and the typed contact, with an identical response. No customer and no business-customer link is created. "
+    + "A staff_recorded booking can never take an online payment (staff_recorded_no_online_payment), is invisible to shopper routes and is never attached to a customer account; record payment offline with payments.record.",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
   input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), starts_at: iso, customer_id: z.string().max(60).optional(),
-    guest: z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict().optional(), note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
-    .refine((b) => b.customer_id || b.guest, "customer_id or guest is required"),
+    contact: BookingContact.optional(),
+    /** @deprecated alias of contact, signed-in staff only (staff_only otherwise). */
+    guest: GuestAlias.optional(),
+    note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
+    .refine((b) => !(b.contact && b.guest), "send contact or guest, not both"),
   preview: async (ctx, i) => {
+    await resolveStaffBookingIdentity(ctx.container, ctx.tenantId!, ctx.actor, i)
     const r = await computeSlots({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, onlyStart: new Date(i.starts_at) })
     return { available: r.slots.length > 0, slot: r.slots[0] ?? null }
   },
   handler: async (ctx, i) => {
-    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: i.customer_id ?? null, guest: i.guest ?? null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
+    const who = await resolveStaffBookingIdentity(ctx.container, ctx.tenantId!, ctx.actor, i)
+    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: who.customer_id, guest: who.contact, staffRecorded: who.identity === "staff_recorded", channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
     return { booking: bookingFor(ctx.actor, r.booking) }
   },
 })
@@ -302,9 +373,15 @@ const simple = (name: string, title: string, to: any, description: string, minRo
 
 defineCapability({
   name: "bookings.confirm", title: "Confirm a booking hold",
-  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees.",
+  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees. "
+    + "Interim rules (owner decision 2026-12-04): the booking must belong to a customer already linked to this business, or be a staff_recorded booking confirmed by a signed-in staff member; API credentials and AI connections confirm only bookings of a linked customer. Anything else is refused with 409 customer_identification_required, and nothing is ever attached to a customer here. "
+    + "A staff_recorded booking is confirmed without an online payment (record any payment offline with payments.record).",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional() }).strict(),
-  handler: async (ctx, i) => ({ booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    await assertStaffConfirmable(ctx.container, ctx.tenantId!, ctx.actor, b)
+    return { booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy, staff: true })).booking) }
+  },
 })
 simple("bookings.approve", "Approve a pending booking", "confirmed", "Approves a booking waiting for merchant confirmation (services that require confirmation).", "manager")
 simple("bookings.check_in", "Check a customer in", "checked_in", "Marks the customer as arrived.")

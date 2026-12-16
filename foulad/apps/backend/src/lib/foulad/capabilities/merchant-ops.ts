@@ -1,22 +1,30 @@
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow, updateOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderShipmentWorkflow, markOrderFulfillmentAsDeliveredWorkflow } from "@medusajs/medusa/core-flows"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
 import { businessCustomer, businessCustomers, updateRelationship } from "../customers"
+import { BusinessProfileInput, CUSTOMER_KINDS, CUSTOMER_SORTS, KIND_FILTERS, createBusinessCustomer, saveClassification } from "../customer-business"
 import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson, withholdContact } from "../ai-disclosure"
 import { applyToMarketplace, setParticipationStatus, submitListing, unpublishListing } from "../participation"
 import { isTestBusiness } from "../test-business"
-import { entitlementsOf, INDUSTRIES, moduleStates } from "../business-modules"
+import { entitlementsOf, moduleStates } from "../business-modules"
 import { businessRoles, channelsFor, operatorOf } from "../architecture"
-import { addDomain, checkDomain, instructionsFor } from "../website"
+import { addDomain, checkDomain, instructionsWithProvider } from "../website"
+import { isApex, normalizeHostname, wwwOf } from "../custom-domain-policy"
+import { domainView } from "../domain-status"
 import { findOrderIds } from "../order-queries"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
+import { checkoutPolicy, guestCheckoutProhibited, setGuestCheckout } from "../checkout-policy"
+import { vatRegistrationOf } from "../vat"
+import { setOrderMetadataKey } from "../order-metadata"
+import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
+import { usageSnapshot } from "../usage-limits"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -45,7 +53,14 @@ defineCapability({
   title: "Search customers",
   description: "Searches this business's customers (name or email; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(100).optional(), sort: z.string().max(30).optional(), limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }).strict(),
+  input: z.object({
+    q: z.string().max(100).optional(),
+    /** all | business (business and both) | retail (retail and both) | business_only | retail_only | both_only. */
+    kind: z.enum(KIND_FILTERS).default("all"),
+    /** activity (default) | name | created | company. */
+    sort: z.enum(CUSTOMER_SORTS).optional(),
+    limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
+  }).strict(),
   handler: async (ctx, i) => {
     assertAssistantLookup(ctx.actor, i.q, CUSTOMER_LOOKUP)
     return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i))
@@ -60,6 +75,30 @@ defineCapability({
   input: z.object({ customer_id: z.string().min(3).max(64), notes: z.string().max(2000).nullable() }).strict(),
   preview: async (_ctx, i) => ({ will_set_notes_for: i.customer_id }),
   handler: async (ctx, i) => mask(ctx, await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { notes: i.notes })),
+})
+
+defineCapability({
+  name: "customers.kind.set",
+  title: "Classify a customer",
+  description: "Sets whether a customer of this business is retail, business or both, and optionally the company details this business holds for it (company name, CR number, VAT number, billing address, payment terms). The same customer keeps one identity: enabling a retail customer for business use creates no second profile and moves no personal transactions to the company. Details are private to this business. Owners and managers only. Moving to business or both needs a company name. Supports dry_run.",
+  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ customer_id: z.string().min(3).max(64), kind: z.enum(CUSTOMER_KINDS).optional(), business: BusinessProfileInput.partial().optional(), reason: z.string().max(200).optional() }).strict()
+    .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
+  preview: async (_ctx, i) => ({ will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) }),
+  handler: async (ctx, i) => mask(ctx, await saveClassification(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { kind: i.kind, profile: i.business, reason: i.reason })),
+})
+
+defineCapability({
+  name: "customers.business.create",
+  title: "Create a business customer",
+  description: "Creates a business customer for this business without an order: company name, CR number, VAT number (15 digits), billing address, payment terms and an optional contact person. Searching by CR or VAT number or by a contact already on this business enables the existing customer instead of creating a duplicate. The record is private to this business and has no sign-in. Owners and managers only. Supports dry_run.",
+  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({
+    business: BusinessProfileInput, kind: z.enum(["business", "both"]).default("business"),
+    contact: z.object({ first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
+  }).strict(),
+  preview: async (_ctx, i) => ({ will_create_business_customer: i.business.company_name, kind: i.kind, duplicates: "matched by CR number, VAT number or contact on this business" }),
+  handler: async (ctx, i) => mask(ctx, await createBusinessCustomer(ctx.container, ctx.actor, ctx.tenantId!, { profile: i.business, kind: i.kind, contact: i.contact })),
 })
 
 /* ---------------------------------------------------------------- orders: shipping, delivery, notes */
@@ -116,8 +155,8 @@ defineCapability({
   input: z.object({ order_id: z.string(), note: z.string().max(1000).nullable() }).strict(),
   handler: async (ctx, i) => {
     await assertScopedOrder(ctx, i.order_id)
-    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "metadata"], filters: { id: i.order_id } })
-    await updateOrderWorkflow(ctx.container).run({ input: { id: i.order_id, user_id: ctx.actor.id, metadata: { ...((data[0] as any)?.metadata ?? {}), note: i.note } } as any })
+    // Sets only metadata.note (one jsonb_set UPDATE), so it can never wipe another key such as sedra_preparation.
+    await setOrderMetadataKey(ctx.container, i.order_id, "note", i.note)
     return { order_id: i.order_id, note: i.note }
   },
 })
@@ -238,7 +277,7 @@ defineCapability({
 defineCapability({
   name: "business.usage",
   title: "Plan, features and usage",
-  description: "The business's plan, enabled features, limits and current usage (products, team, media storage).",
+  description: "The business's plan, enabled features, limits and current usage (products, team, media storage). allowances: usage against limits.products, limits.monthly_orders and limits.monthly_reservations (used, limit, percent; null limit = unlimited) and the billing period they count in.",
   action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
@@ -246,19 +285,40 @@ defineCapability({
     const ent = await entitlementsOf(c, ctx.tenantId!)
     const products: string[] = await TenantScope.productIds(c, ctx.tenantId!)
     const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId, actor_type: "user" }, { take: 500 })
-    return { plan: ent.plan, modules: ent.modules, features: ent.features, limits: ent.limits, usage: { products: products.length, team_members: members.length, media: await mediaUsage(c, ctx.tenantId!) } }
+    // Additive: usage against the package allowances (products, monthly orders and reservations) and the billing period.
+    const allowances = await usageSnapshot(c, ctx.tenantId!)
+    return { plan: ent.plan, modules: ent.modules, features: ent.features, limits: ent.limits, usage: { products: products.length, team_members: members.length, media: await mediaUsage(c, ctx.tenantId!) }, allowances }
   },
+})
+
+defineCapability({
+  name: "business.profile.get",
+  title: "Business profile",
+  description: "The business's central profile, the single source of its public identity used by the website, legal pages, receipts and the Sedra app: trading name, legal name, legal entity type, commercial registration (number and branch), registered address, public contact (phone, WhatsApp, email, address), opening hours, logo, favicon and social links. Each field carries value, status (verified: from a completed business verification; unverified: entered by the business; lapsed: the verification is no longer current; missing) and source (business_verification, merchant, assistant_proposal, website: the website's own value used as a fallback, business_name). completeness.missing lists empty fields; an incomplete profile never blocks selling.",
+  action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => profileView(ctx.container, ctx.tenantId!),
 })
 
 defineCapability({
   name: "business.profile.update",
   title: "Update business profile",
-  description: "Sets the business's industry (descriptive; never changes features). Name, logo, contact details and opening hours are part of the website (website.update_draft). Owners only.",
-  action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
-  input: z.object({ industry: z.enum(INDUSTRIES as any).nullable() }).strict(),
+  description: "Changes the business profile (business.profile.get); only the fields given change and null clears one. Public identity (trading_name, contact {phone, whatsapp, email, address}, opening_hours, logo and favicon as media library asset ids, social links): managers and owners. Legal identity (legal_name, legal_entity_type, cr_number, cr_branch, registered_address) and industry: owners only. Values entered here are always unverified; legal identity is verified only by completing business verification in the Sedra app. Profile values appear on the live website at once (they take precedence over the website's own contact details, logo, favicon and social links), so an assistant's change to public or legal fields needs approval: it is only a proposal that a person approves in the Sedra app (legal identity: the owner). Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: ProfilePatch,
+  apiClientApproval: { reason: "changing the business's public contact details, brand, name or legal identity", when: (_ctx, i) => touchesLegal(i) || touchesPublic(i) },
+  preview: async (ctx, i) => {
+    await assertMayChange(ctx.container, ctx.tenantId!, { actor: ctx.actor, channel: ctx.channel, approvalId: ctx.approvedExecution?.approvalId ?? null }, i).catch((e) => {
+      // A proposal is checked again when it runs; a person's dry run reports the refusal now.
+      if (ctx.actor.type === "user") throw e
+    })
+    await columnsFor(ctx.container, ctx.tenantId!, i)
+    return { will_change: touched(i), legal_identity: touchesLegal(i), requires_owner: touchesLegal(i) || i.industry !== undefined, values_are_verified: false }
+  },
   handler: async (ctx, i) => {
-    const u = await ctx.container.resolve(TENANT_MODULE).updateTenants({ id: ctx.tenantId, industry: i.industry })
-    return { industry: u.industry }
+    const profile = await updateProfile(ctx.container, ctx.tenantId!, { actor: ctx.actor, channel: ctx.channel, approvalId: ctx.approvedExecution?.approvalId ?? null }, i)
+    // `industry` at the top level stays for existing callers.
+    return { industry: profile.industry, changed: touched(i), profile }
   },
 })
 
@@ -283,24 +343,59 @@ defineCapability({
 defineCapability({
   name: "domains.add",
   title: "Add a website domain",
-  description: "Adds a hostname for the website (a sedra.one subdomain, or a custom domain the business owns) and returns the DNS records to create. Custom domains need the custom_domains plan feature and ownership proof (TXT record). Owners only. Supports dry_run.",
+  description: "Adds a custom domain the business owns on top of its free address sedra.one/<address> and returns the DNS instructions (EN and AR, tailored to the DNS provider when it can be detected). The default is www.<domain> (a CNAME to sites.sedra.one plus an ownership TXT record); a root domain is connected as www unless connect_apex is true, and the instructions say how to redirect the root to www at the provider. Verification, SSL and activation then run automatically (every 10 to 15 minutes); domains.check forces a re-check. The response carries step: dns_required, verifying, ssl_pending, active or error, with step_message and readable errors (en, ar). Needs the custom_domains plan feature. name.sedra.one subdomains are no longer offered. Refuses at Sedra's included custom domain capacity (owner approval needed). Owners only. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
-  input: z.object({ hostname: z.string().min(4).max(253) }).strict(),
-  preview: async (_ctx, i) => ({ will_add: i.hostname.toLowerCase() }),
+  input: z.object({ hostname: z.string().min(4).max(253), connect_apex: z.boolean().optional().describe("true connects a root domain directly (best effort, needs ALIAS or CNAME flattening); default connects www.<domain>") }).strict(),
+  preview: async (_ctx, i) => ({ will_add: (isApex(normalizeHostname(i.hostname)) && !i.connect_apex ? wwwOf(normalizeHostname(i.hostname)) : normalizeHostname(i.hostname)) }),
   handler: async (ctx, i) => {
-    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname)
-    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status }, instructions: instructionsFor(d) }
+    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname, { connect_apex: i.connect_apex })
+    const v = domainView(d)
+    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, ...(d.normalized_to_www ? { requested_hostname: d.requested_hostname, normalized_to_www: true } : {}) }, instructions: await instructionsWithProvider(d) }
   },
 })
 
 defineCapability({
   name: "domains.check",
   title: "Check a website domain",
-  description: "Checks a domain's DNS ownership record and HTTPS and reports its status (pending_verification, verified, provisioning, active, failed).",
+  description: "Re-checks a domain now: the DNS ownership record and Cloudflare's hostname and SSL status (this also runs automatically every 10 to 15 minutes). Reports status (pending_verification, verified, provisioning, active, failed) and the merchant step (dns_required, verifying, ssl_pending, active, error) with step_message and readable errors (en, ar).",
   action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
   input: z.object({ domain_id: z.string() }).strict(),
   handler: async (ctx, i) => {
     const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
-    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status }, provisioning: r.provisioning, note: r.note }
+    const v = domainView(r.domain)
+    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status, step: v.step, step_message: v.step_message, errors: v.errors }, instructions: r.instructions, provisioning: r.provisioning, note: r.note }
+  },
+})
+
+/* ---------------------------------------------------------------- checkout sign-in policy */
+
+defineCapability({
+  name: "checkout.settings.get",
+  title: "Checkout settings",
+  description: "How customers check out at this business. Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04): every online order needs a signed-in customer with a verified contact, enforced by the server on payment, cart completion and online bookings, and no business or assistant can change that. guest_checkout is always false once customer authentication v2 is on, policy reports sign_in_required, and source is platform; a stored guest_checkout=true from before is ignored (stored_guest_setting_ignored). Until v2 is switched on (policy guest_allowed_until_v2) the previous stored choice still applies. Also reports which customer sign-in methods are live (mobile number, Apple, Google; email code and password are retired for customers under v2). A required sign-in needs a verified contact; when no eligible method is available to shoppers, checkout is closed (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. Assisted and offline sales are recorded by staff with orders.create (customer identified by phone or email, no online login). vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    return { ...checkoutPolicy(t), vat: vatRegistrationOf(t) }
+  },
+})
+
+defineCapability({
+  name: "checkout.settings.set",
+  title: "Checkout sign-in setting (guest checkout is prohibited)",
+  description: "Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04), so this can no longer allow it: guest_checkout=true is refused with reason guest_checkout_prohibited (for people, assistants and API clients alike). guest_checkout=false (customers sign in before ordering; the only possible policy, accepted for compatibility) and null (clears an old stored value) are accepted; omitting guest_checkout changes nothing and returns the current policy. Sedra enforces sign-in on every online order, not only on the website. With customer authentication v2 on the stored value is ignored by the server either way. Until v2 is switched on, requiring sign-in is refused (no_eligible_sign_in_method) while no eligible method is available to shoppers. Managers and owners; an assistant's change waits for approval in the Sedra app.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, humanApproval: true,
+  // guest_checkout is optional (additive): a client that omits it gets the current policy back. true is always refused (guest_checkout_prohibited).
+  input: z.object({ guest_checkout: z.boolean().nullable().optional() }).strict(),
+  preview: async (ctx, i) => {
+    // Refused at proposal time too, so an assistant cannot even queue an approval for it.
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    return { current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout ?? null }
+  },
+  handler: async (ctx, i) => {
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    if (i.guest_checkout === undefined) return checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!))
+    return setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout)
   },
 })

@@ -5,6 +5,8 @@ import { storeTenant } from "../_tenant"
 import { isSedraMarketplace } from "../../../../lib/foulad/architecture"
 import { isTestBusiness } from "../../../../lib/foulad/test-business"
 import { websiteUrl } from "../../../../lib/foulad/website-address"
+import { checkoutPolicy } from "../../../../lib/foulad/checkout-policy"
+import { chargesVat, vatRegistrationOf } from "../../../../lib/foulad/vat"
 
 /** GET /store/foulad/tenant — public storefront configuration (explicit allow-list of fields). */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -12,6 +14,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const { tenant: t } = await storeTenant(req)
     const [region] = await (req.scope as any).resolve(Modules.REGION).listRegions({ currency_code: t.default_currency_code }, { take: 1 })
     res.setHeader("Cache-Control", "private, max-age=60")
+    // Targeted at the Sedra storefront edge cache, whose keys carry the publishable key (Vary); generic shared caches stay excluded by `private`.
+    res.setHeader("Sedra-Edge-Cache-Control", "max-age=60")
     res.setHeader("Vary", "x-publishable-api-key")
     res.json({
       tenant: {
@@ -19,6 +23,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         name: t.name,
         name_ar: t.settings?.name_ar ?? null,
         demo_data: t.settings?.demo_data !== false,
+        // Additive (2026-12-02): the digits Arabic pages use. Western (latin, 0-9) is the default; "arab" is the business's option.
+        numerals: t.settings?.numerals === "arab" ? "arab" : "latin",
         is_sedra_marketplace: isSedraMarketplace(t),
         is_test_business: isTestBusiness(t),
         default_locale: t.default_locale,
@@ -29,7 +35,16 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         theme: t.theme ?? {},
         content: t.content ?? {},
         // Additive: canonical public website URL (primary custom domain, else https://sedra.one/<address>).
-        website_url: await websiteUrl(req.scope, t.id),
+        website_url: await websiteUrl(req.scope, t.id, t),
+        // Additive: this business's checkout authentication policy (enforced by Core either way). Guest checkout is prohibited platform-wide (owner 2026-12-04):
+        // with customer authentication v2 guest_checkout is false and policy is "sign_in_required" for every business. A marketplace cart
+        // follows its strictest business: read GET /store/sedra/carts/:id/checkout-policy before checkout. Public fields only.
+        checkout: (({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods, policy, guest_checkout_prohibited }) => ({ guest_checkout, sign_in_required, sign_in_available, sign_in_methods, policy, guest_checkout_prohibited }))(checkoutPolicy(t)),
+        // Additive: whether this business has recorded a VAT registration, and whether its own lines are charged VAT
+        // now (charges_vat: registered once the Bahrain region uses the Sedra VAT provider, every business before).
+        // Show a VAT line only when tax_total > 0.
+        vat_registered: vatRegistrationOf(t).registered,
+        charges_vat: await chargesVat(req.scope, t),
       },
     })
   } catch (e) {

@@ -186,16 +186,27 @@ await item("M6", "Token refresh, permission changes and revocation", async () =>
   const ended = after.status === 401 || /revoked|unauthenticated|invalid|expired|not accepted|401/i.test(afterText)
   const refreshAfter = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: CLAUDE.id, resource: GW })
   ctx.afterRevokeInit = (await init(tok)).status
-  ctx.afterRevokeList = (await mcp(tok, "tools/list", {}, s)).data?.result?.tools?.length ?? 0
+  const listAfter = await mcp(tok, "tools/list", {}, s)
+  ctx.afterRevokeList = listAfter.data?.result?.tools?.length ?? 0
   assert(ended && refreshAfter.status === 400 && refreshAfter.json?.error === "invalid_grant", `after revoke: tool call ${after.status} ${afterText.slice(0, 160)}, refresh ${refreshAfter.status}`)
-  return `refresh rotates (a token two generations old is invalid_grant); read_only → assistant → read_only applies on the next call (dry runs only); revoke: the next tool call is refused and refresh is invalid_grant at once, then the gateway refuses the old token everywhere (initialize ${ctx.afterRevokeInit}, tools/list ${ctx.afterRevokeList} tools)`
+  // Immediately (no waiting): MCP initialize and tools/list re-check the credential with Sedra.
+  assert(ctx.afterRevokeInit === 401 && listAfter.status === 401 && !ctx.afterRevokeList, `after revoke: initialize ${ctx.afterRevokeInit}, tools/list ${listAfter.status} (${ctx.afterRevokeList} tools)`)
+  return `refresh rotates (a token two generations old is invalid_grant); read_only → assistant → read_only applies on the next call (dry runs only); revoke in the Sedra app: at once the next tool call is refused, refresh is invalid_grant, initialize is 401 and tools/list is 401`
 })
 await item("M7", "RFC 7009 token revocation by the assistant", async () => {
   const cc = await newConnectCode("read_only")
   const c2 = await connectWithCode(cc.connect_code)
-  const r = await fetch(GW + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: c2.access, client_id: CLAUDE.id }) })
-  assert(r.status === 200 && (await init(c2.access)).status === 401, `revocation ${r.status}`)
-  return "the assistant's own revocation ends its access token"
+  // No waiting anywhere: a refresh right after the code exchange, then revocations that apply to the very next request.
+  const fresh = await tokenCall({ grant_type: "refresh_token", refresh_token: c2.refresh, client_id: CLAUDE.id, resource: GW })
+  assert(fresh.status === 200 && fresh.json.access_token, `refresh right after the exchange ${JSON.stringify(fresh.json)}`)
+  assert((await init(fresh.json.access_token)).status === 200, "the refreshed token works at once")
+  const r = await fetch(GW + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: fresh.json.access_token, client_id: CLAUDE.id }) })
+  const afterAccess = (await init(fresh.json.access_token)).status
+  assert(r.status === 200 && afterAccess === 401, `access token revocation ${r.status}, initialize after ${afterAccess}`)
+  const rr = await fetch(GW + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: fresh.json.refresh_token, token_type_hint: "refresh_token", client_id: CLAUDE.id }) })
+  const again = await tokenCall({ grant_type: "refresh_token", refresh_token: fresh.json.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(rr.status === 200 && again.status === 400 && again.json?.error === "invalid_grant", `refresh token revocation ${rr.status}, refresh after ${again.status} ${JSON.stringify(again.json)}`)
+  return "refresh works right after the code exchange; the assistant's own revocation ends its access token and, for the refresh token, the whole grant on the very next request"
 })
 await item("M8", "Scheduled Claude assignments through MCP", async () => {
   const caps = await fetch(API + "/sedra/app/ai/assignments", { headers: { authorization: `Bearer ${ctx.tok}` } })

@@ -45,6 +45,8 @@ defineCapability({
     await updateStockLocationsWorkflow(ctx.container).run({
       input: { selector: { id: i.location_id }, update: { address: { address_1: m.address_1 ?? "", address_2: m.address_2, city: m.city, country_code: v.address.country_code.toUpperCase(), postal_code: m.postal_code, province: m.province, phone: m.phone }, metadata: { ...(loc?.metadata ?? {}), sedra_address: v.address } } as any },
     })
+    // The structured branch address is what the ledger's profile takes its city from: a waiting ledger is checked at once (best effort).
+    await require("../erp/hooks").afterMerchantDetailsChanged(ctx.container, ctx.tenantId!, "profile_updated")
     return { location_id: i.location_id, address: v.address }
   },
 })

@@ -100,7 +100,7 @@ describe("a QA secret never grants platform administration", () => {
   it("confines a QA session on every request, whatever NODE_ENV says", async () => {
     ;(actorFromUser as jest.Mock).mockResolvedValue({ type: "user", id: "u1", scopes: "*", platformAdmin: true, memberships: { t_real: "owner", t_qa: "owner" }, vendorScopes: { t_real: "v1" } })
     const access = { listAppSessions: async () => [{ id: "s1", user_id: "u1", provider: "qa", revoked_at: null }] }
-    const tenants = { listTenants: async () => [{ id: "t_real", handle: "midad-store", settings: {} }, { id: "t_qa", handle: "qa-shop", settings: {} }] }
+    const tenants = { listTenants: async () => [{ id: "t_real", handle: "midad-store", settings: {} }, { id: "t_qa", handle: "qa-shop", settings: { test_business: true } }] } // QA scope: a flagged permanent QA business
     const container = { resolve: (k: string) => (k === APP_ACCESS_MODULE ? access : tenants) }
     const token = jwt.sign({ sub: "u1", sid: "s1", typ: "foulad_app" }, process.env.APP_JWT_SECRET!, { algorithm: "HS256", issuer: "foulad-os", audience: "foulad-app", expiresIn: 60 })
     const { actor } = await appActor(container, `Bearer ${token}`)
@@ -111,10 +111,13 @@ describe("a QA secret never grants platform administration", () => {
     const createAppSessions = jest.fn(async (r: any) => ({ id: "s9", ...r }))
     const createAuditLogs = jest.fn(async () => ({ id: "aud_1" }))
     const access = { listAppIdentities: async () => [{ id: "idn_1", user_id: "u1" }], updateAppIdentities: async () => ({}), listInvitations: async () => [], createAppSessions }
-    const users = { listUsers: async () => [{ id: "u1", email: "qa-sedra-reviewer@example.com" }] }
+    const updateUsers = jest.fn(async (u: any) => u)
+    const users = { listUsers: async () => [{ id: "u1", email: "qa-sedra-reviewer@example.com" }], updateUsers }
     const container = { resolve: (k: string) => (k === APP_ACCESS_MODULE ? access : k === Modules.USER ? users : k === AGENT_GOVERNANCE_MODULE ? { createAuditLogs } : k === TENANT_MODULE ? { listPlatformAdmins: async () => [] } : {}) }
     const out = await signInWith(container, "dev", { secret: QA, email: "qa-sedra-reviewer@example.com" }, "ci")
     expect(out.access_token).toBeTruthy()
+    // The person carries the authoritative test-identity flag (production metrics attribute their activity to QA).
+    expect(updateUsers).toHaveBeenCalledWith({ id: "u1", metadata: { sedra_qa_identity: true } })
     expect(createAppSessions).toHaveBeenCalledWith(expect.objectContaining({ provider: "qa", user_id: "u1" }))
     expect(createAuditLogs).toHaveBeenCalledWith(expect.objectContaining({ capability: "auth.qa_session.create", actor_id: "u1" }))
     expect(JSON.stringify((createAuditLogs.mock.calls as any[])[0][0])).not.toContain(QA)

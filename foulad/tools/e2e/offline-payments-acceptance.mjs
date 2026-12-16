@@ -4,16 +4,25 @@
  * recording, duplicates, per-member permissions, receipts, confirmation, reversal, refund records, manual orders and
  * reports. Business-level only, so it runs locally and on production.
  *   BASE_URL=... SECRETS=... DEV_AUTH_SECRET=... node offline-payments-acceptance.mjs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop's carts, guest checkout is refused, so the
+ * shopper is a signed-in QA customer (Firebase test number) who confirms the revalidated cart before paying, and a guest payment
+ * session and completion are asserted to be refused with sign_in_required. That needs
+ *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
+ *   keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local runs).
  */
 import fs from "node:fs"
+import { approvalCleanup } from "./lib/approval-cleanup.mjs"
+import { guardSecrets } from "./qa-allowlist.mjs"
+import { loadFixtures } from "./lib/env-fixtures.mjs"
 import crypto from "node:crypto"
+import { confirmCheckout, qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
-const S = JSON.parse(fs.readFileSync(process.env.SECRETS || "../../apps/backend/.seed-secrets.json", "utf8"))
+const S = await loadFixtures() // QA_* environment variables in production acceptance, else the SECRETS file (lib/env-fixtures.mjs)
 {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(BASE)
   if (!local && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${BASE} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
-  if (Object.keys(S.tenants ?? {}).includes("foulad-store")) { console.error("Refusing: foulad-store must never be used by test suites."); process.exit(2) }
+  guardSecrets(S, { local: true }) // foulad-store is always refused (shared allowlist)
 }
 const T = "qa-shop"
 const PK = S.tenants[T].publishable_key
@@ -26,9 +35,9 @@ async function check(name, fn) {
   total++
   try { await fn(); console.log(`  ok   ${name}`) } catch (e) { failed++; console.log(`  FAIL ${name}: ${e.message}`) }
 }
-async function http(method, path, { token, pk, body } = {}) {
+async function http(method, path, { token, pk, body, headers } = {}) {
   for (let i = 0; ; i++) {
-    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}) }, body: body ? JSON.stringify(body) : undefined })
+    const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(pk ? { "x-publishable-api-key": pk } : {}), ...(headers ?? {}) }, body: body ? JSON.stringify(body) : undefined })
     const text = await r.text()
     let json = null
     try { json = JSON.parse(text) } catch {}
@@ -61,6 +70,8 @@ const NOT_SHARED = (p) => p.handle !== "qa-shop-gan-charger-65w" // the acceptan
 
 console.log(`Offline payments acceptance against ${BASE}`)
 const owner = await signIn(SUPER)
+const approvals_ = approvalCleanup({ base: BASE, token: owner, suite: "offline-payments-acceptance" })
+await approvals_.snapshot()
 async function member(role) {
   const email = `off-${role}-${rid()}@example.com`
   const r = await inv(owner, "team.invitations.create", { role, email })
@@ -103,37 +114,61 @@ await check("checkout offers only enabled online methods, with instructions and 
   assert(Array.isArray(r.json.payment_providers), "payment_providers kept")
 })
 
+// D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): qa-shop refuses guest checkout, so the shopper is a signed-in QA customer (Firebase test
+// number) and confirms the revalidated cart before paying. With customer_auth_v2 false (local runs) nothing changes: guest cart.
+let D15 = null
+async function shopper() {
+  if (D15 === null) {
+    const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
+    const v2 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK, regionId: tn.region_id })).customer_auth_v2
+    console.log(`customer_auth_v2 reported by the server: ${v2}`)
+    // Remembered only once complete: a failed sign-in is reported by every check that needs the shopper, never half-applied.
+    D15 = { v2, token: v2 ? (await signInQaCustomer({ base: BASE, publishableKey: PK })).token : undefined }
+  }
+  return D15
+}
 async function cartReady(kind = "delivery") {
+  const sh = await shopper()
+  const ST = sh.token
   const tn = (await http("GET", "/store/sedra/tenant", { pk: PK })).json.tenant
-  const cart = (await http("POST", "/store/carts", { pk: PK, body: { region_id: tn.region_id, email: `buyer-${rid()}@example.com` } })).json.cart
+  const cart = (await http("POST", "/store/carts", { token: ST, pk: PK, body: { region_id: tn.region_id, email: `buyer-${rid()}@example.com` } })).json.cart
   const prods = (await http("GET", `/store/products?region_id=${tn.region_id}&limit=50&fields=*variants.calculated_price,variants.inventory_quantity,variants.manage_inventory`, { pk: PK })).json.products
   const v = prods.filter(NOT_SHARED).flatMap((p) => p.variants).find((x) => !x.manage_inventory || x.inventory_quantity > 2) ?? prods.filter(NOT_SHARED)[0].variants[0]
   await restock(owner, v.id)
-  await http("POST", `/store/carts/${cart.id}/line-items`, { pk: PK, body: { variant_id: v.id, quantity: 2 } })
+  await http("POST", `/store/carts/${cart.id}/line-items`, { token: ST, pk: PK, body: { variant_id: v.id, quantity: 2 } })
   const addr = { first_name: "QA", last_name: "Buyer", address_1: "Road 1", city: "Manama", country_code: "bh", phone: "+97300000000" }
-  await http("POST", `/store/carts/${cart.id}`, { pk: PK, body: { shipping_address: addr, billing_address: addr } })
+  await http("POST", `/store/carts/${cart.id}`, { token: ST, pk: PK, body: { shipping_address: addr, billing_address: addr } })
   const opts = (await http("GET", `/store/shipping-options?cart_id=${cart.id}`, { pk: PK })).json.shipping_options
   const opt = opts.find((o) => (kind === "pickup") === !!(o.data?.pickup || /-pickup(-|$)/.test(o.type?.code ?? "")))
   assert(opt, `no ${kind} option`)
-  await http("POST", `/store/carts/${cart.id}/shipping-methods`, { pk: PK, body: { option_id: opt.id } })
-  const pc = (await http("POST", "/store/payment-collections", { pk: PK, body: { cart_id: cart.id } })).json.payment_collection
-  return { cart, pc }
+  await http("POST", `/store/carts/${cart.id}/shipping-methods`, { token: ST, pk: PK, body: { option_id: opt.id } })
+  const pc = (await http("POST", "/store/payment-collections", { token: ST, pk: PK, body: { cart_id: cart.id } })).json.payment_collection
+  // D15: confirm the revalidated cart; the token goes on the payment session and on completion (undefined headers for guests).
+  const headers = sh.v2 ? (await confirmCheckout({ base: BASE, publishableKey: PK, cartId: cart.id, token: ST })).headers : undefined
+  return { cart, pc, headers, token: ST, v2: sh.v2 }
 }
 
 const ctx = {}
 await check("cash at pickup is refused with a delivery option (checked on the server)", async () => {
-  const { pc } = await cartReady("delivery")
-  const s = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_at_pickup" } } })
-  assert(s.status >= 400, `accepted ${s.status}`)
-  const off = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_in_store" } } })
+  const { pc, headers, token } = await cartReady("delivery")
+  const s = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token, pk: PK, headers, body: { provider_id: "pp_offline_sedra", data: { method: "cash_at_pickup" } } })
+  assert(s.status >= 400 && s.json?.code !== "sign_in_required" && s.json?.error?.details?.reason !== "confirmation_required", `accepted, or refused for the wrong reason ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
+  const off = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token, pk: PK, headers, body: { provider_id: "pp_offline_sedra", data: { method: "cash_in_store" } } })
   assert(off.status >= 400, `cash in store accepted online ${off.status}`)
 })
 
 await check("cash on delivery: order placed NOT PAID; awaiting offline payment on the dashboard", async () => {
-  const { cart, pc } = await cartReady("delivery")
-  const s = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+  const { cart, pc, headers, token, v2 } = await cartReady("delivery")
+  if (v2) {
+    // D15: no guest checkout on a test business. A guest cannot start a payment session or complete the cart.
+    const gs = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { pk: PK, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
+    assert(gs.status === 401 && gs.json?.code === "sign_in_required" && gs.json?.error?.details?.reason === "sign_in_required", `D15: guest payment session ${gs.status} ${JSON.stringify(gs.json).slice(0, 200)}`)
+    const gc = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
+    assert(gc.status === 401 && gc.json?.code === "sign_in_required", `D15: guest completion ${gc.status} ${JSON.stringify(gc.json).slice(0, 200)}`)
+  }
+  const s = await http("POST", `/store/payment-collections/${pc.id}/payment-sessions`, { token, pk: PK, headers, body: { provider_id: "pp_offline_sedra", data: { method: "cash_on_delivery" } } })
   assert(s.status === 200, `session ${s.status} ${JSON.stringify(s.json).slice(0, 200)}`)
-  const done = await http("POST", `/store/carts/${cart.id}/complete`, { pk: PK })
+  const done = await http("POST", `/store/carts/${cart.id}/complete`, { token, pk: PK, headers })
   assert(done.json.type === "order", JSON.stringify(done.json).slice(0, 300))
   ctx.order = done.json.order
   const o = (await inv(viewer.tok, "orders.get", { id: ctx.order.id }, false)).json.data
@@ -246,5 +281,6 @@ await check("manual order: cash in store recorded without a checkout; AI credent
   assert(led.json.ok && led.json.data.records.length === 1 && led.json.data.balance.outstanding === 0, JSON.stringify(led.json).slice(0, 200))
 })
 
+await approvals_.cleanup()
 console.log(`${total - failed}/${total} passed`)
 process.exit(failed ? 1 : 0)
