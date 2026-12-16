@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { vatWithHistoryStatement } from "./tax-history"
+import { decideVat, decideVatNow } from "./tax-decision"
 
 /**
  * VAT registration (owner directive 2026-12-01): VAT is charged only for businesses that have recorded a VAT
@@ -66,13 +67,10 @@ export type VatStatusOn = VatWindow & { registered: boolean; reason: null | "nev
  */
 export function vatStatusOn(t: any, date: string): VatStatusOn {
   const w = vatWindowOf(t)
-  const v = settingsOf(t).vat
-  const flagged = !!v && typeof v === "object" && v.registered === true
-  if (!flagged && !w.effective_to) return { ...w, registered: false, reason: "never_registered" }
-  if (!w.effective_from) return { ...w, registered: false, reason: "effective_from_unknown" }
-  if (date < w.effective_from) return { ...w, registered: false, reason: "before_effective_from" }
-  if (w.effective_to && date > w.effective_to) return { ...w, registered: false, reason: "after_effective_to" }
-  return { ...w, registered: true, reason: null }
+  // The expense path of the one decision function (tax-decision.ts): an unknown start is reported as not registered with
+  // the reason effective_from_unknown, which callers refuse (vat_effective_from_required) rather than default.
+  const d = decideVat(t, date, { basis: "expense" })
+  return { ...w, registered: d.registered === true, reason: d.reason }
 }
 
 /** Normalizes a VAT number (removes spaces and hyphens); null when empty. Throws invalid_input when malformed. */
@@ -136,10 +134,12 @@ export async function setVatRegistration(c: any, tenantId: string, input: { regi
   if (!rows?.length) throw new FouladError("not_found", "Business not found")
   const previous = vatRegistrationOf(t)
   const next = vatRegistrationOf({ settings: { vat } })
+  // Whether VAT is charged NOW changes (the one decision, not the bare flag): open carts are recalculated by the caller.
+  const decisionChanged = decideVatNow(t).registered !== decideVatNow({ settings: { vat }, timezone: t.timezone }).registered
   // The ledger's profile carries the VAT registration: a waiting ledger is checked at once (best effort).
   await require("./erp/hooks").afterMerchantDetailsChanged(c, tenantId, "profile_updated")
   // changed: the caller starts recalcAfterVatChange once the change is recorded (route: after the audit).
-  return { previous, vat: next, window, changed: previous.registered !== next.registered }
+  return { previous, vat: next, window, changed: previous.registered !== next.registered || decisionChanged }
 }
 
 /**
@@ -176,7 +176,10 @@ export async function vatFollowsRegistration(c: any, providerId = "tp_sedra_vat"
  * VAT provider, and always (as before) while the region is on another provider. Errors answer true.
  */
 export async function chargesVat(c: any, t: any, providerId = "tp_sedra_vat"): Promise<boolean> {
-  const registered = vatRegistrationOf(t).registered
+  // The one decision (tax-decision.ts): a scheduled or deregistered business is not charged; unknown is never defaulted.
+  const d = decideVatNow(t)
+  if (d.registered === null) throw new FouladError("conflict", "The VAT registration of this business is not known", { reason: "tax_registration_unknown" })
+  const registered = d.registered
   try {
     const p = await bahrainTaxProvider(c)
     if (!p) return false
@@ -226,20 +229,27 @@ const placeholders = (n: number) => new Array(n).fill("?").join(", ")
  * owns the product (tenant-product link), so a marketplace cart is decided per line. Shipping: the business whose
  * storefront (sales channel) the cart or order belongs to.
  */
-export async function registeredLines(pg: any, productIds: string[], shippingIds: string[]) {
+export async function registeredLines(pg: any, productIds: string[], shippingIds: string[], now: Date = new Date()) {
   const products = new Set<string>()
   const shipping = new Set<string>()
+  /** Lines whose registration is unknown on the supply date: never taxed and never skipped silently (the provider fails visibly). */
+  const unknown = new Set<string>()
+  const tally = (set: Set<string>, r: any) => {
+    const d = decideVatNow(r, now)
+    if (d.registered === true) set.add(r.id)
+    else if (d.registered === null) unknown.add(r.id)
+  }
   const pids = [...new Set(productIds.filter(Boolean))]
   const sids = [...new Set(shippingIds.filter(Boolean))]
   if (pids.length) {
     const { rows } = await pg.raw(
-      `select l.product_id as id, t.settings
+      `select l.product_id as id, t.settings, t.timezone
          from foulad_tenant_foulad_tenant_product_product l
          join foulad_tenant t on t.id = l.foulad_tenant_id and t.deleted_at is null
         where l.deleted_at is null and l.product_id in (${placeholders(pids.length)})`,
       pids
     )
-    for (const r of rows as any[]) if (vatRegistrationOf(r).registered) products.add(r.id)
+    for (const r of rows as any[]) tally(products, r)
   }
   if (sids.length) {
     const { rows } = await pg.raw(
@@ -252,15 +262,16 @@ export async function registeredLines(pg: any, productIds: string[], shippingIds
            from order_shipping os join "order" o on o.id = os.order_id
           where os.deleted_at is null and os.shipping_method_id in (${placeholders(sids.length)})
        )
-       select sm.id, t.settings
+       select sm.id, t.settings, t.timezone
          from sm
          join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = sm.sc and l.deleted_at is null
          join foulad_tenant t on t.id = l.foulad_tenant_id and t.deleted_at is null`,
       [...sids, ...sids]
     )
-    for (const r of rows as any[]) if (vatRegistrationOf(r).registered) shipping.add(r.id)
+    for (const r of rows as any[]) tally(shipping, r)
   }
-  return { products, shipping }
+  // `unknown` is present only when some line's registration is unknown (callers must fail visibly, never default).
+  return unknown.size ? { products, shipping, unknown } : { products, shipping }
 }
 
 /* ---------------- Open carts after a VAT change (N1) ---------------- */

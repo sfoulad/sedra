@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { TenantScope } from "../scope"
 import { resolveProfile } from "../business-profile"
-import { vatRegistrationOf } from "../vat"
+import { profileVatOf } from "../tax-decision"
 import { erpBusinessOf } from "./business"
 import { branchAddressOf } from "./address"
 import {
@@ -129,7 +129,8 @@ export async function profileInputOf(c: any, tenantId: string, tenant?: any): Pr
   const branch = await branchAddressOf(c, tenantId)
   return {
     tenant: { name: t.name, settings: typeof t.settings === "string" ? JSON.parse(t.settings) : t.settings },
-    vat: vatRegistrationOf(t),
+    // What the ledger posts VAT by is the decision for today, not the bare flag: a scheduled registration is not sent as registered.
+    vat: profileVatOf(t),
     names: { legal_en: p.legal_name.value?.en ?? null, legal_ar: p.legal_name.value?.ar ?? null, trading_en: p.trading_name.value?.en ?? null, trading_ar: p.trading_name.value?.ar ?? null },
     cr_number: p.cr_number.value ?? null,
     address: { line1: addr?.en ?? addr?.ar ?? branch?.line1 ?? null, city: branch?.city ?? null, po_box: null },

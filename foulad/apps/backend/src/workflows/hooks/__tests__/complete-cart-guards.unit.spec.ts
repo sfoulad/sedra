@@ -5,6 +5,7 @@
  * The handler under test is the one registered on completeCartWorkflow.hooks.validate, not a copy.
  */
 const registered: any[] = []
+jest.mock("../../../lib/foulad/tax-point-guard", () => ({ assertTaxPointCurrent: async () => undefined }))
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 // The confirmation re-check (checkout-confirmation.ts) has its own tests; here the hook only has to call it.

@@ -7,6 +7,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 import { assertStillConfirmed } from "../../lib/foulad/checkout-confirmation"
 import { assertQaCheckoutAllowed } from "../../lib/foulad/qa-customer"
+import { assertTaxPointCurrent } from "../../lib/foulad/tax-point-guard"
 import { customerAuthV2ForCart } from "../../lib/foulad/customer-auth-v2"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
@@ -48,6 +49,9 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   } catch (e: any) {
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, String(e?.message ?? e))
   }
+  // Tax point: the cart's VAT must still match the registration decision for today (a registration may have started or ended
+  // since the cart was priced). Refuses; never changes an amount the shopper authorised (lib/foulad/tax-point-guard.ts).
+  await assertTaxPointCurrent(container, id)
   // Delivery option still usable (exists, enabled, the cart's business, right kind): a merchant may have disabled or
   // deleted it after it was added to the cart. Not re-checked once the order exists (see above).
   // Money safety (ADR 0016): the HTTP guards refuse before a payment session exists, so this refusal is reached only
