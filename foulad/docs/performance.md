@@ -291,6 +291,16 @@ Reading the figures honestly:
   view, latency from a Worker location to Core, and a run with many shoppers behind one NAT address through the real
   Worker (the 429 behaviour is covered by unit tests, not by a load run).
 
+### Extended local runs for PR 365 (N-C, B5; opt-in)
+
+`integration-tests/bench/storefront-state-load.spec.ts` has four more opt-in cases (`BENCH_N365=1`, optionally
+`BENCH_POOL_MAX=5` to cap the knex pool like production's `DB_POOL_MAX` default; run with `-t N365`, or `-t "B5 gate cost"`
+for the gate cost alone): gate cost at 1, 16 and 64 concurrent with Core and Postgres CPU and pool use, shared-IP reads
+signed and unsigned, the 64-computation cap (natural and with an injected slow computation), and the single-flight
+staleness after an unpublish or suspension. The load comes from a separate process (`bench/load-client.js`) so Core's CPU is
+not mixed with the client's. They never run in CI. The figures are local and single container; the write-up is in the PR 365
+comment, not here, so no number in this file claims staging or production capacity.
+
 ### Staging measurement plan (not run)
 
 Before the Worker deploy, on staging with the Workers pointed at it:
