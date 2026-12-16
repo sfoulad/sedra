@@ -54,9 +54,9 @@ Overpayment refusal and accounting period locking belong to ERP: Core keeps no b
 `GET /sedra/app/businesses/{tenant}/finance/purchasing/suppliers?q=&limit=` (also under `/foulad/app/...`). Manager or owner, scope
 `reports:read`; names are untrusted content. A supplier is identified by the `supplier_id` the business uses on its supplier
 bills (ERP creates the supplier from the first bill), and that same id is the `party_id` of `finance.erp_report`
-`supplier_statement`. Response: `{ suppliers: [{ supplier_id, party_id, name, bills, last_bill_date }], count, beta: true }`,
+`supplier_statement`. Response: `{ suppliers: [{ supplier_id, party_id, name, bills, last_bill_date, name_ar, vat_number, commercial_registration, email, phone, billing_address, master_version }], count, beta: true }`,
 newest bill first; bills that failed in ERP are not counted. `q` matches id or name (case-insensitive); `limit` 1 to 500, default 100.
-Read from Core's records only, so it answers without an ERP connection (an empty list for a business with no bills).
+The master fields are additive and null for a supplier known only from bills; a supplier saved through `finance.purchases.suppliers.upsert` and without bills is listed too. Read from Core's records only, so it answers without an ERP connection (an empty list for a business with no bills).
 
 ## Status: `finance.purchases.status`
 Query: `event_id?`, `type?` (`purchase.invoiced`, `purchase.paid`, `bank.cleared`), `state?` (`pending`, `applied`, `failed`), `limit?` (1 to 100, default 25), `verify?` (`true`). Manager or owner.
@@ -92,13 +92,28 @@ Example: `GET .../finance/bank-clearances/clearable?limit=2`
 
 ## ERP requests (gaps; not built in Core)
 1. (Done in Core, Migration20261205214317) The outbox `type` enum now lists the three event types.
-2. No supplier master event (`supplier.upserted`): ERP creates the supplier from `supplier_id` and `supplier_name` on the first bill; there is no way to set supplier VAT number, address, terms or to rename or disable a supplier.
+2. (Done in Core for the master data) `supplier.upserted` is emitted by `finance.purchases.suppliers.upsert`; payment terms and disabling a supplier stay open (see 4).
 3. `purchase.invoiced` has no explicit `vat_amount`: only the boolean `vat` (10% Bahrain input VAT is computed by ERP, so a supplier bill whose VAT differs cannot be recorded).
-4. No `due_date` (ERP uses the bill date) and no payment terms.
+4. No `due_date` (ERP uses the bill date) and no payment terms. Blocked: ERP #81 (payment terms, ageing) is an open draft and `purchase.invoiced` carries no `due_date` on ERP main.
 5. Only stock or item lines: every line needs an existing item `sku` (`product.upserted`); there are no non-stock, service or free-text expense lines.
 6. `bill_no` uniqueness per supplier is not enforced by ERP's contract; Core refuses a live duplicate (`duplicate_bill`) before enqueueing, so ERP itself would still accept one sent by another path.
-7. No Purchase Order and no Goods Receipt events, and no supplier credit or debit note, bill cancellation or amendment.
+7. (Credit note and refund done in Core: `finance.purchases.return` emits `purchase.returned`, `finance.purchases.refund` emits `purchase.refunded`.) Still open: bill cancellation or amendment. Purchase orders, goods receipts and supplier advances exist in ERP but are not built in Core (not in the offered entitlement; owner decision).
 8. `purchase.paid` has no bank account choice (default bank or cash accounts only), no payment reference and no multi-bill allocation; an overpayment is refused by ERP only when applied (dead letter, not 422 at Core, because Core keeps no balances).
 9. `bank.cleared` marks payments by event id only: there are no statement lines, amounts, bank account or statement balance in the event, so ERP cannot verify a clearance against a statement; an unknown item fails the whole event at apply time, and ERP-originated payment entries (feed ids) cannot be cleared.
 10. ERP has no list or get for these documents: the list comes from Core's outbox; `reconcile` only returns amount and outstanding.
 11. Plan and permission keys: entitlement `features.banking` exists but is `planned`; there is no purchasing entitlement. Writes are gated by `features.erp_accounting` through the ERP binding. PR 256 adds the `purchasing.manage` and `banking.manage` permissions.
+
+## Supplier master, credit notes and refunds (Beta)
+
+All three are default-off behind the existing ERP eligibility gate (no binding or flag means 409 `erp_not_active`, nothing enqueued), manager or owner with `purchasing.manage`, human approval for AI clients, and are not available to a live business until ERP posts the matching events as deployed.
+
+- `finance.purchases.suppliers.upsert` (`POST .../finance/purchasing/suppliers`): `supplier_id`, `name_en`, `name_ar?`, `vat_number?`, `commercial_registration?`, `email?`, `phone?`, `billing_address? { line1, line2, city, po_box }`. A field left out keeps its stored value (Core starts from the newest live master event), `null` clears it, and the approval preview shows the complete record that will be saved, so a partial save or an AI proposal can never blank data. Emits `supplier.upserted` with a per-supplier increasing `version`, each version `depends_on` the previous live one.
+- `finance.purchases.return` (`POST .../finance/purchases/returns`): supplier credit note against a recorded bill, `purchase.returned` with SKU lines and a reason; `bill_not_found` 404, `bill_failed` 409.
+- `finance.purchases.refund` (`POST .../finance/purchases/refunds`): `purchase.refunded`, `paid_to` is `bank` or `cash`; `return_not_found` 404, `return_failed` 409.
+- `finance.purchases.status` `type` also accepts `supplier.upserted`, `purchase.returned`, `purchase.refunded`.
+
+Idempotency: a reused `Idempotency-Key` with different content is 409-class `idempotency_conflict` (the request hash is kept with the outbox row), the same content is a replay (`duplicate: true`). The routes need the `Idempotency-Key` header (400 without) and `purchasing.manage` (403 without).
+
+ERP main must deploy the three events (`supplier.upserted`, `purchase.returned`, `purchase.refunded`) before any tenant flag is enabled for them.
+
+Requests to ERP: `due_date` and payment terms on `purchase.invoiced` (merge and deploy #81), `vat_amount`, non-stock lines, bill cancellation or amendment, and `purchase.refunded` as a clearable bank item (not added to the clearable types until confirmed).
