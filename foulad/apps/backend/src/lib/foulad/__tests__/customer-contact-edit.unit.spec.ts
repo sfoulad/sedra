@@ -14,7 +14,7 @@ const operator = { type: "user", id: "u2", platformAdmin: false, memberships: { 
 const own = (o: any = {}) => ({ id: "cus_1", first_name: "Sara", last_name: "Ali", email: "sara@example.com", phone: "+97335550100", has_account: false, metadata: { sedra_created_by_business: "ten_1" }, ...o })
 
 function container(cus: any, others: any[] = []) {
-  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email.toLowerCase() === String(f.email.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase()) || (f.phone && [].concat(f.phone).includes(o.phone)))))
+  const list = jest.fn(async (f: any) => (f.id === "cus_1" ? [cus] : others.filter((o) => (f.email && o.email.toLowerCase() === String(f.email.$ilike).replace(/\\([\\%_])/g, "$1").toLowerCase()) || (f.phone && ([] as any[]).concat(f.phone).includes(o.phone)))))
   const store: any = { [Modules.CUSTOMER]: { listCustomers: list } }
   G.__ccScope.hasCustomer.mockResolvedValue(true)
   G.__ccScope.tenantsOfCustomer.mockResolvedValue(["ten_1"])
