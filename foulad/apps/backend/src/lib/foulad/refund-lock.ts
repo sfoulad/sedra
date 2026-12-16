@@ -12,9 +12,10 @@ import { FouladError } from "./errors"
  *   - the wait for the lock is capped (`lock_timeout`, default 4 s) and ends in a retryable 409 `refund_in_progress`;
  *   - at most `pool - 3` holders run at once in a process (2 on the default pool), so lock holders can never use every
  *     connection and starve the workflows they wait for; waiting for a holder slot counts against the same time cap;
- *   - Medusa's own 3 s `lock_timeout` (55P03) raised inside the refund maps to the same conflict.
- * Nothing was refunded when `refund_in_progress` is returned by the wait; when it comes from inside the refund, the
- * workflow rolled back (its own transaction), so a retry is safe either way.
+ * `refund_in_progress` is emitted only from these lock-acquisition paths (slot wait, advisory lock wait), where nothing
+ * was refunded and a retry is safe. Anything thrown from inside `fn` (including a 55P03 from Medusa's own `lock_timeout`
+ * or from a write after the refund committed) is rethrown untouched: the outcome is uncertain, so it must not be
+ * retryable.
  */
 export const REFUND_LOCK_WAIT_MS = 4000
 
@@ -48,7 +49,7 @@ export const refundLockKey = (paymentIdOrTarget: string) => `sedra:refund:${paym
 
 /**
  * Runs `fn` while holding the refund lock `key`. `fn` re-reads totals, checks them and refunds; it must not be started
- * before the lock is held. Throws 409 `refund_in_progress` when the lock is not obtained in time.
+ * before the lock is held. Throws 409 `refund_in_progress` only when the lock is not obtained in time; errors from `fn` pass through unchanged.
  */
 export async function withRefundLock<T>(container: any, key: string, fn: () => Promise<T>, waitMs = REFUND_LOCK_WAIT_MS): Promise<T> {
   const started = Date.now()
@@ -64,12 +65,9 @@ export async function withRefundLock<T>(container: any, key: string, fn: () => P
         if (isLockTimeout(e)) throw refundInProgress()
         throw e
       }
-      try {
-        return await fn()
-      } catch (e: any) {
-        if (!(e instanceof FouladError) && isLockTimeout(e)) throw refundInProgress()
-        throw e
-      }
+      // Errors from `fn` are never mapped: after the refund moved money a later lock timeout (55P03) is uncertain, not
+      // retryable, so it must surface as-is and never as `refund_in_progress`.
+      return await fn()
     })
   } finally {
     release()

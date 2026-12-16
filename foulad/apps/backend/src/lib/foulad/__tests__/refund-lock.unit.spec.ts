@@ -40,16 +40,28 @@ describe("refund lock", () => {
     expect(fn).not.toHaveBeenCalled()
   })
 
-  it("maps Medusa's own lock_timeout inside the refund (also when wrapped) to the same conflict, and leaves other errors alone", async () => {
-    const wrapped = Object.assign(new Error("workflow failed"), { cause: Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }) })
-    const err: any = await withRefundLock(fake().container, "k", async () => { throw wrapped }).catch((e) => e)
-    expect(err.details).toMatchObject({ reason: "refund_in_progress" })
+  it("never maps an error thrown inside fn to refund_in_progress, including a lock timeout (55P03, message or cause chain)", async () => {
+    const code = Object.assign(new Error("deadline"), { code: "55P03" })
+    const message = new Error("canceling statement due to lock timeout")
+    const wrapped = Object.assign(new Error("workflow failed"), { cause: Object.assign(new Error("x"), { code: "55P03" }) })
+    for (const e of [code, message, wrapped]) {
+      const err: any = await withRefundLock(fake().container, "k", async () => { throw e }).catch((x) => x)
+      expect(err).toBe(e)
+      expect(err.details?.reason).not.toBe("refund_in_progress")
+    }
     const own = new FouladError("conflict", "x", { reason: "refund_exceeds_remaining" })
     expect(await withRefundLock(fake().container, "k", async () => { throw own }).catch((e) => e)).toBe(own)
     const other = new Error("boom")
     expect(await withRefundLock(fake().container, "k", async () => { throw other }).catch((e) => e)).toBe(other)
     expect(isLockTimeout(other)).toBe(false)
     expect(refundInProgress().status).toBe(409)
+  })
+
+  it("maps a lock timeout while acquiring the lock (message or cause chain) to refund_in_progress", async () => {
+    for (const lockError of [new Error("canceling statement due to lock timeout"), Object.assign(new Error("wrapped"), { cause: { code: "55P03" } })]) {
+      const err: any = await withRefundLock(fake({ lockError }).container, "k", jest.fn()).catch((x) => x)
+      expect(err.details).toEqual({ reason: "refund_in_progress", retryable: true })
+    }
   })
 
   it("caps concurrent holders below the pool size and times out waiting for a slot", async () => {
