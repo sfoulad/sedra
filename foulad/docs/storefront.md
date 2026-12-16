@@ -149,8 +149,9 @@ one live read of Core's storefront state before it renders or serves anything, *
   the marketplace operator. An unpaid marketplace cart is still refused when any business in it is suspended or locked.
 - *Replay of a completed cart:* a retry or redirect replay of `/complete` for a cart that already became an order reaches
   Medusa's normal completed-cart response (the existing order) instead of a 403 `business_suspended`, during suspension and
-  lock too. Only a completed cart with an order link passes (`completedCartHasOrder`); an open cart or a completed cart
-  without an order is judged as before, so this never creates an order.
+  lock too. Only a completed cart with an order link passes (`completedCartHasOrder`, the one definition used by the HTTP
+  guard and by the `completeCartWorkflow` validate hook, which checks it before any store-online or commercial check); an
+  open cart or a completed cart without an order is judged as before, so this never creates an order.
 - Prices, stock and checkout eligibility stay live: the gate adds to, and does not replace, the live stock read, the
   checkout POST handlers' live delivery read and Core's own checks on every cart and checkout call.
 - `never_published`: rendered as before with every read live (there is no published site to hide). **Open owner decision (review item N5, not changed here):** such a site still renders a full public storefront and Core takes its orders; the review recommends treating it as offline except preview, QA and the owner address.

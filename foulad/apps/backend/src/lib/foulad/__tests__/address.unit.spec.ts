@@ -1,7 +1,7 @@
 jest.mock("../scope", () => ({ TenantScope: {}, assertScopedOrder: jest.fn() }))
 const policy = { delivery_address_enforcement: "enforce" as string }
 jest.mock("../onboarding/policy", () => ({ getPolicy: jest.fn(async () => policy) }))
-jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(), cartPaidBeforeLock: jest.fn(async () => false), tenantsOfCart: jest.fn(async () => []) }))
+jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(), cartPaidBeforeLock: jest.fn(async () => false), completedCartHasOrder: jest.fn(async () => false), tenantsOfCart: jest.fn(async () => []) }))
 const hookHandlers: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ updateCartWorkflow: jest.fn(), completeCartWorkflow: { hooks: { validate: (fn: any) => hookHandlers.push(fn) } } }))
 jest.mock("../pipeline", () => ({ resolveTenant: jest.fn(async () => ({ id: "ten_1" })) }))
