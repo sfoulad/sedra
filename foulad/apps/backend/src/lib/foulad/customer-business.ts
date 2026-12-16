@@ -8,6 +8,7 @@ import type { Actor } from "./authz"
 /* Heavy modules are loaded on use so the pure validators stay unit-testable. */
 const TenantScope = {
   hasCustomer: (c: any, t: string, id: string) => (require("./scope") as typeof import("./scope")).TenantScope.hasCustomer(c, t, id),
+  tenantsOfCustomer: (c: any, id: string) => (require("./scope") as typeof import("./scope")).TenantScope.tenantsOfCustomer(c, id),
   customerIds: (c: any, t: string) => (require("./scope") as typeof import("./scope")).TenantScope.customerIds(c, t),
 }
 const audit = (...a: Parameters<typeof import("./admin-audit").audit>) => (require("./admin-audit") as typeof import("./admin-audit")).audit(...a)
@@ -263,4 +264,78 @@ export async function reconcileCustomerKinds(c: any, actor: Actor, tenantId: str
   const report = { dry_run: dryRun, proposed_business: ids.length, applied, policy: "Only customers already sent to the books as a company, or with a company name on file, are marked business (source migrated, needs the merchant's confirmation of the company profile). Nobody else is reclassified." }
   await audit(c, actor, tenantId, "customers.kind.reconcile", dryRun ? "read" : "write", { dry_run: dryRun }, report)
   return report
+}
+
+/* ---------------------------------------------------------------- contact of a business-held customer */
+
+const PHONE_RE = /^\+?[0-9 ()-]{6,24}$/
+const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/
+/** Digits and a leading +, the form a verified phone is stored in (spaces, hyphens and brackets are display only). */
+export const normalizePhone = (v: string) => v.replace(/[\s()-]/g, "")
+/** Postgres unique_violation (23505), however deep the driver wrapped it, or the MedusaError the customer module turns it into (invalid_data, "... already exists": it carries no driver code, verified against real Postgres in customer-contact-edit.spec.ts). */
+const isUniqueViolation = (e: any): boolean => { if (e?.__isMedusaError && (e.type === "duplicate_error" || (e.type === "invalid_data" && /already exists/i.test(String(e.message))))) return true; for (let x = e, n = 0; x && n < 5; x = x.cause ?? x.original ?? x.driverError, n++) if (x.code === "23505") return true; return false }
+const CONTACT_UNAVAILABLE = "This email or phone cannot be used for this customer"
+const PLACEHOLDER_EMAIL = /@customers\.sedra\.invalid$/
+
+export type ContactPatch = { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null }
+
+/**
+ * Corrects the name, email or phone of a customer record THIS business created (createBusinessCustomer: no sign-in, linked to
+ * this business only). A shopper's account is a platform-wide identity whose email and phone are verified by the shopper at
+ * sign-in; a business never edits it (409 customer_owns_identity), so no contact verification is bypassed and no other
+ * business's view changes. Native Medusa update workflow; the books' party master is refreshed through the existing,
+ * flag-gated versioned emitter. Audited with the field names only (never the values).
+ */
+export async function updateBusinessCustomerContact(c: any, actor: Actor, tenantId: string, customerId: string, p: ContactPatch) {
+  assertManager(actor, tenantId)
+  await assertRelated(c, tenantId, customerId)
+  const customers = c.resolve(Modules.CUSTOMER)
+  const [cu] = await customers.listCustomers({ id: customerId }, { take: 1 })
+  if (!cu) throw new FouladError("not_found", "Customer not found")
+  const ownedHere = cu.has_account === false && cu.metadata?.sedra_created_by_business === tenantId
+  const tenants = ownedHere ? await TenantScope.tenantsOfCustomer(c, customerId) : []
+  if (!ownedHere || tenants.some((t: string) => t !== tenantId)) {
+    throw new FouladError("conflict", "This customer has their own Sedra account. They change their name, email and phone in their account.", { reason: "customer_owns_identity" })
+  }
+  const update: Record<string, unknown> = {}
+  const clean = (v: string | null | undefined, max: number) => (v === undefined ? undefined : v === null ? null : v.trim().slice(0, max) || null)
+  for (const k of ["first_name", "last_name"] as const) { const v = clean(p[k], 80); if (v !== undefined) update[k] = v }
+  if (p.email !== undefined) {
+    const email = p.email === null ? null : p.email.trim().toLowerCase()
+    if (email && (!EMAIL_RE.test(email) || email.length > 190)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email", field: "email" })
+    if (email && PLACEHOLDER_EMAIL.test(email)) throw new FouladError("invalid_input", "Enter a valid email address", { reason: "invalid_email", field: "email" })
+    // Clearing an email that is already the reserved placeholder changes nothing (idempotent, no new random address).
+    if (email || !PLACEHOLDER_EMAIL.test(String(cu.email ?? ""))) update.email = email ?? `business.${require("crypto").randomBytes(8).toString("hex")}@customers.sedra.invalid`
+  }
+  if (p.phone !== undefined) {
+    const phone = clean(p.phone, 24)
+    if (phone && !PHONE_RE.test(phone)) throw new FouladError("invalid_input", "Enter a valid phone number", { reason: "invalid_phone", field: "phone" })
+    if (phone && !/^\+?[0-9]{6,15}$/.test(normalizePhone(phone))) throw new FouladError("invalid_input", "Enter a valid phone number", { reason: "invalid_phone", field: "phone" })
+    update.phone = phone ? normalizePhone(phone) : null
+  }
+  // No other customer of this business may carry the same contact (no duplicate record to merge later). Email and phone are BOTH
+  // checked (Medusa has no phone uniqueness), the email case-insensitively. The answer is generic and only ever about this
+  // business's own customers, so it cannot reveal that a contact exists elsewhere on the platform.
+  const ids = (await TenantScope.customerIds(c, tenantId)).filter((id: string) => id !== customerId)
+  if (ids.length) {
+    const probes: Record<string, unknown>[] = []
+    if (update.email && !PLACEHOLDER_EMAIL.test(String(update.email))) probes.push({ email: { $ilike: String(update.email).replace(/[\\%_]/g, "\\$&") } })
+    // The normalized form, and the formatted spelling the caller typed (older records were stored as typed).
+    if (update.phone) probes.push({ phone: [...new Set([String(update.phone), (p.phone ?? "").trim()].filter(Boolean))] })
+    for (const f of probes) {
+      if ((await customers.listCustomers({ id: ids, ...f } as any, { take: 1 })).length) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
+    }
+  }
+  const changed = Object.keys(update).filter((k) => (cu as any)[k] !== update[k])
+  if (!changed.length) return { customer_id: customerId, changed: false }
+  const { updateCustomersWorkflow } = require("@medusajs/medusa/core-flows") as typeof import("@medusajs/medusa/core-flows")
+  try {
+    await updateCustomersWorkflow(c).run({ input: { selector: { id: customerId }, update: Object.fromEntries(changed.map((k) => [k, update[k]])) } as any })
+  } catch (e: any) {
+    if (isUniqueViolation(e)) throw new FouladError("conflict", CONTACT_UNAVAILABLE, { reason: "contact_in_use" })
+    throw e
+  }
+  await audit(c, actor, tenantId, "customers.contact.update", "write", { customer_id: customerId, fields: changed }, { changed: true })
+  await syncBooks(c, tenantId, customerId)
+  return { customer_id: customerId, changed: true, fields: changed }
 }
