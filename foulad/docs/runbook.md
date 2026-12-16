@@ -42,6 +42,23 @@ at that time in the HTTP logs.
 | On-demand backup | `POST /admin/foulad/backups/run` (platform admin) |
 | Logs | `railway logs --service sedra-backend`; `npx wrangler tail foulad-os-mcp` |
 
+## Business policy gate: emergency disable and outages
+
+Reference: [business-policy-gate.md](business-policy-gate.md). Assistants are refused on `promotions.create` and
+`catalog.prices.bulk_update` when a business policy is broken or cannot be checked (`policy_violation` / `policy_check_unavailable`
+with `details.cause`).
+
+- One business: platform administrator calls `POST /sedra/app/admin/policy-gate { tenant, disabled, reason }`. The audit row is written
+  first; if the audit cannot be written the call fails and nothing changes. The route needs the database.
+- Whole deployment: set `SEDRA_DISABLE_POLICY_GATE=1` in Railway and restart. This is the only escape during a database outage. The
+  process logs `policy gate DISABLED at boot` at start; Railway variable history is the evidence of when the variable was set and
+  reverted (a re-enable is not otherwise audited).
+- Last-known state is per process: every restart starts cold, so in a store outage a fresh process refuses assistants on these two
+  capabilities until one policy read succeeds. A business whose last read showed no applicable policy is allowed for up to 5 minutes
+  during an outage, so a policy activated in that window is not enforced until the store is back.
+- A business with 200 or more active policies is refused for assistants (`cause: policy_malformed`, log: `read cap`). Deactivate
+  policies, or disable the gate for that business while doing so.
+
 ## Re-running an owner-approved predeploy script
 
 The run-once scripts in `apps/backend/src/migration-scripts/` catch their own errors so a deploy never fails, and Medusa
