@@ -41,6 +41,16 @@ medusaIntegrationTestRunner({
         expect((await api.get(`/sedra/app/businesses/rep-shop/finance/reports/nope`, H(mt))).status).toBe(400)
         expect((await api.get(`/sedra/app/businesses/rep-shop/finance/reports/vat`, H(vt))).status).toBe(403)
         expect((await api.get(`/sedra/app/businesses/rep-other/finance/reports/vat`, H(mt))).status).toBe(403)
+        // The new VAT reads: managers get the explicit empty state; viewers and operators are refused.
+        const op = await user("rep-operator@example.test")
+        await tenants.createTenantMembers([{ tenant_id: shop.tenant.id, actor_type: "user", actor_id: op, role: "operator" }])
+        const ot = (await issueSession(c, op, "email")).access_token
+        for (const report of ["vat_return", "closed_periods"]) {
+          const ok = await api.get(`/sedra/app/businesses/rep-shop/finance/reports/${report}?period=last_quarter`, H(mt))
+          expect(ok.status).toBe(200)
+          expect(ok.data).toMatchObject({ available: false, reason: "erp_not_active", report, data: null })
+          for (const t of [vt, ot]) expect((await api.get(`/sedra/app/businesses/rep-shop/finance/reports/${report}?period=last_quarter`, H(t))).status).toBe(403)
+        }
         expect((await api.get(`/sedra/app/businesses/rep-shop/finance/reports/vat`, { validateStatus: () => true })).status).toBe(401)
       })
     })

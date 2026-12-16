@@ -7,10 +7,10 @@ import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
 import { outstandingOf } from "../erp/installments"
-import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, runFinanceReport } from "../erp/finance-reports"
+import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
- * Accounting sync with the ERP ledger (ADR 0021), behind SEDRA_ERP_SYNC (unlisted and refused while it is off).
+ * Accounting sync with the ERP ledger (ADR 0021), behind the erp_sync release switch (on by default; SEDRA_DISABLE_ERP_SYNC turns it off, and the capabilities are then unlisted and refused).
  * Merchant scope: the business's own managers and owners (and platform admins, who hold owner in any business).
  * MCP parity: both are MCP tools when the flag is on; retry_failed is sensitive, so every caller (person or AI)
  * gets an approval request that a manager or owner decides in the Sedra app.
@@ -77,7 +77,7 @@ const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 defineCapability({
   name: "finance.erp_report",
   title: "Accounting report from the ledger",
-  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger; filing a VAT return is not supported), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account), plus fixed_assets (asset register: cost, accumulated depreciation, book value, as of the end date), budget_vs_actual and cost_center_pl (use from and to), and payment_plans (instalment schedules of invoices). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only. Also receivables_ageing (per-customer ageing buckets, ledger balance and unapplied credit as at the end date), payables (per-supplier ageing and open bills), commitments (unpaid purchase invoices plus open purchase orders), customer_payment_behaviour, product_profitability and customer_profitability (revenue, COGS, gross profit, margin and discount given; use from and to). Discount given counts only lines whose list price Core sent; a line without a recorded list price reports no discount, which means not recorded, never that none was applied.",
+  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger), vat_return (the period's sales and purchases by tax class, tax, reconciliation with the vat report and, once the return was recorded with finance.vat.close_period, a lifecycle block: filing status and what was paid or refunded to the tax authority; Sedra does not submit to the authority; needs from/to or a period), closed_periods (accounting periods closed for posting, including VAT periods with their return reference; takes only `to`), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account), plus fixed_assets (asset register: cost, accumulated depreciation, book value, as of the end date), budget_vs_actual and cost_center_pl (use from and to), and payment_plans (instalment schedules of invoices). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only. Also receivables_ageing (per-customer ageing buckets, ledger balance and unapplied credit as at the end date), payables (per-supplier ageing and open bills), commitments (unpaid purchase invoices plus open purchase orders), customer_payment_behaviour, product_profitability and customer_profitability (revenue, COGS, gross profit, margin and discount given; use from and to). Discount given counts only lines whose list price Core sent; a line without a recorded list price reports no discount, which means not recorded, never that none was applied.",
   action: "read",
   scope: "reports:read",
   minRole: "manager",
@@ -95,7 +95,7 @@ defineCapability({
   handler: async (ctx, input) => {
     // Plan gate (2026-12-05): a plan that explicitly sets vat_reports or banking to false refuses that report. Unset means
     // included, so a business on a normal plan reaches runFinanceReport and gets the ledger reason when it has no ledger.
-    const feature = input.report === "vat" ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
+    const feature = VAT_FAMILY.has(input.report) ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
     if (feature) await assertFeature(ctx.container, ctx.tenantId!, feature, "This report is not included in this business's plan")
     return runFinanceReport(ctx.container, ctx.tenantId!, input)
   },

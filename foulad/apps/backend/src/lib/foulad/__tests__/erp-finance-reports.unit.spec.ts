@@ -126,3 +126,64 @@ describe("finance intelligence reports (sedra-erp#58)", () => {
     for (const r of ["receivables_ageing", "payables", "commitments"]) expect(Buffer.isBuffer(erpReportBody({ report: r, to_date: "2026-12-10" }))).toBe(true)
   })
 })
+
+describe("VAT return and closed periods (ERP stand-in, sedra-erp docs/core-contracts erp-reports-finance-extensions.md and erp-tax-registration.md)", () => {
+  const { ERP_REPORTS, ERP_REPORTS_NEEDING_FROM, erpReportBody } = require("../erp/client")
+  const { FINANCE_REPORTS } = require("../erp/finance-reports")
+  const vatReturn = {
+    ok: true, report: "vat_return", company: "Acme Co", currency: "BHD", from_date: "2026-10-01", to_date: "2026-12-31",
+    nbr_mapping: { status: "not mapped" },
+    sales: { standard_rated: { net: 100, tax: 10, documents: 4 }, zero_rated: { net: 5, tax: 0, documents: 1 } },
+    reconciliation: { reconciled: true, difference: { net_payable: 0 } },
+    lifecycle: { filing: { status: "filed", period: { from: "2026-10-01", to: "2026-12-31" }, reference: "VAT-Q4" }, status: "partially_paid", net_payable: 7.5, paid: 3, refunded: 0, settled: 3, outstanding: 4.5, payments: [{ date: "2027-01-10", direction: "pay", amount: 3, event_id: "vatp_1", journal: "ACC-JV-1" }] },
+  }
+  it("offers vat_return (needs from_date) and closed_periods (to only)", () => {
+    for (const r of ["vat_return", "closed_periods"]) { expect(ERP_REPORTS).toContain(r); expect(FINANCE_REPORTS).toContain(r) }
+    expect(ERP_REPORTS_NEEDING_FROM).toContain("vat_return")
+    expect(ERP_REPORTS_NEEDING_FROM).not.toContain("closed_periods")
+    expect(erpReportBody({ report: "vat_return", to_date: "2026-12-31" })).toEqual({ invalid: "from_date" })
+    expect(Buffer.isBuffer(erpReportBody({ report: "closed_periods", to_date: "2026-12-31" }))).toBe(true)
+  })
+  it("returns the return with money as decimal strings, document counts as integers and the lifecycle", async () => {
+    active()
+    const seen: any[] = []
+    const out: any = await run({ report: "vat_return", from: "2026-10-01", to: "2026-12-31" }, reply(200, { message: vatReturn }, seen))
+    expect(out).toMatchObject({ available: true, report: "vat_return", currency: "BHD", notes: { submission_to_authority: false, record_filing_with: "finance.vat.close_period" } })
+    expect(out.data.sales.standard_rated).toEqual({ net: "100.000", tax: "10.000", documents: 4 })
+    expect(out.data.lifecycle).toMatchObject({ status: "partially_paid", net_payable: "7.500", outstanding: "4.500", filing: { status: "filed", reference: "VAT-Q4" } })
+    expect(out.data.lifecycle.payments[0].amount).toBe("3.000")
+    expect(JSON.parse(seen[0].init.body)).toMatchObject({ report: "vat_return", from_date: "2026-10-01", to_date: "2026-12-31" })
+    expect(JSON.stringify(out)).not.toContain("Acme")
+  })
+  it("reads closed periods without from_date", async () => {
+    active()
+    const out: any = await run({ report: "closed_periods", to: "2026-12-31" }, reply(200, { message: { ok: true, report: "closed_periods", currency: "BHD", to_date: "2026-12-31", periods: [{ from: "2026-10-01", to: "2026-12-31", closed_at: "2027-01-05 10:00:00", reference: "VAT-Q4", period: "VAT" }], latest_closed_date: "2026-12-31" } }))
+    expect(out.data.periods[0]).toMatchObject({ reference: "VAT-Q4", to: "2026-12-31" })
+    expect(out.data.latest_closed_date).toBe("2026-12-31")
+  })
+  it("gates vat_return on the accounting plan feature like vat", async () => {
+    active()
+    ents.mockResolvedValue({ features: { erp_accounting: false } })
+    const out: any = await run({ report: "vat_return", from: "2026-10-01", to: "2026-12-31" }, reply(200, { message: vatReturn }))
+    expect(out).toMatchObject({ available: false, reason: "erp_not_active", detail: "not_in_plan" })
+  })
+  it("gates closed_periods on the accounting plan feature like vat", async () => {
+    active()
+    ents.mockResolvedValue({ features: { erp_accounting: false } })
+    const out: any = await run({ report: "closed_periods", to: "2026-12-31" }, reply(200, { message: { ok: true, report: "closed_periods", currency: "BHD", to_date: "2026-12-31", periods: [] } }))
+    expect(out).toMatchObject({ available: false, reason: "erp_not_active", detail: "not_in_plan", data: null })
+  })
+  it("a period that straddles the VAT registration date is sent unchanged and answered as ERP computed it (Core clamps and recomputes nothing)", async () => {
+    active()
+    const seen: any[] = []
+    const erpAnswer = { ...vatReturn, from_date: "2026-09-01", to_date: "2026-12-31", sales: { standard_rated: { net: 40, tax: 4, documents: 2 } }, lifecycle: undefined }
+    const out: any = await run({ report: "vat_return", from: "2026-09-01", to: "2026-12-31" }, reply(200, { message: erpAnswer }, seen))
+    expect(JSON.parse(seen[0].init.body)).toMatchObject({ report: "vat_return", from_date: "2026-09-01", to_date: "2026-12-31" })
+    expect(out.period).toMatchObject({ from_date: "2026-09-01", to_date: "2026-12-31" })
+    expect(out.data.sales.standard_rated).toEqual({ net: "40.000", tax: "4.000", documents: 2 })
+  })
+  it("surfaces an ERP that does not know the report yet as a refused request, not a crash", async () => {
+    active()
+    await expect(run({ report: "vat_return", from: "2026-10-01", to: "2026-12-31" }, reply(422, { message: { ok: false, error: "invalid", detail: "unknown report" } }))).rejects.toMatchObject({ details: { reason: "erp_report_invalid" } })
+  })
+})
