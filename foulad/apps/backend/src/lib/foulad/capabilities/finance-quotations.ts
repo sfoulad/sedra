@@ -79,7 +79,7 @@ defineCapability({
 defineCapability({
   name: "finance.quotations.convert",
   title: "Convert a quotation to an order",
-  description: "Links a SENT quotation to the Sedra order that fulfils it (create the order first, for example with orders.create from the quotation's lines, then give its order_id). ERP marks the quotation converted; it does not create a second invoice: the order's own invoice is the single accounting record and is reported on the quotation once it exists. The order must belong to this business and, when the quotation has a customer, to the same customer. A lost quotation cannot be converted. Beta.",
+  description: "Links a SENT quotation to the Sedra order that fulfils it (create the order first, for example with orders.create from the quotation's lines, then give its order_id). ERP marks the quotation converted; it does not create a second invoice: the order's own invoice is the single accounting record and is reported on the quotation once it exists. The order must belong to this business and, when the quotation has a customer, to the same customer. A lost quotation cannot be converted. When an AI assistant or integration calls it, it creates an approval request that a manager or owner decides in the Sedra app. Beta.",
   action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
   apiClientApproval: { reason: "converting a quotation commits the business to the customer", when: () => true },
   input: z.object({ id: Id, order_id: z.string().min(8).max(96) }).strict(),
