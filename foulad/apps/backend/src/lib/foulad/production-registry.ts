@@ -221,6 +221,7 @@ const FLAG_NOTE: Record<FeatureFlag, string> = {
   campaigns: "Commerce Calendar and campaigns: capabilities, routes, storefront overlay, jobs",
   living_workforce: "Living Workforce engine: capabilities, job, subscriber (each skill still needs a manager of the business to enable it)",
   erp_sync: "Core to ERP financial event outbox and accounting.* capabilities",
+  policy_gate: "Business policy enforcement gate: assistants are refused when promotions.create or catalog.prices.bulk_update breaks an active policy; acts only where an applicable active policy exists; one business can also be switched out by a platform administrator",
 }
 
 export function renderRegistry(): string {

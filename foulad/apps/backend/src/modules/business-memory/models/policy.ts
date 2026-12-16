@@ -1,8 +1,8 @@
 import { model } from "@medusajs/framework/utils"
 
 /**
- * A business policy or restriction (for example "maximum discount 15%"). Machine-checkable rule types are enforced
- * by the capability pipeline for assistants (blocked) and shown as warnings to people; "guideline" policies are
+ * A business policy or restriction (for example "maximum discount 15%"). Machine-checkable rule types are checked by
+ * the pipeline on the capabilities they cover: a "block" policy refuses an assistant's call, people get warnings; "guideline" policies are
  * advisory text. An assistant can only propose a policy; a person activates, rejects or revokes it.
  */
 export const BusinessPolicy = model
