@@ -1,6 +1,9 @@
 # Continuity policy
 
-Status: owner-approved, permanent (2026-11-30). Applies to every Sedra project, every Claude session (Sedra
+Status: **PROPOSAL, not yet owner-approved and not binding.** No owner decision approving these five rules was
+found; related approved decisions are that release and deployment records are maintained (owner 2026-11-29T23:57Z,
+section 10) and GitHub Actions is the permanent execution environment (2026-11-29T23:20Z, item 5). If approved, it
+applies to every Sedra project, every Claude session (Sedra
 Core, Sedra Apple, storefront, developer portal) and every subagent they start.
 
 ## Rules

@@ -20,13 +20,12 @@ These are the permanent rules for building Sedra. Every change, whether made by 
 - Money movement (recording, confirming, refunding or reversing payments, payouts) and publishing are `humanApproval` capabilities. AI may only **propose** them. A person approves in Sedra Apple, and the action runs as that person, checked against that person's permissions.
 - AI never receives unrestricted platform administrator access.
 
-## 4. AI provider independence and zero additional spending
+## 4. AI provider independence
 
 - Sedra does not depend on any one AI vendor. Standard protocols (MCP, OpenAPI, OAuth) expose its capabilities, so any compliant assistant works: Claude, ChatGPT, Gemini or local models.
-- The rule is **zero additional spending**, not a ban on AI inference that uses included subscription benefits (amended 2026-11-30 by the owner, [ADR 0012](adr/0012-ai-inference-zero-additional-spend.md)). Sedra may use the verified Claude API credits included in the existing Claude subscription for product intelligence, and only for: the AI Business Partner, Living Office specialist assignments, native merchant conversations, scheduled business reviews, intelligent recommendations, and evaluation of Claude Managed Agents.
-- These credits are never used for software development, automated coding or QA.
-- No automatic credit purchases, no extra usage and no additional paid inference.
-- Required controls: strict usage accounting, cost ceilings, tenant isolation, and automatic suspension of execution before the available credits are exhausted. Model calls go through a provider interface (Claude is the first implementation), and every feature keeps working deterministically when no model runs. Merchants can still bring their own assistant through MCP.
+- Sedra itself requires no paid AI inference. Text and media features that need a model run in the merchant's own assistant.
+
+> PROPOSAL, not binding: an amendment of this section to match the owner's later AI decisions (native execution, included Claude credits) is proposed in [ADR 0012](adr/0012-ai-inference-zero-additional-spend.md) and waits for the owner's approval. Until then the text above stands.
 
 ## 5. Open standards and replaceable adapters
 
@@ -45,8 +44,8 @@ These are the permanent rules for building Sedra. Every change, whether made by 
 - Every request resolves a tenant, and every query is scoped to it (ADR 0002, [tenant-isolation.md](tenant-isolation.md)). Cross-tenant reads are refused with `tenant_forbidden`.
 - Roles (owner, manager, operator, viewer) plus per-person permission overrides (`lib/foulad/permissions.ts`) decide what a person or assistant may do. Sensitive actions are audited.
 - Secrets live only in Railway variables, Wrangler secrets, the protected GitHub Actions environments `production-qa` and `production-deploy`, or gitignored files. They are never stored in the repository, in logs or in chat. Merchant gateway credentials are sealed with `SEDRA_SECRETS_KEY`.
-- Development authentication is never reachable in production. Production QA uses a dedicated QA-scoped credential, and QA sessions are confined to test businesses ([ADR 0014](adr/0014-credentials-ci-identity-and-safety-gates.md)).
-- Accounts link on the identity provider's verified subject (`sub`). Email-based automatic linking happens only when the provider is authoritative for that verified email (see the Provider identity linking policy, owner-approved 2026-11-30); otherwise linking happens from an authenticated Sedra session. Never on an unverified email or phone number.
+- Development authentication is never reachable in production. Production QA uses a dedicated QA-scoped credential, and QA sessions are confined to test businesses ([release-and-qa-runbook.md](release-and-qa-runbook.md)).
+- Merchant and platform accounts link on the identity provider's verified subject (`sub`). Email-based automatic linking happens only when the provider is authoritative for that verified email (see the Provider identity linking policy, owner-approved 2026-11-30); otherwise linking happens from an authenticated Sedra session. Never on an unverified email or phone number.
 
 ## 8. Event-driven integration and automation
 
