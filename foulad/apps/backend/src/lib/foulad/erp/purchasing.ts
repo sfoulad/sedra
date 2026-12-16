@@ -17,12 +17,15 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
   "purchase.invoiced": { prefix: "pur", suffix: "invoiced" },
   "purchase.paid": { prefix: "ppay", suffix: "paid" },
+  "supplier.upserted": { prefix: "sup", suffix: "upserted" },
+  "purchase.returned": { prefix: "pret", suffix: "returned" },
+  "purchase.refunded": { prefix: "pref", suffix: "refunded" },
   "bank.cleared": { prefix: "bnk", suffix: "cleared" },
   "department.upserted": { prefix: "dept", suffix: "upserted" },
   "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
@@ -39,6 +42,9 @@ export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
 export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[] }
 export type PaymentInput = { date: string; purchase_event_id: string; amount: string | number; paid_from?: "bank" | "cash" }
+export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string; vat_number?: string; commercial_registration?: string; email?: string; phone?: string; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } }
+export type ReturnInput = { date: string; purchase_event_id: string; lines: { sku: string; qty: string | number }[]; reason?: string }
+export type RefundInput = { date: string; purchase_return_event_id: string; amount: string | number; paid_to?: "bank" | "cash" }
 export type ClearInput = { date: string; items: string[] }
 type Ctx = { container: any; actor: { type: string; id: string }; tenantId: string | null; requestId: string; idempotencyKey?: string | null }
 
@@ -88,6 +94,25 @@ export function buildInvoiceEvent(eventId: string, i: InvoiceInput) {
 
 export function buildPaymentEvent(eventId: string, i: PaymentInput) {
   return check({ type: "purchase.paid", event_id: eventId, date: i.date, purchase_event_id: i.purchase_event_id, amount: decimalOf(i.amount, "amount"), paid_from: i.paid_from ?? "bank" })
+}
+
+/** `version` is the supplier's next version (ERP applies a supplier as a full replacement, gated by an increasing version). */
+export function buildSupplierEvent(eventId: string, version: number, i: SupplierInput) {
+  const a = i.billing_address
+  return check({
+    type: "supplier.upserted", event_id: eventId, supplier_id: i.supplier_id, version, name_en: i.name_en,
+    ...optional({ name_ar: i.name_ar, vat_number: i.vat_number, commercial_registration: i.commercial_registration, email: i.email?.trim().toLowerCase(), phone: i.phone }),
+    ...(a ? { billing_address: optional({ line1: a.line1, line2: a.line2, city: a.city, po_box: a.po_box }) } : {}),
+  }, false)
+}
+
+export function buildReturnEvent(eventId: string, i: ReturnInput) {
+  const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({ sku: String(l?.sku ?? ""), qty: decimalOf(l?.qty, `lines[${n}].qty`) }))
+  return check({ type: "purchase.returned", event_id: eventId, date: i.date, purchase_event_id: i.purchase_event_id, lines, ...optional({ reason: i.reason }) })
+}
+
+export function buildRefundEvent(eventId: string, i: RefundInput) {
+  return check({ type: "purchase.refunded", event_id: eventId, date: i.date, purchase_return_event_id: i.purchase_return_event_id, amount: decimalOf(i.amount, "amount"), paid_to: i.paid_to ?? "bank" })
 }
 
 export function buildClearEvent(eventId: string, i: ClearInput) {
@@ -151,6 +176,22 @@ async function billOf(c: any, tenantId: string, eventId: unknown) {
   const row = typeof eventId === "string" ? await findByEventId(c, eventId) : null
   if (!row || row.tenant_id !== tenantId || row.type !== "purchase.invoiced") throw new FouladError("not_found", "No supplier bill with this event id in this business", { reason: "bill_not_found" })
   if (row.status === "failed_permanent") throw new FouladError("conflict", "That supplier bill was refused by accounting; fix and re-record it first", { reason: "bill_failed" })
+  return row
+}
+
+/** The newest live supplier master event of this business for a supplier id (its version and event id), or null. */
+export async function latestSupplierEvent(c: any, tenantId: string, supplierId: string, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
+  const { rows } = await db.raw(
+    `select event_id, (payload->>'version')::int as version from foulad_erp_outbox where tenant_id = ? and type = 'supplier.upserted' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'supplier_id' = ? order by (payload->>'version')::int desc, created_at desc limit 1`, [tenantId, supplierId])
+  return (rows[0] as { event_id: string; version: number } | undefined) ?? null
+}
+
+/** A return must name this business's own live bill; a refund this business's own live return. */
+async function ownEvent(c: any, tenantId: string, eventId: unknown, type: string, notFound: string, failed: string, what: string) {
+  const row = typeof eventId === "string" ? await findByEventId(c, eventId) : null
+  if (!row || row.tenant_id !== tenantId || row.type !== type) throw new FouladError("not_found", `No ${what} with this event id in this business`, { reason: notFound })
+  if (row.status === "failed_permanent") throw new FouladError("conflict", `That ${what} was refused by accounting; fix and re-record it first`, { reason: failed })
   return row
 }
 
@@ -225,6 +266,20 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
     const bill = await billOf(ctx.container, ctx.tenantId!, input.purchase_event_id)
     return { type: kind, event: ev, dependsOn: [bill.event_id] }
   }
+  if (kind === "supplier.upserted") {
+    const last = await latestSupplierEvent(ctx.container, ctx.tenantId!, String(input.supplier_id ?? ""))
+    return { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: last ? [last.event_id] : [] }
+  }
+  if (kind === "purchase.returned") {
+    const ev = buildReturnEvent(eventId, input)
+    const bill = await ownEvent(ctx.container, ctx.tenantId!, input.purchase_event_id, "purchase.invoiced", "bill_not_found", "bill_failed", "supplier bill")
+    return { type: kind, event: ev, dependsOn: [bill.event_id] }
+  }
+  if (kind === "purchase.refunded") {
+    const ev = buildRefundEvent(eventId, input)
+    const ret = await ownEvent(ctx.container, ctx.tenantId!, input.purchase_return_event_id, "purchase.returned", "return_not_found", "return_failed", "supplier return")
+    return { type: kind, event: ev, dependsOn: [ret.event_id] }
+  }
   if (kind === "department.upserted") {
     const ev = buildDepartmentEvent(eventId, input)
     const dep: string[] = []
@@ -282,7 +337,7 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   const tenantId = ctx.tenantId!
   await requireActiveErp(ctx.container, tenantId, env)
   const eventId = eventIdFor(kind, tenantId, ctx.actor, keyOf(ctx))
-  const s = await shape(ctx, kind, input, eventId)
+  let s = await shape(ctx, kind, input, eventId)
   const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn }, env)
   let r: Awaited<ReturnType<typeof enqueue>>
   if (kind === "purchase.invoiced") {
@@ -307,6 +362,17 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       }
       return enqueue()
     })
+  } else if (kind === "supplier.upserted") {
+    // The next version is read under a per-supplier lock, so two edits with different keys get versions in order and each waits for the previous one.
+    const supplier = String(s.event.supplier_id)
+    r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:supplier:${tenantId}:${supplier}`])
+      if (!(await findByEventId(ctx.container, eventId))) {
+        const last = await latestSupplierEvent(ctx.container, tenantId, supplier, trx)
+        s = { type: kind, event: buildSupplierEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: last ? [last.event_id] : [] }
+      }
+      return enqueue()
+    })
   } else if (kind === "bank.statement_imported" || kind === "vat.period_closed") {
     // Same-content statements and overlapping filed periods are refused under a per-business lock, so two requests with different keys cannot both pass.
     r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
@@ -327,6 +393,9 @@ const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : null)
 function summaryOf(row: any) {
   const p = row.payload ?? {}
   if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null }
+  if (row.type === "supplier.upserted") return { supplier_id: p.supplier_id ?? null, version: p.version ?? null, name_en: p.name_en ?? null }
+  if (row.type === "purchase.returned") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, reason: p.reason ?? null }
+  if (row.type === "purchase.refunded") return { date: p.date ?? null, purchase_return_event_id: p.purchase_return_event_id ?? null, amount: moneyStr(p.amount), paid_to: p.paid_to ?? null }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
   if (row.type === "department.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
   if (row.type === "cost_center.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
@@ -462,22 +531,33 @@ export async function listClearableItems(c: any, tenantId: string, i: ClearableI
 export async function listSuppliers(c: any, tenantId: string, i: { q?: string; limit?: number }, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
   const limit = Math.min(Math.max(i.limit ?? 100, 1), 500)
   const q = i.q?.trim().toLowerCase()
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null
+  // A supplier is known from its bills and/or its master record (finance.purchases.suppliers.upsert, newest version wins).
   const { rows } = await db.raw(
-    `select supplier_id, name, bills, last_bill_date from (
+    `with bills as (
        select payload->>'supplier_id' as supplier_id,
               (array_agg(payload->>'supplier_name' order by created_at asc) filter (where coalesce(payload->>'supplier_name', '') <> ''))[1] as name,
-              count(*)::int as bills,
-              max(payload->>'date') as last_bill_date
-         from foulad_erp_outbox
-        where tenant_id = ? and type = 'purchase.invoiced' and deleted_at is null and status <> 'failed_permanent'
-        group by 1) s
+              count(*)::int as bills, max(payload->>'date') as last_bill_date
+         from foulad_erp_outbox where tenant_id = ? and type = 'purchase.invoiced' and deleted_at is null and status <> 'failed_permanent' group by 1),
+     masters as (
+       select distinct on (payload->>'supplier_id') payload->>'supplier_id' as supplier_id, payload as master
+         from foulad_erp_outbox where tenant_id = ? and type = 'supplier.upserted' and deleted_at is null and status <> 'failed_permanent'
+        order by payload->>'supplier_id', (payload->>'version')::int desc, created_at desc)
+     select supplier_id, name, bills, last_bill_date, master from (
+       select coalesce(b.supplier_id, m.supplier_id) as supplier_id, coalesce(m.master->>'name_en', b.name) as name, coalesce(b.bills, 0) as bills, b.last_bill_date, m.master
+         from bills b full outer join masters m on m.supplier_id = b.supplier_id) s
       where supplier_id is not null${q ? ` and (lower(supplier_id) like ? or lower(coalesce(name, '')) like ?)` : ""}
       order by last_bill_date desc nulls last, supplier_id
       limit ?`,
-    [tenantId, ...(q ? [`%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`] : []), limit]
+    [tenantId, tenantId, ...(like ? [like, like] : []), limit]
   )
   return {
-    suppliers: (rows as any[]).map((r) => ({ supplier_id: r.supplier_id, party_id: r.supplier_id, name: r.name ?? null, bills: Number(r.bills), last_bill_date: r.last_bill_date ?? null })),
+    suppliers: (rows as any[]).map((r) => ({
+      supplier_id: r.supplier_id, party_id: r.supplier_id, name: r.name ?? null, bills: Number(r.bills), last_bill_date: r.last_bill_date ?? null,
+      // Additive: the master record, null for a supplier known only from its bills.
+      name_ar: r.master?.name_ar ?? null, vat_number: r.master?.vat_number ?? null, commercial_registration: r.master?.commercial_registration ?? null,
+      email: r.master?.email ?? null, phone: r.master?.phone ?? null, billing_address: r.master?.billing_address ?? null, master_version: r.master?.version ?? null,
+    })),
     count: rows.length,
     beta: true,
   }

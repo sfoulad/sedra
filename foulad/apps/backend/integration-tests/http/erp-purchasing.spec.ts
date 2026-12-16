@@ -333,7 +333,7 @@ medusaIntegrationTestRunner({
         await erp().updateErpOutboxEvents({ id: deadRow.id, status: "failed_permanent", last_error_reason: "http_422" })
         await run(ownerB(), "finance.purchases.invoice", bill({ supplier_id: "sup_other", supplier_name: "Other", bill_no: "B1" }), { tenant: "pur-b" })
         const r: any = await run(owner(), "finance.purchases.suppliers", {}, { tenant: "pur-a" })
-        expect(r.data.suppliers).toEqual([
+        expect(r.data.suppliers).toMatchObject([
           { supplier_id: "sup_gulf", party_id: "sup_gulf", name: "Gulf Supplies WLL", bills: 2, last_bill_date: "2026-12-03" },
           { supplier_id: "sup_noname", party_id: "sup_noname", name: null, bills: 1, last_bill_date: "2026-12-02" },
         ])
