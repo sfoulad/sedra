@@ -138,13 +138,13 @@ Totals: 312 merchant capabilities; 273 available to AI (49 only as approvals or 
 | finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | http:erp-purchasing |
 | finance | `finance.purchases.suppliers` | yes (`GET finance/purchasing/suppliers`) | yes | yes | manager | - | Beta; supplier ids for the supplier statement; names are untrusted content | http:erp-purchasing |
-| finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | operator + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.convert` | yes (`POST finance/quotations/[id]/convert`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
 | finance | `finance.quotations.get` | yes (`GET finance/quotations/[id]`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.list` | yes (`GET finance/quotations`) | yes | yes | operator | - | - | - |
-| finance | `finance.quotations.lost` | yes (`POST finance/quotations/[id]/lost`) | yes | yes | operator + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.lost` | yes (`POST finance/quotations/[id]/lost`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
 | finance | `finance.quotations.pdf` | yes (`GET finance/quotations/[id]/pdf`) | yes | yes | operator | - | Assistants read the download link; the PDF download route itself needs manager or owner. | - |
-| finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | operator + quotations.manage (default operator) | dry_run + idempotency | - | - |
-| finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | operator + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
+| finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
+| finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai, http:app-order-totals-paging, http:vendor-seat-isolation |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai, http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |

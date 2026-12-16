@@ -14,12 +14,11 @@ import { QUOTE_STATES, convertQuotation, getQuotation, listQuotations, markQuota
  */
 // Writes need the quotations.manage permission (default: operator and above; the business owner can change it per person).
 // Reads need the operator role, the same people who prepare quotations by default. Vendor seats are refused.
+// People: minRole viewer plus quotations.manage (default operator; the owner can grant it to a viewer per person), exactly as before.
 // machineAccess: AI assistants hold no people permissions, so without it every assistant call was refused (403 missing_permission) although
-// this file's contract says AI may draft, mark lost and convert, and that sending becomes an approval request. Because machineAccess skips the
-// quotations.manage check for assistants, the role is the gate for them: minRole operator (the permission's default), so a viewer-seat
-// assistant credential is refused. Consequence for people: a viewer granted quotations.manage by the owner no longer reaches these four
-// writes; give that person the operator role.
-const quoteGate = { minRole: "operator" as const, permission: "quotations.manage" as const, machineAccess: true as const }
+// this file's contract says AI may draft, mark lost and convert, and that sending becomes an approval request. Machines skip the permission
+// check, so machineMinRole (operator, the permission's default) is their gate: a viewer-seat assistant credential is refused.
+const quoteGate = { minRole: "viewer" as const, permission: "quotations.manage" as const, machineAccess: true as const, machineMinRole: "operator" as const }
 const quoteRead = { minRole: "operator" as const }
 const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 const Id = z.string().regex(/^quo_[a-f0-9]{20}$/, "A quotation id (quo_...)")
