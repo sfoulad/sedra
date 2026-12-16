@@ -82,6 +82,12 @@ test("form posts must be same-origin (login CSRF and session swap)", () => {
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "cross-site" }), PROD), false)
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "same-site" }), PROD), false)
   assert.equal(isSameOriginPost(req({ "sec-fetch-site": "same-origin", origin: PROD }), PROD), true)
+  // Origin: null is never accepted (the fix is the pages' same-origin referrer policy, not a looser check).
+  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "same-origin" }), PROD), false)
+  assert.equal(isSameOriginPost(req({ origin: "null" }), PROD), false)
+  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "cross-site" }), PROD), false)
+  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "none" }), PROD), false)
+  assert.equal(isSameOriginPost(req({ origin: "null", "sec-fetch-site": "same-site" }), PROD), false)
 })
 
 test("CSP lists exact script URLs per page and no scripts elsewhere", () => {
@@ -91,6 +97,10 @@ test("CSP lists exact script URLs per page and no scripts elsewhere", () => {
   assert.doesNotMatch(g, /script-src[^;]*'self'/)
   const p = csp("phone", PROD)
   assert.match(p, /firebasejs\/10\.14\.1\/firebase-app-compat\.js/)
+  // ADR 0018: no Firebase Auth on the phone page; Core sends the SMS.
+  assert.doesNotMatch(p, /firebase-auth|identitytoolkit|securetoken|firebaseapp\.com/)
+  assert.match(p, /firebase-app-check-compat\.js/)
+  assert.match(p, /connect-src [^;]*https:\/\/content-firebaseappcheck\.googleapis\.com/)
   assert.match(p, /https:\/\/mcp\.sedra\.one\/authorize\/phone\.js/)
   for (const c of [g, p, csp("apple", PROD)]) { assert.match(c, /frame-ancestors 'none'/); assert.match(c, /base-uri 'none'/) }
 })
@@ -134,7 +144,10 @@ test("production refuses browser sessions without SESSION_ENCRYPTION_KEY (fail c
 
 test("the Google ID token nonce is read only to find the authorization", () => {
   const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`
-  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "n".repeat(32) })), "n".repeat(32))
+  // Only the commitment (SHA-256 hex, 64 lowercase hex chars) is accepted: the raw nonce never appears in a token.
+  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "a1".repeat(32) })), "a1".repeat(32))
+  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "n".repeat(32) })), null)
+  assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "A1".repeat(32) })), null)
   assert.equal(unverifiedIdTokenNonce(jwt({ nonce: "bad nonce" })), null)
   assert.equal(unverifiedIdTokenNonce("not-a-jwt"), null)
   assert.equal(unverifiedIdTokenNonce(jwt({})), null)

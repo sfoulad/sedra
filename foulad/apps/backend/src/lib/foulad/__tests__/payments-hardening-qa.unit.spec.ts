@@ -6,7 +6,8 @@ const events: any[] = []
 const CREDIMAX = { merchant_id: "TESTQA000001", api_password: "fictional-pw", webhook_secret: "F".repeat(32) }
 const ACCOUNT = { id: "mpa_1", tenant_id: "ten_1", provider: "credimax", mode: "sandbox" }
 
-jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [] }) }) }))
+// Sandbox gateway sessions run for a test business only (a real business is refused: gateway-sandbox-only.unit.spec.ts).
+jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [], retrieveTenant: async (id: string) => ({ id, handle: "qa-shop", settings: {} }) }) }) }))
 jest.mock("../gateway-runtime", () => ({
   PUBLIC_API: () => "https://api.sedra.one",
   accountById: async () => ACCOUNT,
@@ -45,11 +46,13 @@ describe("QA: CrediMax amount confirmation", () => {
 })
 
 describe("QA: BENEFIT cannot be confirmed yet, so it must not take the shopper's money", () => {
-  it("refuses to start a BENEFIT checkout while server-side confirmation is not implemented", async () => {
+  // Updated for the owner's TestFlight-first policy (feat/benefit-server-verification): the server-side inquiry now
+  // confirms BENEFIT payments and sandbox checkout is enabled for authorized testing. Real money (live) stays refused
+  // until the owner approves; this is what this check now guards.
+  it("refuses to start a LIVE BENEFIT checkout until the owner approves live", async () => {
     const creds = { tranportal_id: "qatranportal01", tranportal_password: "pw", resource_key: "A".repeat(32) }
     const { benefit } = require("../gateways/benefit")
-    // fetchStatus is always "pending" (B1 fix), so a shopper who pays at BENEFIT never gets an order.
-    await expect(benefit.createCheckout(creds, "sandbox", { reference: "payses_B1", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toThrow()
+    await expect(benefit.createCheckout(creds, "live", { reference: "payses_B1", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toThrow()
     expect(BenefitSandboxProvider).toBeDefined()
   })
 })

@@ -5,7 +5,7 @@ jest.mock("@medusajs/medusa/core-flows", () => ({
   getOrdersListWorkflow: () => ({ run: async () => ({ result: [order] }) }),
 }))
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => ["sc_1"], customerIds: async () => ["cus_1"] }, assertScopedOrder: async () => undefined, vendorOrderShares: async () => null, vendorProductIds: async () => [] }))
-jest.mock("../offline-payments", () => ({ OFFLINE_PROVIDER_ID: "pp_offline", balanceOf: async () => ({ records: [] }), balanceView: () => null, recordsView: () => [], decimalsOf: () => 3, OFFLINE_METHODS: [], checkoutOfflineMethods: async () => [] }))
+jest.mock("../offline-payments", () => ({ OFFLINE_PROVIDER_ID: "pp_offline", balanceOf: async () => ({ records: [] }), balanceView: () => null, orderPaymentSummaries: async () => new Map(), recordsView: () => [], decimalsOf: () => 3, OFFLINE_METHODS: [], checkoutOfflineMethods: async () => [] }))
 jest.mock("../order-queries", () => ({ orderMeta: async () => new Map(), findOrderIds: async () => ({ ids: ["order_1"], count: 1 }), orderHistory: async () => [] }))
 const customerProfile = {
   customer: { id: "cus_1", first_name: "Layla", last_name: "Q.", email: "l***@example.com", phone: "*******0002", contact_masked: true, account_type: "registered" },

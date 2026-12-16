@@ -1,0 +1,20 @@
+{
+  "id": "bh-national-day",
+  "version": 1,
+  "event_keys": ["bh_national_day"],
+  "name": { "en": "Bahrain National Day", "ar": "العيد الوطني البحريني" },
+  "description": { "en": "A light celebration: a short announcement, the Bahrain red accent and your picks under the hero. Your design stays as it is.", "ar": "احتفال خفيف: إعلان قصير ولون البحرين الأحمر ومختاراتك تحت الواجهة. يبقى تصميمك كما هو." },
+  "locale_first": "ar",
+  "overlay": {
+    "announcement": { "ar": "نحتفل معكم بالعيد الوطني البحريني", "en": "Celebrating Bahrain National Day with you" },
+    "banner": {
+      "title": { "ar": "عيد وطني سعيد", "en": "Happy National Day" },
+      "subtitle": { "ar": "مختاراتنا لأيام الاحتفال", "en": "Our picks for the celebration" },
+      "cta": { "label": { "ar": "تسوّق المختارات", "en": "Shop the picks" }, "href": "/products" }
+    },
+    "accent": "#CE1126",
+    "featured": { "title": { "ar": "مختارات العيد الوطني", "en": "National Day picks" }, "source": "merchant_pick", "product_ids": [] }
+  },
+  "accent_options": ["#CE1126", "#A50E1F"],
+  "notes": "Bahrain red #CE1126 (flag red, to verify against the official specification). Packs contain no prices, discounts or claims."
+}

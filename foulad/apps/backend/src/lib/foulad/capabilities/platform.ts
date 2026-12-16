@@ -1,10 +1,16 @@
+import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
-import { defineCapability, describeCapability, listCapabilities } from "../registry"
+import { defineCapability, describeCapability, listEnabledCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { roleIn, vendorScopeIn } from "../authz"
+import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
+import { offeredTo, usableBy } from "../merchant-only"
+import { CURRENCY_DECIMALS, DEFAULT_CURRENCY_DECIMALS, currencyDecimals } from "../money-precision"
+import { guestCheckoutAudit } from "../guest-checkout-audit"
+import { listBusinessActivity } from "../business-activity"
 
 const tenantView = (t: any, role: string | null, vendorId: string | null = null) => ({
   id: t.id,
@@ -15,6 +21,7 @@ const tenantView = (t: any, role: string | null, vendorId: string | null = null)
   your_vendor_id: vendorId,
   your_role: role,
   default_currency_code: t.default_currency_code,
+  currency_decimals: currencyDecimals(t.default_currency_code), // decimals of the business currency (ISO 4217 minor units)
   default_locale: t.default_locale,
   supported_locales: t.supported_locales?.locales ?? [],
   timezone: t.timezone,
@@ -24,16 +31,16 @@ const tenantView = (t: any, role: string | null, vendorId: string | null = null)
 defineCapability({
   name: "platform.capabilities",
   title: "List platform capabilities",
-  description: "Lists every Sedra capability with its input schema, required scope and whether it needs approval. Only capabilities you hold the scope for are marked usable.",
+  description: "Lists every Sedra capability with its input schema, required scope and whether it needs approval. Capabilities this identity can call (scope, people-only and role) are marked usable.",
   action: "read",
   scope: "platform:read",
   minRole: "viewer",
   tenantScoped: false,
   input: z.object({}).strict(),
   handler: async (ctx) =>
-    listCapabilities().map((c) => ({
+    listEnabledCapabilities().filter((c) => offeredTo(ctx.actor, c)).map((c) => ({
       ...describeCapability(c),
-      usable: ctx.actor.scopes === "*" || (ctx.actor.scopes as string[]).includes(c.scope),
+      usable: usableBy(ctx.actor, c),
     })),
 })
 
@@ -90,9 +97,11 @@ defineCapability({
     const t = await svc.retrieveTenant(ctx.tenantId!)
     return {
       ...tenantView(t, roleIn(ctx.actor, t.id), ctx.vendorId),
+      your_permissions: actorPermissions(ctx.actor, t),
+      currency_precision: { default_decimals: DEFAULT_CURRENCY_DECIMALS, decimals: CURRENCY_DECIMALS }, // currencies not listed use default_decimals
       theme: t.theme,
       content: t.content,
-      settings: { payment_providers: t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
+      settings: { payment_providers: ctx.vendorId ? [] : t.settings?.payment_providers ?? [], shipping: t.settings?.shipping ?? null, tax: t.settings?.tax ?? null },
       ...(ctx.vendorId ? {} : {
         sales_channel_ids: await TenantScope.salesChannelIds(ctx.container, t.id),
         stock_location_ids: await TenantScope.stockLocationIds(ctx.container, t.id),
@@ -112,6 +121,8 @@ defineCapability({
   tenantScoped: true,
   input: z.object({ status: z.enum(["pending", "approved", "rejected", "executed", "failed", "expired"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
+    // A test business's approvals are listed only to QA credentials (qa-visibility.ts); others get an empty list.
+    if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return []
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
     return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at }))
@@ -151,6 +162,22 @@ defineCapability({
 })
 
 defineCapability({
+  name: "operations.activity",
+  title: "Business activity timeline",
+  description: "What happened in this business, newest first, worded for its owner: orders, payments, bookings, stock, catalogue, prices, promotions, website, delivery and finance changes, and declined requests, with who did them (a person, a specialist, an assistant or Sedra). Reads, previews, refusals and sign-ins are never listed; the complete record is operations.audit_log. Paged with an opaque cursor.",
+  action: "read",
+  scope: "operations:read",
+  minRole: "manager",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  input: z.object({ limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(200).optional(), lang: z.enum(["en", "ar"]).default("en") }).strict(),
+  handler: async (ctx, input) => {
+    if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return { events: [], next_cursor: null }
+    return listBusinessActivity(ctx.container, ctx.tenantId!, { limit: input.limit, cursor: input.cursor ?? null, lang: input.lang })
+  },
+})
+
+defineCapability({
   name: "jobs.status",
   title: "Monitor background jobs",
   description: "Shows the heartbeat of Sedra background jobs (last run, status, run count). Platform-wide, read-only. Platform administrators only.",
@@ -165,6 +192,19 @@ defineCapability({
     const rows = await gov.listJobRuns({}, { take: 50 })
     return rows.map((r: any) => ({ name: r.name, status: r.status, last_started_at: r.last_started_at, last_finished_at: r.last_finished_at, runs: r.runs, details: r.details }))
   },
+})
+
+defineCapability({
+  name: "platform.guest_checkout_audit",
+  title: "Guest checkout audit",
+  description: "Transition audit for the guest checkout prohibition (owner decision 2026-12-04): production businesses whose stored guest_checkout setting is still true. Under customer authentication v2 that setting is ignored (every business requires sign-in); while the flag is off they still allow guests. Counts the businesses that require sign-in explicitly or follow the platform default. QA and test businesses are excluded. Platform-wide, read-only, never rewrites a setting. Platform administrators only.",
+  action: "read",
+  scope: "platform:read",
+  minRole: "viewer",
+  tenantScoped: false,
+  platformOnly: true,
+  input: z.object({}).strict(),
+  handler: async (ctx) => guestCheckoutAudit(ctx.container),
 })
 
 defineCapability({

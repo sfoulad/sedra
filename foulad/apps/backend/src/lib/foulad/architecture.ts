@@ -26,6 +26,8 @@ export type ApprovalStatus = "none" | "pending" | "approved" | "rejected" | "sus
 export type Channel = {
   id: string; name: string; name_ar: string; kind: "own_storefront" | "marketplace_participation" | "marketplace_operator" | "vending" | "pos" | "integration"
   status: "available" | "preview" | "planned"; active: boolean; approval_status: ApprovalStatus | null
+  /** Built but not production-proven: shown as Beta (owner directive 2026-12-05). */
+  beta?: boolean
   description: string; marketplace?: { tenant_id: string; handle: string; name: string; is_sedra_marketplace: boolean } | null
   participation_id?: string | null; commission_rate?: number | null
   actions: Array<{ id: string; method: "POST" | "GET"; path: string; label: string; min_role: string }>
@@ -47,7 +49,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
   const sedra = await sedraMarketplace(c)
   const mine = sedra && sedra.id !== tenant.id ? parts.find((x: any) => x.m.id === sedra.id) : null
   const mktChannel = (x: any, id: string): Channel => ({
-    id, name: x?.m ? (isSedraMarketplace(x.m) ? "Sedra Marketplace" : x.m.name) : "Sedra Marketplace", name_ar: x?.m && !isSedraMarketplace(x.m) ? (x.m.name_ar ?? x.m.name) : "سوق سدرة",
+    id, name: x?.m ? (isSedraMarketplace(x.m) ? "Sedra Marketplace" : x.m.name) : "Sedra Marketplace", name_ar: x?.m && !isSedraMarketplace(x.m) ? (x.m.name_ar ?? x.m.name) : "سوق سيدرا",
     kind: "marketplace_participation", status: "available", active: x?.p?.status === "approved", approval_status: (x?.p?.status ?? "none") as ApprovalStatus,
     description: "List selected products and services in a marketplace while keeping your own website, catalog, stock and customers.",
     marketplace: x?.m ? { tenant_id: x.m.id, handle: x.m.handle, name: x.m.name, is_sedra_marketplace: isSedraMarketplace(x.m) } : sedra ? { tenant_id: sedra.id, handle: sedra.handle, name: sedra.name, is_sedra_marketplace: true } : null,
@@ -62,7 +64,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
   // An operator's "marketplace" channel is its own marketplace storefront (the hosted vendors sell there).
   const operator = tenant.mode === "marketplace" && active.has("marketplace")
   const ownMarketplace: Channel = {
-    id: "marketplace", name: isSedraMarketplace(tenant) ? "Sedra Marketplace" : `${tenant.name} marketplace`, name_ar: isSedraMarketplace(tenant) ? "سوق سدرة" : "السوق",
+    id: "marketplace", name: isSedraMarketplace(tenant) ? "Sedra Marketplace" : `${tenant.name} marketplace`, name_ar: isSedraMarketplace(tenant) ? "سوق سيدرا" : "السوق",
     kind: "marketplace_operator", status: "available", active: operator, approval_status: null,
     description: "The marketplace this business operates, where hosted vendors and participating businesses sell.",
     marketplace: { tenant_id: tenant.id, handle: tenant.handle, name: tenant.name, is_sedra_marketplace: isSedraMarketplace(tenant) }, participation_id: null, commission_rate: null,
@@ -73,7 +75,7 @@ export async function channelsFor(c: C, tenant: any, modules: Array<{ id: string
       description: "Your own Sedra storefront for products and bookings.", actions: [{ id: "edit_website", method: "GET", path: `${T}/website`, label: "Manage website", min_role: "manager" }] },
     tenant.mode === "marketplace" ? ownMarketplace : mktChannel(mine, "marketplace"),
     ...parts.filter((x: any) => !mine || x.p.id !== mine.p.id).filter((x: any) => !isSedraMarketplace(x.m) || x.m.id !== tenant.id).map((x: any) => mktChannel(x, `marketplace:${x.m.handle}`)),
-    { id: "vending", name: "Vending machines", name_ar: "آلات البيع", kind: "vending", status: "preview", active: active.has("devices.vending"), approval_status: null,
+    { id: "vending", name: "Vending machines", name_ar: "آلات البيع", kind: "vending", status: "preview", beta: true, active: active.has("devices.vending"), approval_status: null,
       description: "Sell through vending machines with their own stock location. Simulated only.", actions: [{ id: "module", method: "POST", path: `${T}/modules/devices.vending`, label: "Enable or disable", min_role: "owner" }] },
     { id: "pos", name: "Point of sale", name_ar: "نقاط البيع", kind: "pos", status: "planned", active: false, approval_status: null, description: "In-store point of sale (planned).", actions: [] },
     { id: "external", name: "External integrations (Agent API, MCP)", name_ar: "التكاملات الخارجية", kind: "integration", status: "available", active: active.has("commerce.physical"), approval_status: null,

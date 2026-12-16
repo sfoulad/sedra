@@ -4,6 +4,7 @@ import { TENANT_MODULE } from "../modules/tenant"
 import { APP_ACCESS_MODULE } from "../modules/app-access"
 import { isProduction, isSeedEmail, isTestEmail } from "../lib/foulad/test-accounts"
 import { isTestBusiness } from "../lib/foulad/test-business"
+import { isPermanentQaBusiness } from "../lib/foulad/qa-scope"
 
 /**
  * One-time production hardening (owner request, 2026-11-29). Production only; idempotent; never blocks startup.
@@ -11,7 +12,8 @@ import { isTestBusiness } from "../lib/foulad/test-business"
  * 2. Seeded password logins (Medusa email/password) of test accounts are removed.
  * 3. Developer sign-in links on real people's accounts are removed and their developer sessions revoked.
  * 4. Real businesses drop memberships held by test accounts or by revoked/deleted API clients.
- * 5. The existing QA account (QA_OWNER) becomes owner of every test business, replacing its platform-admin
+ * 5. The existing QA account (QA_OWNER) becomes owner of every PERMANENT QA business (qa-scope.ts; it used to be every
+ *    flagged test business, which most likely made it an owner of noqat and arab-backup), replacing its platform-admin
  *    role, so the production regression suites run on test businesses only. No new account is created.
  * Real people, real businesses and their data are not otherwise touched.
  */
@@ -82,7 +84,9 @@ export default async function hardenProductionAccess({ container }: ExecArgs) {
     // 5. QA owner of test businesses
     const qa = allUsers.find((u: any) => String(u.email ?? "").toLowerCase() === QA_OWNER)
     if (qa) {
-      for (const t of (await tenants.listTenants({}, { take: 1000 })).filter((x: any) => isTestBusiness(x))) {
+      // Permanent QA businesses only (qa-scope.ts): a merely flagged business (noqat and arab-backup were) is never
+      // given a QA owner, should this script ever run again.
+      for (const t of (await tenants.listTenants({}, { take: 1000 })).filter((x: any) => isPermanentQaBusiness(x))) {
         const [m] = await tenants.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: qa.id }, { take: 1 })
         if (!m) await tenants.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: qa.id, role: "owner" })
         else if (m.role !== "owner" || m.vendor_id) await tenants.updateTenantMembers({ id: m.id, role: "owner", vendor_id: null })

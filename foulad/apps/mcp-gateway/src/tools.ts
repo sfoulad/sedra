@@ -18,11 +18,27 @@ const GATEWAY_FIELDS = {
  * `destructive` / `open_world` on a capability explicitly; otherwise the capability name decides. Additive creates and
  * draft edits are not destructive. Enforced by test/tool-annotations.test.mjs for every current and future tool.
  */
-const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
+const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
 const OPEN_WORLD = /(^|[._])(import_url|fetch_url|web_)/
 export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean }) =>
   c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || DESTRUCTIVE.test(c.name)
 export const isOpenWorld = (c: { name: string; open_world?: boolean }) => (typeof c.open_world === "boolean" ? c.open_world : OPEN_WORLD.test(c.name))
+
+/**
+ * ADR 0015 (MCP is merchant-only): the only capabilities the gateway lists, describes or calls. Core decides "usable"
+ * for the credential and never describes platform-only capabilities to it; the gateway drops them again in case an
+ * older or misconfigured Core does. The same rule for every MCP client: nothing here depends on the client.
+ */
+export const mcpCapabilities = <T extends Pick<CapabilityDescriptor, "usable" | "platform_only" | "human_only">>(caps: T[]) =>
+  caps.filter((c) => c.usable === true && !c.platform_only && !c.human_only)
+
+/**
+ * The set of tools a credential may use, as a stable signature (sorted tool names). The gateway compares it with what
+ * the session last listed and sends notifications/tools/list_changed when it differs, so a permission change in the
+ * Sedra app (View to Edit, or back) reaches the assistant without reconnecting.
+ */
+export const toolSetSignature = (caps: Array<Pick<CapabilityDescriptor, "name" | "usable" | "platform_only" | "human_only">>) =>
+  mcpCapabilities(caps).map((c) => c.name).sort().join(",")
 
 /** Builds an MCP tool definition from a protocol-neutral Foulad capability descriptor. */
 export function toMcpTool(c: CapabilityDescriptor) {

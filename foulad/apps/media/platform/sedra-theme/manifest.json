@@ -1,0 +1,230 @@
+{
+ "note": "Default photographs of the Sedra theme: source page, photographer and licence per image. See docs/evidence/sedra-theme/LICENSES.md.",
+ "images": [
+  {
+   "name": "cafe-hero",
+   "source_title": "File:Oradea coffee cup (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Oradea_coffee_cup_(Unsplash).jpg",
+   "photographer": "Brigitte Tohm brigittetohm",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "cafe-hero-d-w480.webp",
+    "cafe-hero-d-w960.webp",
+    "cafe-hero-d-w1600.webp",
+    "cafe-hero-m-w480.webp",
+    "cafe-hero-m-w960.webp"
+   ]
+  },
+  {
+   "name": "cafe-banner-1",
+   "source_title": "File:Pen in a white cup (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Pen_in_a_white_cup_(Unsplash).jpg",
+   "photographer": "Gaelle Marcel gaellemm",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "cafe-banner-1-d-w480.webp",
+    "cafe-banner-1-d-w960.webp",
+    "cafe-banner-1-d-w1600.webp",
+    "cafe-banner-1-m-w480.webp",
+    "cafe-banner-1-m-w960.webp"
+   ]
+  },
+  {
+   "name": "cafe-banner-2",
+   "source_title": "File:Two Hands Cafe latte art (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Two_Hands_Cafe_latte_art_(Unsplash).jpg",
+   "photographer": "Drew Coffman drewcoffman",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "cafe-banner-2-d-w480.webp",
+    "cafe-banner-2-d-w960.webp",
+    "cafe-banner-2-d-w1600.webp",
+    "cafe-banner-2-m-w480.webp",
+    "cafe-banner-2-m-w960.webp"
+   ]
+  },
+  {
+   "name": "retail-hero",
+   "source_title": "File:A Kiss of Pink (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:A_Kiss_of_Pink_(Unsplash).jpg",
+   "photographer": "Brooke Lark brookelark",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "retail-hero-d-w480.webp",
+    "retail-hero-d-w960.webp",
+    "retail-hero-d-w1600.webp",
+    "retail-hero-m-w480.webp",
+    "retail-hero-m-w960.webp"
+   ]
+  },
+  {
+   "name": "retail-banner-1",
+   "source_title": "File:Large ceramic bottles (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Large_ceramic_bottles_(Unsplash).jpg",
+   "photographer": "Jessica Ruscello jruscello",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "retail-banner-1-d-w480.webp",
+    "retail-banner-1-d-w960.webp",
+    "retail-banner-1-d-w1600.webp",
+    "retail-banner-1-m-w480.webp",
+    "retail-banner-1-m-w960.webp"
+   ]
+  },
+  {
+   "name": "retail-banner-2",
+   "source_title": "File:Plants on wooden shelf (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Plants_on_wooden_shelf_(Unsplash).jpg",
+   "photographer": "Anete Lūsiņa anete_lusina",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "retail-banner-2-d-w480.webp",
+    "retail-banner-2-d-w960.webp",
+    "retail-banner-2-d-w1600.webp",
+    "retail-banner-2-m-w480.webp",
+    "retail-banner-2-m-w960.webp"
+   ]
+  },
+  {
+   "name": "beauty-hero",
+   "source_title": "File:Focus-blossom-shot (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Focus-blossom-shot_(Unsplash).jpg",
+   "photographer": "kazuend kazuend",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "beauty-hero-d-w480.webp",
+    "beauty-hero-d-w960.webp",
+    "beauty-hero-d-w1600.webp",
+    "beauty-hero-m-w480.webp",
+    "beauty-hero-m-w960.webp"
+   ]
+  },
+  {
+   "name": "beauty-banner-1",
+   "source_title": "File:Meeru Island Resort and Spa, Maldives (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Meeru_Island_Resort_and_Spa,_Maldives_(Unsplash).jpg",
+   "photographer": "Syd Sujuaan sydsujuaan",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "beauty-banner-1-d-w480.webp",
+    "beauty-banner-1-d-w960.webp",
+    "beauty-banner-1-d-w1600.webp",
+    "beauty-banner-1-m-w480.webp",
+    "beauty-banner-1-m-w960.webp"
+   ]
+  },
+  {
+   "name": "beauty-banner-2",
+   "source_title": "File:Hand crafted soap (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Hand_crafted_soap_(Unsplash).jpg",
+   "photographer": "Kristina Balić daisyk9",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "beauty-banner-2-d-w480.webp",
+    "beauty-banner-2-d-w960.webp",
+    "beauty-banner-2-d-w1600.webp",
+    "beauty-banner-2-m-w480.webp",
+    "beauty-banner-2-m-w960.webp"
+   ]
+  },
+  {
+   "name": "services-hero",
+   "source_title": "File:Leather notebook (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Leather_notebook_(Unsplash).jpg",
+   "photographer": "Kelly Jean kellyjean",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "services-hero-d-w480.webp",
+    "services-hero-d-w960.webp",
+    "services-hero-d-w1600.webp",
+    "services-hero-m-w480.webp",
+    "services-hero-m-w960.webp"
+   ]
+  },
+  {
+   "name": "services-banner-1",
+   "source_title": "File:Neglected office plants (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Neglected_office_plants_(Unsplash).jpg",
+   "photographer": "Sam X samx",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "services-banner-1-d-w480.webp",
+    "services-banner-1-d-w960.webp",
+    "services-banner-1-d-w1600.webp",
+    "services-banner-1-m-w480.webp",
+    "services-banner-1-m-w960.webp"
+   ]
+  },
+  {
+   "name": "services-banner-2",
+   "source_title": "File:15A Hanover St interior (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:15A_Hanover_St_interior_(Unsplash).jpg",
+   "photographer": "Breather breather",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "services-banner-2-d-w480.webp",
+    "services-banner-2-d-w960.webp",
+    "services-banner-2-d-w1600.webp",
+    "services-banner-2-m-w480.webp",
+    "services-banner-2-m-w960.webp"
+   ]
+  },
+  {
+   "name": "fashion-hero",
+   "source_title": "File:Women's clothes store (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Women%27s_clothes_store_(Unsplash).jpg",
+   "photographer": "Hannah Morgan hannahmorgan7",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "fashion-hero-d-w480.webp",
+    "fashion-hero-d-w960.webp",
+    "fashion-hero-d-w1600.webp",
+    "fashion-hero-m-w480.webp",
+    "fashion-hero-m-w960.webp"
+   ]
+  },
+  {
+   "name": "fashion-banner-1",
+   "source_title": "File:Pink fabric (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Pink_fabric_(Unsplash).jpg",
+   "photographer": "Jazmin Quaynor jazminantoinette",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "fashion-banner-1-d-w480.webp",
+    "fashion-banner-1-d-w960.webp",
+    "fashion-banner-1-d-w1600.webp",
+    "fashion-banner-1-m-w480.webp",
+    "fashion-banner-1-m-w960.webp"
+   ]
+  },
+  {
+   "name": "fashion-banner-2",
+   "source_title": "File:Tortoise glasses (Unsplash).jpg",
+   "source_page": "https://commons.wikimedia.org/wiki/File:Tortoise_glasses_(Unsplash).jpg",
+   "photographer": "Keilidh Ewan keilidhewan",
+   "licence": "CC0",
+   "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "files": [
+    "fashion-banner-2-d-w480.webp",
+    "fashion-banner-2-d-w960.webp",
+    "fashion-banner-2-d-w1600.webp",
+    "fashion-banner-2-m-w480.webp",
+    "fashion-banner-2-m-w960.webp"
+   ]
+  }
+ ]
+}

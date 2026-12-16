@@ -1,9 +1,15 @@
 /**
  * Sedra media: public delivery of images from R2, plus one narrow write path for profile photos.
  * Reads: GET/HEAD of allowed keys only; never lists.
+ * Platform theme photographs (media/platform/sedra-theme/) are written the same way, by the operator script only.
  * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext> (profile photos, at most 2 MB) and
  * /_ingest/media/<business>/uploads/<hash>.<ext> (merchant logos and product photos, at most 5 MB), only with
  * the backend's ingest token (UPLOAD_TOKEN secret), only image types (checked by magic bytes).
+ *
+ * Cost limits: no per-day request or byte ceiling here, on purpose. The Worker has no store of its own; a counter would
+ * need a new billable resource (KV, Durable Object) or an R2 write per request on the public read path. What bounds
+ * cost instead: long client cache lifetimes (cache-control below), the CPU limit
+ * (wrangler.jsonc), the per-file size caps above, token-only writes, and key allow-lists. Revisit with measured traffic.
  */
 export interface Env {
   MEDIA: R2Bucket
@@ -14,6 +20,12 @@ const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif
 const AVATAR = /^media\/avatars\/[a-z0-9_]{6,64}\/[a-f0-9]{16,64}\.(png|jpg|webp)$/
 // Media library: <sha>.<ext> (legacy), <sha>-o.<ext> (optimised original), <sha>-w480|960|1600.webp (responsive sizes).
 const MERCHANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/uploads\/[a-f0-9]{16,64}(-o|-w(480|960|1600))?\.(png|jpg|webp)$/
+// Responsive WebP sizes made next to imported catalog photos (scripts/optimise-catalog-images.ts). Only the sizes are
+// writable; the originals (products/<name>.<png|jpg>) can never be written or deleted through ingest.
+const PRODUCT_VARIANT = /^media\/[a-z0-9][a-z0-9-]{1,62}\/products\/[A-Za-z0-9_-]{1,120}-w(480|960|1600)\.webp$/
+// The Sedra theme's default photographs (platform-owned, uploaded by tools/media/upload-sedra-theme-photos.mjs):
+// media/platform/sedra-theme/<preset>-<hero|banner-1|banner-2>-<m|d>-w<480|960|1600>.webp. Only these keys, only WebP.
+const PLATFORM_THEME = /^media\/platform\/sedra-theme\/(retail|cafe|beauty|services|fashion)-(hero|banner-1|banner-2)-(m|d)-w(480|960|1600)\.webp$/
 const maxFor = (key: string) => (AVATAR.test(key) ? 2 * 1024 * 1024 : 5 * 1024 * 1024)
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" }
 
@@ -37,7 +49,7 @@ async function ingest(req: Request, env: Env, key: string): Promise<Response> {
   if (!env.UPLOAD_TOKEN || env.UPLOAD_TOKEN.length < 32) return new Response("Not found", { status: 404 })
   const auth = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? ""
   if (!(await safeEqual(auth, env.UPLOAD_TOKEN))) return new Response("Unauthorized", { status: 401 })
-  if (!(AVATAR.test(key) || MERCHANT.test(key)) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
+  if (!(AVATAR.test(key) || MERCHANT.test(key) || PRODUCT_VARIANT.test(key) || PLATFORM_THEME.test(key)) || key.includes("..")) return new Response("Key not allowed", { status: 400 })
   if (req.method === "DELETE") { await env.MEDIA.delete(key); return Response.json({ ok: true, deleted: key }) }
   if (req.method !== "PUT") return new Response("Method not allowed", { status: 405 })
   const len = Number(req.headers.get("content-length") ?? 0)
@@ -58,12 +70,24 @@ export default {
     const key = path
     if (key === "health") return Response.json({ service: "sedra-media", ok: true })
     if (!ALLOWED.test(key) || key.includes("..")) return new Response("Not found", { status: 404 })
-    const obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })
+    let obj = await env.MEDIA.get(key, { onlyIf: req.headers, range: req.headers })
+    let fallback = false
+    if (!obj && req.method === "GET" && PRODUCT_VARIANT.test(key)) {
+      // A catalog size that was not made yet: serve the original so a storefront srcset never shows a broken image.
+      // GET only: HEAD still answers 404, which is how the size script finds the sizes it must make.
+      const stem = key.replace(/-w(480|960|1600)\.webp$/, "")
+      for (const ext of ["jpg", "png", "jpeg", "JPG", "PNG", "JPEG"]) {
+        obj = await env.MEDIA.get(`${stem}.${ext}`, { onlyIf: req.headers, range: req.headers })
+        if (obj) { fallback = true; break }
+      }
+    }
     if (!obj) return new Response("Not found", { status: 404 })
     const headers = new Headers()
     obj.writeHttpMetadata(headers)
     headers.set("etag", obj.httpEtag)
-    headers.set("cache-control", "public, max-age=86400, stale-while-revalidate=604800")
+    // A fallback is cached briefly, so the real size takes over soon after it is made.
+    headers.set("cache-control", fallback ? "public, max-age=300" : "public, max-age=86400, stale-while-revalidate=604800")
+    if (fallback) headers.set("x-sedra-size-fallback", "original")
     headers.set("access-control-allow-origin", "*")
     headers.set("x-content-type-options", "nosniff")
     // SVGs are served with a locked-down CSP so embedded scripts can never run.

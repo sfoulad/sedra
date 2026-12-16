@@ -112,7 +112,7 @@ describe("BENEFIT", () => {
     for (const trandata of [ok, other, "zz", "00".repeat(32)]) answers.push(await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc", returned: { trandata } }))
     // Identical answers whether it decrypts, matches or not: no padding or matching oracle.
     for (const a of answers) expect(a).toEqual(answers[0])
-    expect(answers[0]).toMatchObject({ status: "pending", raw_status: "AWAITING_SERVER_CONFIRMATION" })
+    expect(answers[0]).toMatchObject({ status: "pending" })
     expect((await benefit.fetchStatus(creds, "sandbox", "payses3abc", { reference: "payses_3abc" })).status).toBe("pending")
   })
 })
@@ -133,24 +133,33 @@ describe("BENEFIT classic tranportal (payment_init)", () => {
     expect(plain.get("trackid")).toBe(r.provider_ref); expect(plain.get("udf1")).toBe("payses_01ABC"); expect(plain.get("id")).toBe("qatranportal01")
     expect(r.redirect_url).not.toContain("password=pw")
   })
-  it("captured, declined, cancelled, error text, forged and missing responses all stay pending until a server confirmation exists", async () => {
+  it("captured, declined, cancelled, error text, forged and missing browser responses change nothing: only the server inquiry decides", async () => {
     const r = (result: string) => enc(paramString([["paymentid", "1"], ["result", result], ["tranid", "T1"], ["trackid", "payses01ABC"], ["amt", "12.500"], ["udf1", "payses_01ABC"]]))
+    const bodies: string[] = []
+    ;(global as any).fetch = async (_u: string, init: any) => { bodies.push(init.body); return { status: 200, ok: true, text: async () => "<error_code_tag>IPAY0100263</error_code_tag><error_text>Transaction not found</error_text>" } }
+    const extra = { amount: 12.5, currency_code: "bhd" }
     const seen = new Set<string>()
-    for (const returned of [{ trandata: r("CAPTURED") }, { trandata: r("NOT CAPTURED") }, { trandata: r("CANCELED") }, { ErrorText: "IPAY0100114-Duplicate Record" }, { trandata: "00".repeat(32) }]) {
-      const s = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_01ABC", returned })
+    for (const returned of [{ trandata: r("CAPTURED") }, { trandata: r("NOT CAPTURED") }, { trandata: r("CANCELED") }, { ErrorText: "IPAY0100114-Duplicate Record" }, { trandata: "00".repeat(32) }, {}]) {
+      const s = await benefit.fetchStatus(creds, "sandbox", "payses01ABC", { reference: "payses_01ABC", returned, extra })
       seen.add(JSON.stringify(s))
     }
-    expect([...seen]).toEqual([JSON.stringify({ status: "pending", provider_ref: "payses01ABC", raw_status: "AWAITING_SERVER_CONFIRMATION" })])
-    expect((await benefit.fetchStatus(creds, "sandbox", "t1", { reference: "ref", returned: {} })).raw_status).toBe("NO_RESPONSE")
+    expect(seen.size).toBe(1)
+    expect(JSON.parse([...seen][0])).toMatchObject({ status: "pending", raw_status: "INQUIRY_NOT_FOUND" })
+    // The inquiry request never carries anything the browser sent.
+    expect(new Set(bodies).size).toBe(1)
+    expect(bodies[0]).not.toMatch(/CAPTURED|IPAY0100114/)
   })
   it("refuses refunds without a server-confirmed transaction (B5)", async () => {
     await expect(benefit.refund(creds, "sandbox", "payses01ABC", 1, "bhd", { reference: "payses_01ABC", refund_reference: "rf1" })).rejects.toThrow(/server-confirmed/)
   })
-  it("refuses checkout while server-side confirmation is pending (R2), without contacting BENEFIT", async () => {
+  it("checkout gates: sandbox open on the test host, live refused before contacting BENEFIT", async () => {
     let fetched = false
     ;(global as any).fetch = async () => { fetched = true; return { status: 200, ok: true, text: async () => "[]" } }
-    await expect(benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "sandbox", { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" })).rejects.toMatchObject({ reason: "benefit_server_confirmation_pending" })
+    const input = { reference: "payses_01ABC", amount: 1, currency: "bhd", return_url: "https://api.sedra.one/r" }
+    await expect(benefit.createCheckout({ ...creds, protocol: "hosted_json" }, "live", input)).rejects.toMatchObject({ reason: "benefit_live_not_approved" })
     expect(fetched).toBe(false)
+    const s = await benefit.createCheckout(creds, "sandbox", input)
+    expect(s.redirect_url.startsWith("https://www.test.benefit-gateway.bh/payment/PaymentHTTP.htm?param=paymentInit")).toBe(true)
   })
   it("ignores host overrides in production (B4)", async () => {
     const env = process.env.NODE_ENV

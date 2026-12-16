@@ -35,6 +35,19 @@ export async function listingStatus(c: C, tenantId: string, productIds: string[]
   return out
 }
 
+/**
+ * The one stock-attention definition (business overview, reports.inventory summary, specialist summaries): per
+ * VARIANT of a published product that tracks inventory, available quantity summed across this business's own
+ * locations (assemblies by required quantity); out = 0, low = 1..LOW_STOCK.
+ */
+export async function stockAttention(c: C, tenantId: string, productIds: string[]) {
+  const { data } = productIds.length ? await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product_variant", fields: ["id", "manage_inventory", "product.status"], filters: { product_id: productIds } }) : { data: [] }
+  const live = (data as any[]).filter((v) => v.manage_inventory && v.product?.status === "published")
+  const stock = await variantStock(c, tenantId, live.map((v) => v.id))
+  const states = live.map((v) => stockState(true, stock.get(v.id)))
+  return { basis: "variant" as const, variants_counted: live.length, out_of_stock: states.filter((s) => s === "out_of_stock").length, low_stock: states.filter((s) => s === "low_stock").length, low_stock_threshold: LOW_STOCK }
+}
+
 export function stockState(manage: boolean, qty: number | undefined) {
   if (!manage) return "not_tracked"
   const q = qty ?? 0

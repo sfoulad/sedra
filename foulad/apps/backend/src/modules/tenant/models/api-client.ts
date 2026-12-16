@@ -16,4 +16,7 @@ export const ApiClient = model.define("foulad_api_client", {
   last_used_at: model.dateTime().nullable(),
   expires_at: model.dateTime().nullable(),
   created_by: model.text().nullable(),
+  // Authoritative test-identity flag (QA credentials): set at issue time when the issuer is a test identity or every
+  // granted business is a test business. Their activity is QA activity, never production metrics.
+  test_identity: model.boolean().default(false),
 })

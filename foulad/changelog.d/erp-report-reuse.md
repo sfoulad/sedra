@@ -1,0 +1,1 @@
+Assets, budgets and instalments reuse ERP's live events and reports: fixed_assets, budget_vs_actual, cost_center_pl and payment_plans are readable through finance.erp_report, and orders.create accepts instalment terms sent to the books as order.invoiced payment_plan. No new ERP event.

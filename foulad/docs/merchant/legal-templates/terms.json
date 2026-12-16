@@ -1,0 +1,194 @@
+{
+  "slug": "terms",
+  "title": {
+    "en": "Terms and Conditions",
+    "ar": "الشروط والأحكام"
+  },
+  "seo": {
+    "title": {
+      "en": "Terms and Conditions",
+      "ar": "الشروط والأحكام"
+    },
+    "description": {
+      "en": "The terms that apply when you shop at {{trading_name}}.",
+      "ar": "الشروط التي تنطبق عند التسوق من {{trading_name}}."
+    }
+  },
+  "sections": [
+    {
+      "type": "text",
+      "title": {
+        "en": "About these terms",
+        "ar": "حول هذه الشروط"
+      },
+      "body": {
+        "en": "These terms apply when you browse this website or place an order with {{trading_name}}. Please read them before you order. By placing an order, you agree to these terms.\n\nLast updated: [EFFECTIVE DATE].",
+        "ar": "تنطبق هذه الشروط عند تصفحك هذا الموقع أو تقديمك طلبًا لدى {{trading_name}}. يُرجى قراءتها قبل الطلب، إذ يُعدّ تقديم الطلب موافقةً منك عليها.\n\nآخر تحديث: [EFFECTIVE DATE]."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Who we are",
+        "ar": "من نحن"
+      },
+      "body": {
+        "en": "This online store is operated by {{legal_name}}, registered in the Kingdom of Bahrain under commercial registration number {{cr_number}}, with its address at {{registered_address}}. VAT registration number: [VAT NUMBER, if registered].\n\n{{legal_name}} is the seller of every product on this website. In these terms, \"we\", \"us\" and \"our\" mean {{legal_name}}, and \"you\" means the customer.\n\nThis website runs on Sedra, a commerce platform that provides the technology for the store, checkout and order management. Sedra is not the seller and is not a party to your purchase.",
+        "ar": "يدير هذا المتجر الإلكتروني {{legal_name}}، المسجَّل في مملكة البحرين بموجب السجل التجاري رقم {{cr_number}}، وعنوانه {{registered_address}}. رقم التسجيل في ضريبة القيمة المضافة: [VAT NUMBER, if registered].\n\n{{legal_name}} هو البائع لجميع المنتجات المعروضة على هذا الموقع. ويُقصد بعبارات «نحن» و«لنا» و«لدينا» في هذه الشروط {{legal_name}}، ويُقصد بـ«أنت» العميل.\n\nيعمل هذا الموقع على منصة سيدرا للتجارة، التي توفّر التقنية اللازمة للمتجر وإتمام الطلبات وإدارتها. وسيدرا ليست البائع، وليست طرفًا في عملية الشراء."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Your account and signing in",
+        "ar": "حسابك وتسجيل الدخول"
+      },
+      "body": {
+        "en": "You need to sign in to place an order. You can sign in with your mobile number, using a one-time code we send you by text message, or with your Apple or Google account. If you do not have an account yet, one is created the first time you sign in.\n\nYour account is a Sedra customer account, so you can use the same sign-in at other stores that run on Sedra. Please keep access to your mobile number and to your Apple or Google account secure, and tell us if you think someone else has used your account. You are responsible for the accuracy of the contact and delivery details you give us.\n\nYour sign-in methods are linked to your account only when you prove both of them (for example by confirming the new method while signed in). We never merge accounts automatically. You stay signed in for up to 30 days after your last visit, and never longer than 90 days after you signed in.",
+        "ar": "يلزم تسجيل الدخول لتقديم الطلب. يمكنك تسجيل الدخول برقم هاتفك المحمول باستخدام رمز لمرة واحدة نرسله إليك في رسالة نصية، أو بحسابك في Apple أو Google. وإذا لم يكن لديك حساب بعد، يُنشأ لك حساب عند أول تسجيل دخول.\n\nحسابك هو حساب عميل في سيدرا، لذا يمكنك استخدام بيانات الدخول نفسها في المتاجر الأخرى التي تعمل على منصة سيدرا. يُرجى الحفاظ على أمان رقم هاتفك المحمول وحسابك في Apple أو Google، وإبلاغنا إذا اعتقدت أن شخصًا آخر استخدم حسابك. وأنت مسؤول عن صحة بيانات التواصل والتوصيل التي تقدّمها لنا.\n\nلا تُربط طرق تسجيل الدخول بحسابك إلا بعد إثبات ملكيتك لكل منها (كتأكيد الطريقة الجديدة وأنت مسجّل الدخول). ولا ندمج الحسابات تلقائيًا أبدًا. وتبقى مسجّل الدخول حتى 30 يومًا بعد آخر زيارة، وبما لا يزيد على 90 يومًا من تاريخ تسجيل دخولك."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Orders",
+        "ar": "الطلبات"
+      },
+      "body": {
+        "en": "When you place an order, you see an order confirmation with your order number. The confirmation means we have received your order; it does not yet guarantee that we can supply it.\n\nWe may decline or cancel an order, in whole or in part, for example if a product is out of stock, if a price or description was clearly wrong, if we cannot deliver to your address, or if we cannot reach you to confirm the order. If we cancel an order you have already paid for, we refund the amount you paid for the cancelled items.\n\nIf you want to change or cancel your order, contact us as soon as possible at {{contact_phone}} or {{contact_email}}. We can usually change an order only before it has been prepared for delivery or pickup.",
+        "ar": "عند تقديم طلبك، تظهر لك صفحة تأكيد الطلب مع رقمه. ويعني هذا التأكيد أننا استلمنا طلبك، ولا يعني بعدُ ضمان قدرتنا على تنفيذه.\n\nيحق لنا رفض الطلب أو إلغاؤه كليًا أو جزئيًا، ومن ذلك مثلًا نفاد المنتج من المخزون، أو وجود خطأ واضح في السعر أو الوصف، أو تعذّر التوصيل إلى عنوانك، أو تعذّر التواصل معك لتأكيد الطلب. وإذا ألغينا طلبًا سبق أن دفعت قيمته، رددنا إليك المبلغ المدفوع عن المنتجات الملغاة.\n\nإذا رغبت في تعديل طلبك أو إلغائه، فتواصل معنا في أقرب وقت على {{contact_phone}} أو {{contact_email}}. ولا يمكن عادةً تعديل الطلب إلا قبل تجهيزه للتوصيل أو الاستلام."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Prices, VAT and product information",
+        "ar": "الأسعار وضريبة القيمة المضافة وبيانات المنتجات"
+      },
+      "body": {
+        "en": "Prices are shown in Bahraini dinars (BHD). Delivery fees depend on the delivery option you choose and are shown at checkout before you place your order.\n\nIf {{legal_name}} is registered for VAT in the Kingdom of Bahrain, VAT is charged at the applicable rate and shown at checkout. If we are not registered for VAT, no VAT is charged.\n\nWe work to keep prices and product details accurate. If we find an error in the price of a product you have ordered, we will contact you before we process the order, and you may cancel it. Colours may look slightly different on your screen, and handmade or natural products may vary slightly.",
+        "ar": "تُعرض الأسعار بالدينار البحريني. وتختلف رسوم التوصيل بحسب خيار التوصيل الذي تختاره، وتظهر لك عند إتمام الطلب وقبل تأكيده.\n\nإذا كان {{legal_name}} مسجَّلًا في ضريبة القيمة المضافة في مملكة البحرين، تُحتسب الضريبة بالنسبة المعمول بها وتظهر عند إتمام الطلب. أما إذا لم نكن مسجَّلين، فلا تُحتسب أي ضريبة.\n\nنحرص على دقة الأسعار وبيانات المنتجات. وإذا تبيّن لنا خطأ في سعر منتج طلبته، تواصلنا معك قبل تنفيذ الطلب، ولك أن تلغيه. وقد تختلف الألوان قليلًا عمّا يظهر على شاشتك، وقد تتفاوت المنتجات اليدوية أو الطبيعية تفاوتًا بسيطًا."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Payment",
+        "ar": "الدفع"
+      },
+      "body": {
+        "en": "You can pay in cash on delivery or in cash at pickup, depending on how you choose to receive your order. Please have the amount ready when you receive it. Any other payment method we offer is shown at checkout.\n\nOnline payment by card or BENEFIT will be offered when available. It appears at checkout only once it is available.",
+        "ar": "يمكنك الدفع نقدًا عند التوصيل أو نقدًا عند الاستلام، بحسب الطريقة التي تختارها لتسلّم طلبك. ويُرجى تجهيز المبلغ عند التسليم. وتظهر عند إتمام الطلب أي طرق دفع أخرى نوفّرها.\n\nسيُتاح الدفع الإلكتروني بالبطاقة أو عبر بنفت (BENEFIT) عند توفّره، ولن يظهر عند إتمام الطلب إلا بعد إتاحته."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Delivery and pickup",
+        "ar": "التوصيل والاستلام"
+      },
+      "body": {
+        "en": "We deliver to [DELIVERY AREAS]. If pickup is offered at checkout, you can also collect your order from [PICKUP ADDRESS AND HOURS]. Delivery options, fees and estimated times are shown at checkout and described in our Delivery Policy at /pages/delivery.\n\nOwnership of the products, and responsibility for them, pass to you when they are handed to you or to the person who receives them at your address.",
+        "ar": "نوصل الطلبات إلى [DELIVERY AREAS]. وإذا كان الاستلام متاحًا عند إتمام الطلب، يمكنك أيضًا استلام طلبك من [PICKUP ADDRESS AND HOURS]. وتظهر خيارات التوصيل ورسومه ومواعيده التقديرية عند إتمام الطلب، وتجد تفاصيلها في سياسة التوصيل على الرابط /pages/delivery.\n\nتنتقل إليك ملكية المنتجات والمسؤولية عنها عند تسليمها إليك أو إلى من يستلمها في عنوانك."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Returns and refunds",
+        "ar": "الإرجاع والاسترداد"
+      },
+      "body": {
+        "en": "You can return products in line with our Returns and Refunds Policy at /pages/returns-refunds, which forms part of these terms. Nothing in these terms affects your rights under the consumer protection laws of the Kingdom of Bahrain.",
+        "ar": "يمكنك إرجاع المنتجات وفق سياسة الإرجاع والاسترداد المنشورة على الرابط /pages/returns-refunds، وهي جزء لا يتجزأ من هذه الشروط. ولا يمسّ أي بند في هذه الشروط بحقوقك المقررة بموجب قوانين حماية المستهلك في مملكة البحرين."
+      }
+    },
+    {
+      "type": "cta_band",
+      "style": {
+        "spacing": "compact"
+      },
+      "title": {
+        "en": "Returns and Refunds Policy",
+        "ar": "سياسة الإرجاع والاسترداد"
+      },
+      "text": {
+        "en": "Return window, condition of returned products and how refunds work.",
+        "ar": "مدة الإرجاع، وحالة المنتجات المرتجعة، وطريقة استرداد المبلغ."
+      },
+      "cta": {
+        "label": {
+          "en": "Read the policy",
+          "ar": "اقرأ السياسة"
+        },
+        "href": "/pages/returns-refunds"
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Liability",
+        "ar": "حدود المسؤولية"
+      },
+      "body": {
+        "en": "We are responsible for supplying products as described, and for any foreseeable loss that results from our breach of these terms or our negligence. We are not responsible for losses that were not foreseeable, for delays or failures caused by events outside our reasonable control, or for business losses. Nothing in these terms limits any liability that cannot be limited under the laws of the Kingdom of Bahrain.",
+        "ar": "نحن مسؤولون عن توريد المنتجات كما هي موصوفة، وعن أي ضرر متوقَّع ينتج عن إخلالنا بهذه الشروط أو عن إهمالنا. ولا نتحمّل المسؤولية عن الأضرار غير المتوقعة، أو عن التأخير أو الإخفاق الناتج عن ظروف خارجة عن سيطرتنا المعقولة، أو عن الخسائر التجارية. ولا يحدّ أي بند في هذه الشروط من مسؤولية لا يجوز تحديدها بموجب قوانين مملكة البحرين."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Use of this website",
+        "ar": "استخدام الموقع"
+      },
+      "body": {
+        "en": "Please do not misuse this website, for example by placing false orders, interfering with how it works or copying its content without our permission. Product images, texts and the store name belong to {{legal_name}} or its licensors.",
+        "ar": "يُرجى عدم إساءة استخدام هذا الموقع، كتقديم طلبات وهمية أو التدخل في عمله أو نسخ محتواه دون إذن منا. وتعود ملكية صور المنتجات ونصوصها واسم المتجر إلى {{legal_name}} أو إلى الجهات المرخِّصة له."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Privacy",
+        "ar": "الخصوصية"
+      },
+      "body": {
+        "en": "We handle your personal data as described in our Privacy Policy at /pages/privacy.",
+        "ar": "نتعامل مع بياناتك الشخصية وفق سياسة الخصوصية المنشورة على الرابط /pages/privacy."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Changes to these terms",
+        "ar": "تعديل الشروط"
+      },
+      "body": {
+        "en": "We may update these terms from time to time. The version published on this page when you place an order applies to that order.",
+        "ar": "قد نحدّث هذه الشروط من وقت لآخر، وتسري على كل طلب النسخة المنشورة في هذه الصفحة وقت تقديمه."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Governing law",
+        "ar": "القانون الواجب التطبيق"
+      },
+      "body": {
+        "en": "These terms are governed by the laws of the Kingdom of Bahrain. Any dispute that we cannot resolve together is subject to the jurisdiction of the competent courts of the Kingdom of Bahrain.",
+        "ar": "تخضع هذه الشروط لقوانين مملكة البحرين، وتختص المحاكم المختصة في مملكة البحرين بالنظر في أي نزاع يتعذّر علينا حلّه وديًا."
+      }
+    },
+    {
+      "type": "text",
+      "title": {
+        "en": "Contact us",
+        "ar": "تواصل معنا"
+      },
+      "body": {
+        "en": "{{legal_name}}\n{{registered_address}}\nPhone: {{contact_phone}}\nEmail: {{contact_email}}",
+        "ar": "{{legal_name}}\n{{registered_address}}\nالهاتف: {{contact_phone}}\nالبريد الإلكتروني: {{contact_email}}"
+      }
+    }
+  ]
+}

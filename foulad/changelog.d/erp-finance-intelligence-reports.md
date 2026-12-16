@@ -1,0 +1,3 @@
+# Accounting: six new ERP finance intelligence reports and list price on invoice lines
+
+`finance.erp_report` accepts `receivables_ageing`, `payables`, `commitments`, `customer_payment_behaviour`, `product_profitability` and `customer_profitability` (live in ERP since sedra-erp#58); the last three need a period. Figures are returned exactly as ERP computes them, as decimal strings; nothing is recomputed in Core and a business without a ledger still gets the explicit empty state. `order.invoiced` lines now carry `list_price` (net unit price before discount) where a promotion or discount applied, so ERP can compute discount given. A line without it means the discount is not recorded, never that none applied. Additive; no other contract changes.

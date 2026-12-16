@@ -3,37 +3,49 @@
   "name": "foulad-os-store",
   "main": "src/index.tsx",
   "compatibility_date": "2026-11-01",
+  // CPU time per request (cost control; measured median ~30 ms on 2026-12-11, so 50 would exceed at p99). Inherited by the foulad, market, sites and midad envs.
+  "limits": { "cpu_ms": 150 },
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   // Smart placement keeps the Worker near the Amsterdam API while the CDN edge stays near GCC shoppers.
   "placement": { "mode": "smart" },
   "vars": { "MEDUSA_URL": "http://localhost:9000", "PUBLISHABLE_KEY": "set-per-env" },
-  // Publishable keys are public by design (they only select a storefront sales channel).
+  // Publishable keys are public by design (they only select a storefront sales channel). FIREBASE_WEB_APP_ID and FIREBASE_APP_CHECK_SITE_KEY are public web
+  // configuration for the phone sign-in page (never secrets; App Check is not enforced). FIREBASE_WEB_API_KEY and FIREBASE_PROJECT_ID stay dashboard-supplied.
   "env": {
     "foulad": {
       "name": "foulad-os-store-foulad",
       "workers_dev": true,
       "routes": [{ "pattern": "foulad.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
     },
     "market": {
       "name": "foulad-os-store-market",
       "workers_dev": true,
       "routes": [{ "pattern": "market.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_b809ce6342458113b29745c05d571094f1203fd09563e64dce34959bc80b58ec" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_b809ce6342458113b29745c05d571094f1203fd09563e64dce34959bc80b58ec", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
     },
     "sites": {
       // Multi-business websites: the business is chosen by hostname (verified domains only).
       "name": "sedra-sites",
       "workers_dev": false,
+      // sites.sedra.one is the CNAME target merchants point their www hostname at (Cloudflare for SaaS). Traffic for each merchant
+      // custom hostname reaches this Worker through a per-hostname Workers route "<hostname>/*" on the sedra.one zone, which Core
+      // creates when the hostname is connected and deletes when it is released (lib/foulad/edge.ts, token permission "Workers
+      // Routes: Edit"). They are deliberately not declared here: a "*/*" route on the shared zone could capture sedra.one's own hosts,
+      // and a wrangler deploy must never overwrite routes Core manages. The fallback origin record is an owner step (docs/cloudflare-custom-domains.md).
       "routes": [{ "pattern": "sites.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "", "HOST_ROUTING": "1", "ROOT_HOST": "sedra.one" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "", "HOST_ROUTING": "1", "ROOT_HOST": "sedra.one", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
+      // Edge health probe (docs/storefront.md). Inert until the owner confirms; then uncomment, create the KV namespace,
+      // add "EDGE_PROBE": "1" to vars and the EDGE_HEALTH_TOKEN secret:
+      // "triggers": { "crons": ["*/5 * * * *"] },
+      // "kv_namespaces": [{ "binding": "EDGE_HEALTH", "id": "<namespace id>" }]
     },
     "midad": {
       "name": "foulad-os-store-midad",
       "workers_dev": true,
       "routes": [{ "pattern": "midad.sedra.one", "custom_domain": true }],
-      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e" }
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
     }
   }
 }

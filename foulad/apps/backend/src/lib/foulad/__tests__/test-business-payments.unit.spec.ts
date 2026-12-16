@@ -1,7 +1,7 @@
 jest.mock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({ listPayments: async () => [] }) }) }))
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
-import { assertNotTestLive, assertPaymentProviderAllowed, storefrontProviders } from "../merchant-payments"
+import { assertNotTestLive, assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, storefrontProviders } from "../merchant-payments"
 
 /** S4: test businesses are sandbox-only (account creation, storefront offer and payment sessions); real businesses are unaffected. */
 const TENANTS: Record<string, any> = {
@@ -46,8 +46,14 @@ describe("storefrontProviders", () => {
   it("a test business offers sandbox accounts only", async () => {
     expect((await storefrontProviders(container(accounts), "t_test")).map((p) => p.id)).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra"])
   })
-  it("a real business keeps all its enabled accounts", async () => {
-    expect((await storefrontProviders(container(accounts), "t_real")).map((p) => p.id)).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra", "pp_tap_sedra"])
+  it("a real business offers its live accounts only: no platform sandbox, no enabled sandbox accounts", async () => {
+    expect((await storefrontProviders(container(accounts), "t_real")).map((p) => p.id)).toEqual(["pp_tap_sedra"])
+    const sandboxOnly = [acc("t_real", "tap", "sandbox"), acc("t_real", "credimax", "sandbox"), acc("t_real", "benefit", "sandbox")]
+    expect(await storefrontProviders(container(sandboxOnly), "t_real")).toEqual([])
+  })
+  it("a test business keeps the platform sandbox and every enabled sandbox gateway", async () => {
+    const sandboxOnly = [acc("t_flag", "tap", "sandbox"), acc("t_flag", "credimax", "sandbox"), acc("t_flag", "benefit", "sandbox")]
+    expect((await storefrontProviders(container(sandboxOnly), "t_flag")).map((p) => p.id)).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra", "pp_credimax-sandbox_sedra", "pp_benefit-sandbox_sedra"])
   })
   it("fails closed (sandbox only) when the business cannot be read", async () => {
     expect((await storefrontProviders(container(accounts, { tenantError: true }), "t_real")).map((p) => p.id)).toEqual(["pp_sedra_sandbox", "pp_tap-sandbox_sedra"])
@@ -70,6 +76,30 @@ describe("payment sessions (assertPaymentProviderAllowed)", () => {
     const c = container([], { tenantError: true })
     expect(await failure(assertPaymentProviderAllowed(c, ["t_real"], "pp_tap_sedra"))).toEqual({ status: 503, reason: "tenant_unavailable", retryable: true })
     expect(await reason(assertPaymentProviderAllowed(c, ["t_real"], "pp_offline_sedra"))).toBeNull()
+  })
+})
+
+describe("sandbox payment sessions (assertSandboxProviderAllowed)", () => {
+  const SANDBOX = ["pp_sedra_sandbox", "pp_tap-sandbox_sedra", "pp_benefit-sandbox_sedra", "pp_credimax-sandbox_sedra"]
+  it("every sandbox-mode provider is recognised; live, offline and manual ones are not", () => {
+    for (const pid of SANDBOX) expect(isSandboxProvider(pid)).toBe(true)
+    for (const pid of ["pp_tap_sedra", "pp_benefit_sedra", "pp_credimax_sedra", "pp_offline_sedra", "pp_system_default"]) expect(isSandboxProvider(pid)).toBe(false)
+  })
+  it("a real business is refused every sandbox provider (403 sandbox_not_available_for_real_business)", async () => {
+    const c = container()
+    for (const pid of SANDBOX) expect(await failure(assertSandboxProviderAllowed(c, ["t_real"], pid))).toEqual({ status: 403, reason: "sandbox_not_available_for_real_business", retryable: false })
+  })
+  it("a cart with any real business is refused; test-only carts are allowed", async () => {
+    const c = container()
+    expect(await reason(assertSandboxProviderAllowed(c, ["t_test", "t_real"], "pp_sedra_sandbox"))).toBe("sandbox_not_available_for_real_business")
+    for (const pid of SANDBOX) expect(await reason(assertSandboxProviderAllowed(c, ["t_test", "t_flag"], pid))).toBeNull()
+  })
+  it("live, offline and manual providers are not this check's concern (live stays gated elsewhere)", async () => {
+    const c = container()
+    for (const pid of ["pp_tap_sedra", "pp_offline_sedra", "pp_system_default"]) expect(await reason(assertSandboxProviderAllowed(c, ["t_real"], pid))).toBeNull()
+  })
+  it("fails closed when the business cannot be read", async () => {
+    expect(await failure(assertSandboxProviderAllowed(container([], { tenantError: true }), ["t_test"], "pp_sedra_sandbox"))).toEqual({ status: 503, reason: "tenant_unavailable", retryable: true })
   })
 })
 
