@@ -107,7 +107,7 @@ function render(pathAndQuery, { cookie = "", lang } = {}) {
   })
 }
 const cookieFrom = (r) => r.setCookie.map((c) => c.split(";")[0]).join("; ")
-const textOf = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, " ")
+const textOf = (html) => html.replace(/<script[\s\S]*?<\/script\s*>|<style[\s\S]*?<\/style\s*>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ")
 const ldTypes = (html) => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].flatMap((m) => { try { const j = JSON.parse(m[1]); return [].concat(j["@graph"] ?? j) } catch { return [] } }).map((x) => x["@type"])
 
 console.log(`Storefront render acceptance against ${BASE}`)
