@@ -6,7 +6,7 @@ import { sweepAndReconcile } from "../lib/foulad/erp/sweep"
 /**
  * Catch-up sweep and reconciliation for the Core to ERP outbox (ADR 0021): re-enqueues source facts (orders, captures,
  * cancellations, returns, refunds, master data) whose subscriber enqueue failed, and compares applied rows with ERP's own
- * records. Off unless SEDRA_ERP_SYNC is set. Idempotent: a fact that has an outbox row is never touched.
+ * records. On by default (kill switch SEDRA_DISABLE_ERP_SYNC, feature-flags.ts). Idempotent: a fact that has an outbox row is never touched.
  */
 async function erpSweep(container: MedusaContainer) {
   if (!erpSyncEnabled()) return

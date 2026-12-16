@@ -45,6 +45,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
    */
   machineAccess?: boolean
   /**
+   * Role floor that applies only to non-user actors (AI assistants, integrations) on a capability that sets
+   * `machineAccess`: machines skip the `permission` check, so this role is their gate. People are unaffected (they
+   * need `minRole` and the permission). Refused with the same `tenant_forbidden` error as a failed `minRole` check.
+   */
+  machineMinRole?: Role
+  /**
    * Money actions AI may only *request*: for API clients the call creates an approval request (nothing changes);
    * when an authorized person approves it in the Sedra app it runs as that person, with that person's
    * permission check. People call it directly.
@@ -133,6 +139,7 @@ export function describeCapability(cap: Capability<any>) {
     ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
     ...(cap.permission ? { permission: cap.permission } : {}),
     ...(cap.machineAccess ? { machine_access: true } : {}),
+    ...(cap.machineAccess && cap.machineMinRole ? { machine_min_role: cap.machineMinRole } : {}),
     domain: cap.name.split(".")[0],
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
