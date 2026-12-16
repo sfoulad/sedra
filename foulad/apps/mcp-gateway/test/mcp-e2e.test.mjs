@@ -44,9 +44,9 @@ test("operator: discover, select business, manage product, query inventory, repo
   assert.ok(!names.includes("orders_refund"), "orders_refund must be hidden without payments:sensitive")
   assert.ok(tools.find((t) => t.name === "catalog_products_search").annotations.readOnlyHint)
 
-  // QA fixtures: operator is manager of qa-shop and viewer of noqat.
+  // QA fixtures: operator is manager of qa-shop and viewer of qa-market (permanent QA businesses only).
   const biz = parse(await c.callTool({ name: "tenants_list", arguments: {} }))
-  assert.deepEqual(biz.data.map((b) => b.handle).sort(), ["noqat", "qa-shop"])
+  assert.deepEqual(biz.data.map((b) => b.handle).sort(), ["qa-market", "qa-shop"])
 
   const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "qa-shop" } }))
   assert.equal(sel.data.selected, "qa-shop")
@@ -65,12 +65,12 @@ test("operator: discover, select business, manage product, query inventory, repo
 })
 
 test("unauthorized MCP operations are rejected", async () => {
-  // QA fixtures: isolation_readonly is a read-only viewer of arab-backup only.
+  // QA fixtures: isolation_readonly is a read-only viewer of qa-sedra-app-1 only (local seed).
   const c = await connect(S.api_clients.isolation_readonly.token)
   const cross = await c.callTool({ name: "catalog_products_search", arguments: { tenant: "qa-shop" } })
   assert.equal(cross.isError, true)
   assert.equal(parse(cross).error.code, "tenant_forbidden")
-  const write = await c.callTool({ name: "catalog_products_create", arguments: { tenant: "arab-backup", title: "x", variants: [{ price: 1 }], idempotency_key: "mcp-ro-write-1" } })
+  const write = await c.callTool({ name: "catalog_products_create", arguments: { tenant: "qa-sedra-app-1", title: "x", variants: [{ price: 1 }], idempotency_key: "mcp-ro-write-1" } })
   assert.equal(parse(write).error.code, "forbidden")
   const sel = parse(await c.callTool({ name: "select_business", arguments: { tenant: "qa-shop" } }))
   assert.equal(sel.ok, false)
@@ -78,7 +78,7 @@ test("unauthorized MCP operations are rejected", async () => {
 })
 
 test("sensitive MCP operations only create approval requests; refunds stay approval-gated", async () => {
-  // QA fixtures: finance is a manager of qa-shop and arab-backup with read scopes plus payments:sensitive.
+  // QA fixtures: finance is a manager of qa-shop and qa-sedra-app-1 with read scopes plus payments:sensitive.
   const c = await connect(S.api_clients.finance.token)
   const r = parse(await c.callTool({ name: "orders_list", arguments: { tenant: "qa-shop" } }))
   assert.equal(r.ok, true, JSON.stringify(r))

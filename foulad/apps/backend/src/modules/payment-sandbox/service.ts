@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { isLocalDevelopment, isProductionRuntime } from "../../lib/foulad/runtime-env"
 import {
   AbstractPaymentProvider,
   BigNumber,
@@ -56,10 +57,10 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
   }
 
   static validateOptions(options: Record<string, unknown>) {
-    if (process.env.NODE_ENV === "production" && !options?.webhookSecret) {
+    if (isProductionRuntime() && String(options?.webhookSecret ?? "").length < 32) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
-        "foulad-sandbox: webhookSecret is required in production"
+        "foulad-sandbox: webhookSecret (SANDBOX_PAYMENT_WEBHOOK_SECRET, 32+ characters) is required in production"
       )
     }
   }
@@ -78,6 +79,7 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
         amount: input.amount as any,
         currency_code: input.currency_code,
         scenario: (input.data as any)?.scenario ?? "success",
+        ...((input.data as any)?.capture === "manual" ? { capture: "manual" } : {}),
         refunded: 0,
         state: "initiated",
       },
@@ -99,16 +101,21 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
 
   async authorizePayment(input: AuthorizePaymentInput): Promise<AuthorizePaymentOutput> {
     const data = (input.data || {}) as Record<string, any>
+    const manual = data.capture === "manual"
     switch (data.scenario) {
       case "decline":
         return { status: PaymentSessionStatus.ERROR, data: { ...data, state: "declined", decline_code: "sandbox_declined" } }
       case "pending":
         if (data.state === "authorized_by_webhook") {
-          return { status: PaymentSessionStatus.AUTHORIZED, data }
+          return manual ? { status: PaymentSessionStatus.AUTHORIZED, data } : { status: PaymentSessionStatus.CAPTURED, data: { ...data, captured_at: new Date().toISOString() } }
         }
         return { status: PaymentSessionStatus.PENDING, data: { ...data, state: "awaiting_webhook" } }
       default:
-        return { status: PaymentSessionStatus.AUTHORIZED, data: { ...data, state: "authorized", authorized_at: new Date().toISOString() } }
+        // Like the merchant gateways' hosted checkouts (Tap, CrediMax, BENEFIT), a successful sandbox card payment is a
+        // purchase: captured at authorization, so the merchant sees it as paid. Flows that take the money later (a
+        // vending machine captures after dispensing) ask for capture: "manual" and stay authorized.
+        if (manual) return { status: PaymentSessionStatus.AUTHORIZED, data: { ...data, state: "authorized", authorized_at: new Date().toISOString() } }
+        return { status: PaymentSessionStatus.CAPTURED, data: { ...data, state: "captured", authorized_at: new Date().toISOString(), captured_at: new Date().toISOString() } }
     }
   }
 
@@ -178,7 +185,7 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
   }
 
   async getWebhookActionAndData(payload: ProviderWebhookPayload["payload"]): Promise<WebhookActionResult> {
-    const secret = this.options_.webhookSecret || (process.env.NODE_ENV !== "production" ? "dev-sandbox-webhook" : "")
+    const secret = this.options_.webhookSecret || (isLocalDevelopment() ? "dev-sandbox-webhook" : "")
     const sig = (payload.headers?.["x-foulad-sandbox-signature"] as string) || undefined
     if (!FouladSandboxPaymentProvider.verifySignature(secret, payload.rawData as any, sig)) {
       return { action: PaymentActions.FAILED, data: { session_id: "", amount: 0 } as any }

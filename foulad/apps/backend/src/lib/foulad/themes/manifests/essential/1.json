@@ -1,0 +1,110 @@
+{
+  "id": "essential",
+  "version": 1,
+  "name": {
+    "en": "Essential",
+    "ar": "أساسي"
+  },
+  "description": {
+    "en": "Small catalogue, fastest path to buy: your name, search and products on the first screen.",
+    "ar": "لكتالوج صغير وأسرع طريق للشراء: اسمك والبحث والمنتجات في الشاشة الأولى."
+  },
+  "layout": "grid",
+  "modules": [
+    "commerce.physical"
+  ],
+  "sections": [
+    "hero",
+    "announcement",
+    "product_collection",
+    "text",
+    "image_banner",
+    "locations",
+    "contact",
+    "faq",
+    "gallery",
+    "features",
+    "split",
+    "category_grid",
+    "testimonials",
+    "cta_band"
+  ],
+  "defaults": {
+    "colors": {
+      "primary": "#16181D",
+      "accent": "#0B6E4F",
+      "background": "#FFFFFF",
+      "surface": "#F4F5F6",
+      "text": "#16181D",
+      "muted": "#5B616B"
+    },
+    "radius": "6px",
+    "font_latin": "Instrument Sans",
+    "font_arabic": "IBM Plex Sans Arabic",
+    "button_style": "rounded",
+    "type_scale": "compact",
+    "motion": "none"
+  },
+  "variants": {
+    "header": "minimal",
+    "hero": "none",
+    "product_card": "compact",
+    "product_collection": "grid_2",
+    "category_grid": "chips",
+    "features": "inline",
+    "announcement": "slim"
+  },
+  "limits": {
+    "default_sections_max": 4,
+    "banner_max_height_mobile_px": 140,
+    "announcement_max_chars": 90,
+    "featured_max_products": 8,
+    "home_sections_max": 30
+  },
+  "starter_sections": [
+    {
+      "type": "product_collection",
+      "limit": 8,
+      "layout": "grid"
+    },
+    {
+      "type": "features",
+      "items": [
+        {
+          "icon": "delivery",
+          "title": {
+            "en": "Delivery",
+            "ar": "توصيل"
+          }
+        }
+      ]
+    },
+    {
+      "type": "category_grid",
+      "limit": 12
+    },
+    {
+      "type": "contact",
+      "anchor": "contact",
+      "title": {
+        "en": "Visit or contact us",
+        "ar": "زورونا أو تواصلوا معنا"
+      }
+    }
+  ],
+  "tags": {
+    "industries": [
+      "general_retail",
+      "electronics",
+      "bookstore",
+      "arts_crafts",
+      "home_garden"
+    ],
+    "collections": [
+      "new_releases",
+      "essentials"
+    ]
+  },
+  "min_storefront_variants": 2,
+  "released_at": "2026-12-08"
+}

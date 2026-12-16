@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
+import { nextOffsetCursor } from "./paging"
 
 /**
  * Payment reconciliation: compares what Sedra recorded for each gateway payment of a business with what the
@@ -9,15 +10,27 @@ import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
 type C = any
 const near = (a: number, b: number) => Math.abs(a - b) < 0.0005
 
-export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Date; limit: number }) {
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+/** Gateway payments of the business in the period, newest first: the rows reconcile() checks. */
+const GATEWAY_PAYMENTS = `from payment p
+      where p.deleted_at is null and p.provider_id like 'pp\\_%\\_sedra' escape '\\' and p.provider_id <> 'pp_sedra_sandbox'
+        and p.data->>'tenant_id' = ? and p.created_at >= ? and p.created_at < ?`
+
+/**
+ * Paged (additive): `offset` (from the opaque `cursor`) skips rows; `count` is every gateway payment in the period
+ * and `next_cursor` is null on the last page. `summary` covers the returned page. Without a cursor the first page is
+ * exactly what the endpoint returned before paging existed.
+ */
+export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Date; limit: number; offset?: number }) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const offset = o.offset ?? 0
+  const binds = [tenantId, o.from.toISOString(), o.to.toISOString()]
+  const [{ rows }, { rows: [cnt] }] = await Promise.all([pg.raw(
     `select p.id, p.provider_id, p.amount::text as amount, p.currency_code, p.data, p.created_at, p.canceled_at,
             coalesce((select sum(x.amount) from capture x where x.payment_id = p.id and x.deleted_at is null), 0)::text as captured,
             coalesce((select sum(r.amount) from refund r where r.payment_id = p.id and r.deleted_at is null and r.status <> 'failed'), 0)::text as refunded
-       from payment p
-      where p.deleted_at is null and p.provider_id like 'pp\\_%\\_sedra' escape '\\' and p.provider_id <> 'pp_sedra_sandbox'
-        and p.data->>'tenant_id' = ? and p.created_at >= ? and p.created_at < ?
-      order by p.created_at desc limit ?`, [tenantId, o.from.toISOString(), o.to.toISOString(), o.limit])
+        ${GATEWAY_PAYMENTS}
+      order by p.created_at desc, p.id desc limit ? offset ?`, [...binds, o.limit, offset]),
+    pg.raw(`select count(*)::int as n ${GATEWAY_PAYMENTS}`, binds)])
   const items: any[] = []
   for (const r of rows) {
     const d = r.data ?? {}
@@ -58,5 +71,7 @@ export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Dat
     description: "Each gateway payment compared with the provider's own records. Merchant money; never Sedra revenue. Sandbox payments are test data.",
     summary: { checked: items.length, matched: count("matched"), mismatched: count("mismatch"), provider_unavailable: count("provider_unavailable"), not_checkable: count("not_checkable") },
     items,
+    count: Number(cnt?.n ?? 0),
+    next_cursor: nextOffsetCursor(offset, rows.length, Number(cnt?.n ?? 0)),
   }
 }

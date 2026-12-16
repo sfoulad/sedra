@@ -1,0 +1,714 @@
+import crypto from "node:crypto"
+import { currencyDecimals } from "../money-precision"
+import { scheduleOf, termsOf, type PlanRow } from "./installments"
+import { isQuotationType, quotationContractViolation } from "./quotation-contract"
+
+/**
+ * Pure builders of the ERP events (sfoulad/sedra-erp endpoint/sedra_erp/events.py, PR #9 to #12, and adapter/
+ * sedra_erp_adapter.py). Deterministic event ids come from the source record, so re-emitting the same fact always yields
+ * the same id (ERP is idempotent on it):
+ *
+ *   order.invoiced     ord_<order id>:invoiced          payment.captured   pay_<payment id>:captured
+ *   order.cancelled    ord_<order id>:cancelled         order.returned     ret_<return id>:returned
+ *   payment.refunded   ref_<refund id>:refunded         deposit.received   pay_<payment id>:deposit
+ *   payout.settled     psp_<provider>_<reference>:settled                  chargeback.opened  cb_<dispute id>:opened
+ *   product.upserted   prd_<variant id>:v<n>            customer.upserted  cus_<customer id>:v<n>
+ *   profile.updated    prof_<erp business id>:v<n>
+ *
+ * Master data events carry a monotonic `version` (ERP applies only newer versions); the version and the content hash are
+ * kept in the outbox (see master.ts), so an unchanged record never emits again.
+ *
+ * Every builder returns the event exactly as ERP validates it (ERP rejects unknown fields with 422) and, separately,
+ * Core's own figures (`core`) kept in the outbox row for reconciliation. Money domain (docs/finance.md): only merchant
+ * sales are emitted; the ERP ledger is BHD only (anything else is refused with `unsupported_currency` and kept as a
+ * dead letter, never dropped). VAT is never recomputed here: lines carry the net price Core charged and Core's own tax
+ * figures stay in `core` (ERP applies its Bahrain template from the item tax class: see the contract page).
+ */
+export const invoicedEventId = (orderId: string) => `ord_${orderId}:invoiced`
+export const capturedEventId = (paymentId: string) => `pay_${paymentId}:captured`
+/**
+ * One event per capture. The first capture of a payment keeps the original id (`capturedEventId`, so rows emitted before
+ * per-capture ids stay valid); every later capture of the same payment has its own id and is posted as its own payment.
+ */
+export const captureEventId = (paymentId: string, captureId: string, first: boolean) => {
+  if (first) return capturedEventId(paymentId)
+  const id = `pay_${paymentId}:captured:${captureId}`
+  return id.length <= 96 ? id : `pay_${crypto.createHash("sha256").update(`${paymentId}:${captureId}`).digest("hex").slice(0, 40)}:captured`
+}
+export type CaptureRef = { id: string; amount: unknown; created_at?: unknown; first: boolean }
+
+/** The captures of a payment in a stable order (oldest first); the first one carries the original event id. */
+export function capturesOf(payment: any): any[] {
+  return [...(payment.captures ?? [])].sort((a, b) => (new Date(a.created_at ?? 0).getTime() || 0) - (new Date(b.created_at ?? 0).getTime() || 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")))
+}
+export const cancelledEventId = (orderId: string) => `ord_${orderId}:cancelled`
+export const returnedEventId = (returnId: string) => `ret_${returnId}:returned`
+export const refundedEventId = (refundId: string) => `ref_${refundId}:refunded`
+export const depositEventId = (paymentId: string) => `pay_${paymentId}:deposit`
+/** An unallocated customer receipt: a capture after the books started on an order placed before them (emit.ts enqueueAdvance). */
+export const advanceEventId = (paymentId: string, captureId: string) => {
+  const id = `pay_${paymentId}:advance:${captureId}`
+  return id.length <= 96 ? id : `pay_${crypto.createHash("sha256").update(`${paymentId}:${captureId}`).digest("hex").slice(0, 40)}:advance`
+}
+export const settledEventId = (provider: string, reference: string) => `psp_${provider}_${reference}:settled`
+export const chargebackEventId = (disputeId: string) => `cb_${disputeId}:opened`
+/** Expense events (docs/contracts/merchant-expenses.md): the first record, then per edit n (the expense revision after it) a reversal and a new record; a delete has its own reversal id. */
+export const expenseRecordedEventId = (expenseId: string) => `exp_${expenseId}:recorded`
+export const expenseReversedEventId = (expenseId: string, revision: number) => `exp_${expenseId}:rev${revision}`
+export const expenseReRecordedEventId = (expenseId: string, revision: number) => `exp_${expenseId}:rec${revision}`
+export const expenseDeletedEventId = (expenseId: string) => `exp_${expenseId}:deleted`
+export const productEventId = (variantId: string, version: number) => `prd_${variantId}:v${version}`
+export const customerEventId = (customerId: string, version: number) => `cus_${customerId}:v${version}`
+export const profileEventId = (erpBusinessId: string, version: number) => `prof_${erpBusinessId}:v${version}`
+
+export const ERP_LEDGER_CURRENCY = "bhd"
+export const WALKIN_KEY = "walkin"
+/** The item delivery charges are posted against (a non-stock service item sent as `product.upserted`). */
+export const DELIVERY_SKU = "SEDRA-DELIVERY"
+/** Provider groups ERP knows (events.py PSP_PROVIDERS / PROVIDERS). PSP receipts sit in a clearing account until payout.settled. */
+export const ERP_PSP_PROVIDERS = ["credimax", "benefit", "tap"] as const
+export type ErpPspProvider = (typeof ERP_PSP_PROVIDERS)[number]
+export type ErpProvider = ErpPspProvider | "cash" | "bank_transfer" | "other"
+
+/** `list_price` (optional): the net unit price before any discount, at least `price`. Sent only where a promotion or discount applied; absent means the discount is not recorded, never "no discount" (sedra-erp#58). */
+export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number }
+export type InvoicedEvent = {
+  type: "order.invoiced"; event_id: string; order_id: string; date: string
+  customer_id?: string; walkin_key?: string; customer_name: string | null
+  lines: AdapterLine[]
+  /** 2 to 12 instalments adding up to the invoice total (ERP payment_plan); only when the order has instalment terms. */
+  payment_plan?: PlanRow[]
+}
+/** Core's own figures for reconciliation (never sent). */
+export type InvoicedCore = { currency: string; vat_registered: boolean; item_subtotal: number; discount_total: number; item_tax_total: number; shipping_total: number; shipping_tax_total: number; total: number; expected_invoice_total: number }
+export type CapturedEvent = { type: "payment.captured"; event_id: string; order_id: string; date: string; amount: number; provider: ErpProvider }
+export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
+export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
+export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number }
+export type DepositEvent = { type: "deposit.received"; event_id: string; date: string; amount: number; customer_id?: string; walkin_key?: string; customer_name?: string }
+export type SettledEvent = { type: "payout.settled"; event_id: string; date: string; provider: ErpPspProvider; amount: number; reference?: string }
+export type ChargebackEvent = { type: "chargeback.opened"; event_id: string; order_id: string; date: string; provider: ErpPspProvider; amount: number; fee: number }
+export type ProductEvent = {
+  type: "product.upserted"; event_id: string; product_id: string; variant_id?: string | null; sku: string; version: number; name_en: string; name_ar?: string | null
+  uom: string; tax_class: "standard" | "zero" | "exempt"; accounting_category: string; is_stock_item: boolean; cost?: number | null
+}
+export type CustomerEvent = {
+  type: "customer.upserted"; event_id: string; customer_id: string; version: number; customer_type: "individual" | "company"; name_en: string; name_ar?: string | null
+  vat_number?: string | null; billing_address?: { line1: string; line2?: string | null; city: string; po_box?: string | null }
+}
+export type ErpProfile = {
+  names: { legal_en: string; legal_ar?: string | null; trading_en?: string | null; trading_ar?: string | null }; cr_number: string
+  vat: { registered: boolean; number?: string | null; rate: 10 }; country: "Bahrain"; currency: "BHD"; fiscal_year_start: string
+  address: { line1: string; line2?: string | null; city: string; po_box?: string | null }; phone?: string | null; email?: string | null; version: number
+}
+export type ProfileEvent = { type: "profile.updated"; event_id: string; profile: ErpProfile }
+
+export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input" | "marketplace_unsupported"
+export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
+
+export function roundMoney(v: unknown, currency: string): number {
+  const d = currencyDecimals(currency)
+  const n = Number(v ?? 0)
+  if (!Number.isFinite(n)) return NaN
+  // Round half away from zero on the decimal string to avoid binary float artefacts (1.0005 -> 1.001).
+  const f = 10 ** d
+  return Math.sign(n) * Math.round(Math.abs(n) * f + 1e-9) / f
+}
+
+/** The calendar date (YYYY-MM-DD) of an instant in the business's timezone. */
+export function localDate(at: Date | string, timeZone = "Asia/Bahrain"): string {
+  const d = at instanceof Date ? at : new Date(at)
+  const fmt = (tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+  try {
+    return fmt(timeZone)
+  } catch {
+    return fmt("Asia/Bahrain")
+  }
+}
+
+const num = (v: unknown) => Number(v ?? 0)
+const BHD = "bhd"
+export const isBhd = (c: unknown) => String(c ?? "").toLowerCase() === ERP_LEDGER_CURRENCY
+
+/** The sku a Core line is posted under: variant SKU, else variant id, else line id (the same rule product sync uses). */
+export const lineSku = (i: any) => String(i.variant_sku || i.variant_id || i.id)
+
+/**
+ * order.invoiced from a Medusa order (query.graph with ORDER_FIELDS). Each line's price is the net unit price before VAT
+ * and after discounts ((subtotal - discount_subtotal) / quantity, currency decimals). When the rounded unit price times
+ * the quantity does not give the line's net amount, the last unit carries the difference as a second line of the same
+ * sku (a few fils at most), so the invoice net equals Core's. Delivery is a line of the service item DELIVERY_SKU.
+ */
+export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatRegistered: boolean }): Built<InvoicedEvent, InvoicedCore> {
+  const cur = String(order.currency_code ?? "").toLowerCase()
+  if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
+  const items: any[] = (order.items ?? []).filter((i: any) => num(i.quantity) > 0)
+  if (!items.length) return { ok: false, reason: "no_lines" }
+  const lines: AdapterLine[] = []
+  let discount = 0
+  let net = 0
+  for (const i of items) {
+    const qty = num(i.quantity)
+    const itemDiscount = i.discount_subtotal !== undefined && i.discount_subtotal !== null
+      ? num(i.discount_subtotal)
+      : (i.adjustments ?? []).reduce((s: number, a: any) => s + num(a.amount), 0)
+    discount += itemDiscount
+    const lineNet = roundMoney(num(i.subtotal) - itemDiscount, cur)
+    const price = roundMoney(lineNet / qty, cur)
+    if (!Number.isFinite(price) || price < 0 || !Number.isFinite(lineNet)) return { ok: false, reason: "invalid_amount" }
+    net += lineNet
+    const sku = lineSku(i)
+    const residue = roundMoney(lineNet - price * qty, cur)
+    const list = itemDiscount > 0 ? roundMoney(num(i.subtotal) / qty, cur) : undefined
+    const withList = (p: number): AdapterLine => (list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p })
+    if (residue !== 0 && Number.isInteger(qty) && qty >= 2 && price + residue >= 0) {
+      lines.push({ ...withList(price), qty: qty - 1 }, { ...withList(roundMoney(price + residue, cur)), qty: 1 })
+    } else {
+      lines.push({ ...withList(price), qty })
+    }
+  }
+  let shippingNet = 0
+  let shippingTax = 0
+  for (const m of order.shipping_methods ?? []) {
+    const gross = m.subtotal !== undefined && m.subtotal !== null ? num(m.subtotal) : num(m.amount)
+    const net1 = roundMoney(gross - num(m.discount_subtotal), cur)
+    if (!Number.isFinite(net1) || net1 < 0) return { ok: false, reason: "invalid_amount" }
+    shippingNet += net1
+    shippingTax += num(m.tax_total)
+  }
+  shippingNet = roundMoney(shippingNet, cur)
+  if (shippingNet > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: shippingNet })
+  const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
+  const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
+  const shippingTaxR = roundMoney(shippingTax, cur)
+  const date = localDate(order.created_at, opts.timeZone)
+  const expectedTotal = roundMoney(net + shippingNet + itemTax + shippingTaxR, cur)
+  const terms = termsOf(order.metadata)
+  const billToBusiness = !!order.customer_id && order.metadata?.bill_to === "business" && businessPartyEnabled()
+  return {
+    ok: true,
+    event: {
+      type: "order.invoiced",
+      event_id: invoicedEventId(order.id),
+      order_id: order.id,
+      date,
+      ...(order.customer_id ? { customer_id: billToBusiness ? businessPartyId(String(order.customer_id)) : String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
+      customer_name: order.customer_id ? (billToBusiness ? clean(order.metadata?.bill_to_name, 140) || name.slice(0, 140) || null : name.slice(0, 140) || null) : "Walk-in customer",
+      lines,
+      ...(terms && expectedTotal > 0 ? { payment_plan: scheduleOf(terms, date, expectedTotal, cur) } : {}),
+    },
+    core: {
+      currency: cur,
+      vat_registered: opts.vatRegistered,
+      item_subtotal: roundMoney(items.reduce((s, i) => s + num(i.subtotal), 0), cur),
+      discount_total: roundMoney(discount, cur),
+      item_tax_total: itemTax,
+      shipping_total: shippingNet,
+      shipping_tax_total: shippingTaxR,
+      total: roundMoney(order.total ?? order.summary?.current_order_total ?? 0, cur),
+      // What the ERP invoice should come to if it carries Core's net figures and Core's tax (reconciliation reference).
+      expected_invoice_total: expectedTotal,
+    },
+  }
+}
+
+/** The ERP provider group of a Medusa payment provider id (and, for offline payments, the recorded method). */
+export function providerOf(providerId: unknown, offlineMethod?: string | null): ErpProvider {
+  const p = String(providerId ?? "").toLowerCase()
+  if (/(^|[_-])tap([_-]|$)/.test(p)) return "tap"
+  if (p.includes("benefit")) return "benefit"
+  if (p.includes("credimax")) return "credimax"
+  const m = String(offlineMethod ?? "")
+  if (m === "bank_transfer") return "bank_transfer"
+  if (m.startsWith("cash")) return "cash"
+  return "other"
+}
+
+/** payment.captured from a Medusa payment with its captures. amount = the captured sum (currency decimals). */
+export function buildCapturedEvent(payment: any, orderId: string, opts: { timeZone?: string; offlineMethod?: string | null; capture?: CaptureRef }): Built<CapturedEvent, { currency: string; provider_id: string | null }> {
+  const cur = String(payment.currency_code ?? "").toLowerCase()
+  if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
+  // With `capture`, the event is that one capture (its own id and amount); without it, the captured sum under the original id.
+  const cap = opts.capture
+  const amount = cap ? roundMoney(num(cap.amount), cur) : capturedSum(payment, cur)
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
+  return {
+    ok: true,
+    event: { type: "payment.captured", event_id: cap ? captureEventId(payment.id, cap.id, cap.first) : capturedEventId(payment.id), order_id: orderId, date: localDate(cap?.created_at ?? capturedAt(payment), opts.timeZone), amount, provider: providerOf(payment.provider_id, opts.offlineMethod) },
+    core: { currency: cur, provider_id: payment.provider_id ?? null },
+  }
+}
+
+function capturedSum(payment: any, cur: string) {
+  const caps: any[] = payment.captures ?? []
+  return roundMoney(caps.length ? caps.reduce((s, c) => s + num(c.amount), 0) : num(payment.amount), cur)
+}
+const capturedAt = (payment: any) => payment.captured_at ?? (payment.captures ?? []).map((c: any) => c.created_at).filter(Boolean).sort().pop() ?? new Date()
+
+/** deposit.received: a captured payment that settles a booking (no order, so no invoice yet): a customer advance in ERP. */
+export function buildDepositEvent(payment: any, booking: { customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
+  const cur = String(payment.currency_code ?? "").toLowerCase()
+  if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
+  const amount = capturedSum(payment, cur)
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
+  const name = String(booking.customer_name ?? "").trim().slice(0, 140)
+  return {
+    ok: true,
+    event: {
+      type: "deposit.received", event_id: depositEventId(payment.id), date: localDate(capturedAt(payment), opts.timeZone), amount,
+      ...(booking.customer_id ? { customer_id: String(booking.customer_id) } : { walkin_key: WALKIN_KEY }),
+      customer_name: booking.customer_id ? name || undefined : "Walk-in customer",
+    },
+    core: { currency: cur, provider_id: payment.provider_id ?? null },
+  }
+}
+
+/** order.cancelled: a full credit note for what is still returnable (ERP never edits or cancels an issued invoice). */
+export function buildCancelledEvent(order: { id: string; currency_code?: string; canceled_at?: string | Date | null }, opts: { timeZone?: string }): Built<CancelledEvent> {
+  if (!isBhd(order.currency_code)) return { ok: false, reason: "unsupported_currency" }
+  return { ok: true, event: { type: "order.cancelled", event_id: cancelledEventId(order.id), order_id: order.id, date: localDate(order.canceled_at ?? new Date(), opts.timeZone) }, core: undefined }
+}
+
+/** order.returned: the received return lines (sku, qty), merged per sku (ERP refuses a duplicate sku). */
+export function buildReturnedEvent(order: any, ret: any, opts: { timeZone?: string }): Built<ReturnedEvent> {
+  if (!isBhd(order.currency_code)) return { ok: false, reason: "unsupported_currency" }
+  const bySku = new Map<string, number>()
+  const itemOf = new Map<string, any>((order.items ?? []).map((i: any) => [String(i.id), i]))
+  for (const ri of ret.items ?? []) {
+    const item = itemOf.get(String(ri.item_id))
+    const qty = num(ri.received_quantity ?? ri.quantity)
+    if (!item || !(qty > 0)) continue
+    const sku = lineSku(item)
+    bySku.set(sku, (bySku.get(sku) ?? 0) + qty)
+  }
+  if (!bySku.size) return { ok: false, reason: "no_lines" }
+  return {
+    ok: true,
+    event: { type: "order.returned", event_id: returnedEventId(ret.id), order_id: order.id, date: localDate(ret.received_at ?? ret.updated_at ?? new Date(), opts.timeZone), lines: [...bySku].map(([sku, qty]) => ({ sku, qty })) },
+    core: undefined,
+  }
+}
+
+/** payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide). */
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string }): Built<RefundedEvent> {
+  if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
+  const amount = roundMoney(refund.amount, BHD)
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
+  return { ok: true, event: { type: "payment.refunded", event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }, core: undefined }
+}
+
+/** payout.settled: the provider paid its net into the bank. `reference` is the provider's own settlement or batch id. */
+export function buildSettledEvent(s: { provider: string; reference: string; amount: unknown; settled_at: string | Date; currency?: unknown }, opts: { timeZone?: string }): Built<SettledEvent> {
+  if (!isBhd(s.currency ?? BHD)) return { ok: false, reason: "unsupported_currency" }
+  if (!(ERP_PSP_PROVIDERS as readonly string[]).includes(s.provider) || !/^[A-Za-z0-9_.:@-]{1,64}$/.test(s.reference)) return { ok: false, reason: "invalid_input" }
+  const amount = roundMoney(s.amount, BHD)
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
+  return { ok: true, event: { type: "payout.settled", event_id: settledEventId(s.provider, s.reference), date: localDate(s.settled_at, opts.timeZone), provider: s.provider as ErpPspProvider, amount, reference: s.reference }, core: undefined }
+}
+
+/** chargeback.opened: the provider took a disputed payment back (amount plus its fee). */
+export function buildChargebackEvent(d: { id: string; order_id: string; provider: string; amount: unknown; fee?: unknown; opened_at: string | Date; currency?: unknown }, opts: { timeZone?: string }): Built<ChargebackEvent> {
+  if (!isBhd(d.currency ?? BHD)) return { ok: false, reason: "unsupported_currency" }
+  if (!(ERP_PSP_PROVIDERS as readonly string[]).includes(d.provider)) return { ok: false, reason: "invalid_input" }
+  const amount = roundMoney(d.amount, BHD)
+  const fee = roundMoney(d.fee ?? 0, BHD)
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(fee) || fee < 0) return { ok: false, reason: "invalid_amount" }
+  return { ok: true, event: { type: "chargeback.opened", event_id: chargebackEventId(d.id), order_id: d.order_id, date: localDate(d.opened_at, opts.timeZone), provider: d.provider as ErpPspProvider, amount, fee }, core: undefined }
+}
+
+/* ------------------------------------------------------------------ master data */
+
+const clean = (v: unknown, max: number) => {
+  const s = String(v ?? "").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim()
+  return s.slice(0, max)
+}
+
+/** product.upserted for one variant. Core has no per-product tax exemption today, so the class is "standard" (ERP applies VAT only when the business is VAT registered). */
+export function buildProductEvent(product: any, variant: any, version: number): Built<ProductEvent> {
+  const sku = String(variant?.sku || variant?.id || "").trim()
+  if (!sku || sku.length > 64 || !/^[A-Za-z0-9_.:@-]{1,64}$/.test(String(product?.id ?? ""))) return { ok: false, reason: "invalid_input" }
+  const vTitle = clean(variant.title, 80)
+  const base = clean(product.title, 140)
+  if (!base) return { ok: false, reason: "invalid_input" }
+  const nameEn = (vTitle && !/^default( variant)?$/i.test(vTitle) && vTitle !== base ? `${base} - ${vTitle}` : base).slice(0, 140)
+  if (!nameEn) return { ok: false, reason: "invalid_input" }
+  const category = clean((product.categories ?? [])[0]?.name, 80).replace(/[<>"\\]/g, "") || "Products"
+  const nameAr = clean(product.metadata?.title_ar, 140)
+  return {
+    ok: true,
+    event: {
+      type: "product.upserted", event_id: productEventId(variant.id, version), product_id: String(product.id), variant_id: variant.id ? String(variant.id) : null, sku, version,
+      name_en: nameEn, name_ar: nameAr || null, uom: "Nos", tax_class: "standard", accounting_category: category, is_stock_item: variant.manage_inventory === true, cost: null,
+    },
+    core: undefined,
+  }
+}
+
+/** The delivery service item (one per business, sent once as master data; sku DELIVERY_SKU). */
+export function buildDeliveryItemEvent(version: number): ProductEvent {
+  return { type: "product.upserted", event_id: productEventId("delivery", version), product_id: "delivery", variant_id: null, sku: DELIVERY_SKU, version, name_en: "Delivery", name_ar: "التوصيل", uom: "Nos", tax_class: "standard", accounting_category: "Services", is_stock_item: false, cost: null }
+}
+
+const VAT_NUMBER_ERP = /^[0-9]{8,20}$/
+
+/**
+ * Business party (customer classification, owner decision 2026-12-10). A customer who also trades as a business has a second,
+ * separate accounting party for the company (customer_id "<id>:biz", type company). The personal party is never retyped and
+ * keeps all of its past invoices, so a person who represents a company never has personal transactions moved to it. An order is
+ * billed to the company only when it carries metadata.bill_to = "business". Off until ERP confirms the contract
+ * (SEDRA_ERP_BUSINESS_PARTY=1): without it every invoice still goes to the personal party.
+ */
+export const businessPartyId = (customerId: string) => `${customerId}:biz`
+export const businessPartyEnabled = (env: NodeJS.ProcessEnv = process.env) => env.SEDRA_ERP_BUSINESS_PARTY === "1"
+
+/** customer.upserted for the company party, from the merchant's business profile on that customer. Nothing from shopper data. */
+export function buildBusinessPartyEvent(customerId: string, profile: any, version: number): Built<CustomerEvent> {
+  const id = businessPartyId(String(customerId ?? ""))
+  if (!/^[A-Za-z0-9_.:@-]{1,64}$/.test(id)) return { ok: false, reason: "invalid_input" }
+  const name = clean(profile?.company_name, 140)
+  if (!name) return { ok: false, reason: "invalid_input" }
+  const vat = String(profile?.vat_number ?? "").replace(/[\s-]/g, "")
+  const a = profile?.billing_address
+  const line1 = clean(a?.line1, 140), city = clean(a?.city, 140)
+  return {
+    ok: true,
+    event: {
+      type: "customer.upserted", event_id: customerEventId(id, version), customer_id: id, version, customer_type: "company", name_en: name,
+      name_ar: null, vat_number: VAT_NUMBER_ERP.test(vat) ? vat : null,
+      ...(line1 && city ? { billing_address: { line1, line2: clean(a.line2, 140) || null, city, po_box: clean(a.po_box, 140) || null } } : {}),
+    },
+    core: undefined,
+  }
+}
+
+/**
+ * customer.upserted. Data minimisation: name, type, VAT number (companies) and a billing address when the customer has a
+ * default billing one. No email, phone or other contact data is sent: ERP accepts them but accounting does not need them.
+ */
+export function buildCustomerEvent(customer: any, version: number): Built<CustomerEvent> {
+  const id = String(customer?.id ?? "")
+  if (!/^[A-Za-z0-9_.:@-]{1,64}$/.test(id)) return { ok: false, reason: "invalid_input" }
+  const company = clean(customer.company_name, 140)
+  const person = [customer.first_name, customer.last_name].map((s: any) => clean(s, 70)).filter(Boolean).join(" ")
+  const vat = String(customer.metadata?.vat_number ?? "").replace(/[\s-]/g, "")
+  const isCompany = !!company || VAT_NUMBER_ERP.test(vat)
+  const nameEn = (isCompany ? company || person : person) || `Customer ${id.slice(-6)}`
+  const nameAr = clean(customer.metadata?.name_ar, 140)
+  const bill = (customer.addresses ?? []).find((a: any) => a.is_default_billing) ?? null
+  const line1 = clean(bill?.address_1, 140)
+  const city = clean(bill?.city, 140)
+  return {
+    ok: true,
+    event: {
+      type: "customer.upserted", event_id: customerEventId(id, version), customer_id: id, version, customer_type: isCompany ? "company" : "individual", name_en: nameEn.slice(0, 140),
+      name_ar: nameAr || null, vat_number: VAT_NUMBER_ERP.test(vat) ? vat : null,
+      ...(line1 && city ? { billing_address: { line1, line2: clean(bill.address_2, 140) || null, city, po_box: clean(bill.postal_code, 140) || null } } : {}),
+    },
+    core: undefined,
+  }
+}
+
+/**
+ * The merchant profile snapshot ERP's profile.py validates. Core's profile has no structured city, no fiscal year and may
+ * lack the commercial registration number; an explicit `settings.erp_profile` override on the (test) business supplies
+ * what is missing. Nothing is invented: a business whose snapshot is incomplete is not provisioned and reports why.
+ */
+export type ProfileInput = {
+  tenant: { name: string; settings?: any }
+  vat: { registered: boolean; number: string | null }
+  names: { legal_en?: string | null; legal_ar?: string | null; trading_en?: string | null; trading_ar?: string | null }
+  cr_number?: string | null
+  address: { line1?: string | null; city?: string | null; po_box?: string | null }
+  phone?: string | null
+  email?: string | null
+}
+
+const stripNameChars = (v: unknown, max: number) => clean(v, max).replace(/[<>"'\\]/g, "")
+
+export function buildProfile(input: ProfileInput, version: number): { ok: true; profile: ErpProfile } | { ok: false; missing: string[] } {
+  const o = (input.tenant.settings?.erp_profile && typeof input.tenant.settings.erp_profile === "object" ? input.tenant.settings.erp_profile : {}) as Record<string, any>
+  const legalEn = stripNameChars(input.names.legal_en || input.names.trading_en || input.tenant.name, 140)
+  const cr = clean(o.cr_number ?? input.cr_number, 30)
+  const line1 = clean(o.address_line1 ?? input.address.line1, 140)
+  const city = clean(o.city ?? input.address.city, 140)
+  const missing: string[] = []
+  if (!legalEn) missing.push("names.legal_en")
+  if (!/^[A-Za-z0-9/-]{3,30}$/.test(cr)) missing.push("cr_number")
+  if (!line1) missing.push("address.line1")
+  if (!city) missing.push("address.city")
+  if (input.vat.registered && !VAT_NUMBER_ERP.test(String(input.vat.number ?? ""))) missing.push("vat.number")
+  if (missing.length) return { ok: false, missing }
+  const phone = clean(input.phone, 24)
+  const email = clean(input.email, 190)
+  return {
+    ok: true,
+    profile: {
+      names: { legal_en: legalEn, legal_ar: stripNameChars(input.names.legal_ar, 140) || null, trading_en: stripNameChars(input.names.trading_en, 140) || null, trading_ar: stripNameChars(input.names.trading_ar, 140) || null },
+      cr_number: cr,
+      vat: { registered: input.vat.registered, number: input.vat.registered ? input.vat.number : null, rate: 10 },
+      country: "Bahrain", currency: "BHD",
+      fiscal_year_start: [o.fiscal_year_start, input.tenant.settings?.accounting_setup?.fiscal_year_start].map(String).find((v) => /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(v)) ?? "01-01",
+      address: { line1, line2: null, city, po_box: clean(o.po_box ?? input.address.po_box, 140) || null },
+      phone: /^\+?[0-9 ()-]{6,24}$/.test(phone) ? phone : null,
+      email: /^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/.test(email) ? email : null,
+      version,
+    },
+  }
+}
+
+/** Stable JSON: keys sorted at every level so the hash does not depend on property order. */
+function canon(v: any): any {
+  if (Array.isArray(v)) return v.map(canon)
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canon(v[k])]))
+  return v
+}
+export const contentHash = (event: Record<string, unknown>) => {
+  const { event_id: _id, version: _v, ...rest } = event as any
+  if (rest.profile) rest.profile = { ...rest.profile, version: undefined }
+  return crypto.createHash("sha256").update(JSON.stringify(canon(rest))).digest("hex")
+}
+
+
+/* ------------------------------------------------------------------ the contract, mirrored */
+
+const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
+const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded"] as const
+export type ErpEventType = (typeof ERP_TYPES)[number]
+export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
+
+const ALLOWED: Record<ErpEventType, string[]> = {
+  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "payment_plan"],
+  "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
+  "order.returned": ["type", "event_id", "order_id", "date", "lines"],
+  "order.cancelled": ["type", "event_id", "order_id", "date"],
+  "payment.refunded": ["type", "event_id", "order_id", "date", "amount"],
+  "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference"],
+  "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
+  "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
+  "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
+  "profile.updated": ["type", "event_id", "profile"],
+  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat"],
+  "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
+  // sedra-erp docs/core-contracts/erp-expenses.md (supplier.upserted) and erp-purchasing-banking.md (returns and refunds), on ERP main; available once ERP posts "deployed".
+  "supplier.upserted": ["type", "event_id", "supplier_id", "version", "name_en", "name_ar", "vat_number", "commercial_registration", "billing_address", "email", "phone"],
+  "purchase.returned": ["type", "event_id", "date", "purchase_event_id", "lines", "reason"],
+  "purchase.refunded": ["type", "event_id", "date", "purchase_return_event_id", "amount", "paid_to"],
+  "bank.cleared": ["type", "event_id", "date", "items"],
+  "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
+  "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
+  "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
+  "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
+  "opening.receivable": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  "cost_center.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
+  "asset.acquired": ["type", "event_id", "date", "name", "category", "cost", "salvage_value", "useful_life_months", "paid_from", "cost_center"],
+  "budget.set": ["type", "event_id", "category", "year", "amount", "cost_center"],
+  // Legacy-compatible shape only (docs/core-contracts/erp-expenses.md in sedra-erp): the extended fields are not sent by Core, and a rate never is.
+  "expense.recorded": ["type", "event_id", "date", "category", "description", "amount", "vat_amount", "paid_from"],
+  "expense.reversed": ["type", "event_id", "date", "original_event_id", "reason"],
+}
+
+/** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
+export const ASSET_CATEGORIES = ["equipment", "furniture", "vehicle", "it", "other"] as const
+export const BUDGET_CATEGORIES = ["rent", "utilities", "salaries", "marketing", "supplies", "bank_fees", "other"] as const
+/** ERP's closed set of `expense.recorded` categories (the same seven as budgets). */
+export const ERP_EXPENSE_CATEGORIES = BUDGET_CATEGORIES
+
+/**
+ * A Core-side mirror of ERP's event validation (events.py): the first violated rule as `field: reason`, or null. An event
+ * that fails here would be a permanent 422 at ERP, so Core keeps it as a dead letter before sending it.
+ */
+export function erpContractViolation(ev: any): string | null {
+  if (!ev || typeof ev !== "object") return "event: object expected"
+  if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
+  const t = ev.type as ErpEventType
+  if (!ERP_TYPES.includes(t)) return "type: unsupported"
+  for (const k of Object.keys(ev)) if (!ALLOWED[t].includes(k)) return `${k}: unknown field`
+  if (typeof ev.event_id !== "string" || !ID_RE.test(ev.event_id)) return "event_id: invalid"
+  const money = (v: unknown, zero = false) => typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) && v <= 1e9 && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6
+  const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+  const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
+  if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
+  const DATELESS = ["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"]
+  if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
+  const party = () => {
+    const c = ev.customer_id, w = ev.walkin_key
+    if ((c === undefined || c === null) === (w === undefined || w === null)) return "customer_id/walkin_key: exactly one"
+    if (!SHORT_RE.test(String(c ?? w))) return "customer_id/walkin_key: invalid"
+    if (ev.customer_name != null && (typeof ev.customer_name !== "string" || ev.customer_name.length > 140)) return "customer_name: invalid"
+    return null
+  }
+  const skuLines = (withPrice: boolean) => {
+    if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 200) return "lines: 1 to 200 lines"
+    const seen = new Set<string>()
+    for (const [i, l] of ev.lines.entries()) {
+      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price"] : ["sku", "qty"]).includes(k))
+      if (!l || extra.length || typeof l.sku !== "string" || l.sku.length < 1 || l.sku.length > 64) return `lines[${i}]: invalid`
+      if (!money(l.qty) || l.qty > 1e6) return `lines[${i}].qty: invalid`
+      if (withPrice && !money(l.price, true)) return `lines[${i}].price: invalid`
+      if (withPrice && l.list_price !== undefined && (!money(l.list_price, true) || l.list_price < l.price)) return `lines[${i}].list_price: invalid`
+      if (!withPrice) {
+        if (seen.has(l.sku)) return "lines: duplicate sku"
+        seen.add(l.sku)
+      }
+    }
+    return null
+  }
+  const planViolation = (plan: unknown, invoiceDate: string) => {
+    if (plan === undefined) return null
+    if (!Array.isArray(plan) || plan.length < 2 || plan.length > 12) return "payment_plan: 2 to 12 instalments"
+    let last = invoiceDate
+    for (const [i, r] of plan.entries()) {
+      if (!r || Object.keys(r).sort().join() !== "amount,due_date") return `payment_plan[${i}]: due_date and amount`
+      if (!dateOk(r.due_date) || r.due_date < last || (i > 0 && r.due_date === last)) return `payment_plan[${i}].due_date: ascending and not before the invoice date`
+      if (!money(r.amount)) return `payment_plan[${i}].amount: invalid`
+      last = r.due_date
+    }
+    return null
+  }
+  switch (t) {
+    case "order.invoiced": return party() ?? skuLines(true) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.returned": return skuLines(false)
+    case "order.cancelled": return null
+    case "payment.captured":
+      if (!money(ev.amount)) return "amount: invalid"
+      if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
+      return null
+    case "payment.refunded": return money(ev.amount) ? null : "amount: invalid"
+    case "opening.receivable": return (money(ev.amount) ? null : "amount: invalid") ?? party()
+    case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
+    case "payout.settled":
+      if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"
+      return money(ev.amount) ? (ev.reference === undefined || SHORT_RE.test(String(ev.reference)) ? null : "reference: invalid") : "amount: invalid"
+    case "chargeback.opened":
+      if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"
+      return money(ev.amount) && money(ev.fee ?? 0, true) ? null : "amount: invalid"
+    case "customer.upserted":
+      if (!SHORT_RE.test(String(ev.customer_id ?? ""))) return "customer_id: invalid"
+      if (!["individual", "company"].includes(ev.customer_type)) return "customer_type: invalid"
+      if (!Number.isInteger(ev.version) || ev.version < 1) return "version: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en || ev.name_en.length > 140) return "name_en: required"
+      if (ev.vat_number && !VAT_NUMBER_ERP.test(ev.vat_number)) return "vat_number: invalid"
+      if (ev.billing_address && (!ev.billing_address.line1 || !ev.billing_address.city)) return "billing_address: line1 and city required"
+      return null
+    case "product.upserted":
+      if (!SHORT_RE.test(String(ev.product_id ?? "")) || !SHORT_RE.test(String(ev.sku ?? ""))) return "product_id/sku: invalid"
+      if (!["standard", "zero", "exempt"].includes(ev.tax_class)) return "tax_class: invalid"
+      if (!Number.isInteger(ev.version) || ev.version < 1) return "version: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en || ev.name_en.length > 140) return "name_en: required"
+      if (typeof ev.is_stock_item !== "boolean" || typeof ev.accounting_category !== "string" || !ev.accounting_category || /[<>"\\]/.test(ev.accounting_category)) return "is_stock_item/accounting_category: invalid"
+      return null
+    case "purchase.invoiced":
+      if (!SHORT_RE.test(String(ev.supplier_id ?? ""))) return "supplier_id: invalid"
+      if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
+      if (!SHORT_RE.test(String(ev.bill_no ?? ""))) return "bill_no: invalid"
+      if (ev.vat !== undefined && typeof ev.vat !== "boolean") return "vat: boolean"
+      return skuLines(true)
+    case "purchase.paid":
+      if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "supplier.upserted": {
+      if (!SHORT_RE.test(String(ev.supplier_id ?? ""))) return "supplier_id: invalid"
+      if (!Number.isInteger(ev.version) || ev.version < 1) return "version: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.name_ar != null && (typeof ev.name_ar !== "string" || ev.name_ar.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_ar))) return "name_ar: invalid"
+      if (ev.email != null && (typeof ev.email !== "string" || ev.email.length > 190 || !/^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$/.test(ev.email))) return "email: invalid"
+      if (ev.phone != null && (typeof ev.phone !== "string" || !/^\+?[0-9 ()-]{6,24}$/.test(ev.phone))) return "phone: invalid"
+      if (ev.vat_number != null && (typeof ev.vat_number !== "string" || !VAT_NUMBER_ERP.test(ev.vat_number))) return "vat_number: invalid"
+      if (ev.commercial_registration != null && (typeof ev.commercial_registration !== "string" || !/^[A-Za-z0-9/-]{3,30}$/.test(ev.commercial_registration))) return "commercial_registration: invalid"
+      const b = ev.billing_address
+      if (b != null) {
+        if (typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["line1", "line2", "city", "po_box"].includes(k))) return "billing_address: invalid"
+        for (const k of ["line1", "city"]) if (typeof b[k] !== "string" || !b[k].trim() || b[k].length > 140) return `billing_address.${k}: required`
+        for (const k of ["line2", "po_box"]) if (b[k] != null && (typeof b[k] !== "string" || b[k].length > 140)) return `billing_address.${k}: invalid`
+      }
+      return null
+    }
+    case "purchase.returned":
+      if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
+      if (ev.event_id.length > 90) return "event_id: at most 90 characters for a purchase return"
+      if (ev.reason != null && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
+      return skuLines(false)
+    case "purchase.refunded":
+      if (typeof ev.purchase_return_event_id !== "string" || !ID_RE.test(ev.purchase_return_event_id)) return "purchase_return_event_id: invalid"
+      if (ev.paid_to !== undefined && !["bank", "cash"].includes(ev.paid_to)) return "paid_to: bank or cash"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "bank.cleared":
+      if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
+      return null
+    case "department.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.parent_code !== undefined && (!CODE_RE.test(String(ev.parent_code)) || ev.parent_code === ev.code)) return "parent_code: invalid"
+      return null
+    case "cost_center.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 100 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"
+      if (ev.parent_code !== undefined && (!CODE_RE.test(String(ev.parent_code)) || ev.parent_code === ev.code)) return "parent_code: invalid"
+      return null
+    case "asset.acquired": {
+      if (typeof ev.name !== "string" || !ev.name.trim() || ev.name.length > 140 || /[\u0000-\u001f<>]/.test(ev.name)) return "name: required"
+      if (!(ASSET_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!Number.isInteger(ev.useful_life_months) || ev.useful_life_months < 3 || ev.useful_life_months > 600) return "useful_life_months: 3 to 600"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (ev.cost_center !== undefined && !CODE_RE.test(String(ev.cost_center))) return "cost_center: invalid"
+      if (!money(ev.cost)) return "cost: invalid"
+      if (ev.salvage_value !== undefined && !money(ev.salvage_value, true)) return "salvage_value: invalid"
+      return (ev.salvage_value ?? 0) < ev.cost ? null : "salvage_value: must be below the cost"
+    }
+    case "expense.recorded":
+      if (!(ERP_EXPENSE_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!money(ev.amount)) return "amount: invalid"
+      if (ev.vat_amount !== undefined && (!money(ev.vat_amount) || ev.vat_amount >= ev.amount)) return "vat_amount: invalid"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (ev.description !== undefined && (typeof ev.description !== "string" || ev.description.length > 140 || /[\u0000-\u001f]/.test(ev.description))) return "description: invalid"
+      return null
+    case "expense.reversed":
+      if (typeof ev.original_event_id !== "string" || !ID_RE.test(ev.original_event_id)) return "original_event_id: invalid"
+      if (ev.reason !== undefined && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
+      return null
+    case "budget.set":
+      if (!(BUDGET_CATEGORIES as readonly string[]).includes(ev.category)) return "category: invalid"
+      if (!Number.isInteger(ev.year) || ev.year < 2000 || ev.year > 2100) return "year: 2000 to 2100"
+      if (ev.cost_center !== undefined && !CODE_RE.test(String(ev.cost_center))) return "cost_center: invalid"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "bank_account.upserted":
+      if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
+      for (const f of ["account_name", "bank_name"]) if (typeof ev[f] !== "string" || !ev[f].trim() || ev[f].length > 140 || /[\u0000-\u001f<>]/.test(ev[f])) return `${f}: required`
+      if (ev.iban !== undefined && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$/.test(String(ev.iban))) return "iban: invalid"
+      if (ev.account_number !== undefined && !/^[A-Za-z0-9 -]{4,34}$/.test(String(ev.account_number))) return "account_number: invalid"
+      if (ev.is_default !== undefined && typeof ev.is_default !== "boolean") return "is_default: boolean"
+      return null
+    case "bank.statement_imported": {
+      if (!CODE_RE.test(String(ev.bank_account_code ?? ""))) return "bank_account_code: invalid"
+      if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 500) return "lines: 1 to 500 lines"
+      for (const [i, l] of ev.lines.entries()) {
+        const extra = Object.keys(l ?? {}).filter((k) => !["date", "description", "reference", "deposit", "withdrawal"].includes(k))
+        if (!l || extra.length || !dateOk(l.date)) return `lines[${i}]: invalid`
+        if ((l.deposit === undefined) === (l.withdrawal === undefined)) return `lines[${i}]: exactly one of deposit or withdrawal`
+        if (!money(l.deposit ?? l.withdrawal)) return `lines[${i}]: amount invalid`
+        for (const f of ["description", "reference"]) if (l[f] !== undefined && (typeof l[f] !== "string" || l[f].length > 140 || /[\u0000-\u001f]/.test(l[f]))) return `lines[${i}].${f}: invalid`
+      }
+      return null
+    }
+    case "vat.period_closed":
+      if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
+      return typeof ev.return_reference === "string" && SHORT_RE.test(ev.return_reference) ? null : "return_reference: invalid"
+    case "profile.updated":
+      return ev.profile && typeof ev.profile === "object" && Number.isInteger(ev.profile.version) ? null : "profile: invalid"
+  }
+}
+
+/* ------------------------------------------------------------------ source field lists */
+
+export const ORDER_FIELDS = [
+  "id", "currency_code", "created_at", "canceled_at", "customer_id", "sales_channel_id", "total", "metadata",
+  "customer.first_name", "customer.last_name",
+  "items.id", "items.product_id", "items.quantity", "items.variant_id", "items.variant_sku", "items.subtotal", "items.discount_subtotal", "items.tax_total", "items.adjustments.amount",
+  "shipping_methods.amount", "shipping_methods.subtotal", "shipping_methods.discount_subtotal", "shipping_methods.tax_total",
+]
+
+export const PAYMENT_FIELDS = ["id", "amount", "currency_code", "provider_id", "captured_at", "payment_collection_id", "captures.id", "captures.amount", "captures.created_at", "captures.created_by"]

@@ -2,6 +2,7 @@ import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { FouladError } from "../errors"
 import { countryOf, getPolicy } from "./policy"
 import { kvIncr } from "./kv"
+import { isLocalDevelopment } from "../runtime-env"
 
 /**
  * Sedra Business Registry: provider-independent, on-demand lookups of official business registrations.
@@ -63,7 +64,10 @@ export interface RegistryProvider {
 }
 
 const providers = new Map<string, RegistryProvider>()
+/** Units charged per live call. A provider that does not declare its cost is treated as paid (fail closed). */
+const unitCostOf = (p: RegistryProvider) => p.unitCost ?? 1
 export function registerRegistryProvider(p: RegistryProvider) { providers.set(p.id, p) }
+export const registryProvider = (id: string) => providers.get(id)
 
 registerRegistryProvider({
   id: "bh_sijilat",
@@ -82,7 +86,7 @@ const TEST_FIXTURES: Record<string, Omit<RegistryRecord, "registration_number">[
     { branch_number: "2", name_en: "QA Multi Branch", name_ar: null, status: "active", status_label: "Active", registered_at: "2021-05-01", expires_at: "2027-05-01", legal_entity_type: "Individual Establishment", activities: [{ code: "4719", name: "Retail sale" }], address: "Muharraq", official_reference: "QA-9900003-2" },
   ],
 }
-const testRegistryEnabled = () => process.env.NODE_ENV !== "production" || process.env.SEDRA_TEST_REGISTRY === "1"
+const testRegistryEnabled = () => isLocalDevelopment() || process.env.SEDRA_TEST_REGISTRY === "1"
 registerRegistryProvider({
   id: "test_registry", name: "Sedra test registry (fictional data)", country: "bh", publicUrl: null, unitCost: 0,
   mode: () => "authorized_api",
@@ -195,7 +199,7 @@ async function chooseProvider(c: C, registryId: string): Promise<{ p: RegistryPr
     if (id === "manual") return { p, blocked }
     if (p.enabled && !p.enabled()) continue
     if (!p.fetchRegistration || p.mode() !== "authorized_api") continue
-    const cost = p.unitCost ?? 1
+    const cost = unitCostOf(p)
     if (cost > 0) {
       const u = await usage(c, id)
       if (pol.daily_limit <= 0 || u.today >= pol.daily_limit) { blocked.push(`${id}:daily_limit`); continue }
@@ -214,7 +218,7 @@ export async function registryUsage(c: C) {
     const u = await usage(c, p.id)
     let balance: number | null = null
     if (p.balance && (!p.enabled || p.enabled())) balance = await p.balance().catch(() => null)
-    out.push({ provider: p.id, name: p.name, enabled: p.enabled ? p.enabled() : p.mode() === "authorized_api", mode: p.mode(), unit_cost: p.unitCost ?? 0, live_calls_today: u.today, live_calls_this_month: u.this_month, units_this_month: u.this_month * (p.unitCost ?? 0), provider_balance: balance })
+    out.push({ provider: p.id, name: p.name, enabled: p.enabled ? p.enabled() : p.mode() === "authorized_api", mode: p.mode(), unit_cost: unitCostOf(p), live_calls_today: u.today, live_calls_this_month: u.this_month, units_this_month: u.this_month * unitCostOf(p), provider_balance: balance })
   }
   return { policy: pol, providers: out, note: "Cached results are not counted. Nothing buys credits or subscriptions automatically; a provider stops being used when its daily limit or monthly budget is reached." }
 }
@@ -233,7 +237,7 @@ const FOUND_TTL_MS = 24 * 3600e3, MISS_TTL_MS = 3600e3, FAIL_TTL_MS = 5 * 60e3
  * results. outcome: found | not_found | unavailable (registry error; try later or continue with manual review) |
  * manual_only (no authorized automated access: verify with documents).
  */
-export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean; live?: boolean } = {}): Promise<LookupResult> {
+export async function lookupRegistration(c: C, i: { country: string; licence_type: string; registration_number: string; branch_number?: string | null }, requestedBy: string | null, opts: { fresh?: boolean; live?: boolean; noPaid?: boolean } = {}): Promise<LookupResult> {
   const policy = await getPolicy(c)
   const country = countryOf(policy, i.country)
   if (!country) throw new FouladError("invalid_input", "This country is not supported", { reason: "country_not_supported" })
@@ -254,14 +258,19 @@ export async function lookupRegistration(c: C, i: { country: string; licence_typ
     return { outcome: "manual_only", records: [], source: { ...source, url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, ...(blocked.length ? { limited_by: blocked } : {}), message: "Automatic registry checks are not available for this registry yet. Your registration will be checked by the Sedra team from your certificate. You can view your record on the official registry website." }
   }
   const s = svc(c)
-  if (!opts.fresh) {
+  // Test identities and test businesses never consume paid provider units: cached results only, else manual review.
+  const noPaid = opts.noPaid === true && unitCostOf(p) > 0
+  if (!opts.fresh || noPaid) {
     const [hit] = await s.listRegistryLookups({ country_code: country.code, registration_number: reg, branch_number: branch, provider: p.id }, { take: 1, order: { fetched_at: "DESC" } })
     if (hit && new Date(hit.expires_at).getTime() > Date.now()) {
       return { outcome: hit.outcome, records: hit.result?.records ?? [], source, fetched_at: new Date(hit.fetched_at).toISOString(), cached: true, message: messageFor(hit.outcome) }
     }
   }
+  if (noPaid) {
+    return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["test_identity:no_paid_lookups"], message: "Test businesses are checked from cached registry results or manually; no paid registry lookup is made." } as any
+  }
   // Paid providers: live calls only when authorized (reviewer decisions, scheduled rechecks) unless policy opens them.
-  if ((p.unitCost ?? 0) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {
+  if (unitCostOf(p) > 0 && !opts.live && policy.registry_live_lookups !== "everyone") {
     return { outcome: "manual_only", records: [], source: { ...source, mode: "manual", url: officialRegistryUrl(lt.registry) ?? source.url }, fetched_at: new Date().toISOString(), cached: false, limited_by: ["live_lookups:reviewers_only"], message: "Your registration will be checked by the Sedra team during review. You can view your record on the official registry website." } as any
   }
   if (requestedBy && (await kvIncr(c, `sedra:registry:${requestedBy}`, 3600)) > 30) throw new FouladError("rate_limited", "Too many registry lookups. Try again later.", { reason: "registry_rate_limited", retry_after_ms: 3600e3 })

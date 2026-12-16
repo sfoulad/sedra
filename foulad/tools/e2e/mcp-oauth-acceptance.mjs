@@ -11,6 +11,8 @@ import crypto from "node:crypto"
 
 const GW = (process.env.GATEWAY || "http://127.0.0.1:8790").replace(/\/$/, "")
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
+// Writes (QA business, AI connections): non-local targets need ALLOW_DEMO_MUTATIONS=1.
+for (const t of [GW, BASE]) if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(t) && process.env.ALLOW_DEMO_MUTATIONS !== "1") { console.error(`Refusing to write against ${t} without ALLOW_DEMO_MUTATIONS=1`); process.exit(2) }
 const SECRET = process.env.DEV_AUTH_SECRET
 const SUPER = process.env.SUPERADMIN_EMAIL || "superadmin@foulad-os.test"
 const REDIRECT = "http://127.0.0.1:43123/callback"

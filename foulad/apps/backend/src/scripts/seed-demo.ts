@@ -9,15 +9,16 @@ import { provisionTenant, ensurePlatformBase } from "../lib/foulad/provision"
 import { registerDevice, reconcileStock } from "../lib/foulad/devices"
 import { actorFromUser } from "../lib/foulad/actor"
 import { generateSecret } from "../lib/foulad/keys"
-import { ALL_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
+import { GRANTABLE_SCOPES, READ_ONLY_SCOPES } from "../lib/foulad/authz"
 import { TENANT_MODULE } from "../modules/tenant"
 import { DEVICE_MODULE } from "../modules/device"
 import { DEMO_TENANTS, DEMO_MARKETPLACE, QA_MARKETPLACE, TEST_BUSINESS_HANDLES } from "./demo-data"
 import { MARKETPLACE_MODULE } from "../modules/marketplace"
 import { syncMarketplaceModule } from "../lib/foulad/business-modules"
 import { TenantScope } from "../lib/foulad/scope"
+import { isProductionRuntime } from "../lib/foulad/runtime-env"
 
-const isProd = process.env.NODE_ENV === "production"
+const isProd = isProductionRuntime()
 const MEDIA = (process.env.FOULAD_MEDIA_BASE_URL || "https://foulad-os-media.sameh-0d2.workers.dev").replace(/\/$/, "")
 const OUT = process.env.FOULAD_SEED_OUTPUT || ".seed-secrets.json"
 
@@ -39,6 +40,13 @@ async function ensureUser(container: any, email: string, password: string | unde
  * and replay-safe via idempotency keys).
  */
 export default async function seedDemo({ container }: ExecArgs) {
+  // Local development and CI only (owner decision 2026-11-30): the demo seed creates fixtures and credentials and must
+  // never run against production, where it could seat test data on real businesses. Fails closed (runtime-env.ts).
+  if (isProd) throw new Error("seed-demo is for local development and CI only; it refuses to run on a production runtime")
+  // And only against a database on this machine (as ci-platform-admin-session.ts): never a remote (production) database.
+  let dbHost = ""
+  try { dbHost = new URL(String(process.env.DATABASE_URL)).hostname } catch { dbHost = "" }
+  if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(dbHost)) throw new Error("seed-demo refuses to run: DATABASE_URL must be a database on this machine (localhost)")
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const tenants: any = container.resolve(TENANT_MODULE)
   const secrets: Record<string, any> = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {}
@@ -48,7 +56,6 @@ export default async function seedDemo({ container }: ExecArgs) {
   await ensurePlatformBase(container)
 
   const adminEmail = process.env.FOULAD_ADMIN_EMAIL || "platform-admin@foulad-os.local"
-  if (isProd && !process.env.FOULAD_ADMIN_PASSWORD) throw new Error("FOULAD_ADMIN_PASSWORD is required in production")
   const admin = await ensureUser(container, adminEmail, process.env.FOULAD_ADMIN_PASSWORD, "Platform Admin")
   if (admin.password) { secrets.platform_admin = { email: adminEmail, password: admin.password }; save() }
   if (!(await tenants.listPlatformAdmins({ user_id: admin.user.id })).length) await tenants.createPlatformAdmins({ user_id: admin.user.id })
@@ -119,15 +126,25 @@ export default async function seedDemo({ container }: ExecArgs) {
     secrets.api_clients = { ...(secrets.api_clients ?? {}), [key]: { id: client.id, name, token: s.token } }
     save()
   }
-  await ensureClient("operator", "QA operator (QA Shop + Noqat)", ALL_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"], ["noqat", "viewer"]])
-  await ensureClient("midad_readonly", "Midad read-only assistant", READ_ONLY_SCOPES, [["midad-store", "viewer"]])
-  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["arab-backup", "manager"]])
+  // QA credentials are seated on the permanent QA businesses only (qa-shop, qa-market, qa-sedra-app-1): Core refuses
+  // any other seat for a QA credential (qa-scope.ts). The QA marketplace is created below, so the operator's viewer
+  // seat there is added after it exists.
+  await ensureClient("operator", "QA operator (QA Shop + QA Marketplace viewer)", GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive"), [["qa-shop", "manager"]])
+  // Read-only key for the isolation partner (qa-sedra-app-1, a permanent QA business) used by the acceptance suite.
+  await ensureClient("isolation_readonly", "QA read-only assistant (isolation partner)", READ_ONLY_SCOPES, [["qa-sedra-app-1", "viewer"]])
+  await ensureClient("finance", "Finance assistant (refund proposals)", [...READ_ONLY_SCOPES, "payments:sensitive"], [["qa-shop", "manager"], ["qa-sedra-app-1", "manager"]])
 
-  // A merchant (non-platform) owner for Midad, used to verify admin isolation.
-  const midadOwner = await ensureUser(container, "owner@midad-store.demo", process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "Midad Owner")
-  if (midadOwner.password) { secrets.midad_owner = { email: "owner@midad-store.demo", password: midadOwner.password }; save() }
-  if (!(await tenants.listTenantMembers({ actor_type: "user", actor_id: midadOwner.user.id })).length) {
-    await tenants.createTenantMembers({ tenant_id: provisioned["midad-store"].tenant_id, actor_type: "user", actor_id: midadOwner.user.id, role: "owner" })
+  // No test account is seated on a business outside the permanent QA list: the former "Midad owner" test account
+  // (owner of midad-store, and of arab-backup on the suites' side) is gone. Admin isolation is checked with the
+  // dedicated QA owner of qa-sedra-app-1 below.
+  // The acceptance suite's isolation partner is qa-sedra-app-1 (a permanent QA business). Its owner is a dedicated QA
+  // identity, never a real business's owner: a person who owns a real business is never seated on a QA business.
+  const isolationPartner = provisioned["qa-sedra-app-1"]?.tenant_id
+  const partnerEmail = "owner@qa-sedra-app-1.example.com"
+  const partnerOwner = await ensureUser(container, partnerEmail, process.env.FOULAD_DEMO_MERCHANT_PASSWORD, "QA Partner Owner")
+  if (partnerOwner.password) { secrets.isolation_owner = { email: partnerEmail, password: partnerOwner.password }; save() }
+  if (isolationPartner && !(await tenants.listTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: partnerOwner.user.id })).length) {
+    await tenants.createTenantMembers({ tenant_id: isolationPartner, actor_type: "user", actor_id: partnerOwner.user.id, role: "owner" })
   }
 
   // Option (b): marketplaces with vendors. Vendor products are created BY the vendor accounts (exercises vendor scoping).
@@ -165,6 +182,15 @@ export default async function seedDemo({ container }: ExecArgs) {
         } }, { channel: "admin" })
         if (!r.ok) throw new Error(`vendor product ${p.handle}: ${JSON.stringify(r.error)}`)
       }
+    }
+  }
+
+  // The operator's second seat: viewer on the QA marketplace (insufficient-role checks), never on a real business.
+  {
+    const [op] = await tenants.listApiClients({ name: "QA operator (QA Shop + QA Marketplace viewer)" })
+    const mkt = provisioned[QA_MARKETPLACE.handle]?.tenant_id
+    if (op && mkt && !(await tenants.listTenantMembers({ tenant_id: mkt, actor_type: "api_client", actor_id: op.id })).length) {
+      await tenants.createTenantMembers({ tenant_id: mkt, actor_type: "api_client", actor_id: op.id, role: "viewer" })
     }
   }
 

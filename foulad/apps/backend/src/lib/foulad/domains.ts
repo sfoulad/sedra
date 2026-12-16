@@ -47,7 +47,7 @@ const MSG: Record<DomainState, { en: string; ar: string; severity: Status["sever
   preview: { en: "Preview address (not a public domain)", ar: "عنوان معاينة", severity: "none", action: null },
   unconfigured: { en: "Domain added but not set up yet", ar: "تمت إضافة النطاق ولم يُضبط بعد", severity: "info", action: "Follow the DNS instructions, then run a check" },
   pending_verification: { en: "Waiting for DNS verification", ar: "بانتظار التحقق من DNS", severity: "info", action: "Add the TXT and CNAME records shown in the domain instructions, then run a check" },
-  dns_failure: { en: "Domain does not point to Sedra", ar: "النطاق لا يشير إلى سدرة", severity: "warning", action: "Check the DNS records at the domain registrar" },
+  dns_failure: { en: "Domain does not point to Sedra", ar: "النطاق لا يشير إلى سيدرا", severity: "warning", action: "Check the DNS records at the domain registrar" },
   https_failure: { en: "Domain resolves but HTTPS fails", ar: "النطاق يعمل لكن HTTPS لا يعمل", severity: "critical", action: "Check the certificate status; if it persists, contact Sedra support" },
   internal_test: { en: "Development or test hostname (ignored)", ar: "اسم نطاق للتطوير أو الاختبار (متجاهل)", severity: "none", action: null },
 }
@@ -85,7 +85,7 @@ export async function domainStatuses(container: any, refresh = false): Promise<S
     const internal = /^qa-/.test(t.handle) || t.status === "suspended"
     if (isDevelopmentHost(host)) { jobs.push(Promise.resolve(finish(base, "internal_test", "development", true))); continue }
     jobs.push((async () => {
-      if (d.status === "pending_verification" || d.status === "verified") return finish(base, d.status === "verified" ? "unconfigured" : "pending_verification", internal ? "internal_test" : "production")
+      if (d.status === "pending_verification" || d.status === "verified" || d.status === "provisioning") return finish(base, d.status === "pending_verification" ? "pending_verification" : "unconfigured", internal ? "internal_test" : "production")
       await probe(host, base)
       const state: DomainState = base.dns !== "resolves" ? "dns_failure" : base.https !== "ok" ? "https_failure" : "active"
       return finish(base, state, internal ? "internal_test" : "production")

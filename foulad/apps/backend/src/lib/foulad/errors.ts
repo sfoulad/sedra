@@ -11,6 +11,9 @@ export type FouladErrorCode =
   | "conflict"
   | "not_a_member"
   | "internal"
+  | "unavailable"
+  | "report_window_too_large"
+  | "unprocessable"
 
 const STATUS: Record<FouladErrorCode, number> = {
   unauthenticated: 401,
@@ -25,6 +28,9 @@ const STATUS: Record<FouladErrorCode, number> = {
   conflict: 409,
   not_a_member: 403,
   internal: 500,
+  unavailable: 503,
+  report_window_too_large: 422,
+  unprocessable: 422,
 }
 
 /** Short user-facing titles per stable code (the message carries specifics). Additive field: error.user_message. */
@@ -41,6 +47,91 @@ export const USER_MESSAGE: Record<FouladErrorCode, { en: string; ar: string }> =
   conflict: { en: "This cannot be done in the current state", ar: "لا يمكن تنفيذ ذلك في الحالة الحالية" },
   not_a_member: { en: "You are not a team member of this business", ar: "لست عضوًا في فريق هذا النشاط التجاري" },
   internal: { en: "Something went wrong. Try again", ar: "حدث خطأ. حاول مرة أخرى" },
+  unavailable: { en: "This is temporarily unavailable. Try again shortly", ar: "هذا غير متاح مؤقتًا. حاول مرة أخرى بعد قليل" },
+  report_window_too_large: { en: "Choose a shorter period", ar: "اختر فترة أقصر" },
+  unprocessable: { en: "These details cannot be accepted. Check them and try again", ar: "لا يمكن قبول هذه البيانات. راجعها وحاول مرة أخرى" },
+}
+
+/**
+ * Stable code for an error thrown by the commerce engine (MedusaError `type`) inside a capability. Business-rule
+ * outcomes keep a business code so they are never reported as server errors: not_found -> not_found,
+ * invalid_data -> invalid_input, conflict / duplicate_error / not_allowed -> conflict (409, "cannot be done in the
+ * current state"). Anything else is internal.
+ */
+export function codeForEngineErrorType(type: unknown): FouladErrorCode {
+  switch (type) {
+    case "not_found": return "not_found"
+    case "invalid_data": return "invalid_input"
+    case "conflict":
+    case "duplicate_error":
+    case "not_allowed": return "conflict"
+    default: return "internal"
+  }
+}
+
+/**
+ * More specific titles for some details.reason values; they take precedence over the code's title. A suspended
+ * business is not a permission problem, so it must not read "You do not have permission to do this".
+ */
+export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
+  business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
+  delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
+  // Checkout authentication policy (ADR 0016). The checkout copy (checkout-policy.ts CHECKOUT_AUTH_COPY) uses these
+  // same texts; contact_unverified there also names the methods that are operational.
+  no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء." },
+  sign_in_unavailable: { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." },
+  contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
+  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; sign-in is always required, guest checkout is prohibited (owner 2026-12-04).
+  customer_sign_in_method_retired: { en: "This sign-in method is no longer available. Sign in with your mobile number, Apple or Google.", ar: "طريقة تسجيل الدخول هذه لم تعد متاحة. سجّل الدخول برقم هاتفك المحمول أو Apple أو Google." },
+  // Final-confirmation revalidation (D15 criterion 8): the live texts name what changed (checkout-confirmation.ts).
+  confirmation_required: { en: "Please review your order and confirm it before paying.", ar: "يُرجى مراجعة طلبك وتأكيده قبل الدفع." },
+  total_changed: { en: "Your order total changed. Please review it and confirm again. You have not been charged.", ar: "تغيّر إجمالي طلبك. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
+  stock_changed: { en: "Some items are no longer available in the quantity you chose. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. لم يتم خصم أي مبلغ منك." },
+  payment_amount_changed: { en: "The payment amount no longer matches your order total. Please confirm again. You have not been charged.", ar: "مبلغ الدفع لم يعد يطابق إجمالي طلبك. يُرجى التأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
+  // Owner decision 2026-12-04: guest checkout is prohibited platform-wide. Replaces the retired guest_checkout_not_available text.
+  guest_checkout_prohibited: { en: "Guest checkout is not allowed on Sedra: every online order needs a signed-in customer. This cannot be changed for a business.", ar: "الشراء كضيف غير مسموح به في سيدرا: يتطلب كل طلب عبر الإنترنت تسجيل دخول العميل. لا يمكن تغيير ذلك لأي نشاط تجاري." },
+  // A staff-recorded (offline or assisted) order needs a way to identify the customer (ADR 0019 point 6).
+  staff_identification_required: { en: "Enter the customer's phone number or email, or choose an existing customer, to record this order.", ar: "أدخل رقم هاتف العميل أو بريده الإلكتروني، أو اختر عميلًا موجودًا، لتسجيل هذا الطلب." },
+  staff_only: { en: "Only signed-in business staff can record an order for a customer. Online customers sign in to order.", ar: "يمكن لموظفي النشاط التجاري المسجّلين فقط تسجيل طلب لعميل. يسجّل العملاء عبر الإنترنت الدخول لإتمام طلباتهم." },
+  // A staff-assisted booking: a customer_id (API credential, AI connection) must be linked to this business; a refused identity is always this one answer (owner decision 2026-12-04, interim option A).
+  customer_identification_required: { en: "To book for a customer, choose a customer of this business or enter the phone number or email they signed up with. Guest bookings are not allowed.", ar: "لإجراء حجز لعميل، اختر عميلًا من عملاء هذا النشاط التجاري أو أدخل رقم الهاتف أو البريد الإلكتروني الذي سجّل به. الحجز كضيف غير مسموح به." },
+  // A booking recorded by staff for a customer who is not verifiably a customer of this business never takes an online payment (Guardian condition, owner decision 2026-12-04).
+  staff_recorded_no_online_payment: { en: "This booking was recorded by staff and cannot be paid online. Record the payment in the Sedra app.", ar: "تم تسجيل هذا الحجز بواسطة الموظفين ولا يمكن دفعه عبر الإنترنت. سجّل الدفعة في تطبيق سيدرا." },
+  // Shopper phone sign-in (ADR 0018).
+  phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
+  phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
+  invalid_phone: { en: "Enter a valid mobile number", ar: "أدخل رقم هاتف محمول صحيحًا" },
+  test_number_not_configured: { en: "This test number is not set up. Use a real mobile number", ar: "رقم الاختبار هذا غير مُعدّ. استخدم رقم هاتف محمول حقيقيًا" },
+  phone_account_unavailable: { en: "This number cannot be used to sign in right now. Contact Sedra support", ar: "لا يمكن استخدام هذا الرقم لتسجيل الدخول حاليًا. تواصل مع دعم سيدرا" },
+  not_a_mobile_number: { en: "Use a mobile number that can receive text messages", ar: "استخدم رقم هاتف محمول يستقبل الرسائل النصية" },
+  phone_unavailable: { en: "Phone sign-in is not available. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح. استخدم طريقة أخرى لتسجيل الدخول" },
+  phone_test_only: { en: "Phone sign-in is not available yet. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح بعد. استخدم طريقة أخرى لتسجيل الدخول" },
+  phone_sms_paused: { en: "Phone sign-in is paused for now. Use another sign-in method", ar: "تسجيل الدخول بالهاتف متوقف حاليًا. استخدم طريقة أخرى لتسجيل الدخول" },
+  sms_daily_limit_reached: { en: "Phone sign-in is unavailable for the rest of today. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح لبقية اليوم. استخدم طريقة أخرى لتسجيل الدخول" },
+  sms_monthly_limit_reached: { en: "Phone sign-in is unavailable for now. Use another sign-in method", ar: "تسجيل الدخول بالهاتف غير متاح حاليًا. استخدم طريقة أخرى لتسجيل الدخول" },
+  resend_cooldown: { en: "Wait a moment before asking for another code", ar: "انتظر قليلًا قبل طلب رمز جديد" },
+  phone_rate_limited: { en: "Too many codes for this number. Try again later", ar: "طلبات رموز كثيرة لهذا الرقم. حاول لاحقًا" },
+  ip_rate_limited: { en: "Too many codes requested from this network. Try again later", ar: "طلبات رموز كثيرة من هذه الشبكة. حاول لاحقًا" },
+  provider_rate_limited: { en: "Too many codes. Try again later", ar: "طلبات رموز كثيرة. حاول لاحقًا" },
+  captcha_failed: { en: "We could not confirm you are not a robot. Try again", ar: "تعذّر التأكد من أنك لست روبوتًا. حاول مرة أخرى" },
+  app_check_required: { en: "This app could not be verified. Update the app or reload the page", ar: "تعذّر التحقق من التطبيق. حدّث التطبيق أو أعد تحميل الصفحة" },
+  app_check_invalid: { en: "This app could not be verified. Update the app or reload the page", ar: "تعذّر التحقق من التطبيق. حدّث التطبيق أو أعد تحميل الصفحة" },
+  invalid_code: { en: "That code is not right", ar: "الرمز غير صحيح" },
+  invalid_code_format: { en: "Enter the 6-digit code", ar: "أدخل الرمز المكوّن من 6 أرقام" },
+  code_expired: { en: "The code expired. Ask for a new one", ar: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا" },
+  too_many_attempts: { en: "Too many attempts. Ask for a new code later", ar: "محاولات كثيرة. اطلب رمزًا جديدًا لاحقًا" },
+  phone_in_use: { en: "This number is already used by another Sedra account", ar: "هذا الرقم مستخدم في حساب سيدرا آخر" },
+  phone_reassignment_check: { en: "This number has not been used for a while. Start a new account, or recover your account through Sedra support", ar: "لم يُستخدم هذا الرقم منذ مدة. أنشئ حسابًا جديدًا، أو استعد حسابك عبر دعم سيدرا" },
+  phone_step_up_required: { en: "Sign in with your other method, then verify this number again from your account. Or start a new account", ar: "سجّل الدخول بطريقتك الأخرى، ثم تحقق من هذا الرقم مرة أخرى من حسابك، أو أنشئ حسابًا جديدًا" },
+  recent_auth_required: { en: "Please sign in again, then try again", ar: "يرجى تسجيل الدخول مرة أخرى، ثم المحاولة مجددًا" },
+  phone_flow_required: { en: "Update the app to sign in with your phone", ar: "حدّث التطبيق لتسجيل الدخول برقم هاتفك" },
+  step_up_required: { en: "Confirm it is you with your email, Google or Apple first", ar: "أكّد هويتك أولًا عبر بريدك الإلكتروني أو Google أو Apple" },
+  // Subscription lifecycle (commercial engine slice B, docs/contracts/subscriptions.md).
+  subscription_charging_not_enabled: { en: "Sedra does not charge for subscriptions yet. You can still choose a package and start a trial", ar: "لا تحصّل سيدرا رسوم الاشتراكات بعد. يمكنك اختيار باقة وبدء فترة تجريبية" },
+  contact_sales_required: { en: "This package is arranged with Sedra. Contact us to get it", ar: "هذه الباقة يتم الاتفاق عليها مع سيدرا. تواصل معنا للحصول عليها" },
+  plan_not_available: { en: "This package is not available", ar: "هذه الباقة غير متاحة" },
+  nothing_to_cancel: { en: "There is no paid subscription or trial to cancel", ar: "لا يوجد اشتراك مدفوع أو فترة تجريبية لإلغائها" },
+  email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */
@@ -48,13 +139,19 @@ export class FouladError extends Error {
   code: FouladErrorCode
   status: number
   details?: unknown
-  constructor(code: FouladErrorCode, message: string, details?: unknown) {
+  /** A specific en/ar user message for this error; defaults to the per-code title. */
+  userMessage?: { en: string; ar: string }
+  constructor(code: FouladErrorCode, message: string, details?: unknown, userMessage?: { en: string; ar: string }) {
     super(message)
     this.code = code
     this.status = STATUS[code]
     this.details = details
+    this.userMessage = userMessage
   }
   toJSON() {
-    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: USER_MESSAGE[this.code] }
+    // An error's own en/ar message first, then the per-reason one, then the per-code title.
+    const reason = (this.details as { reason?: unknown } | undefined)?.reason
+    const specific = typeof reason === "string" && Object.prototype.hasOwnProperty.call(REASON_USER_MESSAGE, reason) ? REASON_USER_MESSAGE[reason] : undefined
+    return { code: this.code, message: this.message, ...(this.details ? { details: this.details } : {}), user_message: this.userMessage ?? specific ?? USER_MESSAGE[this.code] }
   }
 }

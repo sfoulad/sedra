@@ -13,15 +13,8 @@ describe("test accounts", () => {
     const env = { ...process.env }
     beforeEach(() => { process.env.FOULAD_DEV_AUTH_SECRET = "s".repeat(40); (process.env as any).NODE_ENV = "production" })
     afterAll(() => { process.env = env })
-    it("refuses real email addresses", () => {
-      expect(() => verifyDev("s".repeat(40), "dr.foulad@icloud.com")).toThrow(/test accounts/)
-      expect(() => verifyDev("s".repeat(40), "sameh@foulad.com")).toThrow(/test accounts/)
-    })
-    it("allows test addresses", () => {
-      expect(verifyDev("s".repeat(40), "qa@example.com").email).toBe("qa@example.com")
-    })
-    it("still requires the secret", () => {
-      expect(() => verifyDev("x".repeat(40), "qa@example.com")).toThrow(/secret/)
+    it("never accepts the development secret (production only knows the QA secret, see qa-auth.unit.spec.ts)", () => {
+      for (const e of ["dr.foulad@icloud.com", "qa@example.com"]) expect(() => verifyDev("s".repeat(40), e)).toThrow(/Not found/)
     })
   })
 })

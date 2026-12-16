@@ -1,17 +1,12 @@
-import { z } from "zod"
+import { inboxWriteScope } from "../../../../../lib/foulad/notification-scope"
 import { appRoute } from "../../_route"
-import { APP_ACCESS_MODULE } from "../../../../../modules/app-access"
+import { MarkBody, markNotifications } from "../../../../../lib/foulad/notification-inbox"
 
-/** POST /sedra/app/notifications/read { ids?: string[], all?: true } — mark my notifications as read. */
-export const POST = appRoute(
-  { limit: 60, body: z.object({ ids: z.array(z.string()).max(200).optional(), all: z.boolean().optional() }).strict().refine((b) => b.all || b.ids?.length, { message: "ids or all is required" }) },
-  async (req, b, ctx) => {
-    const access = (req.scope as any).resolve(APP_ACCESS_MODULE)
-    const filters: any = { user_id: ctx!.actor.id, read_at: null }
-    if (!b.all) filters.id = b.ids
-    const rows = await access.listAppNotifications(filters, { take: 1000 })
-    const now = new Date()
-    if (rows.length) await access.updateAppNotifications(rows.map((n: any) => ({ id: n.id, read_at: now })))
-    return { marked_read: rows.length }
-  }
-)
+/**
+ * POST /sedra/app/notifications/read { ids?: string[], all?: true, tenant_id?, specialist?, before? } — mark my
+ * notifications as read. ids and filters combine (intersection); only the caller's own notifications ever match.
+ */
+/** Shared with the platform inbox (/sedra/app/admin/inbox), which runs it in the platform context. */
+export const handle = async (req: any, b: any, ctx: any) => ({ marked_read: await markNotifications(req.scope as any, ctx!.actor.id, b, true, inboxWriteScope(ctx!.actor, b)) })
+
+export const POST = appRoute({ limit: 60, body: MarkBody }, handle)

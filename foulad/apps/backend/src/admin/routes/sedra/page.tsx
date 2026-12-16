@@ -1,6 +1,6 @@
 import { defineRouteConfig } from "@medusajs/admin-sdk"
 import { BuildingStorefront } from "@medusajs/icons"
-import { Badge, Button, Container, Heading, Input, Label, Select, StatusBadge, Table, Tabs, Text, toast } from "@medusajs/ui"
+import { Badge, Button, Checkbox, Container, Heading, Input, Label, Select, StatusBadge, Table, Tabs, Text, toast, usePrompt } from "@medusajs/ui"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { fetchJson } from "../../lib/sdk"
@@ -176,6 +176,90 @@ function Audit() {
   )
 }
 
+const outcomeColor = (o: string) => (o === "created" ? "green" : o === "would_create" ? "blue" : o === "skipped" ? "orange" : "grey") as any
+
+/** Guest checkout audit (transition tool): production businesses whose stored guest_checkout setting is still true. Read-only; platform administrators only (server-checked). */
+function GuestCheckout() {
+  const { data, error, isLoading } = useQuery({ queryKey: ["foulad-guest-checkout-audit"], queryFn: () => fetchJson("/admin/foulad/checkout/guest-audit"), retry: false })
+  if (isLoading) return <Text size="small">Loading…</Text>
+  if (error) return <Text size="small" className="text-ui-fg-error">{(error as any).message}</Text>
+  const d: any = data ?? {}
+  return (
+    <div className="flex flex-col gap-4">
+      <Container className="flex flex-col gap-2 p-4">
+        <Heading level="h2">Guest checkout audit</Heading>
+        <Text size="small" className="text-ui-fg-subtle">Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04). These production businesses still have an old stored setting that allows guests: customer authentication v2 ignores it (they require sign-in like every other business), and only while the flag is off do they still allow guests. QA and test businesses are excluded. Read-only.</Text>
+        <Text size="small">{d.count ?? 0} of {d.checked ?? 0} production businesses still store an allow-guests setting · {d.sign_in_required_explicitly ?? 0} require sign-in explicitly · {d.platform_default ?? 0} follow the platform default · v2: {d.customer_auth_v2 ?? "–"} · generated {d.generated_at ? new Date(d.generated_at).toLocaleString() : "–"}</Text>
+        {d.truncated ? <Text size="small" className="text-ui-fg-error">More businesses exist than one read covers; this list is incomplete.</Text> : null}
+      </Container>
+      <Container className="p-0">
+        <Table>
+          <Table.Header><Table.Row><Table.HeaderCell>Business</Table.HeaderCell><Table.HeaderCell>Handle</Table.HeaderCell><Table.HeaderCell>Status</Table.HeaderCell></Table.Row></Table.Header>
+          <Table.Body>
+            {(d.businesses ?? []).length ? (d.businesses ?? []).map((b: any) => (
+              <Table.Row key={b.id}><Table.Cell>{b.name ?? b.handle}</Table.Cell><Table.Cell>{b.handle}</Table.Cell><Table.Cell>{b.status}</Table.Cell></Table.Row>
+            )) : <Table.Row><Table.Cell>No production business still stores an allow-guests setting.</Table.Cell><Table.Cell /><Table.Cell /></Table.Row>}
+          </Table.Body>
+        </Table>
+      </Container>
+    </div>
+  )
+}
+
+/** Workforce default skills: preview, then apply, for the chosen businesses. Platform administrators only (server-checked). */
+function Workforce({ tenants }: { tenants: any[] }) {
+  const prompt = usePrompt()
+  const [picked, setPicked] = useState<string[]>([])
+  const [previewed, setPreviewed] = useState<string | null>(null)
+  const [result, setResult] = useState<any>(null)
+  const { data: defaults } = useQuery({ queryKey: ["foulad-workforce-defaults"], queryFn: () => fetchJson("/admin/foulad/workforce/defaults") })
+  const key = [...picked].sort().join(",")
+  const run = useMutation({
+    mutationFn: (mode: "preview" | "apply") => fetchJson("/admin/foulad/workforce/defaults", { method: "POST", body: { mode, handles: [...picked].sort() } }),
+    onSuccess: (r: any, mode) => { setResult(r); if (mode === "preview") setPreviewed(key); else { setPreviewed(null); toast.success(`Applied: ${r.totals?.created ?? 0} skills turned on, ${r.totals?.kept ?? 0} kept as they were`) } },
+    onError: (e: any) => toast.error(e.message),
+  })
+  const toggle = (h: string) => { setPicked((p) => (p.includes(h) ? p.filter((x) => x !== h) : [...p, h])); setResult(null) }
+  const apply = async () => {
+    if (await prompt({ title: "Apply workforce defaults?", description: `Turns on the ${defaults?.skills?.filter((s: any) => s.default !== "off").length ?? ""} safe default skills for ${picked.length} business(es). Settings a manager already chose are kept. This is recorded in the audit log.`, confirmText: "Apply", cancelText: "Cancel" })) run.mutate("apply")
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <Container className="flex flex-col gap-3 p-4">
+        <Heading level="h2">Workforce default skills</Heading>
+        <Text size="small" className="text-ui-fg-subtle">Version {defaults?.version ?? "–"}. Preview first: it changes nothing. Apply only adds missing settings; a skill a manager already turned on or off stays as it is, and sensitive actions keep their approvals.</Text>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+          {tenants.map((t) => (
+            <label key={t.handle} className="flex items-center gap-2"><Checkbox checked={picked.includes(t.handle)} onCheckedChange={() => toggle(t.handle)} /><Text size="small">{t.name} <span className="text-ui-fg-subtle">({t.handle})</span></Text></label>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <Button variant="secondary" disabled={!picked.length} isLoading={run.isPending && run.variables === "preview"} onClick={() => run.mutate("preview")}>Preview</Button>
+          <Button disabled={!picked.length || previewed !== key} isLoading={run.isPending && run.variables === "apply"} onClick={apply}>Apply</Button>
+        </div>
+        {picked.length && previewed !== key ? <Text size="xsmall" className="text-ui-fg-subtle">Preview this selection to enable Apply.</Text> : null}
+      </Container>
+      {result ? (
+        <Container className="p-0">
+          {result.skipped ? <Text className="p-4">Nothing done: {result.skipped}.</Text> : null}
+          {result.not_found?.length ? <Text className="p-4">Not found: {result.not_found.join(", ")}</Text> : null}
+          <Table>
+            <Table.Header><Table.Row><Table.HeaderCell>Business</Table.HeaderCell><Table.HeaderCell>Skill</Table.HeaderCell><Table.HeaderCell>Result ({result.mode})</Table.HeaderCell></Table.Row></Table.Header>
+            <Table.Body>
+              {(result.businesses ?? []).flatMap((b: any) => b.skills.map((s: any) => (
+                <Table.Row key={`${b.handle}:${s.skill_key}`}>
+                  <Table.Cell>{b.handle}</Table.Cell><Table.Cell>{s.skill_key}</Table.Cell>
+                  <Table.Cell><StatusBadge color={outcomeColor(s.outcome)}>{s.outcome === "would_create" ? "will turn on" : s.outcome === "created" ? "turned on" : s.outcome === "kept" ? "kept (already set)" : `skipped${s.reason ? `: ${s.reason}` : ""}`}</StatusBadge></Table.Cell>
+                </Table.Row>
+              )))}
+            </Table.Body>
+          </Table>
+        </Container>
+      ) : null}
+    </div>
+  )
+}
+
 const SedraPage = () => {
   const { data, isLoading, error } = useQuery({ queryKey: ["foulad-overview"], queryFn: () => fetchJson("/admin/foulad/overview"), refetchInterval: 60_000 })
   return (
@@ -186,11 +270,13 @@ const SedraPage = () => {
       </Container>
       {isLoading ? <Text>Loading…</Text> : error ? <Text>{(error as any).message}</Text> : (
         <Tabs defaultValue="overview">
-          <Tabs.List><Tabs.Trigger value="overview">Businesses</Tabs.Trigger><Tabs.Trigger value="approvals">Approvals</Tabs.Trigger><Tabs.Trigger value="ai">AI assistants</Tabs.Trigger><Tabs.Trigger value="audit">Audit log</Tabs.Trigger></Tabs.List>
+          <Tabs.List><Tabs.Trigger value="overview">Businesses</Tabs.Trigger><Tabs.Trigger value="approvals">Approvals</Tabs.Trigger><Tabs.Trigger value="ai">AI assistants</Tabs.Trigger><Tabs.Trigger value="workforce">Workforce</Tabs.Trigger><Tabs.Trigger value="guest-checkout">Guest checkout</Tabs.Trigger><Tabs.Trigger value="audit">Audit log</Tabs.Trigger></Tabs.List>
           <div className="pt-4">
             <Tabs.Content value="overview"><Overview data={data} /></Tabs.Content>
             <Tabs.Content value="approvals"><Approvals /></Tabs.Content>
             <Tabs.Content value="ai"><Credentials tenants={data.tenants} mcp={data.mcp} /></Tabs.Content>
+            <Tabs.Content value="workforce"><Workforce tenants={data.tenants} /></Tabs.Content>
+            <Tabs.Content value="guest-checkout"><GuestCheckout /></Tabs.Content>
             <Tabs.Content value="audit"><Audit /></Tabs.Content>
           </div>
         </Tabs>

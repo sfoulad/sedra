@@ -26,7 +26,7 @@
 
 | Worker | Variables / bindings |
 | --- | --- |
-| `foulad-os-mcp` | `FOULAD_API_URL`, `PUBLIC_URL`; KV `OAUTH_KV`; Durable Object `MCP_OBJECT`; rate limit `RATE_LIMITER` |
+| `foulad-os-mcp` | `FOULAD_API_URL`, `PUBLIC_URL`; optional `GOOGLE_WEB_CLIENT_ID`, `APPLE_SERVICES_ID` (see Sign-in below); KV `OAUTH_KV`; Durable Object `MCP_OBJECT`; rate limit `RATE_LIMITER` |
 | `foulad-os-store-{foulad,midad}` | `MEDUSA_URL`, `PUBLISHABLE_KEY` (public by design) |
 | `foulad-os-media` | R2 `MEDIA` (bucket `foulad-os-media`) |
 | `foulad-os-backup-ingest` | R2 `BACKUPS` (bucket `foulad-os-backups`); secret `INGEST_TOKEN` |
@@ -38,3 +38,26 @@
 | `MEDIA_INGEST_URL` | Railway | `https://media.sedra.one/_ingest`: the media worker's write path, which accepts only `media/avatars/...` images. |
 | `MEDIA_INGEST_TOKEN` | Railway, plus the `UPLOAD_TOKEN` secret on the `foulad-os-media` worker | Shared write token of at least 32 characters. Without it, production refuses photo uploads with `media_not_configured`; development stores photos through the Medusa file provider. |
 | `MEDIA_PUBLIC_URL` | Railway (optional) | Public media base URL. The default is `https://media.sedra.one`. |
+| `CATALOG_IMAGES_AUTO` | Railway (optional) | `0` stops the automatic catalog photo sizes (the product subscriber and the hourly repair job). Unset or any other value: on, but only when `MEDIA_INGEST_URL` and a `MEDIA_INGEST_TOKEN` of 32+ characters are set. |
+
+## Sign-in (merchants, shoppers, MCP authorization page)
+
+Step-by-step setup for each provider: [auth-configuration.md](auth-configuration.md). Add a new id to Core before
+setting the matching gateway variable.
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `APPLE_AUDIENCES` | Railway | Comma-separated Apple client ids accepted in identity tokens: the iOS App ID (`com.sedra.app`) and the web Services ID (`com.sedra.web`, planned). Unset disables Apple sign-in. |
+| `GOOGLE_AUDIENCES` | Railway | Comma-separated Google OAuth client ids accepted in ID tokens: the iOS client and the web client (planned). Unset disables Google sign-in. |
+| `GOOGLE_WEB_CLIENT_ID` | Gateway `wrangler.jsonc` vars | Google web client id for the MCP authorization page. Must also be in `GOOGLE_AUDIENCES`. Unset hides the Google button. Public identifier. |
+| `APPLE_SERVICES_ID` | Gateway `wrangler.jsonc` vars | Sign in with Apple Services ID for the MCP authorization page (return URL `https://mcp.sedra.one/authorize/apple`). Must also be in `APPLE_AUDIENCES`. Unset hides the Apple button. Public identifier. |
+| `SEDRA_EMAIL_FROM` | Railway | Sender for sign-in codes and notifications, for example `Sedra <no-reply@sedra.one>`. |
+| `RESEND_API_KEY` | Railway (secret) | Resend API key. With `SEDRA_EMAIL_FROM`, enables email sending (the current code path). Unset in production: email codes are unavailable there. Cloudflare Email Sending is the recommended alternative (design in auth-configuration.md, not implemented on main; updated 2026-11-30: an adapter is in review in PR #40). |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN` | Railway | Firebase phone authentication (project `sedra-d53d4`). The web key is public by design; restrict it by HTTP referrer. `mcp.sedra.one` must be a Firebase authorized domain for the MCP page. |
+| `SEDRA_PHONE_VERIFICATION` | Railway | `1` enables merchant phone verification, including phone sign-in on the MCP page. Off in production until the owner approves real SMS. |
+| `SEDRA_PHONE_PRODUCTION` | Railway | `1` after real SMS is approved and tested on a device. |
+| `CUSTOMER_PHONE_SIGNIN` | Railway | `1` enables shopper phone sign-in in the API. |
+| `CUSTOMER_GOOGLE_CLIENT_ID`, `CUSTOMER_GOOGLE_CLIENT_SECRET` | Railway (secret) | Shopper web sign-in with Google (redirect `https://api.sedra.one/sedra/customer/auth/google/callback`). Recommended: the same web client as `GOOGLE_WEB_CLIENT_ID`. Not configured in production. |
+| `CUSTOMER_APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY` | Railway (key is secret) | Shopper web sign-in with Apple (return URL `https://api.sedra.one/sedra/customer/auth/apple/callback`, code exchange with a Sign in with Apple key). Recommended: the same Services ID as `APPLE_SERVICES_ID`. Not configured in production. |
+| `FOULAD_DEV_AUTH_SECRET` | Local / CI only | Developer sign-in for tests (at least 32 characters). Updated 2026-11-30: accepted only in local development and tests (#33, #43); production ignores it, and it has been removed from Railway. |
+| `SEDRA_QA_AUTH_SECRET_SHA256` | Railway | Added 2026-11-30 (#43): SHA-256 (64 hex characters) of the QA test credential used for production acceptance. Production stores only the hash; the credential itself is not kept in Railway. Restricted to reserved test identities and test businesses, never a platform administrator. |

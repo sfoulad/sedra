@@ -1,22 +1,32 @@
 import { loadEnv, defineConfig, Modules } from "@medusajs/framework/utils"
+import { isProductionRuntime } from "./src/lib/foulad/runtime-env"
 
 loadEnv(process.env.NODE_ENV || "development", process.cwd())
 
 const env = (k: string) => process.env[k]
-const isProd = env("NODE_ENV") === "production"
+// Fail closed: Railway deployments count as production whatever NODE_ENV says (src/lib/foulad/runtime-env.ts).
+const isProd = isProductionRuntime()
+
+/** Minimum length of a production signing secret (Railway's are 64 characters). */
+const MIN_SECRET_LENGTH = 32
 
 /**
  * Secrets are mandatory in production. We refuse to boot with Medusa's
- * well-known "supersecret" defaults so an admin can never be exposed with
- * default signing keys.
+ * well-known "supersecret" defaults, or with a short secret, so an admin can
+ * never be exposed with default or guessable signing keys.
  */
 function secret(name: string): string {
   const v = env(name)
-  if (!v || v === "supersecret") {
-    if (isProd) throw new Error(`[foulad-os] ${name} must be set in production`)
-    return `dev-only-${name.toLowerCase()}`
+  if (!v || v === "supersecret" || v.length < MIN_SECRET_LENGTH) {
+    if (isProd) throw new Error(`[foulad-os] ${name} must be set in production (${MIN_SECRET_LENGTH}+ characters)`)
+    return v && v !== "supersecret" ? v : `dev-only-${name.toLowerCase()}`
   }
   return v
+}
+
+// Sedra app sessions and media upload tokens are signed with APP_JWT_SECRET when it is set: never a short one.
+if (isProd && env("APP_JWT_SECRET") !== undefined && (env("APP_JWT_SECRET") ?? "").length < MIN_SECRET_LENGTH) {
+  throw new Error(`[foulad-os] APP_JWT_SECRET must be ${MIN_SECRET_LENGTH}+ characters in production (or unset)`)
 }
 
 const redisUrl = env("REDIS_URL")
@@ -116,6 +126,13 @@ module.exports = defineConfig({
     { resolve: "./src/modules/merchant-payments" },
     { resolve: "./src/modules/onboarding" },
     { resolve: "./src/modules/address" },
+    { resolve: "./src/modules/business-memory" },
+    { resolve: "./src/modules/ai-execution" },
+    { resolve: "./src/modules/commerce-calendar" },
+    { resolve: "./src/modules/campaign" },
+    { resolve: "./src/modules/workforce" },
+    { resolve: "./src/modules/erp" },
+    { resolve: "./src/modules/helpdesk" },
     {
       resolve: "@medusajs/medusa/payment",
       options: {
@@ -137,6 +154,10 @@ module.exports = defineConfig({
         ],
       },
     },
+    // VAT only for VAT-registered businesses: tp_sedra_vat (src/modules/tax-sedra). Registered before the Bahrain tax
+    // region points at it (next release), so no serving build meets a provider it does not know.
+    // tp_system stays registered (built in): the region uses it until the switch, and for a rollback.
+    { resolve: "@medusajs/medusa/tax", options: { providers: [{ resolve: "./src/modules/tax-sedra", id: "vat" }] } },
     { resolve: "@medusajs/medusa/auth", options: { providers: authProviders } },
     ...redisModules,
     ...(fileModule ? [fileModule] : []),

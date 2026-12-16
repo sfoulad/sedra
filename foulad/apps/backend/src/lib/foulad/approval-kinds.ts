@@ -4,10 +4,18 @@
  */
 const KIND: Record<string, string> = {
   "website.publish": "website_publish", "website.rollback": "website_publish",
-  "catalog.prices.bulk_update": "price_change", "catalog.products.delete": "destructive", "catalog.variants.delete": "destructive",
+  // Taking the website offline and bringing it back reuse the website publishing review (no new kind).
+  "website.unpublish": "website_publish", "website.republish": "website_publish",
+  "catalog.prices.bulk_update": "price_change", "catalog.variants.update": "price_change", "delivery.options.update": "price_change", "bookings.services.upsert": "price_change",
+  // Partly gated for API clients (MCP-S-02 review): publishing, visible creates, activation and hiding paid options.
+  "catalog.products.create": "price_change", "catalog.products.update": "price_change", "catalog.variants.create": "price_change",
+  "delivery.options.create": "price_change", "delivery.options.delete": "price_change", "promotions.create": "price_change", "promotions.set_status": "price_change", "promotions.update": "price_change",
+  "catalog.products.delete": "destructive", "promotions.delete": "destructive", "catalog.variants.delete": "destructive",
   "orders.refund": "refund", "orders.cancel": "destructive",
   "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
-  "inventory.levels.set": "inventory_adjustment", "bookings.cancel_request": "destructive",
+  "inventory.levels.set": "inventory_adjustment", "inventory.levels.bulk_set": "inventory_adjustment", "bookings.cancel_request": "destructive",
+  // Campaigns (D5): scheduling reuses the website publishing review (no new kind reaches the apps).
+  "campaigns.schedule": "website_publish", "campaigns.cancel": "config_change", "campaigns.retry": "config_change",
 }
 const SUMMARY: Record<string, { en: string; ar: string }> = {
   website_publish: { en: "Publish website changes", ar: "نشر تغييرات الموقع" },
@@ -18,13 +26,47 @@ const SUMMARY: Record<string, { en: string; ar: string }> = {
   inventory_adjustment: { en: "Adjust stock", ar: "تعديل المخزون" },
   config_change: { en: "Change settings", ar: "تغيير الإعدادات" },
 }
+/** Capability-specific summaries that keep an existing kind (no new kind values reach the apps). */
+const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
+  "memory.decisions.decide": { en: "Business decision proposed by an assistant: review and decide", ar: "قرار مقترح من المساعد: راجعه واتخذ القرار" },
+  "memory.objectives.set_status": { en: "Change the status of a business objective", ar: "تغيير حالة هدف من أهداف النشاط" },
+  "memory.entries.confirm": { en: "Confirm business knowledge saved by an assistant", ar: "تأكيد معلومة حفظها المساعد" },
+  "memory.policies.decide": { en: "Business policy: review and decide", ar: "سياسة النشاط: راجعها واتخذ القرار" },
+  "memory.plans.decide": { en: "Plan or campaign: review and decide", ar: "خطة أو حملة: راجعها واتخذ القرار" },
+  "memory.recommendations.respond": { en: "Recommendation from an assistant: accept or reject", ar: "توصية من المساعد: اقبلها أو ارفضها" },
+  "memory.reviews.complete": { en: "Review notes proposed by an assistant", ar: "ملاحظات مراجعة مقترحة من المساعد" },
+  "memory.settings.set": { en: "Change Business Workspace settings", ar: "تغيير إعدادات مساحة العمل" },
+  "website.unpublish": { en: "Take the website offline (no online orders until it is back)", ar: "إيقاف الموقع مؤقتًا (لا طلبات عبر الإنترنت حتى إعادته)" },
+  "website.republish": { en: "Bring the website back online", ar: "إعادة تشغيل الموقع" },
+  "campaigns.schedule": { en: "Schedule a storefront campaign", ar: "جدولة حملة على المتجر" },
+  "campaigns.cancel": { en: "Cancel a storefront campaign", ar: "إلغاء حملة على المتجر" },
+  "campaigns.retry": { en: "Retry a storefront campaign", ar: "إعادة محاولة حملة على المتجر" },
+  "orders.customer_requests.decide": { en: "Customer request: review the proposed decision", ar: "طلب عميل: راجع القرار المقترح" },
+  "payments.offline_methods.set": { en: "Change how customers can pay (cash on delivery and other offline methods): review and approve", ar: "تغيير طرق الدفع للعملاء (الدفع عند التوصيل وغيرها): راجع ووافق" },
+  "finance.expenses.create": { en: "Proposed expense: review and record it yourself", ar: "مصروف مقترح: راجعه وسجّله بنفسك" },
+  "finance.expenses.update": { en: "Proposed expense correction: review and approve", ar: "تصحيح مصروف مقترح: راجعه ووافق عليه" },
+  "business.profile.update": { en: "Business profile change proposed by an assistant: review and approve (legal identity: owner)", ar: "تغيير مقترح في ملف النشاط التجاري: راجعه ووافق عليه (الهوية القانونية: المالك)" },
+  "marketplace.participants.approve": { en: "A business applied to sell in the marketplace: review and admit it", ar: "نشاط تجاري طلب البيع في السوق: راجعه ووافق على انضمامه" },
+  "subscription.change": { en: "Change the Sedra package or billing cycle: review and approve", ar: "تغيير باقة سيدرا أو دورة الفوترة: راجع ووافق" },
+  "subscription.cancel": { en: "Cancel the Sedra subscription at the end of the period: review and approve", ar: "إلغاء اشتراك سيدرا في نهاية الفترة: راجع ووافق" },
+  "finance.purchases.invoice": { en: "Proposed supplier bill: review and record it yourself", ar: "فاتورة مورد مقترحة: راجعها وسجّلها بنفسك" },
+  "finance.purchases.pay": { en: "Proposed supplier payment: review and record it yourself", ar: "دفعة مورد مقترحة: راجعها وسجّلها بنفسك" },
+  "finance.purchases.suppliers.upsert": { en: "Proposed supplier details: review and record them yourself", ar: "بيانات مورد مقترحة: راجعها وسجّلها بنفسك" },
+  "finance.purchases.return": { en: "Proposed supplier credit note: review and record it yourself", ar: "إشعار دائن مقترح من مورد: راجعه وسجّله بنفسك" },
+  "finance.purchases.refund": { en: "Proposed supplier refund: review and record it yourself", ar: "استرداد مقترح من مورد: راجعه وسجّله بنفسك" },
+  "customers.contact.update": { en: "Proposed change to a customer's name, email or phone: review and approve", ar: "تغيير مقترح لاسم العميل أو بريده أو هاتفه: راجعه ووافق عليه" },
+  "finance.bank.clear": { en: "Proposed bank clearance: review and approve", ar: "تسوية بنكية مقترحة: راجعها ووافق عليها" },
+  "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
+}
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {
   const kind = KIND[r.capability] ?? "config_change"
   const i = r.input ?? {}
   const target = r.capability.startsWith("website.") ? { type: "website", id: r.tenant_id }
+    : r.capability.startsWith("campaigns.") && i.id ? { type: "campaign", id: i.id }
     : i.order_id ? { type: "order", id: i.order_id } : i.booking_id ? { type: "booking", id: i.booking_id }
-    : i.record_id ? { type: "payment_record", id: i.record_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
-  const s = SUMMARY[kind]
+    : i.record_id ? { type: "payment_record", id: i.record_id }
+    : r.capability.startsWith("finance.expenses.") ? (i.id ? { type: "expense", id: i.id } : { type: "business", id: r.tenant_id }) : r.capability.startsWith("memory.") ? { type: "business", id: r.tenant_id } : i.id ? { type: r.capability.split(".")[0], id: i.id } : { type: "business", id: r.tenant_id }
+  const s = CAP_SUMMARY[r.capability] ?? SUMMARY[kind]
   const amount = i.amount !== undefined ? ` (${i.amount}${i.method ? `, ${i.method}` : ""})` : ""
   return { kind, target, summary: { en: s.en + amount, ar: s.ar + amount } }
 }

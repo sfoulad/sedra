@@ -1,0 +1,5 @@
+workforce: Zain finance controller, 16 skills (Round 3)
+
+- Core: sixteen default-on finance skills for Zain, all deterministic and silent without a ledger: VAT return preview, supplier bills due, payables ageing, bank reconciliation gap, expense anomalies, cash runway, cost centre profit and loss, fixed assets watch, won quotations not invoiced, month-end checklist, customer credit risk, 30/60/90-day cash forecast, financial ratios, recurring expenses, books integrity and a monthly financial briefing.
+- The VAT return is prepared as a preview only; filing on the NBR portal and closing the ledger period are separate steps, and closing never files a return. Forecasts ship their assumptions and keep actual figures (`accounting`) apart from projections (`projection`).
+- Prepared actions can carry required, typed fields that start empty (VAT filing reference, bank statement date). Additive: new `required`, `empty` and `format` on `editable`, and new refusals `edit_required` and `edit_invalid`. No new endpoints; no sensitive capability is declared by a skill, approvals and permissions are unchanged. Contract: docs/contracts/workforce-finance-controller.md.

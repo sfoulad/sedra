@@ -1,0 +1,1 @@
+Pooled accounting validation: Core can send the enterprise entitlement for a business with an approved dedicated database, and a one-time script creates three synthetic test businesses for the production validation.
