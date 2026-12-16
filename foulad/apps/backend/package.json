@@ -54,6 +54,7 @@
   },
   "packageManager": "npm@11.19.1",
   "overrides": {
+    "dompurify": "3.5.1",
     "@rushstack/node-core-library": {
       "ajv": "8.18.0"
     },

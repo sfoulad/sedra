@@ -1,0 +1,1 @@
+- Security: the backend lockfile resolves dompurify 3.5.1 (was 3.4.17, high severity advisory GHSA-hrxw-jjj6-2g2j, pulled in by the Medusa cloud admin plugin) through an npm override. No application code change.
