@@ -7,6 +7,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { mcpCapabilities, toInvokeBody, toMcpTool, toolName } from "../src/tools.ts"
 
+const IDEM = "idem-12345678"
+
 const d = (name, extra = {}) => ({
   name, title: name, description: "Factual description of the capability.", action: "write", scope: "orders:write", min_role: "viewer", tenant_scoped: true,
   vendor_aware: false, human_only: false, platform_only: false, requires_approval: false, requires_idempotency_key: true, supports_dry_run: true,
@@ -59,6 +61,6 @@ test("nothing human-only, platform-only or unusable for the credential is offere
 })
 
 test("the invoke body carries the tenant, key, dry run and reason and keeps them out of the input", () => {
-  const b = toInvokeBody(proposal("finance.budgets.set"), { code: "x", tenant: "shop", idempotency_key: "idem-12345678", dry_run: true, reason: "month end" }, null)
-  assert.deepEqual(b, { tenant: "shop", input: { code: "x" }, idempotency_key: "idem-12345678", dry_run: true, reason: "month end" })
+  const b = toInvokeBody(proposal("finance.budgets.set"), { code: "x", tenant: "shop", idempotency_key: IDEM, dry_run: true, reason: "month end" }, null)
+  assert.deepEqual(b, { tenant: "shop", input: { code: "x" }, idempotency_key: IDEM, dry_run: true, reason: "month end" })
 })

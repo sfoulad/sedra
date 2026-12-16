@@ -14,6 +14,9 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { HELPDESK_MODULE } from "../../../modules/helpdesk"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
+const IDEM_REASON = "idem-reason-1"
+const IDEM_DECIDE = "idem-decide-1"
+
 /**
  * The details.reason values that docs/contracts/helpdesk.md and customer-requests.md list as "additional reasons":
  * each one is thrown on its documented path with its documented code and HTTP status, and reaches the client in
@@ -93,7 +96,7 @@ describe("helpdesk reasons: which client path returns them (the capability's inp
     const raw = jest.fn(async () => ({ rows: [] }))
     return { raw, c: { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov(), foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, [ContainerRegistrationKeys.PG_CONNECTION]: { raw }, logger: { error: () => undefined } } as any)[k]) } }
   }
-  const call = (capability: string, input: any, actor: Actor = person) => invoke(world().c as any, actor, { capability, tenant: "ten_a", input, idempotency_key: "idem-key-reason-1" }, { channel: "app" })
+  const call = (capability: string, input: any, actor: Actor = person) => invoke(world().c as any, actor, { capability, tenant: "ten_a", input, idempotency_key: IDEM_REASON }, { channel: "app" })
 
   it("lib-only today: kind, ai_state, ai mode and the 9th tag are rejected by the input schema (400 invalid_input, validation tree, no details.reason)", async () => {
     const cases: Array<[string, any]> = [
@@ -159,7 +162,7 @@ describe("customer-request reasons", () => {
     const c: any = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gv, foulad_business: { ...NO_PLANS, listBusinessModules: async () => [{ module_id: "commerce.physical", status: "enabled" }] }, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
     const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["orders:write"], platformAdmin: false, memberships: { ten_a: "manager" } }
     const preview = jest.spyOn(cap, "preview").mockResolvedValue({ stubbed_preview: true })
-    const r: any = await invoke(c, ai, { capability: "orders.customer_requests.decide", tenant: "ten_a", input: { order_id: "order_12345678", request_id: request.id, decision: "accept", reason: "ok ok" }, idempotency_key: "idem-key-decide-1" }, { channel: "mcp" })
+    const r: any = await invoke(c, ai, { capability: "orders.customer_requests.decide", tenant: "ten_a", input: { order_id: "order_12345678", request_id: request.id, decision: "accept", reason: "ok ok" }, idempotency_key: IDEM_DECIDE }, { channel: "mcp" })
     preview.mockRestore()
     expect(r.status).toBe("pending_approval")
     expect(gv.createApprovalRequests).toHaveBeenCalledTimes(1)
