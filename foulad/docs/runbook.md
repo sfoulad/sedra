@@ -187,7 +187,10 @@ An approval whose execution started but never recorded an outcome (process crash
 `foulad-expire-approvals` job (30 minutes after `started_at`). It is visible to the business's own people in
 `operations.failed` (viewer and up) and `operations.audit_log` (manager and up), each audit row carrying `approval_id`, and
 in `approvals.list` with status `failed` (field `execution: "uncertain"`); all three are filtered to the business.
-Core never re-runs it: the effect may or may not have happened.
+Core never re-runs it: the effect may or may not have happened. The one exception is a refund refused with
+`details.reason = "refund_in_progress"` (the refund lock wait timed out before any refund): nothing ran, so the approval is
+released to `pending` (decision fields and result cleared, notification re-opened) and the approver gets a 409 to retry; the
+refusal stays in the audit log.
 
 Timing rules: an execution is aged from `started_at` (30 minutes). A claim whose execution never started (no marker) is
 released back to pending by the same job once its `decided_at` is 30 minutes old (it ages from `decided_at`, not from

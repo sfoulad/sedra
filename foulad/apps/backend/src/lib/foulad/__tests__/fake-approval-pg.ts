@@ -8,6 +8,14 @@ export function fakeApprovalPg(rows: () => any[]) {
   return {
     raw: async (sql: string, args: any[] = []) => {
       if (!sql.includes("foulad_approval_request")) return { rows: [{ ms: String(Date.now()) }] }
+      // Release of a started execution that was refused without side effect: only the claimant, only a started, approved row.
+      if (/set status = 'pending'.*result = null/.test(sql)) {
+        const [id, by] = args
+        const r = find(id, (a) => a.status === "approved" && a.result?.execution === "started" && a.decided_by === by)
+        if (!r) return { rows: [] }
+        Object.assign(r, { status: "pending", decided_by: null, decided_at: null, result: null })
+        return { rows: [{ id }] }
+      }
       // Release to pending: only while no execution has started.
       if (/set status = 'pending'/.test(sql)) {
         const [id, from] = args

@@ -15,7 +15,7 @@ import { rateLimit } from "./rate-limit"
 import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
-import { resolveNotificationActions } from "./notification-meta"
+import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
 
 export type InvokeRequest = {
   capability: string
@@ -373,15 +373,46 @@ export async function decideApproval(
     const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
     return replayOrConflict(latest ?? apr, approver.id, decision)
   }
+  let refusal: FouladError | null = null
   try {
     const result = await invoke(container, requester, { capability: apr.capability, tenant: apr.tenant_id, input: apr.input }, { channel: approver.type === "user" ? "app" : "admin", approvedExecution: { approvalId: apr.id } })
-    await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
-    return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+    // A refusal that provably took no side effect keeps the approval pending and retryable (the refusal itself stays audited by invoke).
+    const noEffectReason = !result.ok ? noSideEffectRetryableReason(result) : null
+    if (noEffectReason && (await releaseNoEffectApproval(container, apr.id, approver.id))) {
+      await reopenNotificationActions(container, [`approval:${apr.id}`])
+      refusal = new FouladError("conflict", "The approved action could not run right now and nothing was changed. The approval is still pending: approve it again in a moment.", { reason: noEffectReason, approval_id: apr.id })
+    } else {
+      await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
+      return { id: apr.id, status: result.ok ? "executed" : "failed", result }
+    }
   } catch (e) {
     // The effect may or may not have happened: never leave the row approved. Record it as uncertain (never repeated).
     await markExecutionUncertain(container, apr.id, "The execution or the recording of its outcome failed. It was not repeated. Check the result in the business records before deciding anything.")
     throw e
   }
+  // Thrown outside the try: a released refusal is not an uncertain outcome.
+  throw refusal
+}
+
+/**
+ * Refusal reasons that guarantee the capability took NO side effect, so the approval can safely return to pending.
+ * Keep this list to reasons with that guarantee; every other failure stays failed (or uncertain).
+ */
+export const NO_SIDE_EFFECT_RETRYABLE_REASONS = ["refund_in_progress"] as const
+
+function noSideEffectRetryableReason(result: InvokeResult): string | null {
+  const reason = (result.error?.details as { reason?: unknown } | undefined)?.reason
+  return typeof reason === "string" && (NO_SIDE_EFFECT_RETRYABLE_REASONS as readonly string[]).includes(reason) ? reason : null
+}
+
+/** One conditional write: a started execution that was refused without effect goes back to pending. False when this process no longer holds the claim. */
+export async function releaseNoEffectApproval(container: Container, id: string, approverId: string): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+  const res = await pg.raw(
+    "update foulad_approval_request set status = 'pending', decided_by = null, decided_at = null, result = null, updated_at = now() where id = ? and status = 'approved' and result->>'execution' = 'started' and decided_by = ? and deleted_at is null returning id",
+    [id, approverId]
+  )
+  return (res?.rows?.length ?? 0) > 0
 }
 
 /** Expires a pending approval (only while it is still pending) and reports the conflict; if it was decided meanwhile, the stored outcome wins. */

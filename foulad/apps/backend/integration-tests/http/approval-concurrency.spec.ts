@@ -1,6 +1,7 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { z } from "zod"
 import { provisionTenant } from "../../src/lib/foulad/provision"
+import { FouladError } from "../../src/lib/foulad/errors"
 import { defineCapability } from "../../src/lib/foulad/registry"
 import { claimRejectHookReplay, decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
 import expireApprovals from "../../src/jobs/expire-approvals"
@@ -49,6 +50,27 @@ defineCapability({
   },
 } as any)
 
+// Refund-type probe: refuses with details.reason while "lockHeld" is set (no side effect), like a refund lock wait timeout.
+let lockHeld: string | null = null
+defineCapability({
+  name: "test.approval_probe_refund",
+  title: "Approval probe (refund lock)",
+  description: "Integration-test capability: refuses without side effect while its lock is held.",
+  action: "sensitive",
+  scope: "write",
+  minRole: "manager",
+  tenantScoped: true,
+  humanApproval: true,
+  mcpExempt: "integration test only",
+  input: z.object({ marker: z.string() }),
+  handler: async (_ctx, input) => {
+    if (lockHeld) throw new FouladError("conflict", "A refund is already in progress", { reason: lockHeld })
+    executions.push(input.marker)
+    await new Promise((r) => setTimeout(r, 150))
+    return { done: input.marker }
+  },
+} as any)
+
 /**
  * Approval decisions on real Postgres: of two simultaneous decisions exactly one wins, the capability runs at most once,
  * a retry by the same approver gets the stored outcome and nothing re-runs.
@@ -86,8 +108,33 @@ medusaIntegrationTestRunner({
 
       beforeEach(async () => {
         executions = []
+        lockHeld = null
         rejectHook = []
         biz = await provisionTenant(c(), { handle: `apr-it-${Date.now()}`, name: "Approval IT" })
+      })
+
+      it("a refund approval refused with refund_in_progress ends pending (fields cleared) and a retry succeeds once the lock is free", async () => {
+        const { id, marker } = await proposal({ capability: "test.approval_probe_refund" })
+        lockHeld = "refund_in_progress"
+        await expect(decideApproval(c(), person("user_a"), id, "approve")).rejects.toMatchObject({ code: "conflict", details: { reason: "refund_in_progress" } })
+        const pending = await statusOf(id)
+        expect(pending).toMatchObject({ status: "pending", decided_by: null, decided_at: null, result: null })
+        expect(executions).toEqual([])
+        lockHeld = null
+        // Two concurrent approvers on the released row: exactly one runs it.
+        const res = await Promise.allSettled([decideApproval(c(), person("user_a"), id, "approve"), decideApproval(c(), person("user_b"), id, "approve")])
+        expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+        expect(executions).toEqual([marker])
+        expect((await statusOf(id)).status).toBe("executed")
+      })
+
+      it("any other refusal of a refund approval still ends failed", async () => {
+        const { id } = await proposal({ capability: "test.approval_probe_refund" })
+        lockHeld = "something_else"
+        const d: any = await decideApproval(c(), person("user_a"), id, "approve")
+        expect(d.status).toBe("failed")
+        expect(await statusOf(id)).toMatchObject({ status: "failed", decided_by: "user_a", result: { execution: "failed" } })
+        expect(executions).toEqual([])
       })
 
       it("approve + approve at the same moment: one wins and runs the capability, the other gets a conflict", async () => {

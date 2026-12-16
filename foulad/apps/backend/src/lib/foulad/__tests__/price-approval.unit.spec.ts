@@ -5,6 +5,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { listCapabilities, getCapability } from "../capabilities"
 import { defineCapability, type Capability } from "../registry"
 import { decideApproval, invoke } from "../pipeline"
+import { FouladError } from "../errors"
 import { fakeApprovalPg } from "./fake-approval-pg"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -356,5 +357,47 @@ describe("approver consent end to end: decideApproval -> pipeline ctx.approvedEx
     expect(applied).not.toHaveBeenCalled()
     expect(store.price).toBe(15)
     expect(approvals[0].status).toBe("failed")
+  })
+
+  describe("a refusal that took no side effect (refund_in_progress)", () => {
+    let busy: string | null = null
+    defineCapability({
+      name: "zz_test.refund.lock", title: "Test", description: "Test capability: refuses while a refund lock is held, with the reason set by the test.", action: "sensitive",
+      scope: "catalog:write", minRole: "manager", tenantScoped: true, humanApproval: true, mcpExempt: "unit test only",
+      input: z.object({ marker: z.string() }).strict(),
+      handler: async (_ctx, i) => {
+        if (busy) throw new FouladError("conflict", "Busy", { reason: busy })
+        applied(i.marker)
+        return { done: i.marker }
+      },
+    } as any)
+    const propose2 = (c: any) => invoke(c, ai, { capability: "zz_test.refund.lock", tenant: "ten_a", input: { marker: "r1" }, idempotency_key: `rl-key-${++n}` }, { channel: "mcp" })
+    beforeEach(() => { busy = null })
+
+    it("stays pending and retryable: 409 to the approver, decision fields cleared, retry runs once the lock is free", async () => {
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "refund_in_progress"
+      await expect(decideApproval(c, owner, p.approval_id!, "approve")).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress" } })
+      expect(approvals[0]).toMatchObject({ status: "pending", decided_by: null, decided_at: null, result: null })
+      expect(applied).not.toHaveBeenCalled()
+      // The refusal is still audited as a failed invoke row.
+      const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+      expect(gov.createAuditLogs.mock.calls.some(([r]: any[]) => r.status === "failed" && /conflict/.test(r.error ?? ""))).toBe(true)
+      busy = null
+      const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+      expect(d.status).toBe("executed")
+      expect(applied).toHaveBeenCalledTimes(1)
+    })
+
+    it("any other refusal still ends failed", async () => {
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "something_else"
+      const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+      expect(d.status).toBe("failed")
+      expect(approvals[0]).toMatchObject({ status: "failed", decided_by: "user_owner" })
+      expect(approvals[0].result.execution).toBe("failed")
+    })
   })
 })

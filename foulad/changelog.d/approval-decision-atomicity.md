@@ -22,3 +22,8 @@ expiry can never overwrite a claimed approval. The sweep ages a running executio
 uncertain only for rows whose `result.execution` is `started`. A rejection whose reject hook did not finish (crash after the
 claim) is finished by a retry of the same rejection by the same approver (hooks must be idempotent; marker `result.reject_hook`).
 The sweep does not run reject hooks (they need the approver); those rows are completed by the approver's retry.
+An approved execution refused with `details.reason = "refund_in_progress"` (a reason kept in `NO_SIDE_EFFECT_RETRYABLE_REASONS`;
+nothing ran) is released by one conditional update (`approved`, `result.execution = started`, the claimant) back to `pending`
+with `decided_by`, `decided_at` and `result` cleared and its notification re-opened; the approver gets a 409 `conflict` with
+that reason and can retry. The refusal stays audited by the invoke audit row. Every other `ok: false` still ends `failed`, and
+an exception after possible side effects still ends uncertain.
