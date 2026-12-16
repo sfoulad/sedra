@@ -46,4 +46,13 @@ describe("promotion window rules", () => {
     expect(() => assertDeletable({ used: 0 })).not.toThrow()
     expect(() => assertDeletable({})).not.toThrow()
   })
+  it("matches Medusa's pricing boundary: running from starts_at inclusive until ends_at exclusive", () => {
+    // @medusajs/promotion listActivePromotions: starts_at null or <= now, ends_at null or > now.
+    const start = new Date("2026-12-20T00:00:00Z"), end = new Date("2026-12-31T00:00:00Z")
+    const w = { starts_at: start, ends_at: end }
+    expect(scheduleState(w, new Date(start.getTime() - 1))).toBe("scheduled")
+    expect(scheduleState(w, start)).toBe("running")
+    expect(scheduleState(w, new Date(end.getTime() - 1))).toBe("running")
+    expect(scheduleState(w, end)).toBe("ended")
+  })
 })

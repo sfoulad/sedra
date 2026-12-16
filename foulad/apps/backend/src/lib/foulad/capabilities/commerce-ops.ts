@@ -3,7 +3,7 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, deletePromotionsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
+import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
 import { defineCapability } from "../registry"
 import { TenantScope, scopedProductIds } from "../scope"
@@ -17,6 +17,8 @@ import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 import { contentView, storefrontContentPatch } from "../storefront-content"
 import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { promotionUsage } from "../promotion-usage"
+import { deleteTenantPromotionWorkflow } from "../../../workflows/delete-tenant-promotion"
 import { entitlementsOf } from "../business-modules"
 
 /* ---------------- Promotions ---------------- */
@@ -34,9 +36,10 @@ defineCapability({
     const ids = await TenantScope.promotionIds(ctx.container, ctx.tenantId!)
     if (!ids.length) return []
     const rows = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: ids }, { relations: ["application_method", "campaign"], take: 200 })
+    const usage = await promotionUsage(ctx.container, rows.map((p: any) => p.code))
     return rows.map((p: any) => {
       const w = windowOf(p.campaign)
-      return { id: p.id, code: p.code, status: p.status, created_at: p.created_at ? new Date(p.created_at).toISOString() : null, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type, starts_at: iso(w.starts_at), ends_at: iso(w.ends_at), schedule_state: scheduleState(w), used: Number(p.used ?? 0) }
+      return { id: p.id, code: p.code, status: p.status, created_at: p.created_at ? new Date(p.created_at).toISOString() : null, type: p.type, value: Number(p.application_method?.value ?? 0), value_type: p.application_method?.type, target: p.application_method?.target_type, starts_at: iso(w.starts_at), ends_at: iso(w.ends_at), schedule_state: scheduleState(w), used: usage.get(p.code) ?? 0 }
     })
   },
 })
@@ -178,7 +181,13 @@ defineCapability({
       newCampaignId = (result as any)[0].id
     }
     if (i.value !== undefined || newCampaignId) {
-      await updatePromotionsWorkflow(c).run({ input: { promotionsData: [{ id: i.id, ...(i.value !== undefined ? { application_method: { value: plan.afterValue } } : {}), ...(newCampaignId ? { campaign_id: newCampaignId } : {}) }] } as any })
+      try {
+        await updatePromotionsWorkflow(c).run({ input: { promotionsData: [{ id: i.id, ...(i.value !== undefined ? { application_method: { value: plan.afterValue } } : {}), ...(newCampaignId ? { campaign_id: newCampaignId } : {}) }] } as any })
+      } catch (e) {
+        // The campaign created just above is not attached to anything yet: remove it so a failed edit leaves nothing behind.
+        if (newCampaignId) await deleteCampaignsWorkflow(c).run({ input: { ids: [newCampaignId] } }).catch(() => undefined)
+        throw e
+      }
     }
     return { id: i.id, code: plan.p.code, status: plan.p.status, value: plan.afterValue, starts_at: iso(plan.after.starts_at), ends_at: iso(plan.after.ends_at), schedule_state: scheduleState(plan.after) }
   },
@@ -187,22 +196,20 @@ defineCapability({
 defineCapability({
   name: "promotions.delete",
   title: "Delete a promotion",
-  description: "Deletes a draft or inactive promotion code of the selected business, with its validity campaign. A promotion that is active, or that completed orders already used, is refused (409): set it to inactive instead; its past use stays in promotions.performance. Sensitive: an AI assistant or integration only creates an approval request. Supports dry_run.",
+  description: "Deletes a draft or inactive promotion code of the selected business, with its validity campaign. A promotion that is active, or that orders already used (any order carrying the code), is refused (409): set it to inactive instead; its past use stays in promotions.performance. Sensitive: an AI assistant or integration only creates an approval request. Supports dry_run.",
   action: "sensitive", scope: "promotions:write", minRole: "manager", tenantScoped: true,
   input: z.object({ id: z.string() }).strict(),
   preview: async (ctx, i) => {
     const p = await ownPromotion(ctx, i.id)
-    return { will_delete: { id: p.id, code: p.code, status: p.status, used: Number(p.used ?? 0) } }
+    const used = (await promotionUsage(ctx.container, [p.code])).get(p.code) ?? 0
+    return { will_delete: { id: p.id, code: p.code, status: p.status, used } }
   },
   handler: async (ctx, i) => {
     const p = await ownPromotion(ctx, i.id)
     if (p.status === "active") throw new FouladError("conflict", "An active promotion cannot be deleted. Set it to inactive first.", { reason: "promotion_active" })
-    assertDeletable(p)
-    const c = ctx.container
-    await deletePromotionsWorkflow(c).run({ input: { ids: [i.id] } })
-    if (p.campaign?.id) await deleteCampaignsWorkflow(c).run({ input: { ids: [p.campaign.id] } })
-    // The tenant link follows the promotion: dismiss it so the id no longer resolves for this business.
-    await c.resolve(ContainerRegistrationKeys.LINK).dismiss({ foulad_tenant: { foulad_tenant_id: ctx.tenantId! }, [Modules.PROMOTION]: { promotion_id: i.id } })
+    assertDeletable({ used: (await promotionUsage(ctx.container, [p.code])).get(p.code) ?? 0 })
+    // One workflow with compensation (promotion, campaign and tenant link): a failure never leaves a half-deleted promotion.
+    await deleteTenantPromotionWorkflow(ctx.container).run({ input: { tenant_id: ctx.tenantId!, promotion_id: i.id, campaign_id: p.campaign?.id ?? null } })
     return { deleted: i.id, code: p.code }
   },
 })

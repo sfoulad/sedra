@@ -2,6 +2,10 @@ const G: any = globalThis
 G.__promoIds = jest.fn()
 
 jest.mock("../scope", () => ({ TenantScope: { promotionIds: (...a: any[]) => (globalThis as any).__promoIds(...a) }, scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn(), tenantCategoryIds: jest.fn() }))
+G.__usage = jest.fn(async (_c: any, codes: string[]) => new Map(codes.map((x: string) => [x, 0])))
+G.__delWf = jest.fn(async () => ({ result: undefined }))
+jest.mock("../promotion-usage", () => ({ promotionUsage: (...a: any[]) => (globalThis as any).__usage(...a) }))
+jest.mock("../../../workflows/delete-tenant-promotion", () => ({ deleteTenantPromotionWorkflow: () => ({ run: (...a: any[]) => (globalThis as any).__delWf(...a) }) }))
 jest.mock("@medusajs/medusa/core-flows", () => {
   const wf = (name: string) => {
     const run = jest.fn(async () => ({ result: [{ id: "camp_new", status: "draft" }] }))
@@ -93,29 +97,30 @@ describe("promotions.update", () => {
 })
 
 describe("promotions.delete", () => {
-  it("deletes an inactive unused promotion with its campaign and tenant link", async () => {
-    const { ctx, dismiss } = ctxWith(promo({ status: "inactive", campaign: { id: "camp_1" } }))
+  it("deletes an inactive unused promotion through the single compensating workflow", async () => {
+    const { ctx } = ctxWith(promo({ status: "inactive", campaign: { id: "camp_1" } }))
     const out: any = await getCapability("promotions.delete")!.handler(ctx, { id: "promo_1" })
-    expect(run("deletePromotions").mock.calls[0][0].input).toEqual({ ids: ["promo_1"] })
-    expect(run("deleteCampaigns").mock.calls[0][0].input).toEqual({ ids: ["camp_1"] })
-    expect(dismiss).toHaveBeenCalled()
+    expect(G.__delWf.mock.calls[0][0].input).toEqual({ tenant_id: "ten_1", promotion_id: "promo_1", campaign_id: "camp_1" })
     expect(out.deleted).toBe("promo_1")
   })
   it("refuses an active or used promotion and another business's", async () => {
+    G.__delWf.mockClear()
     const a = ctxWith(promo({ status: "active" }))
     await expect(getCapability("promotions.delete")!.handler(a.ctx, { id: "promo_1" })).rejects.toThrow(/inactive/)
-    const u = ctxWith(promo({ status: "inactive", used: 3 }))
+    const u = ctxWith(promo({ status: "inactive" }))
+    G.__usage.mockResolvedValueOnce(new Map([["SHOPA-SUMMER", 3]]))
     await expect(getCapability("promotions.delete")!.handler(u.ctx, { id: "promo_1" })).rejects.toThrow(/already used/)
     G.__promoIds.mockResolvedValue([])
     await expect(getCapability("promotions.delete")!.handler(u.ctx, { id: "promo_1" })).rejects.toThrow(/not found/)
-    expect(run("deletePromotions")).not.toHaveBeenCalled()
+    expect(G.__delWf).not.toHaveBeenCalled()
   })
 })
 
 describe("promotions.list", () => {
   it("returns the window and state", async () => {
     const { ctx } = ctxWith(promo({ campaign: { starts_at: "2099-01-01T00:00:00Z", ends_at: null }, application_method: { type: "fixed", value: 2 } }))
+    G.__usage.mockResolvedValueOnce(new Map([["SHOPA-SUMMER", 2]]))
     const rows: any = await getCapability("promotions.list")!.handler(ctx, {})
-    expect(rows[0]).toMatchObject({ starts_at: "2099-01-01T00:00:00.000Z", ends_at: null, schedule_state: "scheduled", used: 0 })
+    expect(rows[0]).toMatchObject({ starts_at: "2099-01-01T00:00:00.000Z", ends_at: null, schedule_state: "scheduled", used: 2 })
   })
 })
