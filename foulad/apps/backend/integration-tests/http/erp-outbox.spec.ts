@@ -175,14 +175,35 @@ medusaIntegrationTestRunner({
         expect((await byId("ord_order_sys:invoiced")).meta).toMatchObject({ erp_duplicate: true })
       })
 
-      it("the not-ready bypass and its time cap are expense-only: any other event type is dead-lettered at the attempt cap", async () => {
+      it("not-ready (503 migration_not_ready) is retried for every event type with the same event id, never exhausted by the attempt cap, and held only after the 7-day time cap", async () => {
         await enqInvoice(t.A.tenant.id, "order_not_ready")
         await ready(t.A.tenant.id)
+        const id = "ord_order_not_ready:invoiced"
         await erp().updateErpOutboxEvents({ id: (await rows())[0].id, attempts: ERP_MAX_ATTEMPTS })
         const notReady = fake(() => ({ kind: "retryable", reason: "erp_not_ready", status: 503 }))
-        await deliver(notReady.send)
-        expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready" })
-        expect((await rows())[0].meta?.erp_not_ready_since ?? null).toBeNull()
+        expect(await deliver(notReady.send)).toMatchObject({ retrying: 1, dead_lettered: 0 })
+        const first = await byId(id)
+        expect(first).toMatchObject({ status: "pending", last_error_reason: "erp_not_ready", event_id: id })
+        expect(typeof first.meta?.erp_not_ready_since).toBe("string") // stamped once, at the first not-ready answer
+        const day = (n: number) => ({ now: new Date(Date.now() + n * 864e5) })
+        expect(await deliver(notReady.send, day(6))).toMatchObject({ retrying: 1, dead_lettered: 0 })
+        expect((await byId(id)).meta.erp_not_ready_since).toBe(first.meta.erp_not_ready_since) // not re-stamped
+        expect(await deliver(notReady.send, day(8))).toMatchObject({ dead_lettered: 1 })
+        expect(await byId(id)).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_not_ready_7d" })
+      })
+
+      it("any answer other than not-ready clears the not-ready clock, and a plain retryable error is still exhausted at the attempt cap", async () => {
+        await enqInvoice(t.A.tenant.id, "order_clock")
+        await ready(t.A.tenant.id)
+        const id = "ord_order_clock:invoiced"
+        await deliver(fake(() => ({ kind: "retryable", reason: "erp_not_ready", status: 503 })).send)
+        expect(typeof (await byId(id)).meta?.erp_not_ready_since).toBe("string")
+        await deliver(fake(() => ({ kind: "retryable", reason: "http_503", status: 503 })).send, { now: new Date(Date.now() + 864e5) })
+        expect(await byId(id)).toMatchObject({ status: "pending", last_error_reason: "http_503" })
+        expect((await byId(id)).meta?.erp_not_ready_since ?? null).toBeNull()
+        await erp().updateErpOutboxEvents({ id: (await byId(id)).id, attempts: ERP_MAX_ATTEMPTS })
+        await deliver(fake(() => ({ kind: "retryable", reason: "http_503", status: 503 })).send, { now: new Date(Date.now() + 2 * 864e5) })
+        expect(await byId(id)).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:http_503" })
       })
 
       it("ERP unavailable: the row stays pending with exponential backoff and is retried when due", async () => {

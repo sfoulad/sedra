@@ -432,9 +432,9 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   // An expense refused for a filed period, a repeated supplier invoice or a second reversal is held with ERP's code as its reason
   // (a person decides; never retried). Every other event type keeps its reason unchanged.
   if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(row.type, outcome), outcome.status)
-  // ERP not ready (its migration is running), expense.* only: not exhausted by the attempt cap, but bounded in time. The first
-  // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
-  if (outcome.reason === ERP_NOT_READY && String(row.type).startsWith("expense.")) {
+  // ERP not ready (its migration is running), every event type: not exhausted by the attempt cap, but bounded in time. The first
+  // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person. The event id never changes.
+  if (outcome.reason === ERP_NOT_READY) {
     const since = Date.parse(String(row.meta?.erp_not_ready_since ?? "")) || now.getTime()
     if (now.getTime() - since >= ERP_NOT_READY_CAP_MS) return deadLetter(c, row, "retries_exhausted:erp_not_ready_7d", outcome.status)
     if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })

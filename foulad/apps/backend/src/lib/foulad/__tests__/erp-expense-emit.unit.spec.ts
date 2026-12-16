@@ -411,7 +411,7 @@ describe("ERP refusal codes and readiness", () => {
     expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
     expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
   })
-  it("migration_not_ready (422 code or 503) is retryable as erp_not_ready for expense.* only, a plain 503 stays http_503", () => {
+  it("migration_not_ready: a 503 is retryable as erp_not_ready for expense.*, the coded 422 too (older ERP); a plain 503 stays http_503", () => {
     for (const t of ["expense.recorded", "expense.reversed"]) {
       expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" }, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 422 })
       expect(classifyResponse(503, { message: { ok: false, code: "migration_not_ready" } }, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
@@ -419,10 +419,21 @@ describe("ERP refusal codes and readiness", () => {
       expect(classifyResponse(503, { ok: false, error: "busy, retry" }, t)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
     }
   })
-  it("every other event type (and a call without a type) classifies exactly as before the emitter", () => {
+  it("a 503 migration_not_ready is retryable as erp_not_ready for EVERY event type ERP gates and for a call without a type (Guardian contract 2026-12-11)", () => {
+    const gated = ["order.invoiced", "payment.captured", "purchase.invoiced", "supplier.upserted", "profile.updated", "bank.cleared", "vat.period_closed", "opening.receivable", "inventory.adjusted", "vat.payment_recorded", "tax.registration_upserted", undefined]
+    for (const t of gated) {
+      const body = { ok: false, error: "migration_not_ready", code: "migration_not_ready", capability: "tax_registration", missing: ["table:x"], event_id: "evt-12345678" }
+      expect(classifyResponse(503, body, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
+      expect(classifyResponse(503, { message: body }, t)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503 })
+      expect(classifyResponse(503, { ok: false, error: "busy, retry" }, t)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+    }
+  })
+  it("a 422 migration_not_ready outside expense.* stays a permanent refusal (ERP must answer 503, never 422), and the coded 422 refusals stay holds", () => {
     for (const t of ["order.invoiced", "payment.captured", "supplier.upserted", "profile.updated", undefined]) {
       expect(classifyResponse(422, { ok: false, error: "rejected", code: "migration_not_ready" }, t)).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "migration_not_ready" })
-      expect(classifyResponse(503, { ok: false, error: "migration_not_ready" }, t)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+      for (const code of ["tax_registration_unknown", "tax_registration_required", "duplicate_reference", "already_reversed", "period_closed"]) {
+        expect(classifyResponse(422, { ok: false, error: "rejected", code }, t)).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code })
+      }
     }
   })
   it("ERP's documented 422 body (sedra-erp erp-expenses.md and api.py: flat, error rejected, optional code, detail free text) parses to the code and never keeps the detail", () => {

@@ -123,7 +123,7 @@ export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): Readonly
   const extra = String(env.SEDRA_ERP_EXPENSE_HOLD_CODES ?? "").split(",").map((x) => x.trim()).filter((x) => CODE_WORD.test(x))
   return extra.length ? new Set([...EXPENSE_HOLD_CODES, ...extra]) : EXPENSE_HOLD_CODES
 }
-/** ERP is up but its expense migration has not finished: not a refusal. Retried with backoff, never dead-lettered. */
+/** ERP is up but a migration its capability needs has not finished (503 `migration_not_ready`): not a refusal. Retried with backoff, bounded in time (ERP_NOT_READY_CAP_MS), never exhausted by the attempt cap. Every event type. */
 export const ERP_NOT_READY = "erp_not_ready"
 
 /** The dead-letter reason of a permanent refusal: ERP's hold code is appended for expense.* rows only; every other type keeps its reason. */
@@ -153,8 +153,11 @@ export function classifyResponse(status: number, body: any, eventType?: unknown)
     const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
     return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
-  // Scoped to expense.* events: every other event type (and any call without an event type) classifies exactly as before.
-  if (String(eventType ?? "").startsWith("expense.") && (status === 422 || status === 503) && (m?.code === "migration_not_ready" || m?.error === "migration_not_ready")) return { kind: "retryable", reason: ERP_NOT_READY, status }
+  // ERP's readiness gate: 503 `migration_not_ready` is a retryable "not ready" for EVERY event type ERP gates (owner decision 2026-12-11: no
+  // waiver of migration readiness, failures stay safely retryable; a 422 would park the event as permanent). The older coded 422 stays
+  // retryable for expense.* only, as before; for any other type a 422 is a permanent refusal.
+  const notReady = m?.code === "migration_not_ready" || m?.error === "migration_not_ready"
+  if (notReady && (status === 503 || (status === 422 && String(eventType ?? "").startsWith("expense.")))) return { kind: "retryable", reason: ERP_NOT_READY, status }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
   if (status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.

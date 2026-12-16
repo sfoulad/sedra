@@ -46,10 +46,20 @@ Frappe wraps the answer: `{"message": {"ok": true, "document": "<name>", "duplic
 | Answer | Core |
 | --- | --- |
 | 200 with `ok` and a document | applied, document stored, `duplicate` recorded |
-| network error, timeout, 408, 425, 429, 500, 502, 503 | retried with exponential backoff |
+| network error, timeout, 408, 425, 429, 500, 502, 503 | retried with exponential backoff; at most 30 attempts, then dead letter `retries_exhausted:<reason>` |
+| 503 `migration_not_ready` (flat or wrapped, body `code` or `error`; ERP names the `capability` and the `missing` checks) | retryable for EVERY event type, last error `erp_not_ready`, same `event_id`, never counted against the 30 attempts; the first answer stamps `meta.erp_not_ready_since`; after 7 days the row is held (`retries_exhausted:erp_not_ready_7d`, reads `erp_unavailable`); a requeue or any other answer restarts the clock. A coded 422 `migration_not_ready` is retryable for `expense.*` only (older ERP); for any other type ERP must answer 503, a 422 is permanent |
 | 401 | retried (clock or key rotation) |
-| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` (no ERP text is stored), audited as `accounting.erp_delivery` |
+| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` (no ERP text is stored), audited as `accounting.erp_delivery`; for `expense.*` a plain-word 422 `code` is appended (`http_422:rejected:<code>`) |
+| 423 (ERP: business suspended, "hold and retry after reactivation") | NOT special-cased today: falls to "other 4xx", a dead letter `http_423` that `accounting.retry_failed` (approval) can requeue. Open: ERP asked whether it should be retryable (issue 39, 2026-12-16) |
 | 404 without the gateway body (site not created) | waits |
+
+### Coded 422 refusals (holds, never retried)
+
+ERP's machine `code` is kept on the dead letter for `expense.*` only; the merchant expense vocabulary (`merchant-expenses.md`) maps the set in `EXPENSE_HOLD_CODES` and shows any other code as `rejected_other`. Codes ERP main answers that Core does not name today (it keeps them as `rejected_other` or the bare `http_422:rejected`): `tax_registration_required` (a pooled business with no registration record; named only in the opening-balance vocabulary), `recoverable_vat_not_registered`, `amendment_link_required`, `amendment_link_mismatch`, `registration_overlap`, `invalid_dates`, `no_fiscal_year`, `opening_date_mismatch`, `vat_period_not_filed`, `vat_payment_date`, `settlement_cancelled`, `funding_account_missing`. None of these is retried. Adding a name is an additive vocabulary change that the app must tolerate (`SEDRA_ERP_EXPENSE_HOLD_CODES` adds one without a deploy).
+
+### Return reference of a filed VAT period (`finance.vat.close_period`, `vat.period_closed`)
+
+`return_reference`: 1 to 64 characters from `A-Za-z0-9_.:@-` (Core refuses anything else before enqueueing, as `return_reference: invalid`), exactly as the merchant or the filing record gives it; Core does not alter, trim or case-fold it. ERP compares it whole, so the SAME string must be used by the future `vat.payment_recorded` event of that return (ERP rule 1, issue 39). `period_start` and `period_end` are real ISO dates, end not before start; a period overlapping a filed one is 409 `period_overlap` and never sent. No `vat.payment_recorded` emitter exists in Core: it is a separate PR behind its own default-off flag, human-recorded and approved, after ERP's ENABLE evidence for #86.
 
 Before any call Core mirrors ERP's validator (`erpContractViolation`); an event ERP would refuse with 422 is kept as a
 dead letter `contract:<field>`. `fixtures/erp-contract-events.json` holds one event per type validated with ERP's own
