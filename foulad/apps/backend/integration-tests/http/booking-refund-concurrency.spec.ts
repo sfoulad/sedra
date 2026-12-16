@@ -1,8 +1,8 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
-import { cancelBooking } from "../../src/lib/foulad/booking/engine"
-import { recordPayment, recordRefund } from "../../src/lib/foulad/offline-payments"
+import { cancelBooking, moveBookingUnderLock } from "../../src/lib/foulad/booking/engine"
+import { recordPayment, recordRefund, reversePayment } from "../../src/lib/foulad/offline-payments"
 import { BOOKING_MODULE } from "../../src/modules/booking"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import "../../src/lib/foulad/capabilities"
@@ -160,6 +160,56 @@ medusaIntegrationTestRunner({
         if (b.status !== "cancelled") await cancel(bookingId)
         expect(await refundedTotal(paymentId)).toBe(5)
         expect(await refunds(paymentId)).toHaveLength(1)
+      })
+
+      // The second half of a reschedule (createHold needs a full service and slot setup, so the new hold is a plain row here).
+      const newHold = async (fromId: string) => {
+        const at = new Date(Date.now() + 96 * 3_600_000)
+        const nb = await (c().resolve(BOOKING_MODULE) as any).createBookings({
+          tenant_id: biz.tenant.id, reference: `BK-IT-N-${Date.now()}-${++n}`, location_id: "loc_it", service_id: "svc_it", guest: { name: "Guest", email: "guest@sedra-it.invalid" },
+          starts_at: at, ends_at: at, block_starts_at: at, block_ends_at: at, status: "hold", price: 10, currency_code: "bhd", deposit_amount: 5, paid_amount: 0, payment_mode: "deposit", payment_status: "unpaid",
+        })
+        const [old] = await c().resolve(BOOKING_MODULE).listBookings({ id: fromId }, { take: 1 })
+        return { newId: nb.id as string, stale: { ...old, paid_amount: 0, payment_status: "unpaid" } }
+      }
+      const move = (stale: any, newId: string) => moveBookingUnderLock({ container: c(), tenantId: biz.tenant.id } as any, stale, newId, "user_it_owner", new Date())
+
+      it("reschedule copies the paid amount read under the lock, not the caller's earlier (stale) read", async () => {
+        const { bookingId } = await booking({ offline: 3 })
+        const { newId, stale } = await newHold(bookingId)
+        await move(stale, newId)
+        expect(await row(bookingId)).toMatchObject({ status: "rescheduled", paid: "8" })
+        expect(await row(newId)).toMatchObject({ status: "confirmed", paid: "8" })
+      })
+
+      it("reschedule under a held booking key ends in a retryable 409 refund_in_progress and changes nothing", async () => {
+        const { bookingId } = await booking()
+        const { newId, stale } = await newHold(bookingId)
+        const h = holdKey(`sedra:refund:booking:${bookingId}`)
+        await h.ready
+        try {
+          await expect(move(stale, newId)).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress", retryable: true } })
+          expect((await row(bookingId)).status).toBe("confirmed")
+          expect((await row(newId)).status).toBe("hold")
+        } finally {
+          await h.release()
+        }
+        await move(stale, newId)
+        expect((await row(bookingId)).status).toBe("rescheduled")
+      })
+
+      it("a rescheduled booking no longer takes payments, refunds or reversals (its money belongs to the new booking)", async () => {
+        const { bookingId } = await booking({ offline: 3 })
+        const { rows: [rec] } = await pg().raw(`select id from foulad_payment_record where target_id = ? and kind = 'payment'`, [bookingId])
+        const { newId, stale } = await newHold(bookingId)
+        await move(stale, newId)
+        await expect(cash(bookingId, 1)).rejects.toMatchObject({ details: { reason: "target_canceled" } })
+        await expect(cashBack(bookingId, 1)).rejects.toMatchObject({ details: { reason: "booking_rescheduled", rescheduled_to_id: newId } })
+        await expect(reversePayment(ctx(), rec.id, "mistake")).rejects.toMatchObject({ details: { reason: "booking_rescheduled" } })
+        expect((await row(newId)).paid).toBe("8")
+        // The new booking takes them.
+        await cashBack(newId, 1)
+        expect((await row(newId)).paid).toBe("7")
       })
 
       it("mixed payment: cancelBooking racing a new cash payment cannot read a stale paid amount", async () => {

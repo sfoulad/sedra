@@ -411,6 +411,9 @@ export async function recordRefund(ctx: any, i: { target: Target; amount: number
         medusa = { payment_id: pay.id, refund_id: refundOfKey((p as any).refunds, refundKey)?.id }
       } else {
         const bk = b.booking
+        // A rescheduled booking's money moved to the new booking (it keeps a copy of paid_amount): refunding here would give back
+        // money the new booking still counts. Refund against the new booking.
+        if (bk.status === "rescheduled") throw new FouladError("conflict", "This reservation was rescheduled; record the refund on the new reservation", { reason: "booking_rescheduled", rescheduled_to_id: bk.rescheduled_to_id ?? null })
         if (!refundFitsRemaining(i.amount, Number(bk.paid_amount), 0, b.currency_code)) throw new FouladError("conflict", "The refund is more than the amount paid", { reason: "exceeds_refundable" })
         const paid = MathBN.sub(bk.paid_amount, i.amount)
         await c.resolve(BOOKING_MODULE).updateBookings({ id: bk.id, paid_amount: paid.toString(), payment_status: MathBN.lte(paid, 0) ? "refunded" : "partially_refunded" })
@@ -457,6 +460,8 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
       medusa = { payment_id: cur.medusa_payment_id, refund_id: refunds[0]?.id }
     } else {
       const [bk] = await c.resolve(BOOKING_MODULE).listBookings({ id: target.id, tenant_id: ctx.tenantId }, { take: 1 })
+      // Same as recordRefund: the money of a rescheduled booking now belongs to the new one.
+      if (bk.status === "rescheduled") throw new FouladError("conflict", "This reservation was rescheduled; reverse the payment on the new reservation", { reason: "booking_rescheduled", rescheduled_to_id: bk.rescheduled_to_id ?? null })
       const paid = MathBN.sub(bk.paid_amount, cur.amount)
       if (MathBN.lt(paid, 0)) throw new FouladError("conflict", "The reservation's paid amount is lower than this payment", { reason: "exceeds_refundable" })
       await c.resolve(BOOKING_MODULE).updateBookings({ id: bk.id, paid_amount: paid.toString(), payment_status: MathBN.lte(paid, 0) ? "unpaid" : "deposit_paid" })
