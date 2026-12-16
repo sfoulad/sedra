@@ -16,7 +16,7 @@ import { erpEligible } from "./outbox"
  */
 
 /** The reports offered (ERP also has inventory_valuation, which Core does not expose: Core supplies availability). */
-export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability"] as const satisfies readonly ErpReportName[]
+export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return", "closed_periods"] as const satisfies readonly ErpReportName[]
 export type FinanceReport = (typeof FINANCE_REPORTS)[number]
 export const FINANCE_REPORT_PERIODS = ["today", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year"] as const
 export type FinanceReportPeriod = (typeof FINANCE_REPORT_PERIODS)[number]
@@ -93,12 +93,15 @@ export function resolveReportDates(input: Pick<FinanceReportInput, "period" | "f
 }
 
 /** ERP returns amounts as numbers to 3 decimals; Core returns every one of them as a decimal string (BHD has 3 decimals). */
-export function decimalize(value: unknown): unknown {
+export function decimalize(value: unknown, counts: ReadonlySet<string> = NO_COUNTS): unknown {
   if (typeof value === "number") return Number.isFinite(value) ? value.toFixed(3) : null
-  if (Array.isArray(value)) return value.map(decimalize)
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, decimalize(v)]))
+  if (Array.isArray(value)) return value.map((v) => decimalize(v, counts))
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, typeof v === "number" && counts.has(k) ? v : decimalize(v, counts)]))
   return value
 }
+const NO_COUNTS: ReadonlySet<string> = new Set()
+/** Keys of the VAT return reports that are document counts, not money: they stay integers. */
+const VAT_RETURN_COUNTS: ReadonlySet<string> = new Set(["documents"])
 
 const OMIT = new Set(["report", "company", "currency", "from_date", "to_date", "ok"])
 
@@ -149,7 +152,7 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   const period = { preset: dates.preset, from_date: dates.from, to_date: dates.to }
   // The VAT report needs the plan feature features.erp_accounting. PR256: also vat_reports (planned, depends on erp_accounting).
   // A fresh entitlement read, not the "ledger exists" shortcut: an existing ledger keeps receiving records, but VAT is a plan feature.
-  if (b.ok && input.report === "vat" && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
+  if (b.ok && (input.report === "vat" || input.report === "vat_return") && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
     return { available: false, status: "beta", reason: "erp_not_active", detail: "not_in_plan", report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
   }
   if (!b.ok) return { available: false, status: "beta", reason: "erp_not_active", detail: b.detail, report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
@@ -162,11 +165,13 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   const r = await erpReport(b.cfg, b.erpBusinessId, req, opts.send)
   switch (r.kind) {
     case "ok": {
-      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k)))) as Record<string, unknown>
+      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k))), input.report === "vat_return" ? VAT_RETURN_COUNTS : NO_COUNTS) as Record<string, unknown>
       const currency = typeof r.report.currency === "string" ? r.report.currency : null
       return {
         available: true, status: "beta", source: "erp", report: input.report, currency, period, data,
         ...(input.report === "vat" ? { notes: { computed_from: "ledger", filing_supported: false } } : {}),
+        // The return is shaped from the ledger by tax class; Sedra does not submit it. Record the filing with finance.vat.close_period.
+        ...(input.report === "vat_return" ? { notes: { computed_from: "ledger", submission_to_authority: false, record_filing_with: "finance.vat.close_period" } } : {}),
         // R1: money Core kept as reconciliation_required is listed beside the ledger's figures, never hidden.
         ...(input.report === "bank_reconciliation" ? { unposted_reconciling_items: await require("./outbox").reconcilingItems(c, tenantId, dates.to) } : {}),
       }
