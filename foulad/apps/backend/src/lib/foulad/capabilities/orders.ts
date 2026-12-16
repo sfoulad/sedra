@@ -10,7 +10,7 @@ import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
-import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { assertCurrencyPrecision, moneyInput, refundFitsRemaining } from "../money-precision"
 import { kindCondition } from "../customer-business"
 
 const ORDER_FIELDS = [
@@ -253,10 +253,17 @@ defineCapability({
   },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
-    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount"])
     const amount = moneyInput(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
+    // Exact check against what the payment has captured and already refunded: Medusa's own guard lets a refund above the
+    // captured amount through when the excess is below its rounding precision (0.001 BHD).
+    const sum = (xs: any[] | undefined) => (xs ?? []).reduce((t: number, x: any) => t + Number(x?.amount ?? 0), 0)
+    const captured = sum(pay.captures), refunded = sum(pay.refunds)
+    if (amount !== undefined && !refundFitsRemaining(amount, captured, refunded, rows[0].currency_code)) {
+      throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+    }
     const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
     return { payment_id: pay.id, refunded: amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
   },
