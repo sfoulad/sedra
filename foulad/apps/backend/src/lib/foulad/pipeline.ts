@@ -84,13 +84,14 @@ export async function invoke(
   const cap = getCapability(req.capability)
   let tenantId: string | null = null
   let vendorId: string | null = null
+  let tenantRow: any = null
   // QA sessions (qa-auth.ts) are tagged on every audit row with a ".qa" channel suffix.
   const channel = `${actor.context === "merchant" ? `${opts.channel}.merchant` : opts.channel}${actor.qaSession ? ".qa" : ""}`
   const base = { actor_type: actor.type, actor_id: actor.id, channel, request_id: requestId }
   // "Act as Business": every audit row written while acting carries the grant (result_summary.act_as_grant, channel act_as).
   const audit = (c: Container, row: Record<string, any>) => writeAudit(c, tagActAs(actor, row))
 
-  const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read") => {
+  const fail = async (err: FouladError, status: "denied" | "failed", action: string = cap?.action ?? "read", summary?: Record<string, unknown>) => {
     const audit_id = await audit(container, {
       ...base,
       tenant_id: tenantId,
@@ -99,6 +100,7 @@ export async function invoke(
       status,
       input_redacted: redactDeep(req.input ?? null),
       error: `${err.code}: ${err.message}`,
+      ...(summary ? { result_summary: redactDeep(summary) } : {}),
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
@@ -144,6 +146,7 @@ export async function invoke(
         return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.minRole}`), "denied")
       }
       tenantId = t.id
+      tenantRow = t
       vendorId = vendorScopeIn(actor, t.id)
       if (vendorId && !cap.vendorAware) {
         return await fail(new FouladError("forbidden", "Not available to marketplace vendor accounts"), "denied")
@@ -201,16 +204,27 @@ export async function invoke(
     }
     const input = parsed.data
     const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
-    // Business policies (for example "maximum discount 15%"): assistants are blocked, people are warned.
-    const gate = cap.tenantScoped && cap.action !== "read" ? await policyGate(ctx, cap.name, input, { approved: !!opts.approvedExecution }) : null
-    if (gate?.block) {
-      return await fail(gate.unavailable
-        ? new FouladError("forbidden", "Business policies could not be checked; try again later", { reason: "policy_check_unavailable" })
-        : new FouladError("forbidden", "This change breaks the business's policies. Ask the owner to change the policy or adjust the change.", { reason: "policy_violation", violations: gate.block }), "denied")
+    // Business policies (for example "maximum discount 15%"): assistants are blocked, people are warned. The gate runs after
+    // authorization, tenancy, plan and input validation and, for real writes, after the idempotency-key check and the replay
+    // lookup (a stored success is never re-evaluated into a refusal); it always runs before any side effect or approval request.
+    const runGate = async () => {
+      const gate = cap.tenantScoped && cap.action !== "read" ? await policyGate(ctx, cap.name, input, { approved: !!opts.approvedExecution, tenantSettings: tenantRow?.settings }) : null
+      if (!gate?.block) return { gate, refusal: null as null | Awaited<ReturnType<typeof fail>> }
+      const refusal = await fail(gate.unavailable
+        ? new FouladError("forbidden", "Business policies could not be checked, so this change was not made; try again later", { reason: "policy_check_unavailable", cause: gate.unavailable })
+        : new FouladError("forbidden", "This change breaks the business's policies. Ask the owner to change the policy or adjust the change.", { reason: "policy_violation", violations: gate.block }), "denied", undefined,
+        { policy_gate: gate.unavailable ? { outcome: "refused_unavailable", cause: gate.unavailable } : { outcome: "refused_violation", policy_ids: gate.block.map((v) => v.policy_id) } })
+      return { gate, refusal }
     }
-    const untrusted = { ...(cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}), ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) }
+    let gate: Awaited<ReturnType<typeof policyGate>> = null
+    const untrustedFor = () => ({ ...(cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}), ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) })
 
     if (cap.action !== "read" && req.dry_run) {
+      // A dry run has no idempotency record, so it is evaluated here (the preview tells the assistant early).
+      const g = await runGate()
+      if (g.refusal) return g.refusal
+      gate = g.gate
+      const untrusted = untrustedFor()
       const preview = cap.preview ? await cap.preview(ctx, input) : { would_invoke: cap.name, input }
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "dry_run", input_redacted: redactDeep(input), result_summary: redactDeep(preview), duration_ms: Date.now() - started })
       return { ok: true, status: "dry_run", capability: cap.name, tenant_id: tenantId, data: { preview }, meta: { audit_id, request_id: requestId, ...untrusted } }
@@ -232,6 +246,9 @@ export async function invoke(
         return { ...(prev.response as any), status: "replayed", meta: { ...(prev.response as any)?.meta, audit_id, request_id: requestId } }
       }
     }
+    const g = await runGate()
+    if (g.refusal) return g.refusal
+    gate = g.gate
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
@@ -283,7 +300,7 @@ export async function invoke(
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
-    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data, meta: { audit_id, request_id: requestId, ...untrusted } }
+    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data, meta: { audit_id, request_id: requestId, ...untrustedFor() } }
     if (requestHash) {
       await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
     }

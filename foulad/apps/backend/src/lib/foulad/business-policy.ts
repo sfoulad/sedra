@@ -8,8 +8,8 @@ import type { CapabilityContext } from "./registry"
  *
  * A policy is checkable when its rule type maps to facts that an adapter extracts from a capability call (for
  * example promotions.create -> discount percent). memory.policies.check and recommendations use checkPolicies()
- * to report violations. Enforcement in the capability pipeline (blocking assistants) is a separate change, proposed
- * in its own PR (feat/business-policy-gate). "guideline" policies are advisory text shown in the business brief.
+ * to report violations. Enforcement in the capability pipeline (blocking assistants) is business-policy-gate.ts.
+ * "guideline" policies are advisory text shown in the business brief.
  */
 export const RULE_TYPES = {
   max_discount_percent: { label: "Maximum discount (%)", params: z.object({ value: z.number().min(0).max(100) }).strict(), checks: ["promotions.create"] },
@@ -34,6 +34,8 @@ export function registerPolicyAdapter(capability: string, fn: Adapter) {
   ADAPTERS.set(capability, fn)
 }
 export const policyCheckedCapabilities = () => [...ADAPTERS.keys()]
+/** The adapter that maps a capability's input to checkable facts, or undefined when the capability is not policy-checked. */
+export const policyAdapter = (capability: string): Adapter | undefined => ADAPTERS.get(capability)
 
 async function tenantCurrency(ctx: CapabilityContext) {
   const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
