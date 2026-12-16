@@ -696,7 +696,11 @@ await check("business profile: read with status, dry run writes nothing, persist
   try {
     assert(w.status === 200 && w.json.profile?.opening_hours?.value?.en === marker.en && w.json.profile.opening_hours.status === "unverified", `write ${w.status} ${JSON.stringify(w.json).slice(0, 200)}`)
     const site = await http("GET", "/store/sedra/site", { pk: PK(QA) })
-    assert(site.status === 200 && site.json.site?.business?.contact?.opening_hours?.en === marker.en, `store payload ${JSON.stringify(site.json?.site?.business ?? null).slice(0, 200)}`)
+    // The failure text names what was actually received (status, site mode, whether `business` is present, its hours), so a null
+    // payload can be told apart from an error status, a missing `business` and a stale (edge-cached, max-age 60) response.
+    const got = site.json?.site
+    assert(site.status === 200 && got?.business?.contact?.opening_hours?.en === marker.en,
+      `store payload status=${site.status} mode=${got?.mode ?? "none"} business=${got?.business ? "present" : "absent"} hours=${JSON.stringify(got?.business?.contact?.opening_hours ?? null).slice(0, 120)} error=${site.json?.error?.code ?? site.json?.message ?? "none"}`)
     const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/profile`, { token: admin })
     assert(other.status !== 200 || other.json.opening_hours?.value?.en !== marker.en, "qa-market sees qa-shop's profile value")
   } finally {

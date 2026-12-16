@@ -37,8 +37,13 @@ export const isTestBusinessHandle = (handle) => isPermanentQaBusiness(handle)
 /** Businesses a secrets file may list against a non-local (production) target: the permanent QA businesses only. */
 export const SECRETS_ALLOWED = Object.freeze([...PERMANENT_QA_BUSINESSES])
 
-const LOCAL_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/
-export const isLocalBase = (base) => LOCAL_RE.test(String(base ?? ""))
+/** A loopback target, decided on the parsed hostname (a prefix test would accept http://localhost:x@evil.example/). */
+export const isLocalBase = (base) => {
+  try {
+    const u = new URL(String(base ?? ""))
+    return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
+  } catch { return false }
+}
 
 /**
  * Refuses to run when the secrets file could lead a suite to write to a real business: foulad-store, noqat and
