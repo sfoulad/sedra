@@ -32,13 +32,17 @@ let cartExtra: any = {}
 let cartOfCollection: string | null = "cart_1"
 let booking: any = null
 let orderLinks: any[] = []
+let site: any = null
+let vends: any[] = []
+let websiteReadError = false
+const LIVE = { id: "web_1", published_version: 1, unpublished_at: null }
 
 const scope: any = {
   resolve: (k: string) => {
     if (k === ONBOARDING_MODULE) return { listOnboardingSettings: async () => { policyReads++; return settings }, listBusinessVerifications: async () => (verification ? [verification] : []) }
     if (k === TENANT_MODULE) return { retrieveTenant: async () => { tenantReads++; return tenant } }
-    if (k === WEBSITE_MODULE) return { listWebsites: async () => [] }
-    if (k === DEVICE_MODULE) return { listVendTransactions: async () => [] }
+    if (k === WEBSITE_MODULE) return { listWebsites: async () => { if (websiteReadError) throw new Error("db down"); return site ? [site] : [] } }
+    if (k === DEVICE_MODULE) return { listVendTransactions: async () => vends }
     if (k === MARKETPLACE_MODULE) return { listMarketplaceListings: async () => [] }
     if (k === BOOKING_MODULE) return { listBookings: async () => (booking ? [booking] : []) }
     if (k === ContainerRegistrationKeys.QUERY) {
@@ -79,6 +83,9 @@ const beforeEachReset = () => {
   cartOfCollection = "cart_1"
   booking = null
   orderLinks = []
+  site = LIVE
+  vends = []
+  websiteReadError = false
 }
 beforeEach(beforeEachReset)
 
@@ -304,5 +311,100 @@ describe("the enforcement policy is read live (no process memo)", () => {
     expect((await complete()).next).toBe(false)
     settings = [{ key: "verification_enforcement", value: { value: "off" } }]
     expect((await complete()).next).toBe(true)
+  })
+})
+
+describe("N5: a storefront that was never published takes no public orders (fail closed, generic refusal)", () => {
+  const NEVER = [null, { id: "web_1", published_version: 0, unpublished_at: null }, { id: "web_1", published_version: null, unpublished_at: null }, { id: "web_1" }]
+
+  it("cart completion and payment-session creation are refused with the same generic locked-business error, and disclose no publication state", async () => {
+    for (const s of NEVER) {
+      site = s
+      for (const run_ of [complete, () => paymentSession(), () => paymentSession("pp_offline_sedra")]) {
+        const r = await run_()
+        expect(r.next).toBe(false)
+        expect(r.status).toBe(403)
+        expect(r.body).toMatchObject({ error: { message: "This business is not accepting orders, payments or reservations yet.", details: { code: "business_not_commercially_active" } } })
+        expect(JSON.stringify(r.body)).not.toMatch(/publish|never_published|website_unpublished|verif|billing|subscription/i)
+      }
+    }
+  })
+
+  it("is the same message and code as another locked state (unverified business)", async () => {
+    site = NEVER[0]
+    const never = await complete()
+    site = LIVE
+    verification = null
+    const locked = await complete()
+    expect(never.status).toBe(locked.status)
+    expect(never.body.error.message).toBe(locked.body.error.message)
+    expect(never.body.error.details.code).toBe(locked.body.error.details.code)
+  })
+
+  it("a published storefront is unaffected, and a once-published one that is unpublished keeps its own offline refusal", async () => {
+    expect((await complete()).next).toBe(true)
+    expect((await paymentSession()).next).toBe(true)
+    site = { ...LIVE, unpublished_at: new Date() }
+    const r = await complete()
+    expect(r.body).toMatchObject({ error: { details: { reason: "website_unpublished", code: "store_unavailable" } } })
+  })
+
+  it("fails closed: an unreadable publication state refuses and never lets the order through", async () => {
+    websiteReadError = true
+    expect((await complete()).next).toBe(false)
+    expect((await paymentSession()).next).toBe(false)
+  })
+
+  it("a verified, active but never-published business is still refused (publication is its own condition, not the lock)", async () => {
+    site = NEVER[0]
+    expect((await commercialState(scope, tenant)).can_transact).toBe(true)
+    expect((await complete()).next).toBe(false)
+  })
+
+  it("test businesses (sandbox and QA checkout on an unpublished preview) are unchanged", async () => {
+    site = NEVER[0]
+    tenant = { ...tenant, settings: { test_business: true, qa_created: true } }
+    expect((await complete()).next).toBe(true)
+    expect((await paymentSession("pp_sandbox_tap")).next).toBe(true)
+    cartExtra = { metadata: { sedra_test_checkout: true }, payment_collection: { payment_sessions: [{ provider_id: "pp_sandbox_tap" }] } }
+    expect((await complete()).next).toBe(true)
+    tenant = { ...tenant, handle: "qa-shop", settings: {} }
+    expect((await complete()).next).toBe(true)
+  })
+
+  it("a suspended never-published business is refused as suspended (suspension still wins on the test-checkout path)", async () => {
+    site = NEVER[0]
+    tenant = { ...tenant, status: "suspended", settings: { test_business: true } }
+    cartExtra = { metadata: { sedra_test_checkout: true }, payment_collection: { payment_sessions: [{ provider_id: "pp_sandbox_tap" }] } }
+    expect((await complete()).body).toMatchObject({ error: { details: { reason: "business_suspended" } } })
+  })
+
+  it("device vending carts are not website orders and are unaffected", async () => {
+    site = NEVER[0]
+    vends = [{ id: "vend_1" }]
+    expect((await complete()).next).toBe(true)
+  })
+
+  it("paid-cart exemption and completed-cart replay are unchanged (a shopper who paid before this rule still gets the order; nothing new can be paid)", async () => {
+    site = NEVER[0]
+    cartExtra = { payment_collection: { payment_sessions: [{ status: "authorized", provider_id: "pp_tap_tap" }] } }
+    expect((await complete()).next).toBe(true)
+    expect((await paymentSession()).next).toBe(false)
+    cartExtra = { payment_collection: { payment_sessions: [{ status: "authorized", provider_id: "pp_offline_sedra" }] } }
+    expect((await complete()).next).toBe(false)
+    cartExtra = { completed_at: new Date() }
+    orderLinks = [{ order_id: "order_1" }]
+    expect((await complete()).next).toBe(true)
+  })
+
+  it("the completion hook (payment webhooks, server-side completion) refuses a never-published store with the generic text only", async () => {
+    const { assertCartMayComplete } = require("../../lib/foulad/address/checkout-guard")
+    site = NEVER[0]
+    await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow(/^This business is not accepting orders, payments or reservations yet\.$/)
+    websiteReadError = true
+    await expect(assertCartMayComplete(scope, "cart_1")).rejects.toThrow()
+    websiteReadError = false
+    site = LIVE
+    await expect(assertCartMayComplete(scope, "cart_1")).resolves.toBeUndefined()
   })
 })

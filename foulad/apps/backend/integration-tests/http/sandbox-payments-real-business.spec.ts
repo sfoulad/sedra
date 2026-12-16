@@ -5,6 +5,8 @@ import { provisionTenant, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provi
 import { registerDevice, startVend, confirmVendPayment } from "../../src/lib/foulad/devices"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { BOOKING_MODULE } from "../../src/modules/booking"
+import { WEBSITE_MODULE } from "../../src/modules/website"
+import { getSite } from "../../src/lib/foulad/website"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
 jest.setTimeout(240 * 1000)
@@ -54,12 +56,19 @@ medusaIntegrationTestRunner({
       const session = (biz: any, pcId: string, provider_id: string) => api.post(`/store/payment-collections/${pcId}/payment-sessions`, { provider_id, data: { scenario: "success" } }, headers(biz.publishable_key))
       const reasonOf = (r: any) => r.data?.error?.details?.reason
 
+      const publish = async (biz: any) => {
+        const site: any = await getSite(getContainer(), biz.tenant.id)
+        await (getContainer().resolve(WEBSITE_MODULE) as any).updateWebsites({ id: site.id, published: site.draft, published_version: 1 })
+      }
+
       beforeEach(async () => {
         const c = getContainer()
         real = await provisionTenant(c, { handle: "sbx-real", name: "Real Shop" })
         test = await provisionTenant(c, { handle: "qa-sbx", name: "QA Sandbox Shop" })
         await enableSandboxAccounts(real.tenant.id)
         await enableSandboxAccounts(test.tenant.id)
+        // A real business's public checkout needs a published storefront (N5); these tests are about sandbox, so publish it.
+        await publish(real)
         realVariant = await product(real, "real")
         testVariant = await product(test, "test")
       })
@@ -141,6 +150,30 @@ medusaIntegrationTestRunner({
         expect({ status: r.status, reason: reasonOf(r) }).toEqual({ status: 403, reason: "sandbox_not_available_for_real_business" })
         const t = await session(test, await deposit(test, "IT-SBX-T"), SANDBOX_PROVIDER_ID)
         expect(reasonOf(t)).not.toBe("sandbox_not_available_for_real_business")
+      })
+
+      it("N5: a real business that was never published takes no public order or payment session (generic refusal); staff, device and published carts are unaffected", async () => {
+        const c = getContainer()
+        const fresh = await provisionTenant(c, { handle: "sbx-new", name: "Never Published Shop" })
+        const freshVariant = await product(fresh, "fresh")
+        const { cartId, pcId } = await cartWithCollection(fresh, freshVariant)
+        const generic = { status: 403, message: "This business is not accepting orders, payments or reservations yet.", code: "business_not_commercially_active" }
+        const shape = (r: any) => ({ status: r.status, message: r.data?.error?.message, code: r.data?.error?.details?.code })
+        // Public payment session and public completion: refused, no publication or billing state in the body.
+        const s = await session(fresh, pcId, "pp_offline_sedra")
+        expect(shape(s)).toEqual(generic)
+        const done = await api.post(`/store/carts/${cartId}/complete`, {}, headers(fresh.publishable_key!))
+        expect(shape(done)).toEqual(generic)
+        expect(JSON.stringify([s.data, done.data])).not.toMatch(/never_published|publish/i)
+        const { data: links } = await c.resolve("query").graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } })
+        expect(links).toHaveLength(0)
+        // Authorized internal sale: a staff-recorded manual order is not a public storefront order.
+        const owner = { type: "user" as const, id: "user_it_owner", scopes: "*" as const, platformAdmin: false, memberships: { [fresh.tenant.id]: "owner" as const } }
+        const manual: any = await invokeCapability(c, owner, { capability: "orders.create", tenant: fresh.tenant.handle!, input: { contact: { name: "Walk In", phone: "+97333000999" }, items: [{ variant_id: freshVariant, quantity: 1 }] }, idempotency_key: "it-n5-manual" }, { channel: "app" })
+        expect(manual.ok).toBe(true)
+        // Published storefront: the same shape of cart is not refused for publication.
+        const live = await cartWithCollection(real, realVariant)
+        expect(shape(await session(real, live.pcId, "pp_offline_sedra")).code).not.toBe("business_not_commercially_active")
       })
 
       it("vending machines are unaffected: the device's server-side session completes for a real business", async () => {
