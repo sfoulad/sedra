@@ -211,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-907 route files under `src/api`. Counts by prefix first; the full list follows.
+909 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -219,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 347 |
+| `/foulad/app` | 348 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -229,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 347 |
+| `/sedra/app` | 348 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -347,6 +347,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/admin/onboarding/invitations` GET, POST
 - `/foulad/app/admin/onboarding/invitations/:id/revoke` POST
 - `/foulad/app/admin/onboarding/policy` GET, POST
+- `/foulad/app/admin/openapi` GET
 - `/foulad/app/admin/overview` GET
 - `/foulad/app/admin/payments/accounts/:id/disable` POST
 - `/foulad/app/admin/payments/accounts/:id/enable` POST
@@ -765,6 +766,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/admin/onboarding/invitations` 
 - `/sedra/app/admin/onboarding/invitations/:id/revoke` 
 - `/sedra/app/admin/onboarding/policy` 
+- `/sedra/app/admin/openapi` 
 - `/sedra/app/admin/overview` 
 - `/sedra/app/admin/payments/accounts/:id/disable` 
 - `/sedra/app/admin/payments/accounts/:id/enable` 

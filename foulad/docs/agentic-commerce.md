@@ -3,7 +3,7 @@
 | Standard | Status found | Sedra position |
 | --- | --- | --- |
 | **MCP** | Stable, widely supported | **Implemented**: remote MCP gateway with OAuth 2.1 (administration). |
-| **OpenAPI 3.1** | Stable | **Implemented**: generated from the capability registry (`/sedra/openapi`). |
+| **OpenAPI 3.1** | Stable | **Implemented**: generated from the capability registry. `/sedra/openapi` is unauthenticated and describes only the approved public operations (`public-agent-operations.ts`); platform administrators get the complete specification at `GET /sedra/app/admin/openapi`. |
 | **OAuth 2.1 / OIDC / PKCE** | Stable | **Implemented** for MCP. App sign-in uses Apple/Google OIDC ID tokens; central SSO is not in scope. |
 | **Webhooks** | Stable | **Implemented** for payments (HMAC-verified sandbox). Outbound business webhooks: extension point (event bus). |
 | **ACP** (Agentic Commerce Protocol, OpenAI + Stripe) | Spec still labelled beta; dated versions (latest seen 2026-04-17), each release deprecating the previous one; requires `API-Version` and `Idempotency-Key` headers; delegated payment relies on PSP support (e.g. Stripe). | **Extension interface, not implemented.** No Bahrain PSP in scope supports ACP delegated payments yet. |
