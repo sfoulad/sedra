@@ -16,14 +16,17 @@ export const TEST_APPROVAL_MAX_AGE_HOURS = 2
 export async function expireTestApprovals(container: MedusaContainer, now = new Date()) {
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
   const cutoff = new Date(now.getTime() - TEST_APPROVAL_MAX_AGE_HOURS * 3600_000)
+  // One conditional update (status = pending guard in SQL): a row claimed meanwhile is never overwritten to expired.
   const { rows } = await pg.raw(
-    `select r.id, r.tenant_id, r.capability from foulad_approval_request r
-      where r.deleted_at is null and r.status = 'pending' and r.created_at < ? and r.tenant_id in (${TEST_TENANTS_SQL}) limit 1000`,
-    [cutoff.toISOString()]
+    `update foulad_approval_request set status = 'expired', decided_at = ?, reason = 'expired: stale test-business approval', updated_at = now()
+      where status = 'pending' and deleted_at is null
+        and id in (select r.id from foulad_approval_request r
+                    where r.deleted_at is null and r.status = 'pending' and r.created_at < ? and r.tenant_id in (${TEST_TENANTS_SQL}) limit 1000)
+      returning id, tenant_id, capability`,
+    [now.toISOString(), cutoff.toISOString()]
   )
   if (!rows.length) return { expired: 0 }
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
-  await gov.updateApprovalRequests(rows.map((r: any) => ({ id: r.id, status: "expired", decided_at: now, reason: "expired: stale test-business approval" })))
   await gov.createAuditLogs(rows.map((r: any) => ({
     actor_type: "system", actor_id: "expire-test-approvals", tenant_id: r.tenant_id, capability: "approvals.expire_test", action_class: "write", status: "success", channel: "job",
     input_redacted: { approval_id: r.id, capability: r.capability }, result_summary: { approval_id: r.id, status: "expired", max_age_hours: TEST_APPROVAL_MAX_AGE_HOURS }, duration_ms: 0,

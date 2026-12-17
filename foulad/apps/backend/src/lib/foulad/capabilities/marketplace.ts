@@ -95,7 +95,13 @@ defineCapability({
     const [p] = await container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: input.participation_id }, { take: 1 })
     // Already decided or withdrawn some other way: nothing left to reject.
     if (!p || p.status !== "pending") return
-    await decideParticipation(container, approver, p.id, { approve: false, ...(reason ? { note: reason } : {}) })
+    try {
+      await decideParticipation(container, approver, p.id, { approve: false, ...(reason ? { note: reason } : {}) })
+    } catch (e) {
+      // A concurrent run of this hook decided it between the read above and the write: the goal state is reached, so it is done.
+      const [again] = await container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: input.participation_id }, { take: 1 })
+      if (again?.status !== "rejected") throw e
+    }
   },
 })
 

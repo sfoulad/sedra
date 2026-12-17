@@ -9,6 +9,7 @@ import { invoke, decideApproval, rebuildRequester } from "../pipeline"
 import { actorFromApiKey } from "../actor"
 import { generateSecret } from "../keys"
 import { issueApiClient, revokeApiClient } from "../api-clients"
+import { fakeApprovalPg } from "./fake-approval-pg"
 import { approveRequest, pendingRequestsFor, rejectRequest, requestConsoleChange, requestConsoleIssuance, PENDING_TTL_DAYS } from "../api-client-consent"
 import { appActor } from "../app-auth"
 import { AuthorizeBody, authorizationOptions, authorizeAssistant } from "../ai-authorization"
@@ -63,6 +64,7 @@ function container() {
   // Postgres stand-in for the one conditional UPDATE the consent flow uses (atomic: no await inside).
   const pg = {
     raw: async (sql: string, p: any[]) => {
+      if (sql.includes("foulad_approval_request")) return fakeApprovalPg(() => approvals).raw(sql, p)
       if (!sql.startsWith(`update "foulad_api_client" set "scopes"`)) throw new Error(`unexpected SQL: ${sql}`)
       const [json, id, rev] = p
       const cl = clients.find((x) => x.id === id && x.status === "active")
