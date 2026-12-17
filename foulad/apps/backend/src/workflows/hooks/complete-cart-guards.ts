@@ -1,6 +1,7 @@
 import { completeCartWorkflow } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import { assertCartMayComplete } from "../../lib/foulad/address/checkout-guard"
+import { completedCartHasOrder } from "../../lib/foulad/onboarding/commercial-gate"
 import { cartSignInCheck, isDeviceVendCart, signInRefusalMessage } from "../../lib/foulad/checkout-policy"
 import { assertDeliveryOptionsUsable, isDeliveryOptionRefusal, type DeliveryOptionRefusal } from "../../lib/foulad/delivery-option-guard"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -8,13 +9,6 @@ import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 import { assertStillConfirmed } from "../../lib/foulad/checkout-confirmation"
 import { assertQaCheckoutAllowed } from "../../lib/foulad/qa-customer"
 import { customerAuthV2ForCart } from "../../lib/foulad/customer-auth-v2"
-
-/** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
-async function alreadyCompleted(container: any, id: string) {
-  // The order link alone decides: it is the record that an order exists for this cart (completed_at is not used).
-  const { data } = await container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: id } })
-  return !!(data as any[])[0]?.order_id
-}
 
 /**
  * Enforces the commercial lock, the structured delivery address and the checkout authentication policy inside cart
@@ -24,11 +18,15 @@ async function alreadyCompleted(container: any, id: string) {
  */
 export async function validateCartCompletion({ input, cart }: { input: any; cart: any }, { container, idempotencyKey }: { container: any; idempotencyKey?: string }) {
   const id = cart?.id ?? input.id
+  // The cart already became an order (webhook redelivery, retry, redirect replay): completion returns that order and nothing
+  // new is placed, so no guard applies, also not the store-online and commercial checks (suspension, lock, unpublish): the
+  // shopper gets the existing order. One definition of "has an order" with the HTTP guard: completedCartHasOrder (completed
+  // cart with an order link; a completed cart without an order is not exempt).
+  if (await completedCartHasOrder(container, id)) return
   await assertCartMayComplete(container, id)
   // Checkout authentication policy, cart-level: a cart that needs sign-in (strictest business in it) only becomes an
   // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
-  // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
-  if (await alreadyCompleted(container, id)) return
+  // the requester (lib/foulad/checkout-sign-in-guards.ts).
   // A phone session's cart never completes with the account's older email it did not enter (also by webhook).
   try {
     await assertCartEmailAllowed(container, id)

@@ -4,7 +4,9 @@ import type { FC } from "hono/jsx"
 import { getCookie, setCookie, deleteCookie } from "hono/cookie"
 import { secureHeaders } from "hono/secure-headers"
 import { Store, StoreApiError, resolveSite, type Env, type KeyHints } from "./medusa"
-import { Obs, isPrivatePage, routeOf } from "./edge"
+import { Obs, isPrivatePage, routeOf, staleIfErrorRequest } from "./edge"
+import { CLIENT_HEADERS, htmlCache } from "./html-cache"
+import { gateOf, publicationGate } from "./publication-gate"
 import { readEdgeHealth, runEdgeProbe, sameSecret } from "./edge-probe"
 import { handleAddress } from "./address"
 import { t, loc, money, num, fmt, asciiDigits, numeralsOf, numeralsStore, type Locale } from "./i18n"
@@ -74,7 +76,9 @@ app.use("*", async (c, next) => {
   }
   await next()
   // Pages may include cart/customer state: never cache HTML at any shared cache.
-  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store")
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", CLIENT_HEADERS["cache-control"])
+  // Pages differ by cookie (language, cart, account): no cache downstream may share one shopper's page with another.
+  if ((c.res.headers.get("content-type") ?? "").includes("text/html")) c.res.headers.append("vary", CLIENT_HEADERS.vary)
 })
 
 // A session Core rejected (401 to a call that carried the shopper's token: signed out on another device, store or domain, or expired) ends
@@ -89,6 +93,25 @@ app.use("*", async (c, next) => {
   for (const name of STORE_SESSION_COOKIES) if (name === "fos_ct" || rejected.reason === "session_revoked") deleteCookie(c, name, { path: "/" })
   console.log(JSON.stringify({ msg: "storefront.session_ended", reason: rejected.reason }))
 })
+
+// Live publication gate: one live read of Core's storefront state before ANY page is rendered or served, whatever HTML_CACHE
+// says (publication-gate.ts). The state of the website could not be established: the store-offline page without business
+// details (fail closed).
+const failClosed = (c: C) => offlinePage(c, new StoreOffline(requestLocale(c), null, {}), "60")
+app.use("*", publicationGate({ store: (c) => storeOf(c), failClosed }))
+
+// Anonymous HTML cache (phase B, development only: HTML_CACHE=1). See html-cache.ts. It runs after the gate and only ever
+// serves or stores a page the gate says is live.
+app.use("*", htmlCache({
+  refetch: (req, env, ctx) => app.fetch(req, env, ctx),
+  failClosed,
+}))
+
+/** The language of a request before the tenant is known: ?lang, the language cookie, else English. */
+function requestLocale(c: C): Locale {
+  const q = c.req.query("lang"), k = getCookie(c, "fos_lang")
+  return q === "ar" || q === "en" ? q : k === "ar" || k === "en" ? k : "en"
+}
 
 /** Inputs that scope public cache keys for this request: host, base path, requested locale and currency. */
 function keyHints(c: C): KeyHints {
@@ -178,6 +201,8 @@ async function context(c: C) {
   if (url.searchParams.get("added") === "1") ctx.added = true
   // Website taken offline by the business (website.unpublish): every public page is the closed page (offline.tsx).
   if (site?.published_state === "unpublished" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any).unavailable ?? {})
+  // The live gate (publication-gate.ts) is the authority: unpublished there, and no preview Core accepted for this request.
+  if (gateOf(c)?.state === "unpublished" && site?.mode !== "preview" && !offlineExempt(c.req.path)) throw new StoreOffline(locale, tenant, (site as any)?.unavailable ?? {})
   if (c.env.INLINE_FONTS === "1") ctx.fontFaces = await inlineFonts(c, ctx)
   return { store, ctx }
 }
@@ -187,8 +212,11 @@ class StoreOffline extends Error {
   constructor(public locale: Locale, public tenant: any, public u: Unavailable) { super("store_offline") }
 }
 /** 503 + Retry-After (temporary: search engines keep the store's pages), never cached, noindex. See offline.tsx. */
-const offlinePage = (c: C, e: StoreOffline) =>
-  c.html(<OfflinePage locale={e.locale} name={storeName(e.locale, e.u, e.tenant)} u={e.u} />, 503, { "retry-after": "3600", "cache-control": "no-store" })
+const offlinePage = (c: C, e: StoreOffline, retryAfter = "3600") => {
+  // Internal signal for the HTML cache: this response is never replaced by a stored page.
+  (c as any).set("storeOffline", true)
+  return c.html(<OfflinePage locale={e.locale} name={storeName(e.locale, e.u, e.tenant)} u={e.u} />, 503, { "retry-after": retryAfter, "cache-control": "no-store" })
+}
 
 /** Canonical public base for links in SEO tags and the sitemap: the business's website URL, else where we are served. */
 function siteOrigin(c: C, tenant: any) {
@@ -1358,6 +1386,8 @@ app.get("/sitemap.xml", async (c) => {
 app.get("/health", (c) => c.json({ service: "sedra-storefront", ok: true }))
 
 app.notFound(async (c) => {
+  // Only GET and HEAD render a page (and pass the publication gate). Anything else that matched no route (OPTIONS, PUT, ...) is a bare 404: no render from cached reads, no Core call.
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.body(null, 404, { "cache-control": "no-store" })
   // Files a browser asks for on its own (favicon.ico, apple-touch-icon.png, source maps): a tiny 404 with no Core
   // calls, so every page view does not render a second, full store page in the background.
   if (/\.(ico|png|jpe?g|gif|svg|webp|css|js|map|txt|json|woff2?)$/i.test(new URL(c.req.url).pathname)) return c.body(null, 404, { "cache-control": "public, max-age=3600" })
@@ -1399,6 +1429,9 @@ export default {
     const url = new URL(req.url)
     if (url.pathname === "/_sedra/edge-health") return readEdgeHealth(req, env)
     const obs = new Obs(ctx)
+    // Stale-if-error (one hour at most) only for anonymous public page views: never with a cookie or authorization,
+    // never on cart, checkout, payment, account, customer or order paths (edge.ts staleIfErrorRequest).
+    obs.staleIfError = staleIfErrorRequest(req.method, url.pathname, url.search, req.headers.get("cookie"), req.headers.get("authorization")).ok
     // Per-request copy: the shopper's IP (set by Cloudflare's edge) is signed on Core calls (medusa.ts, client-ip.ts),
     // and the request's Core timings (edge.ts).
     const e: Env = { ...env, CLIENT_IP: req.headers.get("cf-connecting-ip") ?? undefined, OBS: obs }

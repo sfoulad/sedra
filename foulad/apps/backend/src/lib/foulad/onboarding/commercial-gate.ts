@@ -2,9 +2,11 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { TenantScope } from "../scope"
+import { TENANT_MODULE } from "../../../modules/tenant"
 import { assertCanTransact } from "./verification"
 import { FouladError } from "../errors"
 import { assertSandboxProviderAllowed, isSandboxProvider } from "../sandbox-only"
+import { hasPaidSession } from "../website-availability"
 
 /**
  * Server-side commercial lock for every sales channel (own website, marketplace, API, MCP, POS, devices): a
@@ -36,9 +38,51 @@ export async function tenantsOfCart(c: C, cartId: string, opts: { strict?: boole
   return [...ids]
 }
 
+/**
+ * Suspension alone (tenant.status), for the checkout paths that deliberately skip the verification lock (sandbox payment
+ * sessions and the test-checkout completion of test businesses): a suspended business takes no payment session and no
+ * order there either. Same refusal as assertCanTransact (reason business_suspended). Fails closed on any status but "active".
+ */
+export async function assertTenantsActive(c: C, tenantIds: string[], channel: string) {
+  for (const id of tenantIds) {
+    const t = await c.resolve(TENANT_MODULE).retrieveTenant(id)
+    if (t.status !== "active") throw new FouladError("forbidden", "This business is not accepting orders, payments or reservations yet.", { reason: "business_suspended", code: "business_not_commercially_active", channel })
+  }
+}
+
 /** `tenants` reuses an already computed tenantsOfCart result. */
 export async function assertCartCommercial(c: C, cartId: string, channel: string, tenants?: string[]) {
   for (const t of tenants ?? (await tenantsOfCart(c, cartId))) await assertCanTransact(c, t, channel)
+}
+
+/**
+ * Paid-cart exemption for the completion step ONLY (owner decision, PR 365): a cart whose own payment collection already
+ * holds a captured session, or one authorized on an online gateway (not the offline or system-default provider), may complete into an order even though its business was suspended or became
+ * commercially locked after the shopper paid (a redirect gateway returns the shopper some time after the charge). Without
+ * it the shopper would be charged with no order and no automatic void or refund. Same "paid" definition as the offline
+ * website exemption (hasPaidSession). Never used for cart creation, line items, payment-session initiation or any new
+ * payment, and the caller still runs live price, stock and eligibility validation. Tenant-scoped: the collection read is
+ * the cart's own (cart.payment_collection), and the cart must belong to a business through its sales channel; an open
+ * (not yet completed) cart only.
+ */
+export async function cartPaidBeforeLock(c: C, cartId: string) {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "sales_channel_id", "completed_at", "payment_collection.payment_sessions.status", "payment_collection.payment_sessions.provider_id"], filters: { id: cartId } })
+  if (!cart || cart.completed_at || !cart.sales_channel_id || !hasPaidSession(cart)) return false
+  return !!(await TenantScope.tenantOfSalesChannel(c, cart.sales_channel_id))
+}
+
+/**
+ * True when an already completed cart has its order. Completion of such a cart only returns the existing order (Medusa's
+ * completed-cart response) and never creates one, so a retry or redirect replay during suspension or lock must reach it
+ * instead of a 403. A completed cart without an order link is not exempt.
+ */
+export async function completedCartHasOrder(c: C, cartId: string) {
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [cart] } = await query.graph({ entity: "cart", fields: ["id", "completed_at"], filters: { id: cartId } })
+  if (!cart?.completed_at) return false
+  const { data } = await query.graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } }).catch(() => ({ data: [] }))
+  return (data as any[]).some((r) => !!r?.order_id)
 }
 
 export async function cartOfPaymentCollection(c: C, paymentCollectionId: string) {

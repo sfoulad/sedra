@@ -79,6 +79,49 @@ bound (applications created before 2026-11-30T15:00:00Z, at most 38, otherwise n
 `more_than_approved` line is not a failure: it needs a new owner decision, not a re-run. See
 `docs/platform-metrics.md` for what each one does.
 
+## Storefront IP secret (`SEDRA_STOREFRONT_IP_SECRET`): first setup and rotation
+
+Storefront Workers sign each shopper's IP for Core with this shared secret; Core's per-IP limits (for example the email-code limits; `GET /store/sedra/tenant` has one only for the stamp read
+`?stamp=1`, 60 a minute, which the Worker never sends, so shoppers behind one NAT are never limited at checkout) are
+enforced only while Core has the secret. The stamp limit counts only requests with a valid signature. Other limits
+that read the address (email codes, sign-in) see such a Worker by its Cloudflare egress address, so all its shoppers
+would share one limit.
+
+- **First setup:** set it on **all four** storefront Workers (`sedra-sites`, `foulad-os-store-foulad`,
+  `foulad-os-store-market`, `foulad-os-store-midad`) and deploy them; only then set it on Railway (`sedra-backend`).
+  Owner steps: `owner-auth-setup-checklist.md` §4.1.
+- **Rotation:** (1) remove the variable from Railway (Core stops enforcing; limits inert); (2) set the new value on all
+  four Workers and deploy them; (3) set the new value on Railway. Never put a new value on Core while any Worker still
+  signs with the old one.
+- **Check:** Sedra-Core confirms end to end that a shopper's IP reaches Core as `storefront_signed` (checklist §4.1
+  step 4) before anything relies on it.
+
+## Storefront live publication gate (`GET /store/sedra/storefront-state`): deploy order, check, rollback
+
+Every storefront page render reads this route once (no flag; see `storefront.md`, "Live publication gate"). A Worker that
+cannot read it shows the store-offline 503, so the order matters.
+
+- **Deploy:** Core first, then the Workers. The route exists only in the Core that contains it: a Worker deployed against
+  an older Core gets 404 and takes its storefront offline (fail closed). The IP-secret order above (Workers first, Core
+  last) is about the secret only: if one release carries both, deploy Core with the secret still unset, then the Workers,
+  then set the secret on Core last.
+- **Deploy conditions (Guardian R3, PR 365):** `SEDRA_STOREFRONT_IP_SECRET` (32+ characters) identical on Core and on every
+  storefront Worker (otherwise the Worker's own reads count as unsigned and can be 429); `NODE_ENV=production` with
+  `APP_JWT_SECRET` or `JWT_SECRET` set on production Core (else the route answers 503 `storefront_state_unconfigured`);
+  Core deploys alone and first; the post-deploy check below must pass before any Worker.
+- **Check after Core, before any Worker:** `curl -s -H "x-publishable-api-key: <pk>" https://api.sedra.one/store/sedra/storefront-state?stamp=0`
+  answers 200 with `{"state":{"state":"live","cache_version":null,"live_version":"..."}}` (no `can_transact`) and
+  `Cache-Control: no-store`. A suspended business answers 403 (its storefront is then the 503 by design).
+- **Watch:** the request log line has `gate` (`live`, `unpublished`, `never_published`, `unreadable`); a rise in `unreadable`
+  after a deploy means Core or the route is not reachable. Core's 503 reasons: `storefront_state_timeout`,
+  `storefront_state_busy`, `storefront_state_unconfigured` (production without `APP_JWT_SECRET` or `JWT_SECRET`).
+- **Rollback:** roll back the Workers first, then Core (an older Worker does not call the route). Rolling back Core alone
+  takes every storefront offline.
+- **Not an incident:** an unpublish or suspension showing on the next request; a lock leaving the site online.
+- **Not an incident:** a business that was never published (no website row or `published_version` 0) answering 403 `business_not_commercially_active` on public checkout, payment sessions and bookings (owner decision N5): publish the site. Staff-recorded orders and bookings, device sales, approved marketplace listings and test businesses are not affected. To tell it from a lock, check the business website status in the app or `website.status` (`published_state: never_published`); the public answer deliberately does not say.
+- **Not an incident:** a shopper who paid before a suspension or lock completing into an order (paid-cart exemption at `/complete`: captured, or authorized on an online gateway; `authorized` on the offline or system-default provider is not money; unpaid carts, new payment sessions and cart changes stay refused with 403). Also not an incident: a replay of `/complete` for a cart that already has its order returns that order during suspension or lock.
+- **429 on `/store/sedra/tenant`:** only unsigned reads are counted against the per-key ceiling (3000 a minute per process); signed Worker reads are exempt. A 429 on the Worker's own reads means the signature secret is missing or mismatched (check `SEDRA_STOREFRONT_IP_SECRET` on Core and the Worker), not an abusive caller.
+
 ## Incidents
 
 - **API down:** check Railway deployment logs; restart the deployment; roll back if a recent deploy.

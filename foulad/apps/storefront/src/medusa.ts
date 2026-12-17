@@ -41,6 +41,12 @@ export type Env = {
   EDGE_HEALTH_TOKEN?: string
   /** Set internally per request (timings for Server-Timing and logs); never configured. */
   OBS?: Obs
+  /** "1" enables the anonymous HTML cache (phase B). Off by default; EDGE_CACHE=0 also turns it off. */
+  HTML_CACHE?: string
+  /** Version metadata binding: its id is part of HTML cache keys, so each deploy starts a fresh HTML cache. */
+  CF_VERSION_METADATA?: { id: string; tag?: string }
+  /** Set internally on a background HTML refresh; never configured. */
+  HTML_REVALIDATE?: boolean
 }
 
 export class StoreApiError extends Error {
@@ -72,7 +78,7 @@ export function withLiveStock(catalog: any, stock: any | null) {
 }
 
 /** Request-level inputs that are part of every public cache key (see edge.ts canonicalKey). */
-export type KeyHints = { host: string; base: string; locale: string; currency: string }
+export type KeyHints = { host: string; base: string; locale: string; currency: string; version?: string }
 
 const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
 
@@ -82,7 +88,8 @@ const api = (env: Env) => env.MEDUSA_URL.replace(/\/$/, "")
  * A timeout or network failure becomes a 503 StoreApiError (after the edge layer's stale-if-error fallback for
  * public reads), which the Worker renders as a branded "try again" page. This is the only timeout mechanism.
  */
-export const timeoutFor = (method: string, path: string) => (method === "GET" ? 3_000 : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
+export const GATE_TIMEOUT_MS = 2_000
+export const timeoutFor = (method: string, path: string) => (method === "GET" ? (path.split("?")[0] === "/store/sedra/storefront-state" ? GATE_TIMEOUT_MS : 3_000) : /\/complete$/.test(path.split("?")[0]) ? 20_000 : 10_000)
 async function send(url: string, init: RequestInit, ms: number) {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
@@ -98,7 +105,7 @@ async function core(env: Env, hints: KeyHints | undefined, path: string, init: R
   return coreCall({
     url: api(env) + path, path, init, method: init.method, hasAuth,
     send: (url, i) => send(url, i, timeoutFor(init.method, path)),
-    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default" },
+    key: { api: api(env), pk: (init.headers as any)?.["x-publishable-api-key"] ?? "", host: hints?.host ?? "-", base: hints?.base ?? env.BASE_PATH ?? "", locale: hints?.locale ?? "default", currency: hints?.currency ?? "default", version: hints?.version },
     obs: env.OBS, edge: env.EDGE_CACHE !== "0",
   })
 }
@@ -146,7 +153,7 @@ export class Store {
     return signedClientIpHeaders(this.env.CLIENT_IP, this.env.SEDRA_STOREFRONT_IP_SECRET)
   }
 
-  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean } = {}): Promise<any> {
+  call(method: string, path: string, body?: unknown, opts: { auth?: boolean; publicCache?: boolean; anonymousIp?: boolean } = {}): Promise<any> {
     if (this.live && opts.publicCache) opts = { ...opts, publicCache: false }
     if (method !== "GET") {
       this.memo.clear()
@@ -162,7 +169,7 @@ export class Store {
     return p
   }
 
-  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean }) {
+  private async fetch_(method: string, path: string, body: unknown, opts: { auth?: boolean; publicCache?: boolean; anonymousIp?: boolean }) {
     const key = `${this.env.PUBLISHABLE_KEY}:${path}`
     // Public reads without an edge rule keep the isolate cache they had before.
     const isolateOnly = !!opts.publicCache && method === "GET" && !edgeRule(method, path, false)
@@ -175,7 +182,7 @@ export class Store {
       method,
       headers: {
         "content-type": "application/json",
-        ...(await this.ipHeaders()),
+        ...(opts.anonymousIp ? {} : await this.ipHeaders()),
         "x-publishable-api-key": this.env.PUBLISHABLE_KEY,
         ...(hasAuth ? { authorization: `Bearer ${this.customerToken}` } : {}),
         ...(this.confirmation && method === "POST" && /\/(complete|payment-sessions)$/.test(path) ? { "x-sedra-checkout-confirmation": this.confirmation } : {}),
@@ -192,6 +199,18 @@ export class Store {
     return json
   }
 
+  /**
+   * Live publication and suspension of the business, and a keyed version covering its commercial lock (Core's GET /store/sedra/storefront-state: `{ state, cache_version, live_version }`, no lock state), read once
+   * per page view by the publication gate (publication-gate.ts), whether or not the HTML cache is on. Never cached at the edge or
+   * in the isolate, never served stale on error (no edge rule), 2 s timeout, and sent WITHOUT the shopper's signed IP: it
+   * runs once per page view, so it must not spend the shopper's per-IP tenant budget (many shoppers share one address
+   * behind a carrier NAT). `stamp` asks Core for the catalog stamp too (only the HTML cache uses it). The per-request
+   * memo in call() makes a second call in the same request free; nothing is kept across requests.
+   * Throws on any failure, including an old Core without the route.
+   */
+  gate(stamp = true) {
+    return this.call("GET", `/store/sedra/storefront-state${stamp ? "" : "?stamp=0"}`, undefined, { publicCache: false, anonymousIp: true }).then((r) => r.state)
+  }
   tenant() {
     return this.call("GET", "/store/sedra/tenant", undefined, { publicCache: true }).then((r) => r.tenant)
   }

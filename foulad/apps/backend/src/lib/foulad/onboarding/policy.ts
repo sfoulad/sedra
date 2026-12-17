@@ -155,11 +155,14 @@ const Schemas: Record<keyof Policy, z.ZodTypeAny> = {
 export const POLICY_KEYS = Object.keys(Schemas) as (keyof Policy)[]
 
 const svc = (c: C) => c.resolve(ONBOARDING_MODULE)
-let cache: { at: number; v: Policy } | null = null
-export const invalidatePolicy = () => { cache = null }
+/**
+ * The policy is read from the database on every call (owner decision 2026-12-16: no process memo). A policy change is
+ * therefore seen by the very next checkout, payment, booking or storefront-state read on every process, not only the
+ * one that saved it. `invalidatePolicy` is kept as a no-op for existing callers.
+ */
+export const invalidatePolicy = () => {}
 
 export async function getPolicy(c: C): Promise<Policy> {
-  if (cache && Date.now() - cache.at < 15_000) return cache.v
   const rows = await svc(c).listOnboardingSettings({}, { take: 100 })
   const v: any = { ...POLICY_DEFAULTS }
   for (const r of rows) {
@@ -167,7 +170,6 @@ export async function getPolicy(c: C): Promise<Policy> {
     const p = Schemas[r.key as keyof Policy].safeParse(r.value?.value)
     if (p.success) v[r.key] = p.data
   }
-  cache = { at: Date.now(), v }
   return v
 }
 

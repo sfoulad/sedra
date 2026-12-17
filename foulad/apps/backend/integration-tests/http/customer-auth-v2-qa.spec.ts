@@ -1,6 +1,7 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
+import { getSite } from "../../src/lib/foulad/website"
 import { ensureAddress } from "../../src/lib/foulad/website-address"
 import { WEBSITE_MODULE } from "../../src/modules/website"
 import { writeTenantSettingKeys } from "../../src/lib/foulad/tenant-settings"
@@ -32,6 +33,9 @@ medusaIntegrationTestRunner({
       test = await provisionTenant(c, { handle: "qamode-test", name: "QA Mode Test", settings: { test_business: true } })
       other = await provisionTenant(c, { handle: "qamode-other", name: "QA Mode Other", settings: { test_business: true } })
       for (const t of [real, test, other]) await ensureAddress(c, t.tenant.id)
+      // A real business's public checkout needs a published storefront (N5); these tests are about the sign-in policy.
+      const site: any = await getSite(c, real.tenant.id)
+      await (c.resolve(WEBSITE_MODULE) as any).updateWebsites({ id: site.id, published: site.draft, published_version: 1 })
       realCart = (await api.post("/store/carts", { region_id: real.region_id, email: "g1@sedra-it.invalid" }, keyed(real))).data.cart.id
       testCart = (await api.post("/store/carts", { region_id: test.region_id, email: "g2@sedra-it.invalid" }, keyed(test))).data.cart.id
       process.env.CUSTOMER_PHONE_SIGNIN = "1"; process.env.FIREBASE_PROJECT_ID = "it-project"

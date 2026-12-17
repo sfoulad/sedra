@@ -6,7 +6,7 @@ import { isPlatformAdmin } from "../lib/foulad/actor"
 import { TenantScope } from "../lib/foulad/scope"
 import { recordLegacyUse, successorPath } from "../lib/foulad/legacy"
 import { setRootContainer } from "../lib/foulad/root-container"
-import { assertCartCommercial, cartOfPaymentCollection, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
+import { assertCartCommercial, assertTenantsActive, cartOfPaymentCollection, cartPaidBeforeLock, completedCartHasOrder, isSandboxTestCart, tenantsOfCart } from "../lib/foulad/onboarding/commercial-gate"
 import { assertCartStoreOnline } from "../lib/foulad/website-availability"
 import { assertPaymentProviderAllowed, assertSandboxProviderAllowed, isSandboxProvider, testBusinessMayUseProvider } from "../lib/foulad/sandbox-only"
 import { sendError } from "../lib/foulad/http"
@@ -108,17 +108,31 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
   try {
     const cartId = req.params.id && req.path.includes("/carts/") ? req.params.id : await cartOfPaymentCollection(req.scope, req.params.id)
     if (!cartId) {
-      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start.
+      // A booking deposit's collection has no cart: its business decides whether a sandbox session may start, and a
+      // suspended business takes no deposit payment session at all (the verification lock is enforced when the booking is held).
       const providerId = String((req.body as any)?.provider_id ?? "")
-      if (req.path.includes("/payment-sessions") && isSandboxProvider(providerId)) {
+      if (req.path.includes("/payment-sessions")) {
         const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
-        if (b) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+        if (b) {
+          if (isSandboxProvider(providerId)) await assertSandboxProviderAllowed(req.scope, [b.tenant_id], providerId)
+          await assertTenantsActive(req.scope, [b.tenant_id], "booking")
+        }
       }
       return next()
     }
     // Website taken offline (website.unpublish): no new payments or orders in its online store, test carts included.
-    await assertCartStoreOnline(req.scope, cartId, { allowPaid: req.path.endsWith("/complete") })
-    if (req.path.endsWith("/complete") && (await isSandboxTestCart(req.scope, cartId))) return next()
+    const completing = req.path.endsWith("/complete")
+    // Retry or redirect replay of a cart that already became an order: Medusa returns the existing order, creates nothing.
+    if (completing && (await completedCartHasOrder(req.scope, cartId))) return next()
+    await assertCartStoreOnline(req.scope, cartId, { allowPaid: completing })
+    // A cart already paid (authorized or captured) completes into an order even after suspension or a commercial lock:
+    // the shopper must not be charged without one. Completion only; price, stock and eligibility are still validated live.
+    if (completing && (await cartPaidBeforeLock(req.scope, cartId))) return next()
+    if (completing && (await isSandboxTestCart(req.scope, cartId))) {
+      // Outside the verification lock on purpose (test checkout), but never for a suspended business.
+      await assertTenantsActive(req.scope, await tenantsOfCart(req.scope, cartId), "checkout")
+      return next()
+    }
     let tenants: string[] | undefined
     if (req.path.includes("/payment-sessions")) {
       const providerId = String((req.body as any)?.provider_id ?? "")
@@ -126,7 +140,9 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
         // A real business never takes a sandbox payment (its storefront would fulfil an unpaid order): every business
         // in the cart must be a test business. Strict lookup, so a failure fails closed. Test-business sandbox
         // sessions stay outside the commercial lock, as before.
-        await assertSandboxProviderAllowed(req.scope, await tenantsOfCart(req.scope, cartId, { strict: true }), providerId)
+        const sandboxTenants = await tenantsOfCart(req.scope, cartId, { strict: true })
+        await assertSandboxProviderAllowed(req.scope, sandboxTenants, providerId)
+        await assertTenantsActive(req.scope, sandboxTenants, "checkout")
         return next()
       }
       if (!testBusinessMayUseProvider(providerId)) {

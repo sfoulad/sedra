@@ -1,6 +1,6 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { assertCartCommercial, assertCartSandboxAllowed, isSandboxTestCart } from "../onboarding/commercial-gate"
+import { assertCartCommercial, assertCartSandboxAllowed, cartPaidBeforeLock, isSandboxTestCart } from "../onboarding/commercial-gate"
 import { deliveryAddressCheck } from "./delivery"
 import { assertCartStoreOnline } from "../website-availability"
 
@@ -26,14 +26,16 @@ export async function assertCartMayComplete(c: C, cartId: string) {
     if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message}. Reason: ${(e.details as any)?.reason ?? e.code}`)
     throw e
   }
-  // Website taken offline: no new orders, except a cart whose payment was already authorized (no charge without order).
+  // Website taken offline or never published (N5): no new orders, except a cart whose payment was already authorized (no charge without order).
   try {
     await assertCartStoreOnline(c, cartId, { allowPaid: true })
   } catch (e) {
-    if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: website_unpublished`)
+    // Offline store: its own reason; a never-published store answers with the generic locked-business text only (N5).
+    if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, (e.details as any)?.reason === "website_unpublished" ? `${e.message} Reason: website_unpublished` : e.message)
     throw e
   }
-  if (!(await isSandboxTestCart(c, cartId))) {
+  // Suspension / commercial lock: not applied to a cart whose payment is already authorized or captured (cartPaidBeforeLock).
+  if (!(await isSandboxTestCart(c, cartId)) && !(await cartPaidBeforeLock(c, cartId))) {
     try {
       await assertCartCommercial(c, cartId, "checkout")
     } catch (e) {

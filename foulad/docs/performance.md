@@ -254,3 +254,63 @@ Findings:
 | finance report, 30-day window, up to 2,000 orders | under 1.5 s, no single event-loop block over 200 ms |
 | finance report at 20,000 orders | completes (or refuses with a clear "narrow the period") without crashing |
 | storefront home page firstByte, Gulf | under 600 ms (fewer sequential backend calls, edge caching) |
+
+## Gate load, local measurement (2026-12-16, PR 365)
+
+The storefront Worker reads Core's `GET /store/sedra/storefront-state` once per page view (see `storefront.md`, "Live
+publication gate"). What follows was measured on ONE developer container (client, Core and Postgres 16 on the same
+machine, no network, no Worker), with `apps/backend/integration-tests/bench/storefront-state-load.spec.ts` (opt-in, not
+part of CI; its header has the command). 8 published businesses, requests spread over them, SQL statements counted with
+`pg_stat_statements`, two full runs (ranges below are across the two runs). It says how much SQL a call costs and how
+latency behaves relative to the other reads; **it is not a capacity or latency statement about staging or production.**
+
+| scenario | concurrency | p50 / p95 / p99 (ms) | calls/s | SQL statements per call |
+| --- | --- | --- | --- | --- |
+| gate, `?stamp=0` (what the Worker sends without `HTML_CACHE`) | 1 | 12-13 / 16-21 / 19-24 | 73-79 | 7 |
+| gate, `?stamp=0` | 16 | 99-115 / 151-160 / 182-195 | 136-152 | 4.5 (single flight shares work) |
+| gate with the stamp (`HTML_CACHE` form) | 1 | 10-11 / 14-19 / 16-23 | 83-95 | 9 |
+| tenant read, no stamp (after this change) | 1 | 11-13 / 14-20 / 16-26 | 73-91 | 8 |
+| tenant read, no stamp | 16 | 136-139 / 169-194 / 190-210 | 109-116 | 8.0 |
+| tenant read with `?stamp=1` (what every read did before) | 1 | 10 / 15 / 16-18 | 91-93 | 8 |
+| tenant read with `?stamp=1` | 16 | 132-138 / 152-186 / 173-201 | 111-120 | 8.0 |
+
+What the 7 statements of a gate call are: the publishable key and its sales channel (2, Medusa's own middleware), sales
+channel to business link, business row, website row, verification row, and the enforcement policy table (1, new: the
+policy memo was removed, so this read happens on every call). With 16 concurrent callers on this one machine the latency
+is queueing on a saturated box, not a property of the route.
+
+Reading the figures honestly:
+
+- The catalog stamp is memoised 10 s per business, so inside a 300-call run the stamp query ran about once per business and
+  the "before" tenant read (`?stamp=1`) shows no extra statements here. What the change removes is one stamp computation per
+  business per 10 s per Core process (a transaction plus the stamp SQL; 14-17 ms on the 9,500-product synthetic catalogue
+  in `storefront.md`) on a path whose result the Worker never reads. The local run cannot show that saving, and does not
+  claim it.
+- The gate adds 1 statement per call compared with the memoised policy (6 to 7), by owner decision.
+- Not measured, and not measurable from this environment: Core CPU under production traffic, connection-pool use per page
+  view, latency from a Worker location to Core, and a run with many shoppers behind one NAT address through the real
+  Worker (the 429 behaviour is covered by unit tests, not by a load run).
+
+### Extended local runs for PR 365 (N-C, B5; opt-in)
+
+`integration-tests/bench/storefront-state-load.spec.ts` has four more opt-in cases (`BENCH_N365=1`, optionally
+`BENCH_POOL_MAX=5` to cap the knex pool like production's `DB_POOL_MAX` default; run with `-t N365`, or `-t "B5 gate cost"`
+for the gate cost alone): gate cost at 1, 16 and 64 concurrent with Core and Postgres CPU and pool use, shared-IP reads
+signed and unsigned, the 64-computation cap (natural and with an injected slow computation), and the single-flight
+staleness after an unpublish or suspension. The load comes from a separate process (`bench/load-client.js`) so Core's CPU is
+not mixed with the client's. They never run in CI. The figures are local and single container; the write-up is in the PR 365
+comment, not here, so no number in this file claims staging or production capacity.
+
+### Staging measurement plan (not run)
+
+Before the Worker deploy, on staging with the Workers pointed at it:
+
+1. Record Core CPU, Postgres connections in use and pool wait for 10 minutes of idle baseline.
+2. Replay a page-view mix (home, products, product, cart, checkout) at the expected peak, for example 20 and 50 page
+   views a second across 8 businesses, with the gate on; record `server-timing` / the `storefront.request` log
+   (`core_ms`, `calls`), gate p50/p95/p99 as seen from the Worker, Core CPU and pool use per page view, and the count of
+   `storefront_state_timeout` / `storefront_state_busy` answers (expected 0).
+3. Repeat with the Workers signing the IP (`SEDRA_STOREFRONT_IP_SECRET` set on both) and 200 simulated shoppers on one
+   address checking out: expect no 429 on `/store/sedra/tenant`.
+4. Compare with the same replay on the previous Worker (no gate) to get the per-page-view increase.
+Accept when gate p95 stays well under its 2 s limit, there is no timeout or busy answer, and pool use leaves headroom.
