@@ -2,7 +2,8 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
-import { currencyDecimals } from "../money-precision"
+import { currencyDecimals, refundFitsRemaining } from "../money-precision"
+import { bookingRefundKeys, sumAmounts, withRefundLock } from "../refund-lock"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
@@ -295,29 +296,91 @@ export function cancellationTerms(b: any, now = new Date(), byMerchant = false) 
   return { in_free_window: inFreeWindow, fee: fmtMoney(fee, b.currency_code), retained: fmtMoney(retained, b.currency_code), refund: fmtMoney(MathBN.sub(paid, retained), b.currency_code), currency_code: b.currency_code, hours_before_start: Math.round(hoursBefore * 10) / 10, policy }
 }
 
-/** Cancels and refunds per policy. Only previously paid money can be retained; nothing new is charged. */
+/**
+ * Cancels and refunds per policy. Only previously paid money can be retained; nothing new is charged.
+ *
+ * Money moves only inside the refund locks (refund-lock.ts), and everything that decides it is read again under them: the
+ * booking (status and paid amount, so two concurrent cancels cannot both refund: the second finds it cancelled and is refused
+ * with `booking_not_cancellable` before any money moves), the refund terms (recomputed from the fresh booking) and the
+ * payment totals (exact minor-unit check). The status transition runs inside the same locks. The refund carries the
+ * server-side idempotency key `booking-cancel:<booking id>`: a booking is cancelled once, so there is one refund per key.
+ * If a retry finds a refund already made under that key (the first attempt died after the provider call, before the
+ * transition), it re-uses that refund's amount, and Medusa replays it: nothing is sent to the provider again.
+ *
+ * Mixed bookings (a gateway deposit plus offline records) are real: both write the booking's `paid_amount`. Locks are
+ * taken in the fixed order booking key, then payment key (`bookingRefundKeys`), the same booking key `recordRefund` and
+ * `reversePayment` take for a reservation, so a cancellation and an offline refund of one booking exclude each other.
+ */
 export async function cancelBooking(c: Ctx, bookingId: string, actor: string, o: { reason?: string; byMerchant: boolean }) {
   const svc = c.container.resolve(BOOKING_MODULE)
-  const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
-  if (!b) throw new FouladError("not_found", "Booking not found")
-  if (!TRANSITIONS[b.status as BookingStatus].includes("cancelled")) throw new FouladError("conflict", `Cannot cancel a ${b.status} booking`)
-  const terms = cancellationTerms(b, new Date(), o.byMerchant)
-  let refunded = MathBN.convert(0)
-  if (MathBN.gt(terms.refund, 0) && b.payment_collection_id) {
-    const pay = c.container.resolve(Modules.PAYMENT)
-    const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payments"] })
-    const payment = pc?.payments?.[0]
-    if (payment) {
-      await pay.refundPayment({ payment_id: payment.id, amount: Number(terms.refund), note: `Booking ${b.reference} cancelled` })
-      refunded = MathBN.convert(terms.refund)
-    }
+  const load = async () => {
+    const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
+    if (!b) throw new FouladError("not_found", "Booking not found")
+    if (!TRANSITIONS[b.status as BookingStatus].includes("cancelled")) throw new FouladError("conflict", `Cannot cancel a ${b.status} booking`, { reason: "booking_not_cancellable", status: b.status })
+    return b
   }
-  const remaining = MathBN.sub(b.paid_amount ?? 0, refunded)
-  const paymentStatus = MathBN.gt(refunded, 0) ? (MathBN.eq(remaining, 0) ? "refunded" : "partially_refunded") : b.payment_status
-  return transition(c, b.id, "cancelled", actor, { reason: o.reason ?? null, terms }, {
-    cancellation: { by: actor, by_merchant: o.byMerchant, reason: o.reason ?? null, at: new Date().toISOString(), ...terms, refunded: fmtMoney(refunded, b.currency_code) },
-    payment_status: paymentStatus,
+  const finish = (b: any, terms: ReturnType<typeof cancellationTerms>, refunded: any) => {
+    const remaining = MathBN.sub(b.paid_amount ?? 0, refunded)
+    const paymentStatus = MathBN.gt(refunded, 0) ? (MathBN.eq(remaining, 0) ? "refunded" : "partially_refunded") : b.payment_status
+    return transition(c, b.id, "cancelled", actor, { reason: o.reason ?? null, terms }, {
+      cancellation: { by: actor, by_merchant: o.byMerchant, reason: o.reason ?? null, at: new Date().toISOString(), ...terms, refunded: fmtMoney(refunded, b.currency_code) },
+      payment_status: paymentStatus,
+    })
+  }
+  const b0 = await load()
+  const pay = c.container.resolve(Modules.PAYMENT)
+  // The gateway payment is found from the booking's collection whatever the paid amount read now says (the paid amount is
+  // only trustworthy under the lock), so the lock keys never depend on a stale read.
+  let payment: any
+  if (b0.payment_collection_id) {
+    const [pc] = await pay.listPaymentCollections({ id: b0.payment_collection_id }, { relations: ["payments"] })
+    payment = pc?.payments?.[0]
+  }
+  // Always the booking key (recordPayment, recordRefund and reversePayment write the paid amount under it), then the payment key.
+  return withRefundLock(c.container, bookingRefundKeys(b0.id, payment?.id), async () => {
+    const b = await load()
+    const terms = cancellationTerms(b, new Date(), o.byMerchant)
+    // No gateway money: nothing is refunded through Medusa (offline money is given back with a refund record).
+    if (!payment || !MathBN.gt(b.paid_amount ?? 0, 0)) return finish(b, terms, MathBN.convert(0))
+    const key = `booking-cancel:${b.id}`
+    const fresh = await pay.retrievePayment(payment.id, { relations: ["captures", "refunds"] })
+    const prior = (fresh.refunds ?? []).find((r: any) => r?.idempotency_key === key)
+    const amount = prior ? Number(prior.amount) : Number(terms.refund)
+    let refunded = MathBN.convert(0)
+    if (amount > 0) {
+      // Exact minor-unit check (same as orders.refund); a refund already made under this key is not counted twice.
+      if (!refundFitsRemaining(amount, sumAmounts(fresh.captures), sumAmounts(fresh.refunds, key), b.currency_code)) {
+        throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+      }
+      await pay.refundPayment({ payment_id: payment.id, amount, note: `Booking ${b.reference} cancelled`, idempotency_key: key } as any)
+      refunded = MathBN.convert(amount)
+    }
+    return finish(b, terms, refunded)
   })
+}
+
+/**
+ * The second half of a reschedule: the new (held) booking takes the old one's status, payment and policy, and the old one
+ * becomes "rescheduled". The paid amount and payment status are copied, so they are read under the booking's advisory key (the
+ * one every writer of a reservation's paid amount takes: recordPayment, recordRefund, reversePayment, cancelBooking) and not
+ * from the caller's earlier read, which a payment or refund on another instance may have changed meanwhile.
+ */
+export async function moveBookingUnderLock(c: Ctx, b: any, newBookingId: string, actor: string, startsAt: Date) {
+  const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  await withRefundLock(c.container, bookingRefundKeys(b.id), () => knex.transaction(async (trx: any) => {
+    const old = (await trx.raw(`select status, paid_amount::text as paid_amount, payment_status, payment_mode, payment_collection_id from foulad_booking where id = ? for update`, [b.id])).rows[0]
+    if (!["confirmed", "pending_confirmation"].includes(old.status)) throw new FouladError("conflict", "Booking changed while rescheduling")
+    // Carry over payment and policy; the new booking takes the old one's status.
+    await trx("foulad_booking").where({ id: newBookingId }).update({
+      status: old.status, hold_expires_at: null, rescheduled_from_id: b.id,
+      paid_amount: String(old.paid_amount), raw_paid_amount: raw(old.paid_amount), payment_status: old.payment_status, payment_mode: old.payment_mode,
+      payment_collection_id: old.payment_collection_id, policy_snapshot: JSON.stringify(b.policy_snapshot), guest: b.guest ? JSON.stringify(b.guest) : null,
+    })
+    await trx("foulad_booking").where({ id: b.id }).update({ status: "rescheduled", rescheduled_to_id: newBookingId, updated_at: new Date() })
+    await trx("foulad_booking_allocation").where({ booking_id: b.id, active: true }).update({ active: false, updated_at: new Date() })
+    await event(trx, { tenant_id: c.tenantId, booking_id: b.id, type: "status", from_status: old.status, to_status: "rescheduled", actor, data: { to_booking_id: newBookingId, starts_at: startsAt.toISOString() } })
+    await event(trx, { tenant_id: c.tenantId, booking_id: newBookingId, type: "rescheduled_from", to_status: old.status, actor, data: { from_booking_id: b.id } })
+  }))
 }
 
 /** Reschedules atomically: the new time is held first; the old booking becomes "rescheduled" only if that succeeds. */
@@ -334,21 +397,16 @@ export async function rescheduleBooking(c: Ctx, bookingId: string, actor: string
   if (new Date(b.starts_at).getTime() === o.startsAt.getTime() && (!o.staffId || o.staffId === b.staff_id)) throw new FouladError("conflict", "The booking is already at that time")
   // Hold the new time; the booking being moved does not block it (its time is released below).
   const held = await createHold(c, { serviceId: b.service_id, locationId: b.location_id, staffId: o.staffId, startsAt: o.startsAt, customerId: b.customer_id, guest: b.guest ? { name: b.guest.name, email: b.guest.email, phone: b.guest.phone } : null, staffRecorded: isStaffRecorded(b), channel: o.channel, createdBy: actor, excludeBookingId: b.id })
-  const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  await knex.transaction(async (trx: any) => {
-    const old = (await trx.raw(`select status from foulad_booking where id = ? for update`, [b.id])).rows[0]
-    if (!["confirmed", "pending_confirmation"].includes(old.status)) throw new FouladError("conflict", "Booking changed while rescheduling")
-    // Carry over payment and policy; the new booking takes the old one's status.
-    await trx("foulad_booking").where({ id: held.booking.id }).update({
-      status: old.status, hold_expires_at: null, rescheduled_from_id: b.id,
-      paid_amount: String(b.paid_amount), raw_paid_amount: raw(b.paid_amount), payment_status: b.payment_status, payment_mode: b.payment_mode,
-      payment_collection_id: b.payment_collection_id, policy_snapshot: JSON.stringify(b.policy_snapshot), guest: b.guest ? JSON.stringify(b.guest) : null,
-    })
-    await trx("foulad_booking").where({ id: b.id }).update({ status: "rescheduled", rescheduled_to_id: held.booking.id, updated_at: new Date() })
-    await trx("foulad_booking_allocation").where({ booking_id: b.id, active: true }).update({ active: false, updated_at: new Date() })
-    await event(trx, { tenant_id: c.tenantId, booking_id: b.id, type: "status", from_status: old.status, to_status: "rescheduled", actor, data: { to_booking_id: held.booking.id, starts_at: o.startsAt.toISOString() } })
-    await event(trx, { tenant_id: c.tenantId, booking_id: held.booking.id, type: "rescheduled_from", to_status: old.status, actor, data: { from_booking_id: b.id } })
-  })
+  try {
+    await moveBookingUnderLock(c, b, held.booking.id, actor, o.startsAt)
+  } catch (e) {
+    // The new hold was made before the lock: a failure here (lock not obtained, booking changed) must not leave the slot held
+    // for its 10-minute expiry, or the retry for the same slot would hit slot_unavailable.
+    // Only while it is still a hold: a move whose commit acknowledgement was lost may have succeeded, and its booking must never be expired.
+    const [still] = await svc.listBookings({ id: held.booking.id }, { take: 1 }).catch(() => [undefined])
+    if (still?.status === "hold") await transition(c, held.booking.id, "expired", `${actor}:reschedule-failed`).catch(() => undefined)
+    throw e
+  }
   const [nb] = await svc.listBookings({ id: held.booking.id }, { take: 1 })
   await emitStatus(c, b.id, b.status, "rescheduled")
   return { booking: nb, previous_booking_id: b.id }
