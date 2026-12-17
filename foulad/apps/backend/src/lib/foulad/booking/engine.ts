@@ -402,7 +402,9 @@ export async function rescheduleBooking(c: Ctx, bookingId: string, actor: string
   } catch (e) {
     // The new hold was made before the lock: a failure here (lock not obtained, booking changed) must not leave the slot held
     // for its 10-minute expiry, or the retry for the same slot would hit slot_unavailable.
-    await transition(c, held.booking.id, "expired", `${actor}:reschedule-failed`).catch(() => undefined)
+    // Only while it is still a hold: a move whose commit acknowledgement was lost may have succeeded, and its booking must never be expired.
+    const [still] = await svc.listBookings({ id: held.booking.id }, { take: 1 }).catch(() => [undefined])
+    if (still?.status === "hold") await transition(c, held.booking.id, "expired", `${actor}:reschedule-failed`).catch(() => undefined)
     throw e
   }
   const [nb] = await svc.listBookings({ id: held.booking.id }, { take: 1 })
