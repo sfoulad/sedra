@@ -18,6 +18,18 @@ export function isBlockedOnUser(t: { status?: string; refs?: unknown }): boolean
   return t.status === "blocked" && Array.isArray(t.refs) && (t.refs as any[]).some((r) => r?.type === USER_DECISION_REF)
 }
 
+/**
+ * The refs of a task after a report or update. The user_decision marker is kept only while the task is blocked, and is
+ * added or removed by an explicit `awaitingUser` (true: the block waits for the person's decision; false: it does not).
+ * When `awaitingUser` is not given, an existing marker stays only while the task remains blocked. Every other ref is kept.
+ */
+export function refsWithUserDecision<T extends { type?: string }>(refs: T[] | null | undefined, blocked: boolean, awaitingUser?: boolean): any[] {
+  const rest = (refs ?? []).filter((r) => r?.type !== USER_DECISION_REF)
+  const had = (refs ?? []).some((r) => r?.type === USER_DECISION_REF)
+  const keep = blocked && (awaitingUser === undefined ? had : awaitingUser)
+  return keep ? [...rest, { type: USER_DECISION_REF }] : rest
+}
+
 export function attentionReasonsOf(
   state: string,
   n: { alerts: number; approvals: number; tasks: number }

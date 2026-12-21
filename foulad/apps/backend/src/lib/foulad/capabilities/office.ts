@@ -1,3 +1,4 @@
+import { refsWithUserDecision } from "../workforce/attention-reasons"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { defineCapability } from "../registry"
@@ -243,11 +244,11 @@ defineCapability({
 defineCapability({
   name: "office.assignment.report",
   title: "Report assignment progress",
-  description: "The executor of an assignment reports what actually happened: started (with expected_duration_s when known; long_running needs it), heartbeat (every 60 s while working; liveness only, no feed event, no AI), progress (0-100 with a note), waiting_approval (with the approval id), blocked or failed (say why in `note`), completed (with a result note and links to what changed in `refs`). Report only work actually done. Assistants may report only on assignments given to them. A running assignment with no heartbeat or report within the heartbeat timeout (default 5 minutes) shows as stalled. Failed is final for the executor: only a person can retry.",
+  description: "The executor of an assignment reports what actually happened: started (with expected_duration_s when known; long_running needs it), heartbeat (every 60 s while working; liveness only, no feed event, no AI), progress (0-100 with a note), waiting_approval (with the approval id), blocked or failed (say why in `note`; set awaiting_user=true when the block waits for the person's decision, which makes the specialist ask for them, and leave it out when it waits for anything else), completed (with a result note and links to what changed in `refs`). Report only work actually done. Assistants may report only on assignments given to them. A running assignment with no heartbeat or report within the heartbeat timeout (default 5 minutes) shows as stalled. Failed is final for the executor: only a person can retry.",
   ...WRITE,
   input: z.object({
     id: Id, if_version: Version.optional(), event: z.enum(REPORT_EVENTS), progress: z.number().int().min(0).max(100).optional(), expected_duration_s: z.number().int().min(1).max(86400).optional(),
-    note: z.string().trim().max(L.body).optional(), approval_id: z.string().max(80).optional(), refs: z.array(Ref).max(20).optional(), collaborators: z.array(z.string().max(40)).max(10).optional(),
+    note: z.string().trim().max(L.body).optional(), approval_id: z.string().max(80).optional(), refs: z.array(Ref).max(20).optional(), awaiting_user: z.boolean().optional(), collaborators: z.array(z.string().max(40)).max(10).optional(),
   }).strict(),
   preview: async (_ctx, i) => ({ will: "report", id: i.id, event: i.event }),
   handler: async (ctx, i) => {
@@ -272,7 +273,7 @@ defineCapability({
     const p = await provenanceOf(ctx)
     const note = i.note ? screenFields({ n: i.note }).fields.n : null
     const reportedAt = await dbNow(ctx.container)
-    const refs = [...(cur.refs ?? []), ...(i.refs ?? []), ...(i.approval_id ? [{ type: "approval", id: i.approval_id }] : [])].slice(-50)
+    const refs = refsWithUserDecision([...(cur.refs ?? []), ...(i.refs ?? []).filter((r) => r.type !== "user_decision"), ...(i.approval_id ? [{ type: "approval", id: i.approval_id }] : [])].slice(-49), to === "blocked", i.awaiting_user ?? ((i.refs ?? []).some((r) => r.type === "user_decision") ? true : undefined))
     const version = await claimVersion(ctx, "assignment", cur.id, i.if_version ?? cur.version, { status: [cur.status], bump: i.event !== "heartbeat" })
     const mode = executionModeOf(cur)
     const running = isRunning(to)

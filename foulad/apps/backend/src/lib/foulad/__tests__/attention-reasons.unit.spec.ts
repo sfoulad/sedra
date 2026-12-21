@@ -1,4 +1,4 @@
-import { USER_DECISION_REF, attentionReasonsOf, isBlockedOnUser } from "../workforce/attention-reasons"
+import { USER_DECISION_REF, attentionReasonsOf, isBlockedOnUser, refsWithUserDecision } from "../workforce/attention-reasons"
 
 describe("isBlockedOnUser", () => {
   const ref = [{ type: USER_DECISION_REF, note: "Choose the discount" }]
@@ -36,5 +36,30 @@ describe("attentionReasonsOf", () => {
   it("uses singular and plural wording", () => {
     expect(attentionReasonsOf("attention", { alerts: 1, approvals: 0, tasks: 0 })![0].message.en).toBe("1 open alert needs a decision")
     expect(attentionReasonsOf("attention", { alerts: 2, approvals: 0, tasks: 0 })![0].message.en).toBe("2 open alerts need a decision")
+  })
+})
+
+describe("refsWithUserDecision", () => {
+  const marker = { type: USER_DECISION_REF }
+  const other = { type: "approval", id: "apr_1" }
+  it("adds the marker only while blocked and explicitly awaiting the person", () => {
+    expect(refsWithUserDecision([other], true, true)).toEqual([other, marker])
+    expect(refsWithUserDecision([other], true, false)).toEqual([other])
+    expect(refsWithUserDecision([other], true, undefined)).toEqual([other])
+    expect(refsWithUserDecision(null, false, true)).toEqual([])
+  })
+  it("keeps an existing marker while the task stays blocked, and drops it once it is not blocked", () => {
+    expect(refsWithUserDecision([marker, other], true, undefined)).toEqual([other, marker])
+    expect(refsWithUserDecision([marker, other], false, undefined)).toEqual([other])
+    expect(refsWithUserDecision([marker, other], true, false)).toEqual([other])
+  })
+  it("never duplicates the marker and keeps every other ref", () => {
+    const r = refsWithUserDecision([marker, marker, other], true, true)
+    expect(r.filter((x: any) => x.type === USER_DECISION_REF)).toHaveLength(1)
+    expect(r).toContainEqual(other)
+  })
+  it("a re-block without awaiting_user does not resurrect an old marker", () => {
+    const afterUnblock = refsWithUserDecision([marker], false, undefined)
+    expect(isBlockedOnUser({ status: "blocked", refs: refsWithUserDecision(afterUnblock, true, undefined) })).toBe(false)
   })
 })
