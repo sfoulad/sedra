@@ -211,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-910 route files under `src/api`. Counts by prefix first; the full list follows.
+911 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -229,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 348 |
+| `/sedra/app` | 349 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -864,6 +864,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/finance/bank-accounts` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances/clearable` 
+- `/sedra/app/businesses/:tenant/finance/bank-reconciliation/movements` 
 - `/sedra/app/businesses/:tenant/finance/bank-statements` 
 - `/sedra/app/businesses/:tenant/finance/budgets` 
 - `/sedra/app/businesses/:tenant/finance/cost-centers` 
