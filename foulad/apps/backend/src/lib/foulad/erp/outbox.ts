@@ -151,6 +151,8 @@ export type EnqueueInput = {
   preLedger?: boolean
   /** With preLedger: the fact is a money movement inside the books period (reason reconciliation_required, not pre_ledger). */
   movement?: PreLedgerMovement
+  /** The event is complete and valid, but its wire shape is not confirmed by ERP: stored as `held` with this reason and never delivered (delivery picks `pending` only). */
+  hold?: string
 }
 
 /**
@@ -186,8 +188,8 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: failed ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
-      last_error_reason: failed ? safeReason(failure) : null,
+      status: failed ? "failed_permanent" : input.hold ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
+      last_error_reason: failed ? safeReason(failure) : input.hold ? safeReason(input.hold) : null,
       depends_on: input.dependsOn ?? [], meta: input.meta ?? null,
     })
   } catch (e) {
