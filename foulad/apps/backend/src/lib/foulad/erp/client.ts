@@ -181,7 +181,7 @@ export type ErpOutcome =
   | { kind: "applied"; document: string; status: number; duplicate: boolean; /** The `quotation` block ERP returns with quotation events (ERP-computed totals and status). */ result?: Record<string, unknown> }
   | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
   | { kind: "retryable"; reason: string; status: number | null; /** What the server asked for in `Retry-After` (milliseconds, parsed and clamped by parseRetryAfter), only on 429 and 5xx answers that carried a usable value. A lower bound for the next attempt, never a replacement for Core's backoff (applyRetryAfter). */ retry_after_ms?: number }
-  | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable code, verbatim, only when it is a plain lowercase code word (never free text). */ code?: string }
+  | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable `rejected` code, verbatim, only when it is a plain lowercase code word (never free text). */ code?: string }
 
 /**
  * The ERP `rejected` codes Core knows by name (the codes documented in erp-expenses.md in sedra-erp). Any 422 `rejected` carries its
@@ -252,7 +252,7 @@ export function classifyResponse(status: number, body: any, retryAfterMs?: numbe
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
-  // Any permanent answer that carries a plain lowercase code word keeps it (contracts issue 39), whatever its `error` value says.
+  // The machine `code` is kept whatever the `error` word is (ERP answers refund_enrichment_incomplete, reversal_invalid, reversal_not_authorized as error "invalid").
   const code = typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
   return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
