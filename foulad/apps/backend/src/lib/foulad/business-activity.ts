@@ -32,6 +32,7 @@ export const ACTIVITY_KINDS: Record<string, Kind> = {
   "payments.record": k("payment.recorded", "payment", "Payment recorded", "تم تسجيل دفعة"),
   "payments.confirm": k("payment.confirmed", "payment", "Payment confirmed", "تم تأكيد الدفعة"),
   "payments.refund_record": k("payment.refund_recorded", "payment", "Refund recorded", "تم تسجيل استرداد"),
+  "payments.paid_session.complete": k("order.completed_from_paid_session", "order", "Order completed for a captured payment", "تم إكمال الطلب لدفعة محصّلة"),
   "payments.reverse": k("payment.reversed", "payment", "Payment record reversed", "تم عكس تسجيل الدفعة"),
   "bookings.payment.record": k("booking.payment_recorded", "booking", "Booking payment recorded", "تم تسجيل دفعة الحجز"),
   "bookings.confirm": k("booking.confirmed", "booking", "Booking confirmed", "تم تأكيد الحجز"),

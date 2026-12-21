@@ -12,7 +12,7 @@ const KIND: Record<string, string> = {
   "delivery.options.create": "price_change", "delivery.options.delete": "price_change", "promotions.create": "price_change", "promotions.set_status": "price_change", "promotions.update": "price_change",
   "catalog.products.delete": "destructive", "promotions.delete": "destructive", "catalog.variants.delete": "destructive",
   "orders.refund": "refund", "orders.cancel": "destructive",
-  "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.refund_record_external": "payment_proposal", "payments.refund_external_confirm": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal",
+  "payments.record": "payment_proposal", "payments.refund_record": "payment_proposal", "payments.refund_record_external": "payment_proposal", "payments.refund_external_confirm": "payment_proposal", "payments.confirm": "payment_proposal", "payments.reverse": "payment_proposal", "payments.paid_session.complete": "payment_proposal",
   "inventory.levels.set": "inventory_adjustment", "inventory.levels.bulk_set": "inventory_adjustment", "bookings.cancel_request": "destructive",
   // Campaigns (D5): scheduling reuses the website publishing review (no new kind reaches the apps).
   "campaigns.schedule": "website_publish", "campaigns.cancel": "config_change", "campaigns.retry": "config_change",
@@ -56,6 +56,7 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "finance.purchases.refund": { en: "Proposed supplier refund: review and record it yourself", ar: "استرداد مقترح من مورد: راجعه وسجّله بنفسك" },
   "customers.contact.update": { en: "Proposed change to a customer's name, email or phone: review and approve", ar: "تغيير مقترح لاسم العميل أو بريده أو هاتفه: راجعه ووافق عليه" },
   "finance.bank.clear": { en: "Proposed bank clearance: review and approve", ar: "تسوية بنكية مقترحة: راجعها ووافق عليها" },
+  "payments.paid_session.complete": { en: "Complete the order for a captured payment: review the payment and approve", ar: "إكمال الطلب لدفعة محصّلة: راجع الدفعة ووافق" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

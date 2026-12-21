@@ -58,7 +58,7 @@ describe("orderPaymentSummaries (orders.list payment_summary)", () => {
 
 describe("reconcile paging", () => {
   const pgFake = (total: number) => {
-    const raw = jest.fn(async (sql: string, binds: any[]) => (/count\(\*\)/.test(sql) ? { rows: [{ n: total }] } : { rows: Array.from({ length: Math.max(0, Math.min(binds[3], total - binds[4])) }, (_, i) => ({ id: `pay_${binds[4] + i}`, provider_id: "pp_tap_sedra", amount: "1", currency_code: "bhd", data: {}, created_at: new Date(), captured: "0", refunded: "0" })) }))
+    const raw = jest.fn(async (sql: string, binds: any[]) => /from payment_session/.test(sql) ? { rows: [] } : (/count\(\*\)/.test(sql) ? { rows: [{ n: total }] } : { rows: Array.from({ length: Math.max(0, Math.min(binds[3], total - binds[4])) }, (_, i) => ({ id: `pay_${binds[4] + i}`, provider_id: "pp_tap_sedra", amount: "1", currency_code: "bhd", data: {}, created_at: new Date(), captured: "0", refunded: "0" })) }))
     return { raw, c: { resolve: (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? { raw } : {}) } }
   }
   const period = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-12-01T00:00:00Z") }
@@ -81,7 +81,7 @@ describe("reconcile paging", () => {
   it("keeps the earlier response fields", async () => {
     const { c } = pgFake(0)
     const r: any = await reconcile(c, "ten_1", { ...period, limit: 50 })
-    expect(Object.keys(r).sort()).toEqual(["count", "description", "items", "next_cursor", "period", "summary"])
+    expect(Object.keys(r).sort()).toEqual(["count", "description", "items", "next_cursor", "paid_without_order", "period", "summary"])
     expect(r).toMatchObject({ count: 0, next_cursor: null, items: [] })
   })
 })
