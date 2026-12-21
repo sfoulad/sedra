@@ -1,3 +1,4 @@
+import { attentionReasonsOf } from "../workforce/attention-reasons"
 import { z } from "zod"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { defineCapability } from "../registry"
@@ -167,7 +168,7 @@ defineCapability({
 defineCapability({
   name: "workforce.specialists.status",
   title: "What each specialist is doing",
-  description: "Per specialist (role key, with the merchant's name for it): its responsibilities (skills and whether each is on), what it is doing now (runs in progress or queued, from real start times), what it finished recently, what needs a person (open alerts with their tasks, open tasks, approvals routed to it) and measured outcomes for the period (alerts raised and resolved, median time to resolve, escalations, tasks created and completed, runs, notifications, AI usage). Nothing is simulated: idle means no run is in progress.",
+  description: "Per specialist (role key, with the merchant's name for it): its responsibilities (skills and whether each is on), what it is doing now (runs in progress or queued, from real start times), what it finished recently, what needs a person (open alerts with their tasks, open tasks, approvals routed to it; when the state is attention, activity.attention_reasons gives the stable reason codes, counts, bilingual wording and where to act) and measured outcomes for the period (alerts raised and resolved, median time to resolve, escalations, tasks created and completed, runs, notifications, AI usage). Nothing is simulated: idle means no run is in progress.",
   ...READ,
   input: z.object({ specialist: Specialist.optional(), period_days: z.number().int().min(1).max(90).default(7) }).strict(),
   handler: async (ctx, i) => {
@@ -212,6 +213,7 @@ defineCapability({
         const pendingApprovals = approvals.filter((a: any) => specialistForCapability(a.capability) === d.key).length
         const openTasks = myTasks.filter((x: any) => ["todo", "in_progress", "blocked"].includes(x.status)).length
         const state = working.length ? "working" : run.length ? "queued" : eps.length || pendingApprovals || openTasks ? "attention" : "idle"
+        const attentionReasons = attentionReasonsOf(state, { alerts: eps.length, approvals: pendingApprovals, tasks: openTasks })
         return {
           key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, availability: id.availability,
           responsibilities: mine.map((s) => ({ skill_key: s.key, title: s.title, enabled: !!settings.find((x: any) => x.skill_key === s.key && x.enabled) })),
@@ -220,6 +222,7 @@ defineCapability({
             in_progress: working.map((r) => ({ run_id: r.id, skill_key: r.skill_key, trigger: r.trigger_type, started_at: at(r.started_at) })),
             queued: run.filter((r) => r.status === "queued").map((r) => ({ run_id: r.id, skill_key: r.skill_key, next_attempt_at: at(r.next_attempt_at) })),
             next_run_at: nextRuns.length ? new Date(Math.min(...nextRuns)).toISOString() : null,
+            attention_reasons: attentionReasons,
             last_finished: done[0] ? { run_id: done[0].id, skill_key: done[0].skill_key, status: done[0].status, finished_at: at(done[0].finished_at) } : null,
           },
           completed: done.map((r) => ({ run_id: r.id, skill_key: r.skill_key, status: r.status, trigger: r.trigger_type, started_at: at(r.started_at), finished_at: at(r.finished_at), outcome: r.outcome })),

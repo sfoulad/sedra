@@ -1,0 +1,1 @@
+Workforce status now explains why a specialist needs attention. `workforce.specialists.status` adds an additive `activity.attention_reasons` (null unless the state is `attention`): per reason a stable code (`open_alerts`, `pending_approvals`, `open_tasks`), a count, English and Arabic wording and a target type. The rule for the `attention` state is unchanged.
