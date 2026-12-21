@@ -1,0 +1,1 @@
+Test-only: the campaign integration spec fakes only the JavaScript clock, so an approval created in it carried a faked expiry that the database clock read as expired once real time passed it. The spec now keeps that approval live before deciding. No product change.
