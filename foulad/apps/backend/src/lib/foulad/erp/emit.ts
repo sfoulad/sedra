@@ -2,8 +2,8 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
-  ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildSettledEvent,
-  advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, localDate, type Built,
+  ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
+  advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
@@ -28,6 +28,15 @@ import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
  */
 const log = (c: any) => c.resolve("logger")
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+
+/**
+ * The refund row that reversePayment writes for a reversal carries the note `Reversal of <record id>: <reason>` from the same
+ * insert (the payment record of the reversal is written a moment later, so the note is the only marker that exists when the
+ * refund event fires). A reversal is not a refund: it becomes payment.reversed (emitPaymentReversed) and never payment.refunded.
+ * `refund` is the Medusa table; the marker is also what the catch-up sweep excludes.
+ */
+export const REVERSAL_NOTE_PREFIX = "Reversal of "
+export const notAReversalRefund = (a: string) => `coalesce(${a}.note, '') not like 'Reversal of payrec\\_%' and not exists (select 1 from foulad_payment_record pr where pr.medusa_refund_id = ${a}.id and pr.kind = 'reversal' and pr.deleted_at is null)`
 
 /** A refund waits this long so the credit note that must precede it (same Medusa workflow) is enqueued first. */
 export const REFUND_SETTLE_MS = 90_000
@@ -93,6 +102,7 @@ function fallbackId(type: string, sourceId: string) {
     case "order.cancelled": return cancelledEventId(sourceId)
     case "order.returned": return returnedEventId(sourceId)
     case "payment.refunded": return refundedEventId(sourceId)
+    case "payment.reversed": return reversedEventId(sourceId)
     case "deposit.received": return depositEventId(sourceId)
     default: return `${type.replace(/\W/g, "_")}_${sourceId}:unbuildable`.slice(0, 96)
   }
@@ -237,7 +247,7 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
   const { rows } = await pg(c).raw(
-    `select id, amount::text as amount, created_at, created_by, idempotency_key from refund where payment_id = ? and deleted_at is null and status <> 'failed' order by created_at asc`, [paymentId])
+    `select id, amount::text as amount, created_at, created_by, idempotency_key from refund where payment_id = ? and deleted_at is null and status <> 'failed' and ${notAReversalRefund("refund")} order by created_at asc`, [paymentId])
   const out: EnqueueResult[] = []
   for (const r of rows) {
     // A refund recorded outside Sedra (payments.refund_record_external) is sent only once confirmed, and carries what ERP needs to
@@ -260,6 +270,52 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
     out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre }))
   }
   return out
+}
+
+/**
+ * payment.reversed: one event per reversal of an offline payment (a payment record of kind `reversal`). A reversal cancels the
+ * receipt only: no credit note, no VAT change, the order value is unchanged (ERP is asked to reverse the receipt and make the
+ * invoice outstanding again). It waits only for the receipt event it reverses (depends_on = [original_event_id]; the invoice precedes the receipt), never for a credit note.
+ * Same gates as payment.refunded (SEDRA_ERP_SYNC and a test business); idempotent on the event id of the reversal record.
+ * Reservations (bookings) have no invoice: their reversals are not ledger facts and are skipped.
+ */
+export async function emitPaymentReversed(c: any, reversalRecordId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const { rows } = await pg(c).raw(
+    `select r.id, r.tenant_id, r.target_type, r.target_id, r.amount::text as amount, r.currency_code, r.note, r.created_at, r.recorded_by, r.reverses_id, o.id as original_id, o.amount::text as original_amount, o.medusa_payment_id, o.medusa_capture_id
+       from foulad_payment_record r join foulad_payment_record o on o.id = r.reverses_id and o.deleted_at is null
+      where r.id = ? and r.kind = 'reversal' and r.deleted_at is null limit 1`, [reversalRecordId])
+  const rec = rows[0]
+  if (!rec) return { status: "skipped", reason: "not_a_reversal" }
+  if (rec.target_type !== "order" || !rec.medusa_payment_id) return { status: "skipped", reason: "no_order" }
+  const order = await orderOf(c, rec.target_id, ["id", "sales_channel_id", "created_at"])
+  const g = await gateFor(c, order, env)
+  if (!isGate(g)) return g
+  if (g.tenantId !== rec.tenant_id) return { status: "skipped", reason: "tenant_mismatch" }
+  const query = c.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [payment] } = await query.graph({ entity: "payment", fields: PAYMENT_FIELDS, filters: { id: rec.medusa_payment_id } })
+  if (!payment) return { status: "skipped", reason: "payment_not_found" }
+  const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
+  const pre = placedBeforeBooks(biz, order.created_at)
+  // The receipt being reversed, found exactly as emitPaymentCaptured numbered it (first capture keeps the original id).
+  const caps = capturesOf(payment)
+  const at = caps.findIndex((x: any) => String(x.id) === String(rec.medusa_capture_id))
+  let receipt = capturedEventId(payment.id)
+  let advance = false
+  if (at >= 0) {
+    advance = pre && inBooks(biz, caps[at].created_at)
+    receipt = advance ? advanceEventId(payment.id, String(caps[at].id)) : captureEventId(payment.id, String(caps[at].id), at === 0)
+    const legacy = at > 0 && !advance ? await findByEventId(c, capturedEventId(payment.id)) : null
+    const covered = legacy?.payload?.amount !== undefined ? Number(legacy.payload.amount) : 0
+    if (at > 0 && !advance && covered > 0 && covered + 1e-9 >= caps.slice(0, at + 1).reduce((s: number, x: any) => s + Number(x.amount ?? 0), 0)) receipt = capturedEventId(payment.id)
+  }
+  const built = buildReversedEvent(
+    { id: rec.id, amount: rec.amount, created_at: rec.created_at, reason: rec.note },
+    { orderId: order.id, paymentRecordId: rec.original_id, originalEventId: receipt, originalAmount: rec.original_amount, currency: rec.currency_code }, { timeZone: g.tenant.timezone })
+  const actor = actorFrom(rec.recorded_by, correlationId ?? rec.id)
+  // A receipt that was never posted (order placed before the books, money received before them) has nothing to reverse: skipped like its receipt.
+  if (pre && !advance) return enqueueBuilt(c, g, built, "payment.reversed", rec.id, actor, env, { preLedger: true })
+  return enqueueBuilt(c, g, built, "payment.reversed", rec.id, actor, env, { dependsOn: [receipt] })
 }
 
 /**
@@ -312,6 +368,7 @@ export async function rebuildUnbuilt(c: any, row: any, env: NodeJS.ProcessEnv = 
       if (rows[0]?.payment_id) await emitPaymentRefunded(c, rows[0].payment_id, row.correlation_id, env)
       return
     }
+    case "payment.reversed": await emitPaymentReversed(c, src, row.correlation_id, env); return
     default: return
   }
 }
