@@ -1,0 +1,6 @@
+Offline payment reversals: distinct `payment.reversed` ERP outbox event (additive, same gates as `payment.refunded`, still off), and an integration spec for offline payments
+
+- A reversal (`payments.reverse`) used to reach ERP as `payment.refunded` and dead-letter at ERP (422, no credit note). It now emits one `payment.reversed` (id `rev_<reversal record id>:reversed`, exact decimal string amount, depends on the receipt event) and no `payment.refunded`. No new flag; the existing ERP sync gates apply and nothing is sent while they are off.
+- Outbox `type` check constraint extended (migration generated with `medusa db:generate foulad_erp`, additive). Catch-up sweep also emits a missing `payment.reversed`; its summary gains `reversals`.
+- Contract: `docs/contracts/erp-gateway.md` (final on the Core side; ERP confirms on contracts issue 39). A reversal cancels the receipt only: no credit note, no VAT change, order value unchanged.
+- Tests: `erp-events.unit.spec.ts`, `integration-tests/http/offline-payments-reversal.spec.ts` (record, refund_record and reverse on a real order on real Postgres: idempotent replay, over-refund, concurrent refunds, reversal once, partly refunded, tenant isolation, BHD decimals, emit-once).
