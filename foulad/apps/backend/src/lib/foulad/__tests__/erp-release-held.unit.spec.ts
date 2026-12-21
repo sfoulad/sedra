@@ -14,16 +14,17 @@ const NEW_WIRE = "erp_amount_cancel_unconfirmed"
 function world(initial: any[]) {
   const rows = initial.map((r, i) => ({ id: `erpo_${i}`, deleted_at: null, depends_on: [], meta: null, attempts: 3, created_at: new Date(2026, 11, 1, 0, i), ...r }))
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
-  const c = {
+  const c: any = {
     resolve: (k: string) => k === "erp"
       ? {
-        listErpOutboxEvents: async (f: any, o: any) => rows.filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(0, o?.take ?? 1000),
+        listErpOutboxEvents: async (f: any, o: any) => (await Promise.resolve(), rows).filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(0, o?.take ?? 1000),
         updateErpOutboxEvents: async (u: any[]) => { for (const x of u) Object.assign(rows.find((r) => r.id === x.id)!, x) },
       }
-      : { raw: async (_sql: string, [now, meta, id, tenant]: any[]) => {
-        const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held")
+      : { raw: async (_sql: string, [now, payload, meta, id, tenant, fromStatus, reason]: any[]) => {
+        await Promise.resolve()
+        const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === fromStatus && x.last_error_reason === reason)
         if (!r) return { rows: [] }
-        Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })
+        Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, payload: JSON.parse(payload), meta: JSON.parse(meta) })
         return { rows: [{ event_id: r.event_id }] }
       } },
   }
@@ -152,5 +153,181 @@ describe("accounting.release_held capability (synthetic)", () => {
     expect(block).toMatch(/platformOnly: true/)
     expect(block).toMatch(/feature: "erp_sync"/)
     expect(src).toMatch(/reasons: z\.array\(z\.enum\(HOLD_REASONS\)\)\.min\(1\)/)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Rows shaped exactly as the stacked branches store them (synthetic ids and amounts only).
+//  #389 pmo/gap-cancel  skipHeld(): status "skipped", payload = stub of ids {event_id,type,source_id,skipped}, last_error_reason = reason,
+//                       meta = { held: reason, held_event: <exact ERP event> }, depends_on = input.dependsOn.
+//  #390 pmo/gap-booking enqueueErpEvent(hold): status "held", payload = the exact ERP event, last_error_reason = reason, meta = { core, booking_lifecycle }.
+// ---------------------------------------------------------------------------------------------------------------------------------
+const CANCEL_HOLD = "erp_amount_cancel_unconfirmed"
+const BOOKING_HOLD = "erp_booking_unconfirmed"
+const cancelRow = (event: any, o: any = {}) => ({
+  event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.order_id, status: "skipped", last_error_reason: CANCEL_HOLD,
+  payload: { event_id: event.event_id, type: event.type, source_id: event.order_id, skipped: CANCEL_HOLD }, meta: { held: CANCEL_HOLD, held_event: event }, ...o,
+})
+const bookingRow = (event: any, o: any = {}) => ({
+  event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.order_id ?? "bkg_syn_1", status: "held", last_error_reason: BOOKING_HOLD,
+  payload: event, meta: { booking_lifecycle: { booking_id: "bkg_syn_1" } }, ...o,
+})
+// Booking chain with the ids of booking-wire.ts: invoice, then the receipt, then the reversal of that receipt.
+const bkInvoice = { ...fx["order.invoiced"], event_id: "inv_bkg_syn_1:invoiced", order_id: "bkg_syn_1" }
+const bkReceipt = { ...fx["payment.captured"], event_id: "pay_rec_syn_1:captured", order_id: "bkg_syn_1" }
+const bkReversal = { type: "payment.reversed", event_id: "rev_rrev_syn_1:reversed", order_id: "bkg_syn_1", payment_id: "rec_syn_1", original_event_id: bkReceipt.event_id, reversal_reference: "rrev_syn_1", amount: "5.495", currency: "BHD", date: "2026-12-05", reason: "synthetic correction", authorized_by_role: "owner" }
+const bkChain = () => [
+  bookingRow(bkReversal, { depends_on: [bkReceipt.event_id] }),   // deliberately stored first: release order must not follow row order
+  bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }),
+  bookingRow(bkInvoice),
+]
+const cancelEvent = { ...fx["order.cancelled"], event_id: "inv_ord_syn_9:cancelled", order_id: "ord_syn_9" }
+
+describe("release of rows shaped like #389 (skipped + meta.held_event) and #390 (held + full payload) - synthetic", () => {
+  it("#389: a skipped row with meta.held_event is rebuilt from the exact event, keeps its event id and depends_on, and becomes pending", async () => {
+    const w = world([cancelRow(cancelEvent, { depends_on: ["inv_ord_syn_9:invoiced"] })])
+    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD], tenantId: T1, by: "usr_platform" })
+    expect(r.event_ids).toEqual([cancelEvent.event_id])
+    const row = w.rows[0]
+    expect(row).toMatchObject({ status: "pending", attempts: 0, last_error_reason: null, event_id: cancelEvent.event_id, depends_on: ["inv_ord_syn_9:invoiced"] })
+    expect(row.payload).toEqual(cancelEvent)                                   // the stub is replaced by the exact validated event
+    expect(row.meta.held_event).toEqual(cancelEvent)                           // kept for support
+    expect(row.meta.released).toMatchObject({ from: CANCEL_HOLD, from_status: "skipped", by: "usr_platform" })
+    expect(w.rows).toHaveLength(1)                                              // no second outbox row
+  })
+
+  it("#389: a plain skipped row (pre_ledger, reconciliation_required, closed_period) or one without meta.held_event is never released", async () => {
+    const stub = (reason: string, meta: any) => ({ event_id: cancelEvent.event_id, tenant_id: T1, type: "order.cancelled", status: "skipped", last_error_reason: reason, payload: { event_id: cancelEvent.event_id, skipped: reason }, meta })
+    for (const row of [stub("pre_ledger", { pre_ledger: true }), stub("reconciliation_required", { pre_ledger: true, reconciliation_required: true }), stub("closed_period", { closed_period: {} }), stub(CANCEL_HOLD, { held: CANCEL_HOLD }), stub(CANCEL_HOLD, { held: "other", held_event: cancelEvent })]) {
+      const w = world([row])
+      const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, "pre_ledger", "reconciliation_required", "closed_period"] })
+      expect(r.released).toBe(0)
+      expect(w.rows[0].status).toBe("skipped")
+    }
+  })
+
+  it("#389: an amount-bearing cancellation stays held while this branch's contract mirror rejects credit_amount, with the reason recorded", async () => {
+    const withAmount = { ...cancelEvent, credit_amount: "1.000", tax_lines: [{ sku: "SYN-WIDGET", rate: "10", taxable_amount: "0.909", tax_amount: "0.091" }] }
+    const w = world([cancelRow(withAmount)])
+    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD] })
+    expect(r.released).toBe(0)
+    expect(w.rows[0]).toMatchObject({ status: "skipped", last_error_reason: CANCEL_HOLD })
+    expect(w.rows[0].payload).toEqual(expect.objectContaining({ skipped: CANCEL_HOLD }))   // still the stub: nothing shippable was written
+    expect(w.rows[0].meta.release_blocked.detail).toMatch(/unknown field/)
+  })
+
+  it("a stored event whose id or type differs from its row is refused (event_mismatch)", async () => {
+    const w = world([cancelRow(cancelEvent, { event_id: "inv_ord_other_1:cancelled" }), bookingRow(bkInvoice, { type: "payment.captured" })])
+    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, BOOKING_HOLD] })
+    expect(r.released).toBe(0)
+    expect(r.blocked.map((b) => b.detail)).toEqual(["contract:event_mismatch", "contract:event_mismatch"])
+  })
+
+  it("#390: booking chain is released dependency first: invoice, then payment, then reversal, whatever the row order", async () => {
+    const w = world(bkChain())
+    const dry = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD], dryRun: true })
+    expect(dry.event_ids).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id])
+    expect(w.rows.every((x) => x.status === "held")).toBe(true)
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
+    expect(r.event_ids).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id])
+    expect(w.rows.every((x) => x.status === "pending")).toBe(true)
+    expect(w.by(bkReceipt.event_id).payload).toEqual(bkReceipt)
+  })
+
+  it("#390: a reversal never goes before its receipt or invoice when those are not releasable", async () => {
+    // Invoice carries an unknown field: it stays held, and so do the receipt and the reversal that depend on it.
+    const w = world([bookingRow({ ...bkInvoice, surprise: 1 }), bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), bookingRow(bkReversal, { depends_on: [bkReceipt.event_id] })])
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
+    expect(r.released).toBe(0)
+    expect(r.by_reason[BOOKING_HOLD]).toMatchObject({ held: 3, blocked_contract: 1, blocked_dependency: 2 })
+    expect(w.rows.every((x) => x.status === "held")).toBe(true)
+  })
+
+  it("a dependant of a dependency held under a reason that was not named stays held, for both shapes", async () => {
+    const w = world([bookingRow(bkInvoice, { last_error_reason: "wire_unconfirmed" }), bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), cancelRow(cancelEvent, { depends_on: [bkReceipt.event_id] })])
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
+    expect(r.released).toBe(0)
+    expect(r.by_reason[BOOKING_HOLD].blocked_dependency).toBe(1)
+    expect(r.by_reason[CANCEL_HOLD].blocked_dependency).toBe(1)
+  })
+
+  it("a skipped #389 row that depends on an unreleased #390 row waits for it, then goes with it in the next order", async () => {
+    const w = world([cancelRow(cancelEvent, { depends_on: [bkInvoice.event_id] }), bookingRow(bkInvoice)])
+    expect((await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD] })).released).toBe(0)
+    const both = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, BOOKING_HOLD] })
+    expect(both.event_ids).toEqual([bkInvoice.event_id, cancelEvent.event_id])
+  })
+
+  it("an unreconciled or incompatible event stays held with the recorded reason, the others of the same call are released", async () => {
+    const unreconciled = { type: "inventory.movement", event_id: "mov_syn_0001", source_id: "ord_1", held: "wire_unconfirmed" }
+    const w = world([bookingRow(unreconciled, { last_error_reason: BOOKING_HOLD }), bookingRow({ ...bkInvoice, lines: [] }), bookingRow(bkReceipt)])
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
+    expect(r.event_ids).toEqual([bkReceipt.event_id])
+    expect(w.by("mov_syn_0001")).toMatchObject({ status: "held", last_error_reason: BOOKING_HOLD })
+    expect(w.by("mov_syn_0001").meta.release_blocked.detail).toMatch(/./)
+    expect(w.by(bkInvoice.event_id).status).toBe("held")
+    expect(w.by(bkInvoice.event_id).meta.release_blocked.detail).toMatch(/./)
+  })
+})
+
+describe("tenant isolation, concurrency and duplicates - synthetic", () => {
+  it("tenant A's release never touches tenant B's rows, even with the same hold reason, types and dependency ids", async () => {
+    // Tenant B holds an identical chain under distinct event ids (the real unique index is global on event_id).
+    const sfx = (id: string) => id.replace(":", "_b:")
+    const chainB = bkChain().map((r) => ({ ...r, tenant_id: T2, event_id: sfx(r.event_id), payload: { ...r.payload, event_id: sfx(r.event_id) }, depends_on: r.depends_on?.map(sfx) }))
+    const w = world([...bkChain(), ...chainB, cancelRow({ ...cancelEvent, event_id: "inv_ord_syn_b:cancelled" }, { tenant_id: T2 })])
+    const ids = (t: string) => w.rows.filter((r) => r.tenant_id === t).map((r) => r.status)
+    const before2 = JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD], tenantId: T1 })
+    expect(r.released).toBeGreaterThan(0)
+    expect(ids(T1).every((x) => x === "pending")).toBe(true)
+    expect(JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))).toBe(before2)
+  })
+
+  it("a dependency that is held only in another tenant does not hold a row back, and is not released by it", async () => {
+    const w = world([bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), bookingRow(bkInvoice, { tenant_id: T2 })])
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD], tenantId: T1 })
+    expect(r.event_ids).toEqual([bkReceipt.event_id])
+    expect(w.by(bkInvoice.event_id)).toMatchObject({ tenant_id: T2, status: "held" })
+  })
+
+  it("only the named tenant is eligible-checked: tenant B being ineligible does not block tenant A", async () => {
+    mockEligible.mockImplementation(async (_c: any, t: string) => ({ ok: t === T1 }))
+    const w = world([bookingRow(bkInvoice), bookingRow({ ...bkReceipt, event_id: "pay_rec_syn_2:captured" }, { tenant_id: T2 })])
+    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
+    expect(r.event_ids).toEqual([bkInvoice.event_id])
+    expect(r.by_reason[BOOKING_HOLD].blocked_tenant).toBe(1)
+  })
+
+  it("two simultaneous releases move each row exactly once (held and skipped shapes), and only one call reports each row", async () => {
+    const w = world([...bkChain(), cancelRow(cancelEvent)])
+    const input = { reasons: [BOOKING_HOLD, CANCEL_HOLD], tenantId: T1 }
+    const [a, b] = await Promise.all([releaseHeldEvents(w.c, input), releaseHeldEvents(w.c, input)])
+    const all = [...a.event_ids, ...b.event_ids]
+    expect(all.sort()).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id, cancelEvent.event_id].sort())   // each exactly once
+    expect(new Set(all).size).toBe(all.length)
+    expect(w.rows.every((x) => x.status === "pending")).toBe(true)
+    expect(w.rows).toHaveLength(4)
+  })
+
+  it("replay is a no-op: no second outbox row, no new event id, no change to the released rows", async () => {
+    const w = world([...bkChain(), cancelRow(cancelEvent)])
+    await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
+    const snapshot = JSON.stringify(w.rows)
+    const again = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
+    expect(again).toMatchObject({ released: 0, event_ids: [] })
+    expect(JSON.stringify(w.rows)).toBe(snapshot)
+    expect(new Set(w.rows.map((r) => r.event_id)).size).toBe(w.rows.length)
+  })
+
+  it("nothing is released unless called: building and storing held rows is inert (no job, subscriber or hook calls the release)", () => {
+    const root = path.join(__dirname, "..", "..", "..")
+    const hits: string[] = []
+    const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name)
+      if (f.isDirectory()) { if (f.name !== "__tests__" && f.name !== "node_modules") walk(p) } else if (/\.ts$/.test(f.name) && /release-held/.test(fs.readFileSync(p, "utf8")) && !/erp[\\/]release-held\.ts$/.test(p)) hits.push(path.relative(root, p))
+    } }
+    walk(root)
+    expect(hits).toEqual(["lib/foulad/capabilities/accounting.ts"])
   })
 })

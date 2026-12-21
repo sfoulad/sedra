@@ -13,9 +13,16 @@ import { erpContractViolation } from "./events"
  *  (b) the caller named the row's hold reason in `reasons` (an explicit allowlist, never a default; an empty list is refused);
  *  (c) the STORED payload still passes erpContractViolation (a row that fails stays held, with `meta.release_blocked` recording why);
  *  (d) none of its `depends_on` rows is still held (a dependency released in the same call counts as released).
- * The update is one guarded statement (`where status = 'held'`), so two concurrent or repeated calls release each row once. The event id,
- * payload and dependencies are untouched: delivery then behaves exactly as for any pending row (dependencies applied first, ERP
- * idempotent on event_id). Never deletes or edits a payload.
+ * Two shapes of hold exist, and both are released here (nothing else is ever released):
+ *  - `held` rows (inventory, booking lifecycle): the exact event is the row's payload; the row only changes status.
+ *  - `skipped` rows that carry `meta.held_event` and `meta.held` equal to their hold reason (amount-aware cancellation: the payload is
+ *    only a stub of ids). The exact event is rebuilt from `meta.held_event`, checked to match the row's event id and type, re-validated
+ *    with erpContractViolation, and written back as the payload in the same guarded statement that makes the row pending. A skipped row
+ *    without that marker (pre_ledger, reconciliation_required, closed_period) is never touched.
+ * The update is one guarded statement (`where status = <the status read> and last_error_reason = <the reason read>`), so two concurrent
+ * or repeated calls release each row once. The event id and dependencies are untouched and no row is ever created: delivery then behaves
+ * exactly as for any pending row (dependencies applied first, ERP idempotent on event_id). Rows are released dependency first (for
+ * example a booking invoice, then its payment, then its reversal), in the order of their depends_on, never before the row they wait for.
  */
 const svc = (c: any) => c.resolve(ERP_MODULE)
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -49,6 +56,12 @@ export type ReleaseHeldResult = {
 }
 
 export const holdReasonOf = (row: any): string | null => (typeof row?.last_error_reason === "string" && row.last_error_reason) || (typeof row?.meta?.held_reason === "string" && row.meta.held_reason) || null
+/** A hold row: `held`, or `skipped` with the exact event kept in meta by the cancellation hold. Anything else is not a hold. */
+export const isHoldRow = (row: any): boolean =>
+  row?.status === "held" ||
+  (row?.status === "skipped" && !!row.meta?.held_event && typeof row.meta.held_event === "object" && typeof row.meta.held === "string" && row.meta.held === row.last_error_reason)
+/** The exact ERP event of a hold row: the payload of a held row, meta.held_event of a skipped one. */
+export const heldEventOf = (row: any): any => (row?.status === "skipped" ? row?.meta?.held_event : row?.payload)
 const depsOf = (row: any): string[] => (Array.isArray(row?.depends_on) ? row.depends_on.filter((d: unknown) => typeof d === "string") : [])
 
 export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promise<ReleaseHeldResult> {
@@ -59,9 +72,9 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   if (!reasons.length) throw new Error("release_held: reasons must name at least one hold reason (no default allowlist)")
   if (!erpSyncEnabled(env)) return { ...empty, skipped: "erp_sync_off" }
   const limit = Math.min(RELEASE_LIMIT_MAX, Math.max(1, Math.floor(input.limit ?? RELEASE_LIMIT_DEFAULT)))
-  const rows: any[] = await svc(c).listErpOutboxEvents(
-    { status: "held", last_error_reason: reasons, ...(input.tenantId ? { tenant_id: input.tenantId } : {}), ...(input.types?.length ? { type: input.types } : {}) },
-    { take: limit, order: { created_at: "ASC" } })
+  const rows: any[] = (await svc(c).listErpOutboxEvents(
+    { status: ["held", "skipped"], last_error_reason: reasons, ...(input.tenantId ? { tenant_id: input.tenantId } : {}), ...(input.types?.length ? { type: input.types } : {}) },
+    { take: limit, order: { created_at: "ASC" } })).filter(isHoldRow)
   const counts = (r: string) => (empty.by_reason[r] ??= { held: 0, released: 0, blocked_contract: 0, blocked_dependency: 0, blocked_tenant: 0 })
   for (const r of reasons) counts(r)
   const blocked = (row: any, reason: string, detail: string) => { if (empty.blocked.length < 50) empty.blocked.push({ event_id: row.event_id, reason, detail }) }
@@ -71,7 +84,7 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const candidates: any[] = []
   for (const row of rows) {
     const reason = holdReasonOf(row)
-    if (!reason || !reasons.includes(reason) || row.status !== "held") continue
+    if (!reason || !reasons.includes(reason) || !isHoldRow(row)) continue
     counts(reason).held++
     if (!eligible.has(row.tenant_id)) eligible.set(row.tenant_id, (await erpEligible(c, row.tenant_id, env)).ok)
     if (!eligible.get(row.tenant_id)) { counts(reason).blocked_tenant++; blocked(row, reason, "tenant_not_eligible"); continue }
@@ -83,7 +96,10 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const blockedMeta: any[] = []
   for (const row of candidates) {
     const reason = holdReasonOf(row)!
-    const violation = erpContractViolation(row.payload)
+    const event = heldEventOf(row)
+    const violation = !event || typeof event !== "object" ? "no_event"
+      : event.event_id !== row.event_id || event.type !== row.type ? "event_mismatch"
+      : erpContractViolation(event)
     if (violation) {
       counts(reason).blocked_contract++
       blocked(row, reason, `contract:${violation}`)
@@ -99,9 +115,9 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   for (const row of passing) {
     const need = depsOf(row).filter((d) => !heldDeps.get(row.tenant_id)?.has(d))
     if (!need.length) continue
-    const found: any[] = await svc(c).listErpOutboxEvents({ tenant_id: row.tenant_id, event_id: need, status: "held" }, { take: 500 })
+    const found: any[] = await svc(c).listErpOutboxEvents({ tenant_id: row.tenant_id, event_id: need, status: ["held", "skipped"] }, { take: 500 })
     const set = heldDeps.get(row.tenant_id) ?? new Set<string>()
-    for (const d of found) set.add(d.event_id)
+    for (const d of found) if (isHoldRow(d)) set.add(d.event_id)
     heldDeps.set(row.tenant_id, set)
   }
   const releasing = new Map<string, any>()
@@ -123,7 +139,8 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
     blocked(row, reason, "dependency_held")
   }
 
-  const toRelease = passing.filter((r) => releasing.has(r.event_id))
+  // Dependency order: `releasing` was filled dependency first, so a row is never released before the row it waits for.
+  const toRelease = [...releasing.values()]
   if (dry) {
     for (const r of toRelease) counts(holdReasonOf(r)!).released++
     return { ...empty, released: toRelease.length, event_ids: toRelease.map((r) => r.event_id) }
@@ -134,12 +151,12 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const done: string[] = []
   for (const row of toRelease) {
     const reason = holdReasonOf(row)!
-    const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, at, by: input.by ?? null } }
-    // Guarded: only a row that is still held moves (a concurrent release or a retry changes nothing twice).
+    const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: row.status, at, by: input.by ?? null } }
+    // Guarded: only a row that is still in the hold state that was read moves (a concurrent release or a retry changes nothing twice).
     const { rows: out } = await pg(c).raw(
-      `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-        where id = ? and tenant_id = ? and status = 'held' and deleted_at is null returning event_id`,
-      [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id])
+      `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, payload = ?::jsonb, meta = ?::jsonb, updated_at = now()
+        where id = ? and tenant_id = ? and status = ? and last_error_reason = ? and deleted_at is null returning event_id`,
+      [input.now ?? new Date(), JSON.stringify(heldEventOf(row)), JSON.stringify(meta), row.id, row.tenant_id, row.status, reason])
     if (out?.length) { counts(reason).released++; done.push(row.event_id) }
   }
   return { ...empty, released: done.length, event_ids: done }
