@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { ERP_NOT_READY, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
+import { ERP_NOT_READY, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
@@ -382,7 +382,7 @@ async function claimDue(c: any, now: Date, limit: number): Promise<string[]> {
 /** The apply_event request as sent: the event, the originating actor and the correlation id (PR #9 envelope). */
 export type ErpRequest = { event: Record<string, unknown>; actor: ErpWireActor; correlation_id: string }
 export type Sender = (cfg: ErpGatewayConfig, business: string, req: ErpRequest) => Promise<ErpOutcome>
-export type DeliverOptions = { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; send?: Sender; config?: ErpGatewayConfig | null; rand?: () => number }
+export type DeliverOptions = { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; send?: Sender; config?: ErpGatewayConfig | null; rand?: () => number; /** Real clock in ms (default Date.now); the time a pass has already run is added to a Retry-After hint, because delays are scheduled from the start of the pass. */ clock?: () => number }
 export type DeliverSummary = { skipped?: string; claimed: number; applied: number; retrying: number; waiting_provisioning: number; dead_lettered: number }
 
 /** One delivery pass (the erp-outbox job). Never throws for a single row's failure. */
@@ -393,13 +393,15 @@ export async function deliverDue(c: any, opts: DeliverOptions = {}): Promise<Del
   const cfg = opts.config === undefined ? erpGatewayConfig(env) : opts.config
   if (!cfg) return { ...out, skipped: "not_configured" }
   const now = opts.now ?? new Date()
+  const clock = opts.clock ?? Date.now
+  const passStart = clock()
   const ids = await claimDue(c, now, opts.limit ?? 25)
   out.claimed = ids.length
   if (!ids.length) return out
   const rows = await svc(c).listErpOutboxEvents({ id: ids }, { take: ids.length, order: { created_at: "ASC" } })
   const send: Sender = opts.send ?? ((cf, b, r) => applyEvent(cf, b, r.event, r.actor, r.correlation_id))
   for (const row of rows) {
-    const r = await deliverOne(c, row, cfg, send, now, env, opts.rand)
+    const r = await deliverOne(c, row, cfg, send, now, env, opts.rand, () => clock() - passStart)
     out[r] += 1
   }
   return out
@@ -407,7 +409,7 @@ export async function deliverDue(c: any, opts: DeliverOptions = {}): Promise<Del
 
 type RowResult = "applied" | "retrying" | "waiting_provisioning" | "dead_lettered"
 
-async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender, now: Date, env: NodeJS.ProcessEnv, rand?: () => number): Promise<RowResult> {
+async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender, now: Date, env: NodeJS.ProcessEnv, rand?: () => number, elapsedMs: () => number = () => 0): Promise<RowResult> {
   // Isolation: the business id sent is the stored id of THIS row's tenant, and must equal the id bound at enqueue.
   const biz = await erpBusinessOf(c, row.tenant_id)
   if (!biz || biz.erp_business_id !== row.erp_business_id) return deadLetter(c, row, "business_mismatch", null)
@@ -426,6 +428,8 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   } catch {
     outcome = { kind: "retryable", reason: "client_error", status: null }
   }
+  // Delays are scheduled from `now` (the start of the pass): the server's Retry-After counts from this answer.
+  const retryAfter = outcome.kind === "retryable" ? elapsedAdjustedRetryAfter(outcome.retry_after_ms, elapsedMs()) : undefined
   // The "not ready" clock runs only while ERP keeps answering not ready: any other answer clears it.
   if (row.meta?.erp_not_ready_since && !(outcome.kind === "retryable" && outcome.reason === ERP_NOT_READY)) {
     const meta = withoutNotReadySince(row.meta)
@@ -464,11 +468,11 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     const since = Date.parse(String(row.meta?.erp_not_ready_since ?? "")) || now.getTime()
     if (now.getTime() - since >= ERP_NOT_READY_CAP_MS) return deadLetter(c, row, "retries_exhausted:erp_not_ready_7d", outcome.status)
     if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })
-    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, outcome.retry_after_ms)
+    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, retryAfter)
   }
-  if (isRegistrationHoldReason(outcome.reason)) return holdForRegistration(c, row, registrationHoldCodeOf(outcome.reason), outcome.status, now, rand, outcome.retry_after_ms)
+  if (isRegistrationHoldReason(outcome.reason)) return holdForRegistration(c, row, registrationHoldCodeOf(outcome.reason), outcome.status, now, rand, retryAfter)
   if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
-  return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, outcome.retry_after_ms)
+  return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, retryAfter)
 }
 
 /**

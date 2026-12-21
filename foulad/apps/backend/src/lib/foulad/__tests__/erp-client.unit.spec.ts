@@ -1,5 +1,5 @@
 import {
-  APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, applyRetryAfter, classifyProvision, parseRetryAfter, ERP_RETRY_AFTER_OUTBOX_CAP_MS, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_PROVISION_CAP_MS, classifyResponse, erpGatewayConfig, newNonce,
+  APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, applyRetryAfter, elapsedAdjustedRetryAfter, classifyProvision, parseRetryAfter, ERP_RETRY_AFTER_OUTBOX_CAP_MS, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_PROVISION_CAP_MS, classifyResponse, erpGatewayConfig, newNonce,
   provisionBusiness, reconcileEvents, erpReport, erpReportBody, erpDocument, REPORT_PATH, DOCUMENT_PATH, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation,
 } from "../erp/client"
 
@@ -347,6 +347,14 @@ describe("Retry-After as a bounded lower bound (pure)", () => {
   })
   it("leaves the base exactly alone for anything that is not a positive finite number", () => {
     for (const v of [undefined, null, 0, -1, NaN, Infinity, -Infinity, "60000" as any]) expect(applyRetryAfter(42_000, v, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(42_000)
+  })
+  it("adds the time a pass has already run to a usable hint only", () => {
+    expect(elapsedAdjustedRetryAfter(60_000, 5_000)).toBe(65_000)
+    expect(elapsedAdjustedRetryAfter(60_000, 0)).toBe(60_000)
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) expect(elapsedAdjustedRetryAfter(60_000, bad)).toBe(60_000)
+    for (const v of [undefined, null, 0, -5, Number.NaN]) expect(elapsedAdjustedRetryAfter(v as any, 5_000)).toBe(v)
+    // The result is still bounded by the caller's cap.
+    expect(applyRetryAfter(30_000, elapsedAdjustedRetryAfter(ERP_RETRY_AFTER_OUTBOX_CAP_MS, 20_000), ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(ERP_RETRY_AFTER_OUTBOX_CAP_MS)
   })
   it("documents the chosen caps", () => {
     expect(ERP_RETRY_AFTER_OUTBOX_CAP_MS).toBe(3_600_000)

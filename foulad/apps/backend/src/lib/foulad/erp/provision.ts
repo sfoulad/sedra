@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
-import { ERP_RETRY_AFTER_PROVISION_CAP_MS, applyRetryAfter, erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
+import { ERP_RETRY_AFTER_PROVISION_CAP_MS, applyRetryAfter, elapsedAdjustedRetryAfter, erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
 import { getPolicy } from "../onboarding/policy"
@@ -123,7 +123,7 @@ export type ProvisionDeps = {
 }
 
 /** One pass over the businesses that are requested or provisioning. Never throws for one business's failure. */
-export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; startsPerPass?: number; config?: ErpGatewayConfig | null; deps?: ProvisionDeps } = {}): Promise<ProvisionSummary> {
+export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; startsPerPass?: number; config?: ErpGatewayConfig | null; deps?: ProvisionDeps; /** Real clock in ms (default Date.now), to add the time a pass has run to a Retry-After hint. */ clock?: () => number } = {}): Promise<ProvisionSummary> {
   const env = opts.env ?? process.env
   const out: ProvisionSummary = { considered: 0, started: 0, polled: 0, ready: 0, waiting_profile: 0, failed: 0, capacity: 0, deferred: 0, paused: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
@@ -146,7 +146,9 @@ export async function provisionPass(c: any, opts: { env?: NodeJS.ProcessEnv; now
   })
 }
 
-async function runPass(c: any, rows: any[], out: ProvisionSummary, now: Date, env: NodeJS.ProcessEnv, cfg: ErpGatewayConfig, opts: { startsPerPass?: number; deps?: ProvisionDeps }, lim: ReturnType<typeof provisionLimits>, cap: number): Promise<ProvisionSummary> {
+async function runPass(c: any, rows: any[], out: ProvisionSummary, now: Date, env: NodeJS.ProcessEnv, cfg: ErpGatewayConfig, opts: { startsPerPass?: number; deps?: ProvisionDeps; clock?: () => number }, lim: ReturnType<typeof provisionLimits>, cap: number): Promise<ProvisionSummary> {
+  const clock = opts.clock ?? Date.now
+  const passStart = clock()
   const budget = await startBudget(c, now, opts.startsPerPass ?? lim.startsPerPass, lim)
   let capHeld = false
   for (const biz of rows) {
@@ -160,6 +162,7 @@ async function runPass(c: any, rows: any[], out: ProvisionSummary, now: Date, en
           return true
         },
         spendStart: () => { budget.left -= 1; if (!biz.provision_started_at) budget.newLedgersLeft -= 1 },
+        elapsedMs: () => clock() - passStart,
       })
       ;(out as any)[r] = ((out as any)[r] ?? 0) + 1
       // The merchant is told once when setup needs them (waiting_for_details, failed) and the item is cleared when it moves on.
@@ -178,7 +181,7 @@ async function runPass(c: any, rows: any[], out: ProvisionSummary, now: Date, en
 
 type Step = "started" | "polled" | "ready" | "waiting_profile" | "failed" | "capacity" | "deferred" | "paused"
 
-async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, env: NodeJS.ProcessEnv, deps: ProvisionDeps, hooks: { canStart: () => boolean; spendStart: () => void } = { canStart: () => true, spendStart: () => undefined }): Promise<Step> {
+async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, env: NodeJS.ProcessEnv, deps: ProvisionDeps, hooks: { canStart: () => boolean; spendStart: () => void; elapsedMs?: () => number } = { canStart: () => true, spendStart: () => undefined }): Promise<Step> {
   const gate = await erpEligible(c, biz.tenant_id, env)
   // Flag off: nothing is sent; the row waits as it is. A business with a ledger row is always eligible (outbox.ts erpEligible).
   if (!gate.ok) return "waiting_profile"
@@ -230,7 +233,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     outcome = await start(cfg, biz.erp_business_id, built.profile, entitlement)
     started = true
   }
-  if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"), outcome.retry_after_ms)
+  if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"), elapsedAdjustedRetryAfter(outcome.retry_after_ms, hooks.elapsedMs?.() ?? 0))
 
   if (outcome.kind === "state" && !outcome.error) {
     if (outcome.state !== "active") {

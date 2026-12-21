@@ -318,6 +318,8 @@ medusaIntegrationTestRunner({
 
       describe("Retry-After on retryable answers", () => {
         const down = (retry_after_ms?: number, reason = "http_503", status = 503) => fake(() => ({ kind: "retryable", reason, status, ...(retry_after_ms === undefined ? {} : { retry_after_ms }) } as ErpOutcome))
+        /** A frozen real clock: delays are exact; the elapsed-time test below moves it. */
+        const dl = (send: Sender, extra: any = {}) => deliver(send, { clock: () => 0, ...extra })
         const next = async (eventId: string) => new Date((await byId(eventId)).next_attempt_at).getTime()
 
         it("raises the next attempt to what the server asked, keeps the attempt count, event id and correlation id, and applies on replay", async () => {
@@ -326,15 +328,15 @@ medusaIntegrationTestRunner({
           const id = "ord_order_ra_lower:invoiced"
           const first = down(300_000)
           const t0 = new Date()
-          await deliver(first.send, { now: t0, rand: () => 0 })
+          await dl(first.send, { now: t0, rand: () => 0 })
           expect(await byId(id)).toMatchObject({ status: "pending", attempts: 1, last_error_reason: "http_503", last_http_status: 503 })
           expect(await next(id)).toBe(t0.getTime() + 300_000)
           // Not due after the plain backoff (30 s) nor 4 minutes in: the server's 5 minutes hold.
-          expect((await deliver(first.send, { now: new Date(t0.getTime() + ERP_BACKOFF_BASE_MS + 1000) })).claimed).toBe(0)
-          expect((await deliver(first.send, { now: new Date(t0.getTime() + 240_000) })).claimed).toBe(0)
+          expect((await dl(first.send, { now: new Date(t0.getTime() + ERP_BACKOFF_BASE_MS + 1000) })).claimed).toBe(0)
+          expect((await dl(first.send, { now: new Date(t0.getTime() + 240_000) })).claimed).toBe(0)
           // Due after it: same row, same event id, the attempt count is the ordinary one, and ERP's answer applies it once.
           const ok = fake(applied)
-          await deliver(ok.send, { now: new Date(t0.getTime() + 301_000) })
+          await dl(ok.send, { now: new Date(t0.getTime() + 301_000) })
           expect(await byId(id)).toMatchObject({ status: "applied", attempts: 2 })
           expect(ok.calls.map((x) => x.event_id)).toEqual([id])
           expect(ok.calls[0].correlation_id).toBe(first.calls[0].correlation_id)
@@ -345,12 +347,12 @@ medusaIntegrationTestRunner({
           await ready(t.A.tenant.id)
           const id = "ord_order_ra_small:invoiced"
           const t0 = new Date()
-          await deliver(down(1_000).send, { now: t0, rand: () => 0 })
+          await dl(down(1_000).send, { now: t0, rand: () => 0 })
           expect(await next(id)).toBe(t0.getTime() + ERP_BACKOFF_BASE_MS)
           const t1 = new Date(t0.getTime() + ERP_BACKOFF_BASE_MS + 1000)
           for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, "60000" as any]) {
             await erp().updateErpOutboxEvents({ id: (await byId(id)).id, next_attempt_at: new Date(t1.getTime() - 1) })
-            await deliver(down(bad).send, { now: t1, rand: () => 0 })
+            await dl(down(bad).send, { now: t1, rand: () => 0 })
             expect(await next(id)).toBe(t1.getTime() + 2 * ERP_BACKOFF_BASE_MS) // attempt 2 backoff, whatever the hint
             await erp().updateErpOutboxEvents({ id: (await byId(id)).id, attempts: 1 }) // keep the scenario at attempt 2 for the next hint
           }
@@ -361,11 +363,11 @@ medusaIntegrationTestRunner({
           await ready(t.A.tenant.id)
           const id = "ord_order_ra_huge:invoiced"
           const t0 = new Date()
-          await deliver(down(7 * 864e5).send, { now: t0, rand: () => 0 })
+          await dl(down(7 * 864e5).send, { now: t0, rand: () => 0 })
           expect(await next(id)).toBe(t0.getTime() + ERP_BACKOFF_MAX_MS)
           // Even with the largest jitter the delay is never longer than the existing backoff worst case (1 h plus 20 %).
           await erp().updateErpOutboxEvents({ id: (await byId(id)).id, next_attempt_at: new Date(t0.getTime() - 1), attempts: 20 })
-          await deliver(down(Number.MAX_SAFE_INTEGER).send, { now: t0, rand: () => 1 })
+          await dl(down(Number.MAX_SAFE_INTEGER).send, { now: t0, rand: () => 1 })
           expect(await next(id)).toBeLessThanOrEqual(t0.getTime() + Math.round(ERP_BACKOFF_MAX_MS * 1.2))
           expect(await next(id)).toBeGreaterThanOrEqual(t0.getTime() + ERP_BACKOFF_MAX_MS)
         })
@@ -374,9 +376,9 @@ medusaIntegrationTestRunner({
           await enqInvoice(t.A.tenant.id, "order_ra_cap")
           await ready(t.A.tenant.id)
           const id = "ord_order_ra_cap:invoiced"
-          await deliver(down(60_000).send)
+          await dl(down(60_000).send)
           await erp().updateErpOutboxEvents({ id: (await byId(id)).id, attempts: ERP_MAX_ATTEMPTS })
-          await deliver(down(60_000, "http_429", 429).send, { now: new Date(Date.now() + 2 * 864e5) })
+          await dl(down(60_000, "http_429", 429).send, { now: new Date(Date.now() + 2 * 864e5) })
           expect(await byId(id)).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:http_429" })
         })
 
@@ -385,27 +387,43 @@ medusaIntegrationTestRunner({
           await ready(t.A.tenant.id)
           const id = "ord_order_ra_gate:invoiced"
           const t0 = new Date()
-          await deliver(down(10 * 60_000, "erp_not_ready").send, { now: t0, rand: () => 0 })
+          await dl(down(10 * 60_000, "erp_not_ready").send, { now: t0, rand: () => 0 })
           let r = await byId(id)
           expect(r).toMatchObject({ status: "pending", attempts: 1, last_error_reason: "erp_not_ready" })
           expect(typeof r.meta?.erp_not_ready_since).toBe("string")
           expect(await next(id)).toBe(t0.getTime() + 10 * 60_000)
           // A hold gives the attempt back as before and waits at least the server's time, but never more than one hour from the hint.
           const t1 = new Date(t0.getTime() + 11 * 60_000)
-          await deliver(down(45 * 60_000, "registration_hold:tax_registration_unknown").send, { now: t1, rand: () => 0 })
+          await dl(down(45 * 60_000, "registration_hold:tax_registration_unknown").send, { now: t1, rand: () => 0 })
           r = await byId(id)
           expect(r).toMatchObject({ status: "pending", attempts: 1, last_error_reason: "registration_hold:tax_registration_unknown" })
           expect(r.meta.registration_hold).toMatchObject({ code: "tax_registration_unknown", checks: 1 })
           expect(await next(id)).toBe(t1.getTime() + 45 * 60_000) // above the 5 minute hold base
           const t2 = new Date(t1.getTime() + 46 * 60_000)
-          await deliver(down(1_000, "registration_hold:tax_registration_unknown").send, { now: t2, rand: () => 0 })
+          await dl(down(1_000, "registration_hold:tax_registration_unknown").send, { now: t2, rand: () => 0 })
           expect(await next(id)).toBe(t2.getTime() + holdBackoffMs(2, () => 0)) // the hold backoff of the second check wins over a small hint
+        })
+
+        it("counts from the moment the answer arrived, not from the start of the pass: time the pass already ran is added to the hint", async () => {
+          await enqInvoice(t.A.tenant.id, "order_ra_late")
+          await ready(t.A.tenant.id)
+          const id = "ord_order_ra_late:invoiced"
+          const t0 = new Date()
+          let real = 1_000
+          const slow = fake(() => { real += 20_000; return { kind: "retryable", reason: "http_429", status: 429, retry_after_ms: 300_000 } }) // the call itself took 20 s
+          await dl(slow.send, { now: t0, rand: () => 0, clock: () => real })
+          expect(await next(id)).toBe(t0.getTime() + 300_000 + 20_000)
+          // The cap still holds after the adjustment.
+          await erp().updateErpOutboxEvents({ id: (await byId(id)).id, next_attempt_at: new Date(t0.getTime() - 1) })
+          const slowHuge = fake(() => { real += 20_000; return { kind: "retryable", reason: "http_429", status: 429, retry_after_ms: ERP_BACKOFF_MAX_MS } })
+          await dl(slowHuge.send, { now: t0, rand: () => 0, clock: () => real })
+          expect(await next(id)).toBe(t0.getTime() + ERP_BACKOFF_MAX_MS)
         })
 
         it("a permanent refusal is dead-lettered exactly as before", async () => {
           await enqInvoice(t.A.tenant.id, "order_ra_perm")
           await ready(t.A.tenant.id)
-          await deliver(fake(() => ({ kind: "permanent", reason: "http_422", status: 422, retry_after_ms: 60_000 } as any)).send)
+          await dl(fake(() => ({ kind: "permanent", reason: "http_422", status: 422, retry_after_ms: 60_000 } as any)).send)
           expect(await byId("ord_order_ra_perm:invoiced")).toMatchObject({ status: "failed_permanent", last_error_reason: "http_422" })
         })
 
@@ -427,15 +445,15 @@ medusaIntegrationTestRunner({
             await ready(t.A.tenant.id)
             const id = "ord_order_ra_http:invoiced"
             const t0 = new Date()
-            await deliverDue(c(), { env: ON, config: cfg, now: t0, rand: () => 0 })
+            await deliverDue(c(), { env: ON, config: cfg, clock: () => 0, now: t0, rand: () => 0 })
             expect(await byId(id)).toMatchObject({ status: "pending", attempts: 1, last_error_reason: "http_429", last_http_status: 429 })
             expect(await next(id)).toBe(t0.getTime() + 420_000)
             const t1 = new Date(t0.getTime() + 421_000)
-            await deliverDue(c(), { env: ON, config: cfg, now: t1, rand: () => 0 })
+            await deliverDue(c(), { env: ON, config: cfg, clock: () => 0, now: t1, rand: () => 0 })
             const waited = (await next(id)) - t1.getTime()
             expect(waited).toBeGreaterThan(1_700_000) // the date was about 30 minutes away (less the test's own clock drift)
             expect(waited).toBeLessThanOrEqual(1_800_000)
-            await deliverDue(c(), { env: ON, config: cfg, now: new Date(t1.getTime() + 1_801_000) })
+            await deliverDue(c(), { env: ON, config: cfg, clock: () => 0, now: new Date(t1.getTime() + 1_801_000) })
             expect(await byId(id)).toMatchObject({ status: "applied", attempts: 3, erp_document: "ACC-SINV-RA-1" })
             expect(n).toBe(3)
           } finally {

@@ -154,6 +154,16 @@ export function applyRetryAfter(baseMs: number, retryAfterMs: number | null | un
   return Math.max(baseMs, Math.min(capMs, Math.round(retryAfterMs)))
 }
 
+/**
+ * A Retry-After hint is relative to the moment the answer arrived, but callers schedule from the start of their pass (`now`). Adds the
+ * real time the pass has already run so a row answered late in a pass is never retried earlier than the server asked. Anything that is not
+ * a positive finite hint is returned unchanged (and then ignored by applyRetryAfter). Pure.
+ */
+export function elapsedAdjustedRetryAfter(retryAfterMs: number | null | undefined, elapsedMs: number): number | null | undefined {
+  if (typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return retryAfterMs
+  return retryAfterMs + (Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0)
+}
+
 /** The parsed Retry-After of a transport answer, kept only when positive (zero asks for nothing Core does not already do). */
 const retryAfterOf = (ms: number | null | undefined): { retry_after_ms?: number } => (typeof ms === "number" && ms > 0 ? { retry_after_ms: ms } : {})
 
