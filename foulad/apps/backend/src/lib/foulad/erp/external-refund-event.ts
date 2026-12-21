@@ -71,13 +71,13 @@ export type TaxLinesResult = { ok: true; tax_lines: RefundTaxLine[] } | { ok: fa
  * most) goes to the largest line's taxable amount, so taxable + tax of all lines always adds up to exactly the refund. A full
  * refund reproduces the invoice's own figures. A refund above the invoice total cannot be split and is refused.
  */
-export function refundTaxLines(order: any, refund: unknown, deliverySku: string): TaxLinesResult {
+export function refundTaxLines(order: any, refund: unknown, deliverySku: string, priorRefunded?: string): TaxLinesResult {
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
   if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
-  if (compareMoney(r, total) > 0) return { ok: false, reason: "invalid_amount" }
+  if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))
@@ -93,7 +93,8 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string)
 export function externalRefundViolation(ev: any): string | null {
   const has = ["invoice_ref", "tax_lines", "external_refund"].filter((k) => ev[k] !== undefined)
   if (!has.length) return null
-  if (has.length !== 3) return "external_refund: invoice_ref, tax_lines and external_refund come together"
+  // invoice_ref and tax_lines always come together; external_refund is optional (a standalone offline or gateway refund omits it) but never alone.
+  if (ev.invoice_ref === undefined || ev.tax_lines === undefined) return "external_refund: invoice_ref and tax_lines come together, with or without external_refund"
   if (typeof ev.invoice_ref !== "string" || !/^[A-Za-z0-9_.:-]{8,96}$/.test(ev.invoice_ref)) return "invoice_ref: invalid"
   if (!Array.isArray(ev.tax_lines) || ev.tax_lines.length > 400) return "tax_lines: array expected"
   for (const [i, l] of ev.tax_lines.entries()) {
@@ -104,6 +105,7 @@ export function externalRefundViolation(ev: any): string | null {
     if (typeof l.tax_amount !== "string" || !DEC3_RE.test(l.tax_amount)) return `tax_lines[${i}].tax_amount: decimal string expected`
   }
   const x = ev.external_refund
+  if (x === undefined) return null
   if (!x || typeof x !== "object" || Object.keys(x).sort().join() !== "confirmation_source,confirmed_at,provider,provider_refund_reference") return "external_refund: provider, provider_refund_reference, confirmed_at, confirmation_source"
   if (!(EXTERNAL_REFUND_PROVIDERS as readonly string[]).includes(x.provider)) return "external_refund.provider: invalid"
   if (typeof x.provider_refund_reference !== "string" || !SHORT_RE.test(x.provider_refund_reference)) return "external_refund.provider_refund_reference: invalid"

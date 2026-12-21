@@ -253,6 +253,13 @@ medusaIntegrationTestRunner({
         const { rows: medusaRefund } = await pg().raw(`select id from refund where payment_id = ? and deleted_at is null`, [ref.data.record.medusa.payment_id])
         expect(medusaRefund).toHaveLength(1)
         expect(refunded[0].event_id).toBe(`ref_${medusaRefund[0].id}:refunded`)
+        // A standalone offline refund (no return, cancellation or reversal) carries the pair ERP needs for the credit note: invoice_ref and
+        // exact tax_lines (explicit [] here: the order has no tax data), and no external_refund. Replay keeps the one stored row.
+        const [stored] = await outbox({ event_id: refunded[0].event_id })
+        expect(Object.keys(stored.payload).sort()).toEqual(["amount", "date", "event_id", "invoice_ref", "order_id", "tax_lines", "type"])
+        expect(stored.payload).toMatchObject({ invoice_ref: `ord_${order2}:invoiced`, tax_lines: [], amount: 2 })
+        await emitPaymentRefunded(c(), ref.data.record.medusa.payment_id, null)
+        expect(await refundedRows(order2)).toHaveLength(1)
         expect(await reversedRows(order2)).toHaveLength(0)
       })
 

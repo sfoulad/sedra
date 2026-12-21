@@ -6,6 +6,7 @@ import {
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
+import { addMoney } from "../finance/money"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
@@ -229,6 +230,19 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
 }
 
 /**
+ * A refund is standalone when nothing credits the order's invoice yet: no order.returned / order.cancelled event of the order in the
+ * outbox (any status), no received return and no cancelled order in Medusa. Such a refund carries invoice_ref + tax_lines (the ERP
+ * issues the money-only credit note); a refund that pays a return's or cancellation's credit note stays the plain five fields.
+ */
+export async function isStandaloneRefund(c: any, tenantId: string, orderId: string): Promise<boolean> {
+  const { rows } = await pg(c).raw(
+    `select (exists (select 1 from foulad_erp_outbox o where o.deleted_at is null and o.tenant_id = ? and o.type in ('order.returned', 'order.cancelled') and o.payload->>'order_id' = ?)
+          or exists (select 1 from "return" r where r.deleted_at is null and r.order_id = ? and r.status not in ('canceled', 'requested'))
+          or exists (select 1 from "order" od where od.id = ? and od.canceled_at is not null)) as credited`, [tenantId, orderId, orderId, orderId])
+  return !rows[0]?.credited
+}
+
+/**
  * payment.refunded: one event per refund row of the payment (the Medusa event only names the payment). A refund waits for
  * the order's invoice and for any open credit note of the same order (ERP refuses a refund without a credit note balance,
  * so the VAT is reversed first). A refund of an order that has no return or cancellation is refused by ERP with 422 and
@@ -249,6 +263,9 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   const { rows } = await pg(c).raw(
     `select id, amount::text as amount, created_at, created_by, idempotency_key from refund where payment_id = ? and deleted_at is null and status <> 'failed' and ${notAReversalRefund("refund")} order by created_at asc`, [paymentId])
   const out: EnqueueResult[] = []
+  // Standalone = no return, cancellation or reversal credit note exists for the order (then ERP has nothing to pay and needs invoice_ref + tax_lines).
+  let standalone: boolean | null = null
+  let prior = "0.000"
   for (const r of rows) {
     // A refund recorded outside Sedra (payments.refund_record_external) is sent only once confirmed, and carries what ERP needs to
     // issue the credit note (invoice_ref, tax_lines, external_refund). Not confirmed yet (or no ledger row): nothing is enqueued;
@@ -258,8 +275,14 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
       out.push({ status: "skipped", reason: ext.found ? "external_refund_pending_reconciliation" : "external_refund_record_missing" })
       continue
     }
-    const taxOrder = ext ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]) : null
-    const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone, ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info! } } : {}) })
+    if (!ext && !pre && standalone === null) standalone = await isStandaloneRefund(c, g.tenantId, orderId)
+    const priorBefore = prior
+    prior = addMoney(prior, r.amount)
+    const taxOrder = ext || (standalone && !pre) ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]) : null
+    const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
+      timeZone: g.tenant.timezone,
+      ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info! } } : standalone && !pre && taxOrder ? { standalone: { order: taxOrder, priorRefunded: priorBefore } } : {}),
+    })
     // Money paid back after the books started for an order placed before: the ledger has no invoice for it. ERP posts it as a
     // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
     // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).

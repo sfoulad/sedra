@@ -104,12 +104,12 @@ medusaIntegrationTestRunner({
         const before = (await outbox()).length
         const o = await order(t.A)
         await captured(o.id, "pay_ext_5")
-        // An ordinary refund of another payment keeps the five base fields.
+        // An ordinary refund of another payment (no return or cancellation: standalone) carries invoice_ref and tax_lines but never external_refund.
         const o2 = await order(t.A)
         await captured(o2.id, "pay_ext_6")
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refu_plain_6', 2, '{"value":"2","precision":20}'::jsonb, 'pay_ext_6', 'user_x', 'succeeded', now(), now())`)
         expect((await emitPaymentRefunded(c(), "pay_ext_6", null, ON)).map((x: any) => x.status)).toEqual(["created"])
-        expect(Object.keys((await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0].payload).sort()).toEqual(["amount", "date", "event_id", "order_id", "type"])
+        expect(Object.keys((await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0].payload).sort()).toEqual(["amount", "date", "event_id", "invoice_ref", "order_id", "tax_lines", "type"])
 
         // Pending reconciliation: no Medusa refund exists, so nothing is emitted (by the emitter or by the sweep).
         const r = await run(t.A, "payments.refund_record_external", body(o.id, { provider_refund_reference: "BNF-RF-5001", amount: 4 }))
