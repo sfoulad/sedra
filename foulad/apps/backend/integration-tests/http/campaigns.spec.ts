@@ -32,6 +32,19 @@ medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ api, getContainer }) => {
     describe("Commerce Calendar and campaigns (D5)", () => {
+      // These dates are fixed in 2026 (the calendar window of Bahrain National Day), and the API reads the wall clock. Without this the suite
+      // stops passing the moment real time is past 17 Dec 2026 ("window_passed"). Only Date is faked, and it keeps running at real speed, so
+      // timers, jobs and the short real windows below behave as before.
+      beforeAll(() => {
+        jest.useFakeTimers({
+          now: new Date("2026-12-01T08:00:00Z"),
+          advanceTimers: true,
+          doNotFake: ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+        })
+      })
+      afterAll(() => {
+        jest.useRealTimers()
+      })
       const ctx: Record<string, any> = {}
       const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const S = (pk: string) => ({ headers: { "x-publishable-api-key": pk }, validateStatus: () => true })
