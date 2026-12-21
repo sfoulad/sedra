@@ -35,6 +35,7 @@ Responses carry `Cache-Control: no-store`.
 - VAT return: preparation (`vat_return`) and the period lock (`finance.vat.close_period`, `closed_periods`) exist. Submission to the tax authority is not built and NBR box mapping is `not mapped` in ERP (the NBR manual could not be retrieved); the `vat.manage` permission stays reserved.
 - `bank_reconciliation` and `cash_flow` take no bank account filter; per-account reconciliation needs an `account` parameter in ERP.
 - `bank_reconciliation` also returns `unposted_reconciling_items` (additive, from Core, not the ledger): `{ items: [{ event_id, type, source_id, amount, currency, date, direction }], totals: [{ currency, count, in, out }], count, has_more }`. These are refunds and chargebacks paid out after the books started for orders invoiced before them (`reconciliation_required`, see accounting-setup.md). They explain the difference between the statement and the ledger until ERP can post them. Items dated after the report's end date (UTC) are left out; totals are exact decimal strings over every item; the list shows the oldest 200 (`has_more`).
+- Movement-level view of the same items: `finance.bank.reconciliation_movements` (accounting-setup.md, "Reconciliation movements"). The `bank_reconciliation` report is unchanged.
 - `supplier_statement` / `customer_statement` have no list of parties in ERP; Core supplies ids from its own records.
 
 ## Assets, budgets and instalments (additive, Beta, 2026-12-10)

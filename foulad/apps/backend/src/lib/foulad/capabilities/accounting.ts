@@ -6,6 +6,7 @@ import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
+import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
@@ -115,5 +116,21 @@ defineCapability({
     const r: any = await runFinanceReport(ctx.container, ctx.tenantId!, { report: "payment_plans", ...(input.to ? { from: input.to, to: input.to } : { period: "today" }) } as any)
     if (!r.available) return r
     return { available: true, status: "beta", source: "erp", period: r.period, ...outstandingOf(r.data, input.status) }
+  },
+})
+
+defineCapability({
+  name: "finance.bank.reconciliation_movements",
+  title: "Bank reconciliation movements",
+  description: "Lists each money movement kept for bank reconciliation (reconciliation_required: a refund or chargeback paid out after the books began for an order placed before them, which the ledger cannot post yet), newest first: amount (exact decimal string, BHD 3 decimals), currency, date, direction (in or out), source_id, event_id, reconciliation_status (outstanding: not yet in the ledger) with English and Arabic labels. Also returns totals per currency (in, out, net over every movement, never added across currencies) and the outstanding count. Page with limit (default 50, at most 100) and before (the last item's event_id; next_before is set while has_more is true). Core's own records: no ledger is contacted and nothing is written. Contains no ledger identifiers, hosts or secrets. Needs the banking feature of the plan. Beta. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  feature: "erp_sync",
+  input: z.object({ limit: z.number().int().min(1).max(100).optional(), before: z.string().trim().min(8).max(96).optional() }).strict(),
+  handler: async (ctx, input) => {
+    await assertFeature(ctx.container, ctx.tenantId!, "banking", "This report is not included in this business's plan")
+    return { status: "beta", source: "core", ...(await reconciliationMovements(ctx.container, ctx.tenantId!, input)) }
   },
 })

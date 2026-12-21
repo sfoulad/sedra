@@ -302,7 +302,7 @@ async function sectionProducts(store: Store, ctx: Ctx, sections: any[]) {
  * product without a category gets the newest in-stock products of the store instead. Real catalog data only; a failed
  * read hides the rail (never fails the page).
  */
-export const RELATED_LIMIT = 4
+const RELATED_LIMIT = 4
 async function relatedProducts(store: Store, ctx: Ctx, p: any): Promise<{ list: any[]; sameCategory: boolean }> {
   const cat = p.categories?.[0]
   const r = await store.products(ctx.tenant.region_id, { category_id: cat?.id, limit: 48, order: "-created_at" }).catch(() => ({ products: [] as any[] }))

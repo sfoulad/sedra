@@ -214,6 +214,7 @@ export const ENV: Record<string, EnvInfo> = {
   BACKUP_INGEST_URL: e("Platform", "config", "Backup upload URL."),
   DATABASE_URL: e("Platform", "runtime", "Postgres connection.", "Railway"),
   REDIS_URL: e("Platform", "runtime", "Redis connection.", "Railway"),
+  DB_POOL_MAX: e("Platform", "config", "Postgres pool size per process (default 5, never below 4). Also caps concurrent per-payment refund locks at this value minus 3, so the refund workflow always has connections."),
   NODE_ENV: e("Platform", "runtime", "Runtime mode; anything but development or test counts as production.", "Railway / tooling"),
   MEDUSA_WORKER_MODE: e("Platform", "runtime", "Medusa server/worker/shared mode."),
   DOCS_CORS: e("Platform", "config", "Documentation CORS origin."),
