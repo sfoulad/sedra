@@ -140,7 +140,7 @@ export async function pendingExternalRefunds(c: any, tenantId: string) {
  */
 export async function externalRefundOfMedusaRefund(c: any, tenantId: string, paymentId: string, refund: { id: string; idempotency_key?: string | null }) {
   if (!refund.idempotency_key?.startsWith(EXTERNAL_REFUND_KEY_PREFIX)) return null
-  // A prefix without a valid signature is an ordinary refund (a caller can send any idempotency_key): never external.
+  // An invalid marker is never read as external (the gateway provider refuses such a key before any refund is made).
   const [payRow] = await paymentRows(c, [paymentId])
   const signed = verifyExternalRefundKey(refund.idempotency_key, { tenantId, paymentRef: payRow?.data?.reference })
   if (!signed) return null

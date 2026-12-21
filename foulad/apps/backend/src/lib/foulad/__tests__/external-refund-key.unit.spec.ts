@@ -34,10 +34,10 @@ describe("external refund record-only key (HMAC)", () => {
 })
 
 describe("gateway provider refundPayment with the external key", () => {
-  it("only a verified key skips the provider call; anything else calls the provider", async () => {
+  it("a verified key skips the provider call; a prefixed key that fails verification is refused before any provider call; plain keys refund normally", async () => {
     const calls: string[] = []
     jest.doMock("../gateways", () => ({ ...jest.requireActual("../gateways"), gatewayOf: () => ({ refund: async () => { calls.push("provider"); return { refund_ref: "r1", status: "refunded" } } }) }))
-    jest.doMock("../gateway-runtime", () => ({ accountById: async () => ({ id: "acc", tenant_id: "ten_a", mode: "sandbox", provider: "benefit" }), credentialsOf: () => ({}) }))
+    jest.doMock("../gateway-runtime", () => ({ ...jest.requireActual("../gateway-runtime"), recordEvent: async () => {}, accountById: async () => ({ id: "acc", tenant_id: "ten_a", mode: "sandbox", provider: "benefit" }), credentialsOf: () => ({}) }))
     jest.doMock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({}) }) }))
     jest.doMock("../live-payments", () => ({ ...jest.requireActual("../live-payments"), auditLiveSession: async () => {} }))
     const mod: any = await import("../../../modules/payment-gateways/service")
@@ -47,11 +47,27 @@ describe("gateway provider refundPayment with the external key", () => {
     const good = await p.refundPayment({ data, amount: 4, context: { idempotency_key: buildExternalRefundKey(base) } })
     expect(calls).toHaveLength(0)
     expect(good.data.refunds[0].status).toBe("recorded_externally")
-    for (const key of ["external_refund:deadbeef", `external_refund:benefit:BNF-RF-1001:${"0".repeat(64)}`, buildExternalRefundKey({ ...base, tenantId: "ten_b" }), buildExternalRefundKey({ ...base, paymentRef: "sess_9" })]) {
-      calls.length = 0
-      await p.refundPayment({ data, amount: 4, context: { idempotency_key: key } }).catch(() => {})
-      expect(calls).toEqual(["provider"])
+    const forged: Record<string, string> = {
+      unsigned: "external_refund:deadbeef",
+      empty_signature: "external_refund:benefit:BNF-RF-1001:",
+      bare_prefix: "external_refund:",
+      zero_signature: `external_refund:benefit:BNF-RF-1001:${"0".repeat(64)}`,
+      other_tenant: buildExternalRefundKey({ ...base, tenantId: "ten_b" }),
+      other_session: buildExternalRefundKey({ ...base, paymentRef: "sess_9" }),
+      other_provider: buildExternalRefundKey(base).replace("benefit:", "tap:"),
+      other_reference: buildExternalRefundKey(base).replace("BNF-RF-1001", "BNF-RF-1002"),
+      tampered_signature: buildExternalRefundKey(base).slice(0, -1) + (buildExternalRefundKey(base).endsWith("0") ? "1" : "0"),
     }
+    for (const [name, key] of Object.entries(forged)) {
+      calls.length = 0
+      const err: any = await p.refundPayment({ data, amount: 4, context: { idempotency_key: key } }).then(() => null, (e: any) => e)
+      expect([name, err?.type, err?.code]).toEqual([name, "not_allowed", "invalid_external_refund_marker"])
+      expect([name, calls.length]).toEqual([name, 0])
+    }
+    // Keys without the prefix stay ordinary refunds (the provider is called).
+    calls.length = 0
+    await p.refundPayment({ data, amount: 4, context: { idempotency_key: "refund_plain_1" } })
+    expect(calls).toEqual(["provider"])
   })
   it("an unsigned prefix is never read as external by the ERP enrichment", async () => {
     const c: any = { resolve: () => ({ raw: async () => ({ rows: [{ id: "pay", data: { reference: "sess_1" } }] }) }) }

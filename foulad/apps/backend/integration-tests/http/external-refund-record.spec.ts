@@ -2,6 +2,8 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
+import { buildExternalRefundKey } from "../../src/lib/foulad/external-refund-key"
+import { balanceOf } from "../../src/lib/foulad/offline-payments"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ERP_MODULE } from "../../src/modules/erp"
@@ -179,17 +181,34 @@ medusaIntegrationTestRunner({
         expect((await refunds("pay_ext_2")).filter((x: any) => x.idempotency_key)).toHaveLength(0)
       })
 
-      it("a caller-supplied external_refund: key without the server signature is an ordinary refund: never record-only, the provider path runs", async () => {
+      it("a caller-supplied external_refund: key that fails signature verification is rejected before any provider call or record", async () => {
         const o = await order(t.A)
         await captured(o.id, "pay_ext_7")
-        // What POST /admin/payments/:id/refund runs for a platform admin that sends its own idempotency_key.
-        for (const forged of ["external_refund:deadbeef", `external_refund:benefit:BNF-RF-9001:${"0".repeat(64)}`]) {
-          await expect(refundPaymentWorkflow(c()).run({ input: { payment_id: "pay_ext_7", amount: 4, created_by: "user_admin", idempotency_key: forged } as any })).rejects.toBeTruthy()
-          // The provider was asked (no payment account behind this fixture, so it refuses): nothing is recorded as externally refunded.
-          const { rows: p } = await pg().raw(`select data from payment where id = 'pay_ext_7'`)
-          expect(p[0].data.refunds ?? []).toHaveLength(0)
-          expect(await refunds("pay_ext_7")).toHaveLength(0)
+        const sign = (x: any = {}) => buildExternalRefundKey({ tenantId: t.A.tenant.id, provider: "benefit", reference: "BNF-RF-9001", paymentRef: "sess_pay_ext_7", ...x })
+        const good = sign()
+        const forged: Record<string, string> = {
+          unsigned_prefix: "external_refund:deadbeef",
+          empty_signature: "external_refund:benefit:BNF-RF-9001:",
+          other_tenant: sign({ tenantId: t.B.tenant.id }),
+          other_session: sign({ paymentRef: "sess_other" }),
+          other_provider_reference: good.replace("BNF-RF-9001", "BNF-RF-9002"),
+          tampered_signature: good.slice(0, -1) + (good.endsWith("0") ? "1" : "0"),
         }
+        const ledger = async () => (await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ medusa_payment_id: "pay_ext_7" })).length
+        const events = async () => (await (c().resolve(ERP_MODULE) as any).listErpOutboxEvents({ tenant_id: t.A.tenant.id }, { take: 500 })).length
+        const before = JSON.stringify(await balanceOf({ container: c(), tenantId: t.A.tenant.id } as any, { type: "order", id: o.id }))
+        const evBefore = await events()
+        // What POST /admin/payments/:id/refund runs for a platform admin that sends its own idempotency_key.
+        for (const [name, key] of Object.entries(forged)) {
+          const err: any = await refundPaymentWorkflow(c()).run({ input: { payment_id: "pay_ext_7", amount: 4, created_by: "user_admin", idempotency_key: key } as any }).then(() => null, (e: any) => e)
+          expect([name, err?.type, err?.code]).toEqual([name, "not_allowed", "invalid_external_refund_marker"])
+          const { rows: p } = await pg().raw(`select data from payment where id = 'pay_ext_7'`)
+          expect([name, p[0].data.refunds ?? []]).toEqual([name, []])
+          expect([name, (await refunds("pay_ext_7")).length]).toEqual([name, 0])
+          expect([name, await ledger()]).toEqual([name, 0])
+        }
+        expect(JSON.stringify(await balanceOf({ container: c(), tenantId: t.A.tenant.id } as any, { type: "order", id: o.id }))).toBe(before)
+        expect(await events()).toBe(evBefore)
       })
 
       it("is tenant scoped, people-approved and refuses amounts or decimals it cannot hold", async () => {
