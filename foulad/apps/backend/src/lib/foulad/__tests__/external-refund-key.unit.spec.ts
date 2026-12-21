@@ -40,7 +40,7 @@ describe("gateway provider refundPayment with the external key", () => {
     jest.doMock("../gateway-runtime", () => ({ ...jest.requireActual("../gateway-runtime"), recordEvent: async () => {}, accountById: async () => ({ id: "acc", tenant_id: "ten_a", mode: "sandbox", provider: "benefit" }), credentialsOf: () => ({}) }))
     jest.doMock("../root-container", () => ({ rootContainer: () => ({ resolve: () => ({}) }) }))
     jest.doMock("../live-payments", () => ({ ...jest.requireActual("../live-payments"), auditLiveSession: async () => {} }))
-    const mod: any = await import("../../../modules/payment-gateways/service")
+    const mod: any = require("../../../modules/payment-gateways/service")
     const P = mod.BenefitSandboxProvider
     const p = new P({}, {})
     const data = { gateway: "benefit", amount: 10, tenant_id: "ten_a", reference: "sess_1", provider_ref: "pr", account_id: "acc", currency_code: "BHD" }
