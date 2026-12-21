@@ -1,3 +1,4 @@
+import { failureOf } from "../approval-failure"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
@@ -125,7 +126,7 @@ defineCapability({
     if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return []
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at }))
+    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}) }))
   },
 })
 

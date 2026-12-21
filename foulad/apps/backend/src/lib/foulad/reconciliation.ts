@@ -16,6 +16,51 @@ const GATEWAY_PAYMENTS = `from payment p
         and p.data->>'tenant_id' = ? and p.created_at >= ? and p.created_at < ?`
 
 /**
+ * Payment sessions the provider reports as captured but that never became a Sedra payment: the shopper paid and the cart
+ * was never completed (browser closed, return lost). Sedra holds no order and no capture for them, and `reconcile`
+ * above only sees `payment` rows, so without this they are invisible. READ ONLY: the provider is asked the same
+ * server-side question as at checkout (never browser data), nothing is captured, completed or refunded here. A person
+ * resolves each one: complete the cart so `authorizePayment` re-verifies and captures it, or refund it in the provider's
+ * portal. Sessions younger than `GRACE_MS` are skipped (the shopper may still be on the return page).
+ */
+const GRACE_MS = 15 * 60_000
+const MAX_UNFINISHED = 25
+export async function paidWithoutOrder(c: C, tenantId: string, o: { from: Date; to: Date; now?: Date }) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const before = new Date((o.now ?? new Date()).getTime() - GRACE_MS)
+  const to = o.to < before ? o.to : before
+  const { rows } = await pg.raw(
+    `select ps.id, ps.provider_id, ps.amount::text as amount, ps.currency_code, ps.data, ps.created_at, ps.payment_collection_id,
+            (select cpc.cart_id from cart_payment_collection cpc where cpc.payment_collection_id = ps.payment_collection_id and cpc.deleted_at is null limit 1) as cart_id
+       from payment_session ps
+      where ps.deleted_at is null and ps.provider_id like 'pp\\_%\\_sedra' escape '\\' and ps.provider_id <> 'pp_sedra_sandbox' and ps.provider_id <> 'pp_offline_sedra'
+        and ps.data->>'tenant_id' = ? and ps.created_at >= ? and ps.created_at < ?
+        and not exists (select 1 from payment p where p.payment_session_id = ps.id and p.deleted_at is null)
+      order by ps.created_at desc, ps.id desc limit ?`, [tenantId, o.from.toISOString(), to.toISOString(), MAX_UNFINISHED])
+  const items: any[] = []
+  for (const r of rows) {
+    const d = r.data ?? {}
+    const gw = gatewayOf(d.gateway)
+    if (!gw || !d.account_id || !d.provider_ref) continue
+    try {
+      const a = await accountById(c, d.account_id)
+      if (a.tenant_id !== tenantId) continue
+      const s = await gw.fetchStatus(credentialsOf(a), a.mode, d.provider_ref, { reference: d.reference ?? r.id, returned: await lastReturn(c, tenantId, a.id, d.reference ?? r.id), extra: d })
+      if (s.status !== "captured") continue
+      const amount_matches = near(Number(s.captured ?? s.amount ?? NaN), Number(r.amount)) && String(s.currency ?? "").toLowerCase() === String(r.currency_code).toLowerCase()
+      items.push({
+        result: "paid_without_order", session_id: r.id, cart_id: r.cart_id ?? null, gateway: d.gateway, mode: a.mode, provider_ref: d.provider_ref,
+        amount: Number(r.amount), currency_code: r.currency_code, created_at: r.created_at, provider: { status: s.status, captured: s.captured ?? null, raw_status: s.raw_status ?? null },
+        amount_matches, action: amount_matches ? "complete_cart_or_refund_in_provider_portal" : "review_amount_mismatch_in_provider_portal",
+      })
+    } catch (e: any) {
+      items.push({ result: "provider_unavailable", session_id: r.id, cart_id: r.cart_id ?? null, gateway: d.gateway ?? null, error: redact(String(e?.message ?? e)).slice(0, 200) })
+    }
+  }
+  return items
+}
+
+/**
  * Paged (additive): `offset` (from the opaque `cursor`) skips rows; `count` is every gateway payment in the period
  * and `next_cursor` is null on the last page. `summary` covers the returned page. Without a cursor the first page is
  * exactly what the endpoint returned before paging existed.
@@ -71,6 +116,8 @@ export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Dat
     description: "Each gateway payment compared with the provider's own records. Merchant money; never Sedra revenue. Sandbox payments are test data.",
     summary: { checked: items.length, matched: count("matched"), mismatched: count("mismatch"), provider_unavailable: count("provider_unavailable"), not_checkable: count("not_checkable") },
     items,
+    // First page only (it is not paged): captured at the provider with no Sedra payment. See paidWithoutOrder.
+    ...(offset === 0 ? { paid_without_order: await paidWithoutOrder(c, tenantId, { from: o.from, to: o.to }) } : {}),
     count: Number(cnt?.n ?? 0),
     next_cursor: nextOffsetCursor(offset, rows.length, Number(cnt?.n ?? 0)),
   }
