@@ -1,0 +1,6 @@
+payments: complete the order for a captured payment (paid without order)
+
+- New approval-gated capability `payments.paid_session.complete` (permission `payments.complete_paid_session`, default manager, never while acting as a business). AI assistants only propose it; a person approves. Additive.
+- It re-reads the provider (status exactly captured, amount and captured equal to the session, same currency and reference), checks the session, payment account and cart belong to the business, rechecks stock and that the stored cart still equals the paid amount, then places the order exactly once through the normal cart completion (all checkout guards still run). A repeat returns the same order.
+- Anything that does not hold records a `reconciliation_required` event (reason provider_unconfirmed, amount_mismatch, currency_mismatch, cart_changed, stock_unavailable or completion_refused, English and Arabic text), refuses with 409, and appears on the `finance.reconciliation` paid_without_order item (`blocked`, `reconciliation`, `complete_with`) and in `operations.failed`. It never charges, refunds, retries or changes prices, tax or quantities.
+- The order carries `metadata.paid_session_recovery` (session, who, when, paid amount). No data model change, no flag changed.
