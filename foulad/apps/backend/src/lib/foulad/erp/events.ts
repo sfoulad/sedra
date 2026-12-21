@@ -350,14 +350,14 @@ export function buildReversedEvent(
  * decision on contracts issue 39) the event carries invoice_ref and tax_lines only; `external_refund` is not required. `priorRefunded`
  * (decimal string) is what earlier standalone refunds of the order already took from the invoice.
  */
-export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo }; standalone?: { order: any; priorRefunded?: string } }): Built<RefundedEvent> {
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo; priorRefunded?: string }; standalone?: { order: any; priorRefunded?: string } }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
   const amount = roundMoney(refund.amount, BHD)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
   if (!opts.external && !opts.standalone) return { ok: true, event: base, core: undefined }
   const src = opts.external ?? opts.standalone!
-  const split = refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, opts.standalone?.priorRefunded)
+  const split = refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, src.priorRefunded)
   if (!split.ok) return { ok: false, reason: split.reason }
   const pair = { invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines }
   // A standalone refund (no return, cancellation or reversal) carries the pair only; ERP issues the money-only credit note from it.

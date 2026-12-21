@@ -18,6 +18,18 @@ export const EXTERNAL_REFUND_PROVIDERS = ["benefit", "tap", "credimax"] as const
 export const CONFIRMATION_SOURCES = ["provider_verified", "person_confirmed"] as const
 export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
 
+/**
+ * Fail-closed gate of the STANDALONE refund path (invoice_ref + tax_lines without external_refund). ERP main still requires all three
+ * of invoice_ref, tax_lines and external_refund on payment.refunded, so the pair-only shape is rejected until the ERP change is merged
+ * and deployed. OFF unless explicitly set; while off a standalone refund is recorded as a `held` outbox row (reason erp_not_deployed),
+ * never delivered. Refunds recorded outside Sedra (all three fields) are not affected.
+ */
+export const STANDALONE_REFUND_ENV = "SEDRA_ERP_STANDALONE_REFUND"
+export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[STANDALONE_REFUND_ENV] ?? "").trim())
+export const HELD_NOT_DEPLOYED = "erp_not_deployed"
+export const HELD_INVOICE_AMENDED = "invoice_amended"
+export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
+
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
 export type ExternalRefundInfo = { provider: string; provider_refund_reference: string; confirmed_at: string; confirmation_source: ConfirmationSource }
 export type ExternalRefundEnrichment = { invoice_ref: string; tax_lines: RefundTaxLine[]; external_refund: ExternalRefundInfo }
@@ -61,6 +73,21 @@ function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData:
     lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax), qty: 1 })
   }
   return { lines: lines.filter((l) => compareMoney(l.gross, 0) > 0), hasTaxData }
+}
+
+/** The gross total of the invoice basis as the order stands now (the figure to compare with what the posted invoice was built from). */
+export function invoiceBasisTotal(order: any, deliverySku: string): string {
+  return sumMoney(basisOf(order, deliverySku).lines.map((l) => l.gross))
+}
+
+/**
+ * Does the order still match the invoice that was posted for it? `postedTotal` is the posted invoice's expected total (Core's own
+ * figure stored with the order.invoiced outbox row). An order amended after invoicing (items or prices changed) no longer matches,
+ * and tax_lines computed from it would not reverse the posted invoice. null = the posted total is unknown (cannot be verified).
+ */
+export function invoiceMatchesOrder(order: any, deliverySku: string, postedTotal: unknown): boolean | null {
+  if (postedTotal === undefined || postedTotal === null || postedTotal === "") return null
+  return compareMoney(invoiceBasisTotal(order, deliverySku), dec(postedTotal)) === 0
 }
 
 export type TaxLinesResult = { ok: true; tax_lines: RefundTaxLine[] } | { ok: false; reason: "invalid_amount" }
