@@ -1,3 +1,4 @@
+import { refsWithUserDecision } from "../workforce/attention-reasons"
 import { z } from "zod"
 import { defineCapability, getCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -290,7 +291,7 @@ defineCapability({
 defineCapability({
   name: "memory.assignments.save",
   title: "Create or update a task",
-  description: "Creates a task (title, plan or objective, owner, executor, priority, due date, dependencies) or updates one (pass id and if_version): status, progress 0-100, blocker, result note and links to what was done (refs, for example { type: approval, id } or { type: website_draft }). A task cannot start or finish while a task it depends on is not done. Executor 'assistant' means an assistant does it when the merchant works with one; nothing runs in the background. Reassigning or cancelling a person's task is done by a person.",
+  description: "Creates a task (title, plan or objective, owner, executor, priority, due date, dependencies) or updates one (pass id and if_version): status, progress 0-100, blocker, result note and links to what was done (refs, for example { type: approval, id } or { type: website_draft }). A blocked task makes the specialist ask the person only when awaiting_user is true (the block waits for the person's decision); leave it out for any other block. A task cannot start or finish while a task it depends on is not done. Executor 'assistant' means an assistant does it when the merchant works with one; nothing runs in the background. Reassigning or cancelling a person's task is done by a person.",
   ...WRITE,
   input: z.object({
     id: Id.optional(), if_version: Version.optional(), plan_id: Id.nullable().optional(), objective_id: Id.nullable().optional(),
@@ -298,7 +299,7 @@ defineCapability({
     assignee: z.object({ type: z.enum(["person", "assistant", "role", "unassigned"]), id: z.string().max(80).optional() }).strict().optional(),
     priority: z.enum(["low", "normal", "high", "urgent"]).optional(), status: z.enum(["todo", "in_progress", "blocked", "done", "cancelled"]).optional(),
     progress: z.number().int().min(0).max(100).optional(), blocker: z.string().trim().max(500).nullable().optional(), depends_on: z.array(Id).max(20).optional(),
-    due_at: When.nullable().optional(), result_note: Text.optional(), refs: z.array(Ref).max(20).optional(),
+    due_at: When.nullable().optional(), result_note: Text.optional(), refs: z.array(Ref).max(20).optional(), awaiting_user: z.boolean().optional(),
   }).strict(),
   preview: async (_ctx, i) => ({ will: i.id ? "update" : "create", title: i.title, status: i.status }),
   handler: async (ctx, i) => {
@@ -345,7 +346,11 @@ defineCapability({
       ...(i.executor ? { executor: i.executor } : {}), ...(i.assignee ? { assignee_type: i.assignee.type, assignee_id: i.assignee.id ?? null } : {}),
       ...(i.priority ? { priority: i.priority } : {}), ...(i.status ? { status: i.status } : {}), ...(i.progress !== undefined ? { progress: i.progress } : {}),
       ...(i.depends_on ? { depends_on: i.depends_on } : {}), ...(i.due_at !== undefined ? { due_at: i.due_at ? new Date(i.due_at) : null } : {}),
-      ...(i.refs ? { refs: [...(cur?.refs ?? []), ...i.refs].slice(-50) } : {}), ...(redactions.length ? { redactions } : {}),
+      ...(i.refs ? { refs: [...(cur?.refs ?? []), ...i.refs.filter((r) => r.type !== "user_decision")].slice(-49) } : {}), ...(redactions.length ? { redactions } : {}),
+    }
+    // A blocked task asks the person only when it is marked as waiting for their decision (awaiting_user); see workforce/attention-reasons.ts.
+    if (i.refs || i.status || i.awaiting_user !== undefined) {
+      data.refs = refsWithUserDecision(data.refs ?? cur?.refs ?? [], status === "blocked", i.awaiting_user ?? ((i.refs ?? []).some((r) => r.type === "user_decision") ? true : undefined))
     }
     if (status === "done" && cur?.status !== "done") Object.assign(data, { completed_at: new Date(), progress: 100, blocker: null })
     // Living Office: a status change through this capability keeps the detailed lifecycle consistent (office.ts).
