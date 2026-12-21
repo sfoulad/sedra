@@ -3,7 +3,7 @@ import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
-import { CHARGEBACK_RESOLVED, SETTLED_EXTRA_FIELDS, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
+import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
 /**
@@ -550,7 +550,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
   "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
   "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
-  "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference", ...SETTLED_EXTRA_FIELDS],
+  "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference", "gross", "fee_total", "adjustment"],  // = SETTLED_EXTRA_FIELDS (settlement-event.ts); literal here: settlement-event imports this module, a top-level read would hit an import cycle
   "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
