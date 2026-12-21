@@ -29,7 +29,7 @@ defineCapability({
   name: "finance.bank_accounts.upsert",
   title: "Add a bank account",
   description: "Adds a bank account to the business's accounting ledger: code (1 to 30 characters, immutable), account_name, bank_name and optional iban, account_number and is_default. Needs an active accounting (ERP) connection: 409 erp_not_active otherwise; 422 for input accounting would refuse. A bank account code that exists is not changed. Bank statements (finance.bank_statements.import) are imported against its code. AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
+  planFeature: "banking", action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
   input: z.object({ code: Code, account_name: Text, bank_name: Text, iban: z.string().max(40).optional(), account_number: z.string().max(40).optional(), is_default: z.boolean().optional() }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "bank_account.upserted", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "bank_account.upserted", i),
@@ -39,7 +39,7 @@ defineCapability({
   name: "finance.bank_statements.import",
   title: "Import a bank statement",
   description: "Imports 1 to 500 statement lines for a bank account recorded with finance.bank_accounts.upsert: bank_account_code and lines of { date (YYYY-MM-DD), description?, reference?, and exactly one of deposit or withdrawal (decimal string greater than zero, BHD 3 decimals) }. Each line becomes an unreconciled bank transaction in accounting; matching a line to a ledger entry stays with finance.bank.clear. Importing exactly the same lines again for the same account is refused with 409 duplicate_statement. Unknown account code is 404 bank_account_not_found. Needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
+  planFeature: "banking", action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
   input: z.object({
     bank_account_code: Code,
     lines: z.array(z.object({ date: Dt, description: z.string().max(140).optional(), reference: z.string().max(140).optional(), deposit: Money.optional(), withdrawal: Money.optional() }).strict()).min(1).max(500),
