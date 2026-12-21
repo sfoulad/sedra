@@ -80,9 +80,42 @@ not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test bus
 | `deposit.received` | `pay_<payment id>:deposit` | captured payment collection of a booking (no invoice needed) |
 | `order.cancelled` | `ord_<order id>:cancelled` | `order.canceled`; credit note; depends on the invoice |
 | `order.returned` | `ret_<return id>:returned` | `order.return_received`; credit note for received lines |
-| `payment.refunded` | `ref_<refund id>:refunded` | one per refund row, delayed 90 s; waits for open credit notes of the order so VAT is reversed first |
+| `payment.refunded` | `ref_<refund id>:refunded` | one per refund row (never for a reversal of a mistaken offline receipt: that is `payment.reversed`), delayed 90 s; waits for open credit notes of the order so VAT is reversed first |
+| `payment.reversed` | `rev_<reversal record id>:reversed` (at most 90 characters) | one per reversal of an offline payment on an order (`payments.reverse`); see "payment.reversed" below; booking reversals are not ledger facts and send nothing |
 | `payout.settled` | `psp_<provider>_<ref>:settled` | builder ready; Core has no PSP settlement source yet, nothing is emitted |
 | `chargeback.opened` | `cb_<id>:opened` | builder ready; Core has no chargeback source yet, nothing is emitted |
+
+### payment.reversed (additive, same gates as `payment.refunded`)
+
+A reversal corrects a receipt that was recorded by mistake. Unlike `payment.refunded` (which follows a credit note and lowers the
+order value), it cancels the receipt only. Event fields (all immutable once emitted; tenant and ERP business travel in the envelope,
+never in the event):
+
+| Field | Value |
+| --- | --- |
+| `type` | `payment.reversed` |
+| `event_id` | `rev_<reversal record id>:reversed`, deterministic, at most 90 characters; never reused with changed content |
+| `order_id` | the order |
+| `payment_id` | Core's payment record id of the receipt being reversed |
+| `original_event_id` | event id of the receipt being reversed (`pay_<payment id>:captured`, the per-capture id, or the advance id) |
+| `reversal_reference` | the reversal record id |
+| `amount` | positive exact decimal string with the currency's digits (BHD: `"4.995"`, never a float); never above the original receipt |
+| `currency` | `BHD` |
+| `date` | business-local date the reversal was recorded (`YYYY-MM-DD`), not the receipt date |
+| `reason` | sanitized, at most 140 characters |
+| `authorized_by_role` | `owner` (reversal is owner-only and person-only) |
+
+Delivery: `depends_on = [original_event_id]`, so it is held until the receipt applied; when the receipt was skipped as pre-ledger the
+reversal is skipped the same way (`pre_ledger`), never sent. A replay of the same reversal (emitter, rebuild, sweep, concurrent retry)
+returns the existing outbox row; re-enqueueing with different content never changes the stored payload. A reversal that Core rejects
+(`already_reversed`, a partly refunded payment, wrong record) emits nothing. Core stops emitting `payment.refunded` for the refund row
+Medusa writes for a reversal (recognised by its note `Reversal of <record id>: ...`).
+
+Expected accounting (ERP owns the ledger): the receipt posting is reversed by a NEW reversing entry dated `date` (Dr receivable or
+advance, Cr bank or cash for `amount`); original documents are never deleted or amended; the invoice is outstanding again; order
+value unchanged; NO credit note and NO VAT change. ERP rejects (422) a reversal exceeding the original receipt net of earlier
+reversals; a replay of the same event id is `duplicate: true`; the same id with a different payload is 422 `event_id_reused`.
+Status: final on the Core side (owner decision); ERP confirms on contracts issue 39 before any activation; Core's mirror (`erpContractViolation`) validates every field.
 
 Bahrain VAT is taken from Core's tax lines (net prices, never recomputed); Core's expected invoice total is in `meta`.
 Delivery order is enforced in SQL (`depends_on` must be applied). A dead-lettered invoice keeps its payment waiting and
