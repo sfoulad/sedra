@@ -198,11 +198,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-320 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+321 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 230 | 26 | 43 |
+| (no module gate) | 231 | 26 | 43 |
 | (platform administration) | 2 | 0 | 0 |
 | commerce.physical | 49 | 0 | 8 |
 | devices.vending | 3 | 0 | 0 |
@@ -211,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-909 route files under `src/api`. Counts by prefix first; the full list follows.
+910 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -219,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 348 |
+| `/foulad/app` | 349 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -444,6 +444,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/finance/bank-accounts` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances/clearable` GET
+- `/foulad/app/businesses/:tenant/finance/bank-reconciliation/movements` GET
 - `/foulad/app/businesses/:tenant/finance/bank-statements` POST
 - `/foulad/app/businesses/:tenant/finance/budgets` POST
 - `/foulad/app/businesses/:tenant/finance/cost-centers` POST

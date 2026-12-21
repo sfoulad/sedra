@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or proposals); 39 people only.
+Totals: 319 merchant capabilities; 280 available to AI (54 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -118,6 +118,7 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | finance | `finance.bank_statements.import` | yes (`POST finance/bank-statements`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.bank.clear` | yes (`POST finance/bank-clearances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:erp-purchasing, http:living-workforce |
 | finance | `finance.bank.clearable` | yes (`GET finance/bank-clearances/clearable`) | yes | yes | manager | - | Beta; empty state without an ERP binding; party names are untrusted content | http:erp-purchasing |
+| finance | `finance.bank.reconciliation_movements` | yes (`GET finance/bank-reconciliation/movements`) | yes | yes | manager | - | Beta; Core records of unposted movements, no ERP call; empty without any | http:erp-reconciliation-movements |
 | finance | `finance.budgets.set` | yes (`POST finance/budgets`) | yes | proposal | viewer + budgets.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.cost_centers.upsert` | yes (`POST finance/cost-centers`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.departments.upsert` | yes (`POST finance/departments`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |

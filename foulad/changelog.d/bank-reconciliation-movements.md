@@ -1,0 +1,4 @@
+accounting: movement-level bank reconciliation read
+
+- Core, accounting. New read-only capability `finance.bank.reconciliation_movements` (app route `GET finance/bank-reconciliation/movements`, MCP tool `finance_bank_reconciliation_movements`, Beta) lists each `reconciliation_required` movement of the business: amount (exact decimal string), currency, date, direction, source id, reconciliation status with English and Arabic labels, with totals per currency and the outstanding count, newest first, paged with `limit` and `before`.
+- Same access as `accounting.setup_status` and the bank reconciliation report (manager or owner, `erp_sync`, plan feature `banking`). A read of Core's own records: no ERP call, no ERP write, no new ERP field or event. Additive; no migration. No flag or emitter changed.
