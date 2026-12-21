@@ -196,7 +196,7 @@ describe("offline refunds and reversals (idempotency keys, O1)", () => {
     const orders = { addOrderTransactions: jest.fn(async () => undefined) }
     const query = { graph: async () => ({ data: [order] }) }
     const pg = makePg(events)
-    const container: any = { resolve: (k: any) => (k === MERCHANT_PAYMENTS_MODULE ? records : k === Modules.PAYMENT ? payment : k === Modules.ORDER ? orders : k === ContainerRegistrationKeys.QUERY ? query : k === "logger" ? undefined : pg) }
+    const container: any = { resolve: (k: any) => (k === MERCHANT_PAYMENTS_MODULE ? records : k === Modules.PAYMENT ? payment : k === Modules.ORDER ? orders : k === ContainerRegistrationKeys.QUERY ? query : k === "logger" ? { error: () => undefined, warn: () => undefined, info: () => undefined } : pg) }
     const run = jest.fn(async (x: any) => ({ result: { refunds: [{ id: "ref_old", created_at: new Date(1) }, { id: "ref_1", idempotency_key: x.input.idempotency_key, created_at: new Date(0) }] } }))
     ;(refundPaymentWorkflow as any).mockReturnValue({ run })
     return { events, records, payment, orders, run, ctx: { container, tenantId: "ten_1", actor: { id: "u1", type: "api", name: "T" } } }
