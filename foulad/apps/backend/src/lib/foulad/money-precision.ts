@@ -88,3 +88,13 @@ export function moneyInput(value: number | string | undefined | null, currency: 
   if (!opts.allowZero && n === 0) throw new FouladError("invalid_input", "The amount must be more than zero", { reason: "invalid_amount", field })
   return n
 }
+
+/**
+ * Whether `amount` fits in what is left to refund of a captured payment, compared exactly in minor units of the currency
+ * (a refund of 0.001 BHD above the captured amount must be refused: Medusa's own guard tolerates sub-rounding overruns).
+ * `captured` and `refunded` are the sums of the payment's captures and refunds in major units.
+ */
+export function refundFitsRemaining(amount: number, captured: number, refunded: number, currency: string): boolean {
+  const f = 10 ** currencyDecimals(currency)
+  return Math.round(amount * f) <= Math.round(captured * f) - Math.round(refunded * f)
+}

@@ -55,4 +55,18 @@ describe("app routes keep the en/ar user_message", () => {
     }
     expect(CHECKOUT_AUTH_COPY.activation_refused).toBe(REASON_USER_MESSAGE.no_eligible_sign_in_method)
   })
+
+  it("refund refusals keep their 409 status and details.reason through runCap (refund_exceeds_remaining, refund_in_progress)", async () => {
+    const { runCap } = require("../foulad/app/_cap")
+    const cases: Array<[string, string]> = [["refund_exceeds_remaining", "The refund is more than what is left of the captured payment"], ["refund_in_progress", "Another refund of this payment is in progress. Try again in a moment"]]
+    for (const [reason, message] of cases) {
+      invoke.mockResolvedValueOnce({ ok: false, error: new FouladError("conflict", message, { reason }).toJSON() })
+      const err: any = await runCap({ scope: {}, params: { tenant: "shop" } }, { actor: {} }, "orders.refund").catch((e: any) => e)
+      expect(err).toBeInstanceOf(FouladError)
+      expect(err.status).toBe(409)
+      expect(err.toJSON()).toMatchObject({ code: "conflict", message, details: { reason } })
+    }
+    expect(REASON_USER_MESSAGE.refund_in_progress.en.length).toBeGreaterThan(10)
+    expect(REASON_USER_MESSAGE.refund_in_progress.ar.length).toBeGreaterThan(10)
+  })
 })
