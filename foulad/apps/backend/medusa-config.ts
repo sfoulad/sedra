@@ -94,7 +94,7 @@ module.exports = defineConfig({
   projectConfig: {
     databaseUrl: env("DATABASE_URL"),
     databaseDriverOptions: isProd
-      ? { pool: { min: 0, max: Number(env("DB_POOL_MAX") || 5) } }
+      ? { pool: { min: 0, max: Math.max(4, Number(env("DB_POOL_MAX") || 5)) } }
       : undefined,
     redisUrl,
     // "shared" = API + background worker in one process (cheapest).

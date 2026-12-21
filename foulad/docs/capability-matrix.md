@@ -198,11 +198,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-323 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+324 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 233 | 26 | 46 |
+| (no module gate) | 234 | 26 | 46 |
 | (platform administration) | 2 | 0 | 0 |
 | commerce.physical | 49 | 0 | 8 |
 | devices.vending | 3 | 0 | 0 |
@@ -211,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-909 route files under `src/api`. Counts by prefix first; the full list follows.
+911 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -219,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 348 |
+| `/foulad/app` | 349 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -229,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 348 |
+| `/sedra/app` | 349 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -444,6 +444,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/finance/bank-accounts` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances/clearable` GET
+- `/foulad/app/businesses/:tenant/finance/bank-reconciliation/movements` GET
 - `/foulad/app/businesses/:tenant/finance/bank-statements` POST
 - `/foulad/app/businesses/:tenant/finance/budgets` POST
 - `/foulad/app/businesses/:tenant/finance/cost-centers` POST
@@ -865,6 +866,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/finance/bank-accounts` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances/clearable` 
+- `/sedra/app/businesses/:tenant/finance/bank-reconciliation/movements` 
 - `/sedra/app/businesses/:tenant/finance/bank-statements` 
 - `/sedra/app/businesses/:tenant/finance/budgets` 
 - `/sedra/app/businesses/:tenant/finance/cost-centers` 
@@ -1162,7 +1164,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-175 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+176 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1196,6 +1198,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `CUSTOMER_GOOGLE_CLIENT_SECRET` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Shopper Google sign-in client secret. |
 | `CUSTOMER_PHONE_SIGNIN` | Customer authentication | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Enables shopper phone sign-in (1). Needs FIREBASE_PROJECT_ID. |
 | `DATABASE_URL` | Platform | runtime | unset | Railway | Postgres connection. |
+| `DB_POOL_MAX` | Platform | config | unset | owner (Railway variable, redeploy) | Postgres pool size per process (default 5, never below 4). Also caps concurrent per-payment refund locks at this value minus 3, so the refund workflow always has connections. |
 | `DOCS_CORS` | Platform | config | unset | owner (Railway variable, redeploy) | Documentation CORS origin. |
 | `EDGE_API_KEY` | Onboarding | credential | unset | owner (Railway variable, redeploy) | Edge registry API key (paid credits; the policy budget limits use). |
 | `EDGE_API_URL` | Onboarding | config | unset | owner (Railway variable, redeploy) | Edge registry URL. |
