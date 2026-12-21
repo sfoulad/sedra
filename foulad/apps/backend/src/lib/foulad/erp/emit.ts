@@ -9,7 +9,7 @@ import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, credi
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
-import { actorFrom, enqueueErpEvent, findByEventId, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
+import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 
 /**
@@ -335,6 +335,11 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
     }
     // The standalone path is gated OFF (fail-closed) until ERP accepts invoice_ref + tax_lines without external_refund.
     if (!hold && built.ok && isStandalone && !standaloneRefundEnabled(env)) hold = HELD_NOT_DEPLOYED
+    // A refund held while it was standalone stays as it is once a cancellation or return credit exists (it is no longer standalone, so it is not released as one).
+    if (!ext && !isStandalone && !hold) {
+      const prior = await findByEventId(c, refundedEventId(r.id))
+      if (prior && isReleasableHold(prior)) { out.push({ status: "exists", row: prior }); continue }
+    }
     // Money paid back after the books started for an order placed before: the ledger has no invoice for it. ERP posts it as a
     // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
     // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).
