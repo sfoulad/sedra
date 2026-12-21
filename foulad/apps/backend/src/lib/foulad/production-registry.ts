@@ -11,6 +11,7 @@ import { taxHistoryEnabled } from "./tax-history"
 import { contactOtpEnabled } from "./business-contact-otp"
 import { erpAutoProvisionEnabled, erpSyncEnabled } from "./erp/outbox"
 import { expenseEmitterEnabled } from "./erp/expense-emit"
+import { vatPaymentEmitterEnabled } from "./erp/purchasing"
 import { inventoryEmitterEnabled } from "./erp/inventory-movement"
 import { erpGatewayConfig } from "./erp/client"
 import { liveBusinessAllowed } from "./live-payments"
@@ -82,6 +83,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_DISABLE_ERP_AUTO_PROVISION: () => `real-merchant provisioning ${onOff(erpAutoProvisionEnabled(PROD))}`,
   SEDRA_ERP_REAL_MERCHANT_ACTIVATION: () => onOff(erpAutoProvisionEnabled(PROD)),
   SEDRA_ERP_EXPENSE_EMITTER: () => onOff(expenseEmitterEnabled(PROD)),
+  SEDRA_ERP_VAT_PAYMENT_EMITTER: () => onOff(vatPaymentEmitterEnabled(PROD)),
   SEDRA_ERP_INVENTORY_EMITTER: () => onOff(inventoryEmitterEnabled(PROD)),
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
   SEDRA_TAX_REGISTRATION_HISTORY: () => onOff(taxHistoryEnabled(PROD)),

@@ -83,6 +83,18 @@ export function decimalOfOrZero(v: unknown, field: string): number {
 
 const realDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
 
+/**
+ * VAT settlement emission (vat.payment_recorded, finance.vat.record_payment) is a VAT behaviour for real merchants and stays OFF until the
+ * owner enables it: fail closed, default off, only 1/true/on/yes turns it on. It gates BOTH the preview and the handler and the emit
+ * branch itself, so nothing is enqueued and nothing is previewed while it is unset. It does not replace the ERP gates (erp_sync, an
+ * active binding), which still apply on top.
+ */
+export const VAT_PAYMENT_EMITTER_ENV = "SEDRA_ERP_VAT_PAYMENT_EMITTER"
+export const vatPaymentEmitterEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[VAT_PAYMENT_EMITTER_ENV] ?? "").trim())
+export function requireVatPaymentEmitter(kind: string, env: NodeJS.ProcessEnv = process.env) {
+  if (kind === "vat.payment_recorded" && !vatPaymentEmitterEnabled(env)) throw new FouladError("conflict", "Recording VAT payments is not enabled", { reason: "vat_payment_disabled" })
+}
+
 /** 409 erp_not_active unless the business has an active ERP binding (flag on, test business, plan or existing ledger). */
 export async function requireActiveErp(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env) {
   const gate = await erpEligible(c, tenantId, env)
@@ -365,6 +377,7 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
 
 /** Side-effect-free: the validated event that would be enqueued (dry run and approval preview). */
 export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, input: any, env: NodeJS.ProcessEnv = process.env) {
+  requireVatPaymentEmitter(kind, env)
   await requireActiveErp(ctx.container, ctx.tenantId!, env)
   const previewId = eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview")
   const s = await shape(ctx, kind, input, previewId)
@@ -378,6 +391,7 @@ export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, inp
 /** Validates, then enqueues exactly one event. Nothing is enqueued when the business is not active or the input is refused. */
 export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, input: any, env: NodeJS.ProcessEnv = process.env) {
   const tenantId = ctx.tenantId!
+  requireVatPaymentEmitter(kind, env)
   await requireActiveErp(ctx.container, tenantId, env)
   const eventId = eventIdFor(kind, tenantId, ctx.actor, keyOf(ctx))
   // The event id comes from the idempotency key; the hash of the request lets a reused key with different content be told apart from a replay.

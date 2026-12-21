@@ -84,6 +84,7 @@ Reasons (closed list):
 | `supplier_fields_only_for_payable` | opening reason | 422: supplier_id, supplier_name or due_date on another kind |
 | `invalid_bill_reference` | opening reason | 422: a payable with a supplier_id needs a reference of 1 to 64 letters, digits and . _ : @ - (it is the bill number sent to accounting) |
 | `invalid_due_date` | opening reason | 422: due_date is not a real date, or is before as_of |
+| `too_many_bank_accounts` | opening reason | 422: more than 48 distinct bank references in one set (accounting takes 2 to 50 lines in one opening.balance) |
 | `erp_requires_order_reference` | opening reason | held: opening.receivable is per order and needs an order_id |
 | `order_not_pre_ledger` | opening reason | send skipped: the order is not one of this business's pre-ledger orders |
 | `duplicate_receivable` | opening reason | 409 or 422: one opening receivable per order; the order repeats in the set, already has a line, or already has an `opening.receivable` event (`ord_<order>:opening`); also raised when a racing capture wins the unique (business, order) index |

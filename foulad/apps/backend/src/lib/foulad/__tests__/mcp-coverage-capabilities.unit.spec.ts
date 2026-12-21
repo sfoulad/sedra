@@ -124,7 +124,7 @@ describe("registry contract of the rows documented on 2026-12-16", () => {
 
   it("every money, bank, ledger-configuration and tax capability is a proposal for AI (never a direct write)", () => {
     const money = ROWS.filter((r) => /^(accounting\.|finance\.(assets|bank|budgets|cost_centers|departments|opening_receivables|vat))/.test(r.name) && r.kind !== "read")
-    expect(money.length).toBe(10)
+    expect(money.length).toBe(11)
     for (const r of money) expect(getCapability(r.name)!.humanApproval).toBe(true)
   })
 

@@ -193,6 +193,8 @@ export type ErpOutcome =
 export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
   "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
   "tax_registration_unknown",
+  // Opening balances and VAT settlement (erp-accounting-setup.md, erp-vat-payments): permanent refusals, held for a person, never retried.
+  "opening_date_mismatch", "opening_unbalanced", "unknown_bank_account", "opening_account_missing", "vat_period_not_filed", "vat_payment_date", "vat_not_registered", "funding_account_missing", "settlement_cancelled",
 ])
 const CODE_WORD = /^[a-z][a-z0-9_]{1,39}$/
 export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> => {

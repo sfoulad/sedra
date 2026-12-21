@@ -59,6 +59,7 @@ export const ENV: Record<string, EnvInfo> = {
   // Accounting and ERP activation
   SEDRA_ERP_REAL_MERCHANT_ACTIVATION: e("Accounting (ERP)", "activation", "Approval gate for new ledgers of real merchants. Needs the owner's approval of the ERP architecture; test businesses and existing ledgers are not affected."),
   SEDRA_ERP_EXPENSE_EMITTER: e("Accounting (ERP)", "activation", "Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract."),
+  SEDRA_ERP_VAT_PAYMENT_EMITTER: e("Accounting (ERP)", "activation", "Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands."),
   SEDRA_ERP_INVENTORY_EMITTER: e("Accounting (ERP)", "activation", "Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them."),
   SEDRA_ACCOUNTING_SETUP_WRITES: e("Accounting (ERP)", "activation", "Allows writes of the accounting setup (financial year start, books start date). Reads are always on."),
   SEDRA_TAX_REGISTRATION_HISTORY: e("Tax (VAT)", "activation", "Appends a tax registration history entry whenever a business's VAT registration changes."),

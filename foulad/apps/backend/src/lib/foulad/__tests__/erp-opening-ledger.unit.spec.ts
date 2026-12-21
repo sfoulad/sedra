@@ -1,5 +1,6 @@
 jest.mock("../scope", () => ({ TenantScope: {} }))
 jest.mock("@medusajs/framework/utils", () => ({ ...jest.requireActual("@medusajs/framework/utils"), ContainerRegistrationKeys: { ...jest.requireActual("@medusajs/framework/utils").ContainerRegistrationKeys, PG_CONNECTION: "__pg" } }))
+jest.mock("../erp/feed", () => ({ erpFeedStatus: jest.fn() }))
 jest.mock("../erp/outbox", () => ({ ...jest.requireActual("../erp/outbox"), erpEligible: jest.fn(), enqueueErpEvent: jest.fn(), findByEventId: jest.fn() }))
 jest.mock("../erp/business", () => ({ ...jest.requireActual("../erp/business"), erpBusinessOf: jest.fn() }))
 jest.mock("../erp/purchasing", () => ({ ...jest.requireActual("../erp/purchasing"), latestSupplierEvent: jest.fn() }))
@@ -123,5 +124,16 @@ describe("vat.payment_recorded (ERP erp-tax-registration.md, VAT payments)", () 
     expect(why({ ...i, return_reference: "has space" })).toMatch(/return_reference/)
     expect(why({ ...i, direction: "sideways" })).toMatch(/direction/)
     expect(why({ ...i, period_end: "2025-12-31", date: "2026-04-20" })).toMatch(/period/)
+  })
+  it("caps distinct bank references so one opening.balance never exceeds ERP's 50 lines (synthetic)", () => {
+    const banks = (n: number) => [...Array.from({ length: n }, (_, k) => ({ kind: "bank", reference: `SYN-BANK-${k}`, amount: "1.000" })), { kind: "cash", reference: "till", amount: "1.000" }, { kind: "opening_equity", reference: "eq", amount: `${n + 1}.000`, side: "credit" }]
+    expect(() => prepareOpeningSet(T, set(banks(48)), "2026-12-11")).not.toThrow()
+    let reason: any; try { prepareOpeningSet(T, set(banks(49)), "2026-12-11") } catch (e: any) { reason = e.details?.reason }
+    expect(reason).toBe("too_many_bank_accounts")
+    // the largest accepted set still builds an event ERP's contract accepts: 48 coded banks + cash + equity = 50 lines
+    const rows = prepareOpeningSet(T, set(banks(48)), "2026-12-11").lines.filter((l) => l.kind !== "opening_equity").map((l) => ({ ...l, kind: l.kind }))
+    const ev: any = buildOpeningBalanceEvent(T, rows, new Set(rows.filter((r) => r.kind === "bank").map((r) => r.reference)))
+    expect(ev.lines).toHaveLength(50)
+    expect(erpContractViolation(ev)).toBeNull()
   })
 })

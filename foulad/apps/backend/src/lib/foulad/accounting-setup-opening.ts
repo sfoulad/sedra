@@ -29,7 +29,7 @@ export type Side = "debit" | "credit"
 const KIND_SIDE: Record<Exclude<OpeningKind, "opening_equity">, Side> = { receivable: "debit", bank: "debit", cash: "debit", inventory: "debit", fixed_asset: "debit", supplier_advance: "debit", payable: "credit", customer_advance: "credit" }
 
 /** Closed list of refusal and hold reasons (details.reason / held_reason). */
-export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected", "duplicate_receivable", "opening_line_immutable", "erp_requires_supplier_reference", "supplier_fields_only_for_payable", "invalid_bill_reference", "invalid_due_date"] as const
+export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected", "duplicate_receivable", "opening_line_immutable", "erp_requires_supplier_reference", "supplier_fields_only_for_payable", "invalid_bill_reference", "invalid_due_date", "too_many_bank_accounts"] as const
 export type OpeningReason = (typeof OPENING_REASONS)[number]
 const refuse = (code: "conflict" | "invalid_input" | "unprocessable", message: string, reason: OpeningReason, extra: Record<string, unknown> = {}) => new FouladError(code, message, { reason, ...extra })
 
@@ -67,6 +67,9 @@ export const openingLineId = (tenantId: string, kind: string, reference: string,
 /** ERP event ids: one opening.payable per line, one opening.balance per business and date (a repeat is a no-op at the outbox and at ERP). */
 export const openingPayableEventId = (lineId: string) => `${lineId}:payable`
 export const openingBalanceEventId = (tenantId: string, asOf: string) => "ob_" + crypto.createHash("sha256").update([tenantId, asOf, "balance"].join("\u0000"), "utf8").digest("hex").slice(0, 32) + ":balance"
+
+/** ERP takes 2 to 50 lines in one opening.balance. With the equity line and one cash total, at most 48 distinct bank references can ever fit, whichever are registered accounts. */
+export const OPENING_MAX_BANK_REFERENCES = 48
 
 export type PreparedLine = { line_id: string; kind: OpeningKind; side: Side; reference: string; as_of: string; amount: string; fils: bigint; order_id: string | null; supplier_id: string | null; supplier_name: string | null; due_date: string | null; status: "captured" | "held"; held_reason: OpeningReason | null }
 export type Balance = { debits: string; credits: string; difference: string; balanced: boolean; suggested_equity: { side: Side; amount: string } | null }
@@ -106,6 +109,8 @@ export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: stri
     const held_reason: OpeningReason | null = l.kind === "receivable" ? (l.order_id ? null : "erp_requires_order_reference") : l.kind === "payable" ? (l.supplier_id ? null : "erp_requires_supplier_reference") : l.kind === "bank" || l.kind === "cash" ? null : "erp_event_not_available"
     lines.push({ line_id, kind: l.kind, side, reference: l.reference, as_of: set.as_of, amount: fromFils(fils), fils, order_id: l.order_id ?? null, supplier_id: l.supplier_id ?? null, supplier_name: l.supplier_name ?? null, due_date: l.due_date ?? null, status: held_reason ? "held" : "captured", held_reason })
   }
+  const bankRefs = new Set(lines.filter((l) => l.kind === "bank").map((l) => l.reference))
+  if (bankRefs.size > OPENING_MAX_BANK_REFERENCES) throw refuse("unprocessable", `At most ${OPENING_MAX_BANK_REFERENCES} distinct bank references fit in one opening balance event (accounting takes 2 to 50 lines); group the smaller accounts`, "too_many_bank_accounts", { distinct_bank_references: bankRefs.size, max: OPENING_MAX_BANK_REFERENCES })
   const diff = d - c
   const balance: Balance = { debits: fromFils(d), credits: fromFils(c), difference: fromFils(diff < 0n ? -diff : diff), balanced: diff === 0n, suggested_equity: diff === 0n ? null : { side: diff > 0n ? "credit" : "debit", amount: fromFils(diff < 0n ? -diff : diff) } }
   if (!balance.balanced) throw refuse("unprocessable", "The opening balances do not balance: debits and credits must be equal", "opening_balances_unbalanced", { ...balance })
