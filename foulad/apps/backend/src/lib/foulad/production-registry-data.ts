@@ -60,6 +60,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_ERP_REAL_MERCHANT_ACTIVATION: e("Accounting (ERP)", "activation", "Approval gate for new ledgers of real merchants. Needs the owner's approval of the ERP architecture; test businesses and existing ledgers are not affected."),
   SEDRA_ERP_EXPENSE_EMITTER: e("Accounting (ERP)", "activation", "Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract."),
   SEDRA_ERP_INVENTORY_EMITTER: e("Accounting (ERP)", "activation", "Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them."),
+  SEDRA_ERP_STANDALONE_REFUND: e("Accounting (ERP)", "activation", "Fail-closed gate of standalone payment.refunded (invoice_ref + tax_lines without external_refund). Off: such refunds are held (erp_not_deployed), never sent. Turn on only after ERP has merged and deployed the pair-only change."),
   SEDRA_ACCOUNTING_SETUP_WRITES: e("Accounting (ERP)", "activation", "Allows writes of the accounting setup (financial year start, books start date). Reads are always on."),
   SEDRA_TAX_REGISTRATION_HISTORY: e("Tax (VAT)", "activation", "Appends a tax registration history entry whenever a business's VAT registration changes."),
   SEDRA_ERP_MIGRATION_CONFIRMED: e("Accounting (ERP)", "activation", "Temporary fail-closed attestation of the ERP migration state; can never override an ERP answer."),
