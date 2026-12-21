@@ -12,6 +12,7 @@ import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./regi
  *   order.invoiced     ord_<order id>:invoiced          payment.captured   pay_<payment id>:captured
  *   order.cancelled    ord_<order id>:cancelled         order.returned     ret_<return id>:returned
  *   payment.refunded   ref_<refund id>:refunded         deposit.received   pay_<payment id>:deposit
+ *   payment.reversed   rev_<reversal record id>:reversed  (a correction of a mistaken receipt; never a refund row)
  *   payout.settled     psp_<provider>_<reference>:settled                  chargeback.opened  cb_<dispute id>:opened
  *   product.upserted   prd_<variant id>:v<n>            customer.upserted  cus_<customer id>:v<n>
  *   profile.updated    prof_<erp business id>:v<n>
@@ -46,6 +47,8 @@ export const cancelledEventId = (orderId: string) => `ord_${orderId}:cancelled`
 export const returnedEventId = (returnId: string) => `ret_${returnId}:returned`
 export const refundedEventId = (refundId: string) => `ref_${refundId}:refunded`
 export const depositEventId = (paymentId: string) => `pay_${paymentId}:deposit`
+/** One event per reversal of an offline payment (payment record of kind `reversal`); replaying the same reversal never makes a second id. */
+export const reversedEventId = (reversalRecordId: string) => `rev_${reversalRecordId}:reversed`
 /** An unallocated customer receipt: a capture after the books started on an order placed before them (emit.ts enqueueAdvance). */
 export const advanceEventId = (paymentId: string, captureId: string) => {
   const id = `pay_${paymentId}:advance:${captureId}`
@@ -86,6 +89,18 @@ export type CapturedEvent = { type: "payment.captured"; event_id: string; order_
 export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
 export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
 export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number }
+/**
+ * FINAL contract (contracts issue 39). A reversal cancels the receipt only: ERP posts a NEW reversing entry dated `date` (Dr receivable or
+ * advance, Cr bank or cash for `amount`); the original documents are never amended; the invoice is outstanding again; the order value is
+ * unchanged; no credit note and no VAT change. `payment_id` is Core's payment record id of the receipt, `original_event_id` the event id of the
+ * receipt being reversed (payment.captured, deposit.received or the per-capture id), `reversal_reference` the reversal record id. `amount` is
+ * an exact decimal string with the currency's digits (BHD: 3) and never exceeds the original receipt. `date` is the business-local date the
+ * reversal was recorded. Tenant and ERP business travel in the envelope, never in the event.
+ */
+export type ReversedEvent = {
+  type: "payment.reversed"; event_id: string; order_id: string; payment_id: string; original_event_id: string; reversal_reference: string
+  amount: string; currency: string; date: string; reason: string; authorized_by_role: "owner"
+}
 export type DepositEvent = { type: "deposit.received"; event_id: string; date: string; amount: number; customer_id?: string; walkin_key?: string; customer_name?: string }
 export type SettledEvent = { type: "payout.settled"; event_id: string; date: string; provider: ErpPspProvider; amount: number; reference?: string }
 export type ChargebackEvent = { type: "chargeback.opened"; event_id: string; order_id: string; date: string; provider: ErpPspProvider; amount: number; fee: number }
@@ -290,6 +305,41 @@ export function buildReturnedEvent(order: any, ret: any, opts: { timeZone?: stri
   }
 }
 
+/** An exact decimal string with exactly `decimals` places from a decimal string or number; null when it is not a positive amount with at most that many places. */
+export function exactDecimal(v: unknown, decimals: number): string | null {
+  const raw = typeof v === "number" ? (Number.isFinite(v) ? v.toFixed(Math.max(decimals, 6)) : "") : typeof v === "string" ? v.trim() : ""
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(raw)
+  if (!m) return null
+  const frac = (m[2] ?? "").replace(/0+$/, "")
+  if (frac.length > decimals) return null
+  const out = `${m[1].replace(/^0+(?=\d)/, "")}.${frac.padEnd(decimals, "0")}`
+  return /[1-9]/.test(out) ? out : null
+}
+
+/** payment.reversed from one reversal record of an offline payment (one event per reversal). BHD only, like the rest of the ledger. */
+export function buildReversedEvent(
+  r: { id: string; amount: unknown; created_at: string | Date; reason: unknown },
+  ctx: { orderId: string; paymentRecordId: string; originalEventId: string; originalAmount: unknown; currency: unknown },
+  opts: { timeZone?: string },
+): Built<ReversedEvent> {
+  if (!isBhd(ctx.currency)) return { ok: false, reason: "unsupported_currency" }
+  const dec = currencyDecimals("bhd")
+  const amount = exactDecimal(r.amount, dec)
+  const original = exactDecimal(ctx.originalAmount, dec)
+  // Exact comparison on the 3-decimal strings (fils as integers): a reversal never exceeds its receipt.
+  if (!amount || !original || Number(amount.replace(".", "")) > Number(original.replace(".", ""))) return { ok: false, reason: "invalid_amount" }
+  const reason = String(r.reason ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 140)
+  if (!reason) return { ok: false, reason: "invalid_input" }
+  return {
+    ok: true,
+    event: {
+      type: "payment.reversed", event_id: reversedEventId(r.id), order_id: ctx.orderId, payment_id: ctx.paymentRecordId, original_event_id: ctx.originalEventId, reversal_reference: r.id,
+      amount, currency: "BHD", date: localDate(r.created_at, opts.timeZone), reason, authorized_by_role: "owner",
+    },
+    core: undefined,
+  }
+}
+
 /** payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide). */
 export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
@@ -475,7 +525,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -485,6 +535,8 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   "order.cancelled": ["type", "event_id", "order_id", "date"],
   "payment.refunded": ["type", "event_id", "order_id", "date", "amount"],
+  // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
+  "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
   "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
   "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference"],
   "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
@@ -533,7 +585,7 @@ export function erpContractViolation(ev: any): string | null {
   const money = (v: unknown, zero = false) => typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) && v <= 1e9 && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
   if (t === "tax.registration_upserted") return registrationContractViolation(ev)
-  const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
+  const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
   const DATELESS = ["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set", "tax.registration_upserted"]
   if (!DATELESS.includes(t) && !dateOk(ev.date)) return "date: ISO date expected"
@@ -581,6 +633,13 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
       return null
     case "payment.refunded": return money(ev.amount) ? null : "amount: invalid"
+    case "payment.reversed":
+      if (ev.event_id.length > 90) return "event_id: at most 90 characters"
+      for (const f of ["payment_id", "original_event_id", "reversal_reference"]) if (typeof ev[f] !== "string" || !ID_RE.test(ev[f])) return `${f}: invalid`
+      if (typeof ev.amount !== "string" || !/^\d{1,9}\.\d{3}$/.test(ev.amount) || !/[1-9]/.test(ev.amount)) return "amount: invalid"
+      if (ev.currency !== "BHD") return "currency: BHD only"
+      if (typeof ev.reason !== "string" || !ev.reason.trim() || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason)) return "reason: invalid"
+      return ev.authorized_by_role === "owner" ? null : "authorized_by_role: owner"
     case "opening.receivable": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "payout.settled":

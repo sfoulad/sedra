@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type ReconcileResult } from "./client"
-import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded } from "./emit"
+import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded, emitPaymentReversed, notAReversalRefund } from "./emit"
 import { seedMasterData } from "./master"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
 import { pullErpFeeds, reconcileInboundAll } from "./feed"
@@ -14,7 +14,7 @@ import { pullErpFeeds, reconcileInboundAll } from "./feed"
  * touched, so the sweep cannot duplicate anything: the event id is deterministic per source fact.
  *
  * Facts and their emitters: order placed -> order.invoiced; captured payment -> payment.captured / deposit.received;
- * canceled order -> order.cancelled; received return -> order.returned; refund -> payment.refunded. Master data drift
+ * canceled order -> order.cancelled; received return -> order.returned; refund -> payment.refunded; reversal of an offline payment -> payment.reversed. Master data drift
  * (profile, products, customers) is repaired by seedMasterData, which only emits changed records.
  *
  * Reconciliation asks ERP (read-only `reconcile`) about rows Core thinks are applied: a document ERP does not have is put
@@ -38,12 +38,12 @@ export const INVOICE_TOLERANCE = 0.002
 export const AMOUNT_TOLERANCE = 0.0005
 export const RECONCILE_MAX_REQUEUES = 3
 
-export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; errors: number; seeded: number; requested: number }
+export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; reversals: number; errors: number; seeded: number; requested: number }
 
 type Q = { sql: string; args: any[] }
 
 /** Source facts without an outbox row, per kind. `since` bounds the lookback; every query is scoped to the tenant. */
-function queries(tenantId: string, since: Date, limit: number, booksStart: Date | null = null): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds", Q> {
+function queries(tenantId: string, since: Date, limit: number, booksStart: Date | null = null): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds" | "reversals", Q> {
   // An unbuilt dead letter (no ERP event in its payload) does not count as a row: the emitter heals it when the fact can be built now.
   const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr} and x.payload->>'event_id' is not null)`
   // One event per capture (the first under the original id): a payment is missing facts while it has more captures than real outbox rows.
@@ -93,8 +93,15 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
               join payment p on p.id = r.payment_id and p.deleted_at is null
               join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id and opc.deleted_at is null
               join "order" o on o.id = opc.order_id and o.deleted_at is null ${own}
-             where r.deleted_at is null and r.status <> 'failed' and r.created_at >= ? and ${noRow(`'ref_' || r.id || ':refunded'`)}
+             where r.deleted_at is null and r.status <> 'failed' and r.created_at >= ? and ${notAReversalRefund("r")} and ${noRow(`'ref_' || r.id || ':refunded'`)}
              group by r.payment_id order by min(r.created_at) asc limit ?`,
+      args: [tenantId, since, limit],
+    },
+    // A reversal of an offline payment on an order (booking reversals are not ledger facts) without its payment.reversed row.
+    reversals: {
+      sql: `select r.id from foulad_payment_record r
+             where r.deleted_at is null and r.kind = 'reversal' and r.target_type = 'order' and r.tenant_id = ? and r.created_at >= ? and ${noRow(`'rev_' || r.id || ':reversed'`)}
+             order by r.created_at asc limit ?`,
       args: [tenantId, since, limit],
     },
   }
@@ -102,7 +109,7 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
 
 export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; lookbackDays?: number; batch?: number; skipMaster?: boolean } = {}): Promise<SweepSummary> {
   const env = opts.env ?? process.env
-  const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, errors: 0, seeded: 0, requested: 0 }
+  const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, reversals: 0, errors: 0, seeded: 0, requested: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
   // No backfill: the sweep never creates a ledger (lazy provisioning). `requested` stays 0 (kept for the summary shape).
   const now = opts.now ?? new Date()
@@ -135,6 +142,7 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
     await run("cancellations", (r) => emitOrderCancelled(c, r.id, corr, env), "cancellations")
     await run("returns", (r) => emitOrderReturned(c, r.order_id, r.id, corr, env), "returns")
     await run("refunds", (r) => emitPaymentRefunded(c, r.id, corr, env), "refunds")
+    await run("reversals", (r) => emitPaymentReversed(c, r.id, corr, env), "reversals")
     if (biz.state === "ready" && !opts.skipMaster) {
       try {
         const s = await seedMasterData(c, biz.tenant_id, env)

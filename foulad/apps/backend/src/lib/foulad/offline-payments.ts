@@ -473,6 +473,13 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
     })
     await svc(c).updatePaymentRecords({ id: cur.id, reversed_by_id: rev.id })
     if (target.type === "booking") await bookingEvent(c, ctx, target.id, "payment_record_reversed", { record_id: cur.id, reversal_id: rev.id, reason })
+    // (erp/emit is required lazily: it reaches business-profile, which would make an import cycle with the account center.)
+    // The ERP fact of a reversal is payment.reversed (receipt cancelled, no credit note), emitted once, only now that the reversal is
+    // complete. Never payment.refunded: the refund row above is recognised as a reversal by its note. A failed enqueue never fails the
+    // reversal (the catch-up sweep emits it, idempotently, from the reversal record).
+    if (target.type === "order") {
+      try { await require("./erp/emit").emitPaymentReversed(c, rev.id, null) } catch (e: any) { c.resolve("logger").error(`[erp] payment.reversed enqueue failed for ${rev.id}: ${e?.name ?? "Error"}`) }
+    }
     const rows = await ledger(c, ctx.tenantId, target)
     return { reversal: recordsView(rows).find((x) => x.id === rev.id), original: recordsView(rows).find((x) => x.id === cur.id), balance: balanceView(await balanceOf(ctx, target)) }
   }))
