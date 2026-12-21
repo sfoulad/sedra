@@ -2,6 +2,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
+import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -72,6 +73,29 @@ defineCapability({
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
   },
+})
+
+// Hold reasons the ERP side may confirm (lib/foulad/erp: inventory-movement.ts, and the held wires of the amount-aware cancellation, booking and settlement contracts).
+const HOLD_REASONS = ["wire_unconfirmed", "erp_not_deployed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed"] as const
+const releaseHeldInput = z.object({
+  reasons: z.array(z.enum(HOLD_REASONS)).min(1).max(HOLD_REASONS.length),
+  types: z.array(z.string().regex(/^[a-z_]+\.[a-z_]+$/)).max(20).optional(),
+  limit: z.number().int().min(1).max(RELEASE_LIMIT_MAX).default(100),
+}).strict()
+
+defineCapability({
+  name: "accounting.release_held",
+  title: "Release held ERP events",
+  description: "Platform administrators only. After the ERP has confirmed a wire contract, moves the business's held outbox events of the named hold reasons back to pending so they are delivered (the ledger never posts an event twice). `reasons` is required and has no default. A row is released only when erp_sync is on, its stored event still passes the contract check (otherwise it stays held with the reason recorded) and none of its dependencies is still held. Always needs a person's approval in the Sedra app; the dry run returns counts per reason and changes nothing. Never runs on a schedule.",
+  action: "sensitive",
+  scope: "platform:write",
+  minRole: "owner",
+  tenantScoped: true,
+  platformOnly: true,
+  feature: "erp_sync",
+  input: releaseHeldInput,
+  preview: async (ctx, input) => releaseHeldEvents(ctx.container, { tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, dryRun: true }),
+  handler: async (ctx, input) => releaseHeldEvents(ctx.container, { tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, by: ctx.actor.id }),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
