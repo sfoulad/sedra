@@ -27,33 +27,33 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.assign` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
-| bookings | `bookings.availability.search` | yes (invoke) | yes | yes | viewer | - | - | booking, qa-fixtures |
+| bookings | `bookings.availability.search` | yes (invoke) | yes | yes | viewer | - | - | booking, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.calendar` | yes (invoke) | yes | yes | viewer | - | - | booking |
-| bookings | `bookings.cancel` | yes (invoke) | yes | no (exempt) | operator | dry_run + idempotency | AI assistants use bookings.cancel_request, which needs a person's approval. | booking |
+| bookings | `bookings.cancel` | yes (invoke) | yes | no (exempt) | operator | dry_run + idempotency | AI assistants use bookings.cancel_request, which needs a person's approval. | booking, http:booking-lifecycle |
 | bookings | `bookings.cancel_request` | yes (invoke) | yes | approval | manager | AI: approval | - | booking |
 | bookings | `bookings.check_in` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
 | bookings | `bookings.complete` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
-| bookings | `bookings.confirm` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking, qa-fixtures |
+| bookings | `bookings.confirm` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.exceptions.add` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.exceptions.remove` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
-| bookings | `bookings.get` | yes (invoke) | yes | yes | viewer | - | - | booking |
-| bookings | `bookings.hold` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking, qa-fixtures |
-| bookings | `bookings.list` | yes (invoke) | yes | yes | viewer | - | - | booking, compat-check, qa-fixtures |
+| bookings | `bookings.get` | yes (invoke) | yes | yes | viewer | - | - | booking, http:booking-lifecycle |
+| bookings | `bookings.hold` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking, qa-fixtures, http:booking-lifecycle |
+| bookings | `bookings.list` | yes (invoke) | yes | yes | viewer | - | - | booking, compat-check, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.locations.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| bookings | `bookings.locations.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, onboarding, qa-fixtures |
+| bookings | `bookings.locations.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, onboarding, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.no_show` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
-| bookings | `bookings.note` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
+| bookings | `bookings.note` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:booking-lifecycle |
 | bookings | `bookings.payment.record` | yes (invoke) | yes | no (exempt) | operator | dry_run + idempotency | AI assistants propose payments with payments.record, which a person approves. | - |
 | bookings | `bookings.report` | yes (invoke) | yes | yes | viewer | - | - | booking, compat-check |
-| bookings | `bookings.reschedule` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
+| bookings | `bookings.reschedule` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:booking-lifecycle |
 | bookings | `bookings.resources.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | bookings | `bookings.resources.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, qa-fixtures |
 | bookings | `bookings.schedule.get` | yes (invoke) | yes | yes | viewer | - | - | - |
-| bookings | `bookings.schedule.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, qa-fixtures |
+| bookings | `bookings.schedule.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.services.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
-| bookings | `bookings.services.upsert` | yes (invoke) | yes | yes | manager | AI: approval for money terms of an existing service, a visible new service, or changing a service's visibility; dry_run + idempotency | - | booking, qa-fixtures |
+| bookings | `bookings.services.upsert` | yes (invoke) | yes | yes | manager | AI: approval for money terms of an existing service, a visible new service, or changing a service's visibility; dry_run + idempotency | - | booking, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.staff.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, qa-fixtures |
+| bookings | `bookings.staff.upsert` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | booking, qa-fixtures, http:booking-lifecycle |
 | bookings | `bookings.start` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | booking |
 | business | `business.modules.list` | yes (`GET modules`) | yes | yes | viewer | - | - | app |
 | business | `business.profile.get` | yes (`GET profile`, `GET profile/contact-verification`) | yes | yes | viewer | - | - | http:business-profile, http:sedra-default-theme |
@@ -85,7 +85,7 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures, http:act-as-business |
 | catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
-| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:commercial-usage-limits, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:product-search, http:product-text-validate, http:production-metrics, http:sandbox-payments-real-business, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
+| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:commercial-usage-limits, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:product-search, http:product-text-validate, http:production-metrics, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
 | catalog | `catalog.products.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | app, mcp, http:production-metrics, http:tenant-isolation |
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures, http:living-workforce, http:variant-identifiers |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures, http:apple-fm-contract, http:commercial-usage-limits, http:production-metrics, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers |
@@ -230,15 +230,15 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | orders | `orders.customer_requests.list` | yes (invoke) | yes | yes | viewer | - | - | customer-accounts, http:customer-requests |
 | orders | `orders.customer_requests.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | customer-accounts, http:customer-requests |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
-| orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey |
-| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey, http:erp-inventory-movement |
-| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey, qa-fixtures, http:app-order-totals-paging, http:customer-requests, http:order-preparation, http:production-metrics, http:vendor-seat-isolation |
+| orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, http:storefront-checkout-e2e |
+| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey, http:erp-inventory-movement, http:storefront-checkout-e2e |
+| orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey, qa-fixtures, http:app-order-totals-paging, http:customer-requests, http:order-preparation, http:production-metrics, http:storefront-checkout-e2e, http:vendor-seat-isolation |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey, http:app-order-totals-paging, http:business-activity, http:customer-requests, http:living-workforce, http:order-preparation, http:production-metrics |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:order-preparation |
 | orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:living-workforce, http:order-preparation |
 | orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:living-workforce, http:order-preparation |
 | orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey, http:act-as-business, http:grouped-notifications, http:living-workforce, http:notification-archive, http:tenant-isolation-p0 |
-| orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
+| orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:storefront-checkout-e2e |
 | participation | `participation.apply` | yes (`POST marketplace/participations`) | yes | no (exempt) | owner | dry_run + idempotency | Joining a marketplace is a commercial commitment made by the owner in the Sedra app. | - |
 | participation | `participation.leave` | yes (`POST marketplace/participations/[id]/withdraw`) | yes | no (exempt) | owner | dry_run + idempotency | Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app. | - |
 | participation | `participation.list` | yes (`GET marketplace/participations`) | yes | yes | viewer | - | - | merchant-ai |
