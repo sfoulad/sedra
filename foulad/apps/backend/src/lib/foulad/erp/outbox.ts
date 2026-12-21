@@ -145,6 +145,8 @@ export type EnqueueInput = {
   meta?: Record<string, unknown> | null
   /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
   heldRow?: string
+  /** Record the fact as `skipped` with this reason, the exact ERP event kept in `meta.held_event` for release once ERP confirms its wire fields (amount-aware cancellation). */
+  hold?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
