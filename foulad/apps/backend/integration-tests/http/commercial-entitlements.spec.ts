@@ -119,6 +119,24 @@ medusaIntegrationTestRunner({
         expect((await run(owner(), "finance.expenses.list", {})).ok).toBe(true)
       })
 
+      it("entitlement policy: a plan without the features refuses NEW records but never plan-gates obligations, settlements or corrections", async () => {
+        const c = getContainer()
+        await newVersion("ce-lapsed", { erp_accounting: false, expenses: false, purchasing: false, banking: false, vat_reports: false })
+        await assignPlan(c, shop.tenant.id, "ce-lapsed")
+        const notInPlan = (r: any) => r.error?.details?.reason === "not_in_plan"
+        const bill = { event_id: "bill-ce-0001", date: "2026-12-01", supplier_id: "sup-1", lines: [{ sku: "A", qty: "1", price: "1.000" }] }
+        // New merchant-initiated records are refused with the not_in_plan envelope.
+        expect((await run(owner(), "finance.purchases.invoice", bill)).error).toMatchObject({ code: "forbidden", details: { reason: "not_in_plan", feature: "purchasing" } })
+        expect((await run(owner(), "finance.bank_accounts.upsert", { code: "BANK1", account_name: "Main", bank_name: "Bank" })).error).toMatchObject({ details: { reason: "not_in_plan", feature: "banking" } })
+        // Settlements and corrections are not plan-gated: whatever they answer, it is never not_in_plan.
+        expect(notInPlan(await run(owner(), "finance.purchases.pay", { event_id: "pay-ce-0001", date: "2026-12-02", purchase_event_id: "bill-ce-0001", amount: "1.000", paid_from: "bank" }))).toBe(false)
+        expect(notInPlan(await run(owner(), "finance.bank.clear", { date: "2026-12-02", event_ids: ["pay-ce-0001"] }))).toBe(false)
+        expect(notInPlan(await run(owner(), "finance.vat.close_period", { period_start: "2026-10-01", period_end: "2026-12-31", return_reference: "VAT-1" }))).toBe(false)
+        expect(notInPlan(await run(owner(), "finance.expenses.delete", { id: "exp_missing" }))).toBe(false)
+        // Reads stay open.
+        expect((await run(owner(), "finance.expenses.list", {})).ok).toBe(true)
+      })
+
       it("ERP accounting: no new ledger without it; an existing ledger is never cut off", async () => {
         const c = getContainer()
         const env = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" }
