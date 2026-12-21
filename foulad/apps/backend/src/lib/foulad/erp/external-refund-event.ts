@@ -28,7 +28,7 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
+export type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
 /** The percent rate of a line: Medusa's own tax lines when loaded, otherwise tax over net (2 decimals). */
 function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
@@ -42,7 +42,7 @@ function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
  * What was invoiced, line by line: items and delivery, net of discounts, with Core's own tax. A line without a positive net or
  * tax is not part of the basis. Returns `hasTaxData: false` when no line carries any tax figure.
  */
-function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
+export function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
   const lines: Basis[] = []
   let hasTaxData = false
   for (const i of order.items ?? []) {
