@@ -2,9 +2,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
-  ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
+  DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
+import { creditWithinInvoice } from "./external-refund-event"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
@@ -204,6 +205,20 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 
+/**
+ * Standalone refunds already credited to the order's invoice, and the earlier returns, from Core's own outbox (never failed or skipped rows).
+ * Used to hold a return or cancellation that would credit the invoice a second time (see creditWithinInvoice).
+ */
+async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string): Promise<boolean> {
+  const { rows } = await pg(c).raw(
+    `select type, event_id, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and event_id <> ?
+        and (type = 'order.returned' or (type = 'payment.refunded' and jsonb_exists(payload, 'invoice_ref')))`, [tenantId, order.id, excludeEventId])
+  const standaloneRefunded = rows.filter((r: any) => r.type === "payment.refunded").reduce((s: string, r: any) => addMoney(s, r.payload.amount), "0.000")
+  const earlierReturns = rows.filter((r: any) => r.type === "order.returned").map((r: any) => r.payload.lines ?? [])
+  const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
+  return !creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn }).ok
+}
+
 /** order.cancelled: a full credit note after the invoice. */
 export async function emitOrderCancelled(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
@@ -212,6 +227,7 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   if (!isGate(g)) return g
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone })
+  if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, null, cancelledEventId(order.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" }
   return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
 }
 
@@ -226,6 +242,8 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
   if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
+  // A return after standalone refunds that already credited the invoice must not credit it again: held here, never sent.
+  if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" }
   return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
 }
 

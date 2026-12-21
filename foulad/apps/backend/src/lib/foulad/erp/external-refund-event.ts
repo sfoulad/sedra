@@ -28,7 +28,7 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string }
+type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
 /** The percent rate of a line: Medusa's own tax lines when loaded, otherwise tax over net (2 decimals). */
 function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
@@ -51,14 +51,14 @@ function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData:
     const net = subMoney(dec(i.subtotal), discount)
     const tax = dec(i.tax_total)
     if (MathBN.gt(tax, 0) || (i.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), rate: rateOf(i.tax_lines, net, tax) })
+    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), rate: rateOf(i.tax_lines, net, tax), qty: Number(num(i.quantity)) })
   }
   for (const m of order.shipping_methods ?? []) {
     const gross0 = m.subtotal !== undefined && m.subtotal !== null ? dec(m.subtotal) : dec(m.amount)
     const net = subMoney(gross0, dec(m.discount_subtotal))
     const tax = dec(m.tax_total)
     if (MathBN.gt(tax, 0) || (m.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax) })
+    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax), qty: 1 })
   }
   return { lines: lines.filter((l) => compareMoney(l.gross, 0) > 0), hasTaxData }
 }
@@ -112,4 +112,28 @@ export function externalRefundViolation(ev: any): string | null {
   if (typeof x.confirmed_at !== "string" || Number.isNaN(Date.parse(x.confirmed_at))) return "external_refund.confirmed_at: ISO timestamp expected"
   if (!(CONFIRMATION_SOURCES as readonly string[]).includes(x.confirmation_source)) return "external_refund.confirmation_source: invalid"
   return null
+}
+
+
+export type CreditLine = { sku: string; qty: number }
+/** The gross value of returned lines at the invoice's own prices (a line's gross x qty / ordered qty, rounded per sku; never above the line). Delivery is never returned by lines. */
+export function returnedValue(order: any, lines: CreditLine[], deliverySku: string): string {
+  const { lines: basis } = basisOf(order, deliverySku)
+  const bySku = new Map<string, { gross: string; qty: number }>()
+  for (const l of basis) if (l.sku !== deliverySku) { const p = bySku.get(l.sku); bySku.set(l.sku, { gross: addMoney(p?.gross ?? 0, l.gross), qty: (p?.qty ?? 0) + l.qty }) }
+  return sumMoney(lines.map((r) => { const b = bySku.get(r.sku); if (!b || !(b.qty > 0)) return "0.000"; const q = Math.min(r.qty, b.qty); return roundMoney(MathBN.div(MathBN.mult(b.gross, q), b.qty)) }))
+}
+
+/**
+ * Never credit an order's invoice twice: standalone refunds (money-only credit notes) + returns + a cancellation must stay within the invoice total.
+ * `thisReturn` is the return being sent (null for a cancellation, which credits everything still returnable). A violation is held in Core
+ * (never sent: ERP would answer a permanent 422 refund_exceeds_invoice).
+ */
+export function creditWithinInvoice(order: any, deliverySku: string, c: { standaloneRefunded: string; earlierReturns: CreditLine[][]; thisReturn: CreditLine[] | null }): { ok: boolean; invoiced: string; credited: string } {
+  const { lines } = basisOf(order, deliverySku)
+  const invoiced = sumMoney(lines.map((l) => l.gross))
+  const returned = sumMoney(c.earlierReturns.map((r) => returnedValue(order, r, deliverySku)))
+  const mine = c.thisReturn ? returnedValue(order, c.thisReturn, deliverySku) : subMoney(invoiced, returned)
+  const credited = addMoney(addMoney(c.standaloneRefunded, returned), mine)
+  return { ok: compareMoney(credited, invoiced) <= 0, invoiced, credited }
 }

@@ -461,7 +461,7 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   }
   // An event ERP refuses with a machine code (a filed period, a repeated supplier invoice, a voucher already reconciled...) is held with
   // that code as its reason (a person decides; never retried).
-  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status)
+  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status, outcome.code)
   // ERP not ready (the site's migration has not run), any event type: not exhausted by the attempt cap, but bounded in time. The first
   // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
   if (outcome.reason === ERP_NOT_READY) {
@@ -570,8 +570,9 @@ async function reschedule(c: any, row: any, now: Date, attempts: number, reason:
   return result
 }
 
-async function deadLetter(c: any, row: any, reason: string, status: number | null): Promise<RowResult> {
-  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status })
+async function deadLetter(c: any, row: any, reason: string, status: number | null, code?: string): Promise<RowResult> {
+  // ERP's machine code (when it sent one) is on the reason (`http_422:<error>:<code>`) and in meta.erp_code for a person or a report to read.
+  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status, ...(code ? { meta: { ...(row.meta ?? {}), erp_code: code } } : {}) })
   await auditDeadLetter(c, { ...row, ...updated, last_error_reason: safeReason(reason) })
   return "dead_lettered"
 }
