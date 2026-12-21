@@ -224,3 +224,24 @@ export async function resolveNotificationActions(container: any, refs: string[])
     return 0
   }
 }
+
+/**
+ * Inverse of resolveNotificationActions for an approval released back to pending (nothing ran): the same
+ * notifications require action again. Best-effort: never fails the caller.
+ */
+export async function reopenNotificationActions(container: any, refs: string[]) {
+  const list = [...new Set(refs.filter(Boolean))]
+  if (!list.length) return 0
+  try {
+    const { APP_ACCESS_MODULE } = require("../../modules/app-access")
+    const access = container.resolve(APP_ACCESS_MODULE)
+    const rows = await access.listAppNotifications({ action_ref: list, requires_action: false }, { take: 5000, select: ["id", "action_resolved_at"] })
+    const resolvedRows = rows.filter((r: any) => r.action_resolved_at)
+    if (!resolvedRows.length) return 0
+    await access.updateAppNotifications(resolvedRows.map((r: any) => ({ id: r.id, requires_action: true, action_resolved_at: null })))
+    return resolvedRows.length
+  } catch (e: any) {
+    try { container.resolve("logger")?.warn?.(`[sedra] reopening notification actions failed: ${e?.message ?? e}`) } catch {}
+    return 0
+  }
+}
