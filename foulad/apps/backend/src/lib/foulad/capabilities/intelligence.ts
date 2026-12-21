@@ -13,7 +13,8 @@ import { getSite, publicSite } from "../website"
 import { availabilityView } from "../website-availability"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
-import { decimalsOf } from "../offline-payments"
+import { decimalsOf, isExternalRefund } from "../offline-payments"
+import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
 
 /**
@@ -215,6 +216,7 @@ defineCapability({
     const rows = await ctx.container.resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ tenant_id: ctx.tenantId, received_at: { $gte: r.from, $lt: r.to } }, { take: 5000 })
     const by = new Map<string, any>()
     for (const x of rows as any[]) {
+      if (isExternalRefund(x)) continue // provider-portal refunds are gateway money, not offline cash (see finance.reconciliation)
       const k = `${x.method}:${x.currency_code}`
       const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0 }
       const amt = Number(x.amount)
@@ -241,7 +243,9 @@ defineCapability({
   input: z.object({ from: iso.optional(), to: iso.optional(), limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(40).optional().describe("next_cursor from the previous page") }).strict(),
   handler: async (ctx, i) => {
     const to = i.to ? new Date(i.to) : new Date(), from = i.from ? new Date(i.from) : new Date(to.getTime() - 30 * 864e5)
-    return reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit, offset: offsetFrom(i) })
+    const out = await reconcile(ctx.container, ctx.tenantId!, { from, to, limit: i.limit, offset: offsetFrom(i) })
+    // Refunds recorded from the provider portal and not yet confirmed: no effect on the order until a person confirms them.
+    return { ...out, pending_external_refunds: await pendingExternalRefunds(ctx.container, ctx.tenantId!) }
   },
 })
 
