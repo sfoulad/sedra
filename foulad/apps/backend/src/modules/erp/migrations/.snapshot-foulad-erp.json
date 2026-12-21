@@ -1956,7 +1956,8 @@
             "supplier.upserted",
             "purchase.returned",
             "purchase.refunded",
-            "tax.registration_upserted"
+            "tax.registration_upserted",
+            "payment.reversed"
           ],
           "mappedType": "enum"
         },

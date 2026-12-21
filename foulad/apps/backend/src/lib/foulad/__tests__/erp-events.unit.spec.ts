@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import {
   DELIVERY_SKU, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildCustomerEvent, buildDepositEvent, buildInvoicedEvent, buildProductEvent, buildProfile, buildRefundedEvent,
-  buildReturnedEvent, buildSettledEvent, captureEventId, capturedEventId, capturesOf, contentHash, erpContractViolation, invoicedEventId, localDate, providerOf, roundMoney,
+  buildReturnedEvent, buildReversedEvent, buildSettledEvent, captureEventId, capturedEventId, capturesOf, contentHash, erpContractViolation, invoicedEventId, localDate, providerOf, roundMoney,
 } from "../erp/events"
 import { erpBusinessId } from "../erp/business"
 import { ERP_BUSINESS_ID_RE } from "../erp/client"
@@ -168,6 +168,38 @@ describe("credit notes, refunds, deposits", () => {
     expect(b.event.event_id).not.toBe(a.event.event_id)
     expect(buildRefundedEvent({ id: "r", amount: 0, created_at: "2026-12-06" }, "o", "bhd", {})).toEqual({ ok: false, reason: "invalid_amount" })
     expect(buildRefundedEvent({ id: "r", amount: 1, created_at: "2026-12-06" }, "o", "usd", {})).toEqual({ ok: false, reason: "unsupported_currency" })
+  })
+  it("payment.reversed (final contract): one event per reversal record, exact 3-decimal string, never above the receipt, no tenant in the event", () => {
+    const ctx = { orderId: "order_01ORD1", paymentRecordId: "payrec_01ORIG", originalEventId: "pay_pay_01PAY1:captured", originalAmount: "10.000", currency: "bhd" }
+    const mk = (over: any = {}, c: any = ctx) => buildReversedEvent({ id: "payrec_01REVA", amount: "10", created_at: "2026-12-06T21:30:00Z", reason: "Wrong order", ...over }, c, { timeZone: "Asia/Bahrain" }) as any
+    const a = mk()
+    expect(a.event).toEqual({
+      type: "payment.reversed", event_id: "rev_payrec_01REVA:reversed", order_id: "order_01ORD1", payment_id: "payrec_01ORIG", original_event_id: "pay_pay_01PAY1:captured",
+      reversal_reference: "payrec_01REVA", amount: "10.000", currency: "BHD", date: "2026-12-07", reason: "Wrong order", authorized_by_role: "owner",
+    })
+    expect(a.event.event_id.length).toBeLessThanOrEqual(90)
+    expect(erpContractViolation(a.event)).toBeNull()
+    expect(mk({ created_at: "2026-12-09T09:00:00Z", reason: "again" }).event.event_id).toBe(a.event.event_id)
+    expect(mk({ id: "payrec_01REVB" }).event.event_id).not.toBe(a.event.event_id)
+    expect(a.event.event_id.startsWith("ref_")).toBe(false)
+    expect(mk({ amount: "0.1" }).event.amount).toBe("0.100")
+    expect(mk({ amount: 4.995 }).event.amount).toBe("4.995")
+    expect(mk({ amount: "4.9951" })).toEqual({ ok: false, reason: "invalid_amount" })
+    expect(mk({ amount: "0.000" })).toEqual({ ok: false, reason: "invalid_amount" })
+    expect(mk({ amount: "10.001" })).toEqual({ ok: false, reason: "invalid_amount" }) // above the receipt
+    expect(mk({ reason: "  " })).toEqual({ ok: false, reason: "invalid_input" })
+    expect(mk({ reason: "x".repeat(300) }).event.reason).toHaveLength(140)
+    expect(mk({}, { ...ctx, currency: "usd" })).toEqual({ ok: false, reason: "unsupported_currency" })
+    // The contract mirror validates every field.
+    const v = a.event
+    expect(erpContractViolation({ ...v, amount: 10 })).toBe("amount: invalid")
+    expect(erpContractViolation({ ...v, tenant: "tenant_01T1" })).toBe("tenant: unknown field")
+    expect(erpContractViolation({ ...v, reason: " " })).toBe("reason: invalid")
+    expect(erpContractViolation({ ...v, authorized_by_role: "manager" })).toBe("authorized_by_role: owner")
+    expect(erpContractViolation({ ...v, original_event_id: "x" })).toBe("original_event_id: invalid")
+    expect(erpContractViolation({ ...v, currency: "USD" })).toBe("currency: BHD only")
+    expect(erpContractViolation({ ...v, date: "06/12/2026" })).toBe("date: ISO date expected")
+    expect(erpContractViolation({ ...v, event_id: `rev_${"p".repeat(78)}:reversed` })).toBe("event_id: at most 90 characters")
   })
   it("deposit.received carries the booking's customer or a walk-in key, and no order", () => {
     const d = buildDepositEvent({ id: "pay_d", currency_code: "bhd", amount: 3 }, {}, {}) as any
