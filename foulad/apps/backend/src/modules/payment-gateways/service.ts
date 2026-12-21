@@ -13,7 +13,8 @@ import { FouladError } from "../../lib/foulad/errors"
 import { assertNotRealSandbox, assertNotTestLive } from "../../lib/foulad/sandbox-only"
 import { assertLiveAmountWithinCap, auditLiveSession, liveBusinessAllowed } from "../../lib/foulad/live-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
-import { OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
+import { verifyExternalRefundKey } from "../../lib/foulad/external-refund-key"
+import { EXTERNAL_REFUND_KEY_PREFIX, OFFLINE_METHOD_IDS, assertCheckoutMethod } from "../../lib/foulad/offline-payments"
 import {
   PUBLIC_API, accountById, assertReturnUrl, credentialsOf, enabledAccount, lastReturn, liveAllowed, recordEvent, recordEventOnce, sessionEvents, sessionOf, tenantName, tenantOfSession,
 } from "../../lib/foulad/gateway-runtime"
@@ -156,6 +157,20 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
 
     async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentOutput> {
       const data: any = input.data ?? {}
+      const amount0 = num(input.amount)
+      // A refund the merchant already completed at the provider's own portal (payments.refund_record_external) is only
+      // RECORDED here: the provider is never contacted and no credentials are read. The marker is an HMAC the server
+      // signs for (tenant, provider, provider refund reference, payment). A key that carries the marker prefix but does
+      // not verify is refused before anything else happens (no provider call, nothing recorded); keys without the
+      // prefix are ordinary refunds.
+      const externalKey = (input.context as any)?.idempotency_key
+      if (typeof externalKey === "string" && externalKey.startsWith(EXTERNAL_REFUND_KEY_PREFIX)) {
+        if (!verifyExternalRefundKey(externalKey, { tenantId: data.tenant_id, paymentRef: data.reference })) {
+          throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "The external refund marker is not valid", "invalid_external_refund_marker")
+        }
+        if (!(amount0 > 0) || amount0 - Number(data.amount) > 0.0005) throw fail("Invalid refund amount")
+        return { data: { ...data, refunds: [...(data.refunds ?? []), { ref: null, key: externalKey, amount: amount0, status: "recorded_externally", at: new Date().toISOString() }] } }
+      }
       const { c, account, creds } = await this.ctxFor(data)
       const amount = num(input.amount)
       if (!(amount > 0) || amount - Number(data.amount) > 0.0005) throw fail("Invalid refund amount")

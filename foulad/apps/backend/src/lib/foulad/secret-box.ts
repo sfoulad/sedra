@@ -61,5 +61,16 @@ export function open(box: string, keyId: string, aad: string): Record<string, st
   return JSON.parse(Buffer.concat([d.update(Buffer.from(ct, "base64")), d.final()]).toString("utf8"))
 }
 
+/**
+ * Purpose-bound HMAC keys derived from the sealing keys (current first, then rotation keys), for server-side markers
+ * that must be unforgeable by callers. The raw key never leaves this module and a derived key is never logged or returned.
+ * Empty when no key is configured (production without SEDRA_SECRETS_KEY): callers must fail closed.
+ */
+export function derivedKeys(purpose: string): Buffer[] {
+  const { current, all } = keys()
+  const ordered = [...(current ? [current] : []), ...[...all.values()].filter((k) => k !== current)]
+  return ordered.map((k) => crypto.createHmac("sha256", k.key).update(`sedra:derive:${purpose}`).digest())
+}
+
 /** A short one-way fingerprint so owners can tell which credential is stored without revealing any of it. */
 export const fingerprintOf = (v: string) => crypto.createHash("sha256").update(v).digest("hex").slice(0, 8)
