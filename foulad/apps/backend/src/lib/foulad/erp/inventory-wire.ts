@@ -15,13 +15,15 @@
  */
 export type ErpInventoryType = "inventory.adjusted" | "inventory.counted" | "inventory.written_off" | "inventory.reversed"
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
+/** Distinct hold reason of a movement the ERP has no event for (sale, return, unmapped cases): never releasable. */
+export const HELD_NO_EVENT = "erp_no_event_for_movement"
 
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 
 export type WireMapping =
   | { mapped: true; type: ErpInventoryType; payload: Record<string, unknown> }
-  | { mapped: false; reason: "sale_uses_order_fulfilled" | "return_uses_order_returned" | "sku_missing" | "source_ref_invalid" | "event_id_invalid" | "count_level_unknown" | "zero_quantity" }
+  | { mapped: false; reason: "sale_uses_order_fulfilled" | "return_uses_order_returned" | "sku_missing" | "source_ref_invalid" | "event_id_invalid" | "count_level_unknown" | "zero_quantity" | "effective_at_missing" }
 
 const ADJUST_REASON: Record<string, { plus: string; minus: string }> = {
   correction: { plus: "correction", minus: "correction" },
@@ -34,8 +36,9 @@ export function erpInventoryEvent(m: { movement_id: string; type: string; reason
   if (m.type === "return" && !m.reverses) return { mapped: false, reason: "return_uses_order_returned" }
   if (!ID_RE.test(m.movement_id)) return { mapped: false, reason: "event_id_invalid" }
   if (!SHORT_RE.test(String(m.source_ref))) return { mapped: false, reason: "source_ref_invalid" }
-  const effective_at = m.effective_at ? new Date(m.effective_at).toISOString() : undefined
-  const head = { event_id: m.movement_id, source_ref: m.source_ref, ...(effective_at ? { effective_at } : {}) }
+  const stamp = m.effective_at ? new Date(m.effective_at) : null
+  if (!stamp || Number.isNaN(stamp.getTime())) return { mapped: false, reason: "effective_at_missing" }   // the ERP requires it: a payload without it would be a permanent 422
+  const head = { event_id: m.movement_id, source_ref: m.source_ref, effective_at: stamp.toISOString() }
   if (m.reverses) {
     // A reversal of a sale (a Delivery Note or invoice stock posting) is not an inventory document in the ERP: left held.
     if (m.type === "sale") return { mapped: false, reason: "sale_uses_order_fulfilled" }
@@ -54,4 +57,37 @@ export function erpInventoryEvent(m: { movement_id: string; type: string; reason
   }
   const r = ADJUST_REASON[m.reason]
   return { mapped: true, type: "inventory.adjusted", payload: { type: "inventory.adjusted", ...head, sku: m.sku, quantity: q, reason: r ? (q > 0 ? r.plus : r.minus) : "other" } }
+}
+
+
+/* ---- the held row of a movement: complete payload or an explicit "not releasable" mark (never a stub) ---- */
+
+export type LedgerMovement = Parameters<typeof erpInventoryEvent>[0]
+export type HeldInventoryRow =
+  | { releasable: true; type: ErpInventoryType; payload: Record<string, unknown>; last_error_reason: typeof HELD_NOT_DEPLOYED; unmapped: null }
+  | { releasable: false; type: null; payload: null; last_error_reason: typeof HELD_NO_EVENT; unmapped: string }
+
+/** What a movement's held outbox row must carry. Pure and deterministic: the same ledger row always gives the same result. */
+export function heldInventoryRow(m: LedgerMovement): HeldInventoryRow {
+  const w = erpInventoryEvent(m)
+  return w.mapped
+    ? { releasable: true, type: w.type, payload: w.payload, last_error_reason: HELD_NOT_DEPLOYED, unmapped: null }
+    : { releasable: false, type: null, payload: null, last_error_reason: HELD_NO_EVENT, unmapped: w.reason }
+}
+
+/**
+ * Rebuild helper for rows held earlier with a stub payload ({event_id,type,source_id,held}) or the old `wire_unconfirmed` reason.
+ * Pure and idempotent; never runs by itself. Given the stored outbox row and its ledger movement it returns the patch to apply
+ * (payload, type, last_error_reason, meta flags), or null when the row is already exactly right (so a second pass is a no-op).
+ * Rows that are not `held`, or whose event_id is not the movement id, are never touched (null).
+ */
+export function rebuildHeldInventoryPatch(row: { event_id: string; status: string; type?: string; payload?: unknown; last_error_reason?: string | null; meta?: Record<string, any> | null }, m: LedgerMovement) {
+  if (row.status !== "held" || row.event_id !== m.movement_id) return null
+  const h = heldInventoryRow(m)
+  const meta = { ...(row.meta ?? {}), provisional_wire: false, releasable: h.releasable, unmapped: h.unmapped }
+  const patch = h.releasable
+    ? { type: h.type, payload: h.payload, last_error_reason: h.last_error_reason, meta }
+    : { type: row.type, payload: row.payload ?? null, last_error_reason: h.last_error_reason, meta: { ...meta, provisional_wire: true } }
+  const same = JSON.stringify([patch.type, patch.payload, patch.last_error_reason, patch.meta]) === JSON.stringify([row.type, row.payload ?? null, row.last_error_reason ?? null, row.meta ?? null])
+  return same ? null : patch
 }
