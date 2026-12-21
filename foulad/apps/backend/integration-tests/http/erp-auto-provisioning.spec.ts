@@ -276,6 +276,48 @@ medusaIntegrationTestRunner({
         expect((await erpSetupStatus(c(), t.A.tenant.id, ON)).state).toBe("setting_up")
       })
 
+      it("the provisioner's Retry-After raises the capacity pause as a bounded lower bound and never lowers it", async () => {
+        const cases: [string, number | undefined, number][] = [
+          // [reason, hint, expected pause in ms]
+          ["business_limit_reached", 2 * 3_600_000, 2 * 3_600_000],
+          ["business_limit_reached", 60_000, 30 * 60_000],
+          ["business_limit_reached", undefined, 30 * 60_000],
+          ["business_limit_reached", 7 * 864e5, 3 * 3_600_000],
+          ["rate_limited", 25 * 60_000, 25 * 60_000],
+          ["rate_limited", 5_000, 10 * 60_000],
+          ["rate_limited", 1e15, 3 * 3_600_000],
+          ["rate_limited", Number.NaN, 10 * 60_000],
+        ]
+        const row = await erp().createErpBusinesses({ tenant_id: t.A.tenant.id, erp_business_id: `sb${t.A.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`, state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+        await tenants().updateTenants({ id: t.A.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
+        for (const [reason, hint, pause] of cases) {
+          resetProvisionCapacityBlock()
+          await erp().updateErpBusinesses({ id: row.id, state: "requested", provision_attempts: 0, provision_next_at: null, last_error_reason: null })
+          const now = new Date()
+          const deps = { entitlement: ENTITLED, start: async () => ({ kind: "capacity", reason, status: reason === "rate_limited" ? 429 : 409, ...(hint === undefined ? {} : { retry_after_ms: hint }) } as any) }
+          const r = await provisionPass(c(), { env: ON, config: CFG, deps, now, startsPerPass: 5, clock: () => 0 })
+          expect(r).toMatchObject({ capacity: 1, capacity_blocked: reason })
+          const after = await erp().retrieveErpBusiness(row.id)
+          // Not failed, attempts untouched; the pause is recorded on the row (and restored after a restart).
+          expect(after).toMatchObject({ state: "requested", provision_attempts: 0, last_error_reason: `provision:${reason}` })
+          expect(new Date(after.provision_next_at).getTime()).toBe(now.getTime() + pause)
+        }
+      })
+
+      it("a capacity hint counts from the answer: time the pass already ran is added, and the 3 hour cap still holds", async () => {
+        const row = await erp().createErpBusinesses({ tenant_id: t.A.tenant.id, erp_business_id: `sb${t.A.tenant.id.replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(30, "0").slice(0, 30)}`, state: "requested", requested_at: new Date(), state_changed_at: new Date(), books_start_at: new Date() })
+        await tenants().updateTenants({ id: t.A.tenant.id, settings: { demo_data: false, onboarding: { country: "bh" }, erp_profile: { cr_number: "123456-1", address_line1: "Road 1", city: "Manama" } } })
+        for (const [hint, pause] of [[3_600_000, 3_600_000 + 45_000], [3 * 3_600_000, 3 * 3_600_000]] as const) {
+          resetProvisionCapacityBlock()
+          await erp().updateErpBusinesses({ id: row.id, state: "requested", provision_attempts: 0, provision_next_at: null, last_error_reason: null })
+          let real = 0
+          const deps = { entitlement: ENTITLED, start: async () => { real += 45_000; return { kind: "capacity", reason: "business_limit_reached", status: 429, retry_after_ms: hint } as any } }
+          const now = new Date()
+          await provisionPass(c(), { env: ON, config: CFG, deps, now, startsPerPass: 5, clock: () => real })
+          expect(new Date((await erp().retrieveErpBusiness(row.id)).provision_next_at).getTime()).toBe(now.getTime() + pause)
+        }
+      })
+
       /* ------------------------------------------------------------------ pre-ledger rule */
 
       const orderOf = async (x: any) => {
