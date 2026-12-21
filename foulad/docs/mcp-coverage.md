@@ -23,7 +23,7 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:qa-approvals-isolation |
+| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:qa-approvals-isolation |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.assign` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
@@ -220,8 +220,8 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | office | `office.personalisation.get` | yes (`GET office/personalisation`) | yes | yes | viewer | - | - | http:workspace-office-readiness |
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.activity` | yes (`GET activity`) | yes | yes | manager | - | - | - |
-| operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core |
-| operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
+| operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core, http:approval-uncertain-visibility |
+| operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:business-activity, http:living-workforce, http:order-preparation |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey, http:business-activity, http:customer-requests |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, qa-fixtures, refund-proposals, http:erp-inventory-movement |
@@ -253,7 +253,7 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey, qa-fixtures, refund-proposals, http:act-as-business, http:business-activity, http:self-permissions |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments, refund-proposals, http:act-as-business |
-| payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments, refund-proposals |
+| payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments, refund-proposals, http:approval-uncertain-visibility |
 | payments | `payments.reverse` | yes (invoke) | yes | proposal | viewer + payments.reverse (default owner) | AI: approval, runs as the approving person | - | offline-payments, http:self-permissions |
 | payments | `payments.summary` | yes (`GET payments/summary`) | yes | yes | manager | - | - | payments |
 | platform | `platform.capabilities` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |

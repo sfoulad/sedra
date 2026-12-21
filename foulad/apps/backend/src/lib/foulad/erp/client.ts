@@ -126,6 +126,17 @@ export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): Readonly
 /** ERP is up but the site's accounting migration has not finished (503 `migration_not_ready`): a deploy gate, not a refusal. Retried with backoff under the same event id, bounded in time (ERP_NOT_READY_CAP_MS). */
 export const ERP_NOT_READY = "erp_not_ready"
 
+/**
+ * ERP holds a tax-sensitive posting whose date has no known VAT registration status (503 with code `tax_registration_unknown` or
+ * `tax_registration_required`; contract: sedra-internal-contracts issue 39). Nothing was posted. It is a hold, never a refusal: the
+ * event waits under the same event id until a registration record covers its date, and is never read as "not registered".
+ */
+export const ERP_REGISTRATION_HOLD_CODES = ["tax_registration_unknown", "tax_registration_required"] as const
+export const ERP_REGISTRATION_HOLD_PREFIX = "registration_hold:"
+export const registrationHoldReason = (code: string) => `${ERP_REGISTRATION_HOLD_PREFIX}${code}`
+export const isRegistrationHoldReason = (reason: unknown): reason is string => typeof reason === "string" && reason.startsWith(ERP_REGISTRATION_HOLD_PREFIX)
+export const registrationHoldCodeOf = (reason: string) => reason.slice(ERP_REGISTRATION_HOLD_PREFIX.length)
+
 /** The dead-letter reason of a permanent refusal: ERP's machine code is appended when it sent one. */
 export const permanentReason = (outcome: { reason: string; code?: string }) => (outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
 
@@ -155,6 +166,8 @@ export function classifyResponse(status: number, body: any): ErpOutcome {
   }
   // ERP's readiness gate answers 503 with code `migration_not_ready` for every event type. Nothing was posted; it is never a 422.
   if (status === 503 && m?.code === "migration_not_ready") return { kind: "retryable", reason: ERP_NOT_READY, status }
+  const holdCode = status === 503 && typeof m?.code === "string" ? (ERP_REGISTRATION_HOLD_CODES as readonly string[]).find((x) => x === m.code) : undefined
+  if (holdCode) return { kind: "retryable", reason: registrationHoldReason(holdCode), status }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
   // 423: the business is suspended; the suspension ends, so the event waits (bounded by the attempt cap, then a person retries it).
   if (status === 408 || status === 423 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }

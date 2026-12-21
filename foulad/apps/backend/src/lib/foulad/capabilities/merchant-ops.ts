@@ -57,13 +57,21 @@ defineCapability({
     q: z.string().max(100).optional(),
     /** all | business (business and both) | retail (retail and both) | business_only | retail_only | both_only. */
     kind: z.enum(KIND_FILTERS).default("all"),
-    /** activity (default) | name | created | company. */
-    sort: z.enum(CUSTOMER_SORTS).optional(),
+    /**
+     * Legacy field, kept exactly as released (free text, 30 characters) so no existing client breaks. A value that is one of
+     * activity | name | created | company orders the list; any other value is ignored (activity order), as it always was.
+     * New clients use order_by.
+     */
+    sort: z.string().max(30).optional(),
+    /** activity (default) | name | created | company. An unknown value is refused (invalid_sort). Wins over sort. */
+    order_by: z.enum(CUSTOMER_SORTS).optional(),
     limit: z.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
   }).strict(),
   handler: async (ctx, i) => {
     assertAssistantLookup(ctx.actor, i.q, CUSTOMER_LOOKUP)
-    return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, i))
+    const { order_by, ...rest } = i
+    const legacy = (CUSTOMER_SORTS as readonly string[]).includes(String(i.sort)) ? i.sort : undefined
+    return mask(ctx, await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, { ...rest, sort: order_by ?? legacy }))
   },
 })
 
