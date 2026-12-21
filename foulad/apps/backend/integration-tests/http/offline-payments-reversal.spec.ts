@@ -169,8 +169,9 @@ medusaIntegrationTestRunner({
         const before = (await records(order)).length
         const r = await run(ownerA(), A.tenant.id, "payments.reverse", { record_id: id, reason: "Reverse after a refund" })
         expect(r.ok).toBe(false)
-        // Medusa's own refusal surfaces unshaped (no details.reason): invalid_input with its message.
-        expect(r.error).toMatchObject({ code: "invalid_input", message: expect.stringMatching(/cannot refund more than/) })
+        // reversePayment checks the refundable remainder itself (before any refund is made) and refuses with a shaped conflict.
+        expect(r.error).toMatchObject({ code: "conflict" })
+        expect(reason(r)).toBe("exceeds_refundable")
         expect((await records(order)).length).toBe(before)
         expect((await records(order)).find((x) => x.id === id).reversed).toBeNull()
         await sleep(300)
