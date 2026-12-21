@@ -1,0 +1,78 @@
+import { buildRefundedEvent, erpContractViolation } from "../erp/events"
+import { refundTaxLines } from "../erp/external-refund-event"
+
+const info = { provider: "benefit", provider_refund_reference: "BNF-RF-1001", confirmed_at: "2026-12-20T09:00:00.000Z", confirmation_source: "person_confirmed" as const }
+// Net 10.000 + 10% = 11.000 (widget), net 5.000 + 10% = 5.500 (gadget), delivery net 1.000 + 10% = 1.100: invoice total 17.600 BHD.
+const order = () => ({
+  id: "order_01ABC",
+  items: [
+    { id: "i1", quantity: 2, variant_sku: "SYN-WIDGET", subtotal: 10, discount_subtotal: 0, tax_total: 1, tax_lines: [{ rate: 10 }] },
+    { id: "i2", quantity: 1, variant_sku: "SYN-GADGET", subtotal: 5, discount_subtotal: 0, tax_total: 0.5, tax_lines: [{ rate: 10 }] },
+  ],
+  shipping_methods: [{ amount: 1, subtotal: 1, discount_subtotal: 0, tax_total: 0.1, tax_lines: [{ rate: 10 }] }],
+})
+const sum = (l: any[]) => l.reduce((s, x) => s + Math.round(Number(x.taxable_amount) * 1000) + Math.round(Number(x.tax_amount) * 1000), 0)
+
+describe("payment.refunded for refunds recorded outside Sedra", () => {
+  it("is unchanged without the external option (gateway and offline refunds)", () => {
+    const r = buildRefundedEvent({ id: "refund_1", amount: "4", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", {}) as any
+    expect(Object.keys(r.event).sort()).toEqual(["amount", "date", "event_id", "order_id", "type"])
+  })
+
+  it("carries invoice_ref, tax_lines and external_refund, passes Core's contract mirror, and keeps the deterministic id", () => {
+    const r = buildRefundedEvent({ id: "refund_1", amount: "17.600", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { order: order(), info } }) as any
+    expect(r.ok).toBe(true)
+    expect(r.event).toMatchObject({ event_id: "ref_refund_1:refunded", invoice_ref: "ord_order_01ABC:invoiced", amount: 17.6, external_refund: info })
+    expect(r.event.tax_lines).toEqual([
+      { sku: "SYN-WIDGET", rate: "10.00", taxable_amount: "10.000", tax_amount: "1.000" },
+      { sku: "SYN-GADGET", rate: "10.00", taxable_amount: "5.000", tax_amount: "0.500" },
+      { sku: "SEDRA-DELIVERY", rate: "10.00", taxable_amount: "1.000", tax_amount: "0.100" },
+    ])
+    expect(erpContractViolation(r.event)).toBeNull()
+  })
+
+  it("splits a partial refund proportionally with exact decimal strings that add up to the refund", () => {
+    const r = refundTaxLines(order(), "4.400", "SEDRA-DELIVERY") as any // a quarter of 17.600
+    expect(r.tax_lines).toEqual([
+      { sku: "SYN-WIDGET", rate: "10.00", taxable_amount: "2.500", tax_amount: "0.250" },
+      { sku: "SYN-GADGET", rate: "10.00", taxable_amount: "1.250", tax_amount: "0.125" },
+      { sku: "SEDRA-DELIVERY", rate: "10.00", taxable_amount: "0.250", tax_amount: "0.025" },
+    ])
+    expect(sum(r.tax_lines)).toBe(4400)
+  })
+
+  it("puts the rounding difference of an uneven BHD 3-decimal split on the largest line, never losing a fil", () => {
+    for (const amount of ["1.000", "0.001", "5.555", "7.777", "13.337", "17.599"]) {
+      const r = refundTaxLines(order(), amount, "SEDRA-DELIVERY") as any
+      expect(r.ok).toBe(true)
+      expect(sum(r.tax_lines)).toBe(Math.round(Number(amount) * 1000))
+      for (const l of r.tax_lines) {
+        expect(l.taxable_amount).toMatch(/^\d+\.\d{3}$/)
+        expect(l.tax_amount).toMatch(/^\d+\.\d{3}$/)
+      }
+    }
+  })
+
+  it("emits an explicit empty list when the order has no tax data, and refuses a refund above the invoice", () => {
+    const none = { id: "o", items: [{ id: "i", quantity: 1, variant_sku: "A", subtotal: 5, discount_subtotal: 0, tax_total: 0 }], shipping_methods: [] }
+    expect((refundTaxLines(none, "2.000", "SEDRA-DELIVERY") as any).tax_lines).toEqual([])
+    const ev = buildRefundedEvent({ id: "refund_2", amount: "2", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { order: none, info } }) as any
+    expect(ev.event.tax_lines).toEqual([])
+    expect(erpContractViolation(ev.event)).toBeNull()
+    expect(refundTaxLines(order(), "17.601", "SEDRA-DELIVERY")).toEqual({ ok: false, reason: "invalid_amount" })
+    expect(buildRefundedEvent({ id: "refund_3", amount: "20", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { order: order(), info } })).toEqual({ ok: false, reason: "invalid_amount" })
+  })
+
+  it("derives the rate when Medusa tax lines are not loaded, and honours discounts", () => {
+    const o = { id: "o", items: [{ id: "i", quantity: 1, variant_sku: "A", subtotal: 10, discount_subtotal: 2, tax_total: 0.8 }], shipping_methods: [] }
+    expect((refundTaxLines(o, "8.800", "SEDRA-DELIVERY") as any).tax_lines).toEqual([{ sku: "A", rate: "10.00", taxable_amount: "8.000", tax_amount: "0.800" }])
+  })
+
+  it("the mirror refuses partial or malformed enrichment", () => {
+    const ev: any = (buildRefundedEvent({ id: "refund_1", amount: "4.4", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { order: order(), info } }) as any).event
+    expect(erpContractViolation({ ...ev, invoice_ref: undefined })).toMatch(/come together/)
+    expect(erpContractViolation({ ...ev, tax_lines: [{ ...ev.tax_lines[0], tax_amount: 0.25 }] })).toMatch(/tax_amount/)
+    expect(erpContractViolation({ ...ev, external_refund: { ...info, confirmation_source: "guess" } })).toMatch(/confirmation_source/)
+    expect(erpContractViolation({ ...ev, external_refund: { ...info, provider: "stripe" } })).toMatch(/provider/)
+  })
+})

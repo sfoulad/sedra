@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 319 merchant capabilities; 280 available to AI (55 only as approvals or proposals); 39 people only.
+Totals: 321 merchant capabilities; 282 available to AI (57 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -149,7 +149,7 @@ Totals: 319 merchant capabilities; 280 available to AI (55 only as approvals or 
 | finance | `finance.quotations.pdf` | yes (`GET finance/quotations/[id]/pdf`) | yes | yes | operator | - | Assistants read the download link; the PDF download route itself needs manager or owner. | - |
 | finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
 | finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
-| finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai, http:app-order-totals-paging, http:vendor-seat-isolation |
+| finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai, http:app-order-totals-paging, http:external-refund-record, http:vendor-seat-isolation |
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai, http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.vat.close_period` | yes (`POST finance/vat/periods`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | http:commercial-entitlements, http:living-workforce |
@@ -254,7 +254,9 @@ Totals: 319 merchant capabilities; 280 available to AI (55 only as approvals or 
 | payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey, qa-fixtures, refund-proposals, http:act-as-business, http:business-activity, http:offline-payments-reversal, http:self-permissions |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments, refund-proposals, http:act-as-business, http:offline-payments-reversal |
+| payments | `payments.refund_external_confirm` | yes (invoke) | yes | proposal | viewer + payments.refund_external_confirm (default owner) | AI: approval, runs as the approving person | - | http:external-refund-record |
 | payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments, refund-proposals, http:approval-uncertain-visibility, http:offline-payments-reversal |
+| payments | `payments.refund_record_external` | yes (invoke) | yes | proposal | viewer + payments.refund_record_external (default manager) | AI: approval, runs as the approving person | - | http:external-refund-record |
 | payments | `payments.reverse` | yes (invoke) | yes | proposal | viewer + payments.reverse (default owner) | AI: approval, runs as the approving person | - | offline-payments, http:offline-payments-reversal, http:self-permissions |
 | payments | `payments.summary` | yes (`GET payments/summary`) | yes | yes | manager | - | - | payments |
 | platform | `platform.capabilities` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |

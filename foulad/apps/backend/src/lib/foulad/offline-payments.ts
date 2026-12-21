@@ -36,10 +36,14 @@ export type OfflineMethod = keyof typeof OFFLINE_METHODS
 export const OFFLINE_METHOD_IDS = Object.keys(OFFLINE_METHODS) as OfflineMethod[]
 
 type C = any
-const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
+export const svc = (c: C) => c.resolve(MERCHANT_PAYMENTS_MODULE)
 export const decimalsOf = currencyDecimals
-const round = (n: number, cur: string) => Number(n.toFixed(decimalsOf(cur)))
-const EPS = 0.0005
+/** Idempotency-key prefix of a refund only RECORDED against a gateway payment (never sent to the provider). */
+export const EXTERNAL_REFUND_KEY_PREFIX = "external_refund:"
+/** Refund records of money returned at the provider's own portal (external_refund_*): not offline cash, kept apart in offline sums. */
+export const isExternalRefund = (r: any) => typeof r?.source === "string" && r.source.startsWith("external_")
+export const round = (n: number, cur: string) => Number(n.toFixed(decimalsOf(cur)))
+export const EPS = 0.0005
 
 /* ---------------------------------------------------------------- merchant configuration */
 
@@ -139,7 +143,7 @@ export async function assertCheckoutMethod(c: C, tenantId: string, method: strin
 /* ---------------------------------------------------------------- targets (order or reservation) */
 
 export type Target = { type: "order" | "booking"; id: string }
-type OrderPayment = { id: string; provider_id: string; amount: number; captured: number; refunded: number; canceled: boolean; method: string | null; refund_list: Array<{ amount: number; key: string | null }> }
+export type OrderPayment = { id: string; provider_id: string; amount: number; captured: number; refunded: number; canceled: boolean; method: string | null; refund_list: Array<{ amount: number; key: string | null }> }
 /** Refunded total without the refund made under `key` (a retry replays that refund; it must not count twice against the remaining). */
 const refundedWithout = (p: OrderPayment, key: string | null) => (key ? p.refund_list.reduce((t, r) => (r.key === key ? t : t + r.amount), 0) : p.refunded)
 
@@ -176,7 +180,7 @@ async function ledger(c: C, tenantId: string, target: Target) {
 function orderBalance(o: any, rec: any[]) {
   const target: Target = { type: "order", id: o.id }
   const reversed = rec.filter((r: any) => r.kind === "reversal").reduce((s: number, r: any) => s + Number(r.amount), 0)
-  const offlineRefunds = rec.filter((r: any) => r.kind === "refund").reduce((s: number, r: any) => s + Number(r.amount), 0)
+  const offlineRefunds = rec.filter((r: any) => r.kind === "refund" && !isExternalRefund(r)).reduce((s: number, r: any) => s + Number(r.amount), 0)
   const pays = paymentsOf(o)
   const cur = o.currency_code
   // Medusa's order summary: current total (after refunds, which lower the order value), money captured,
@@ -213,7 +217,7 @@ export async function orderPaymentSummaries(ctx: any, ids: string[]) {
 export async function balanceOf(ctx: any, target: Target) {
   const c = ctx.container
   const rec = await ledger(c, ctx.tenantId, target)
-  const offlineRefunds = rec.filter((r: any) => r.kind === "refund").reduce((s: number, r: any) => s + Number(r.amount), 0)
+  const offlineRefunds = rec.filter((r: any) => r.kind === "refund" && !isExternalRefund(r)).reduce((s: number, r: any) => s + Number(r.amount), 0)
   if (target.type === "order") return { ...orderBalance(await orderOf(ctx, target.id), rec), booking: undefined }
   const [b] = await c.resolve(BOOKING_MODULE).listBookings({ id: target.id, tenant_id: ctx.tenantId }, { take: 1 })
   if (!b) throw new FouladError("not_found", "Reservation not found in this business")
@@ -265,7 +269,9 @@ export function recordView(r: any, byId: Map<string, any> = new Map()) {
   return {
     id: r.id, target_type: r.target_type, target_id: r.target_id, kind: r.kind, method: r.method, method_label: (OFFLINE_METHODS as any)[r.method]?.label ?? null,
     amount: Number(r.amount), currency_code: r.currency_code, received_at: r.received_at, reference: r.reference, note: r.note,
-    source: "manual", verification: "manually_recorded",
+    source: isExternalRefund(r) ? "external_refund" : "manual",
+    verification: r.source === "external_pending" ? "pending_reconciliation" : r.source === "external_verified" ? "provider_verified" : r.source === "external_confirmed" ? "person_confirmed" : "manually_recorded",
+    ...(isExternalRefund(r) ? { status: r.source === "external_pending" ? "pending_reconciliation" : "recorded", provider: r.method, provider_refund_reference: r.reference } : {}),
     recorded_by: { id: r.recorded_by, name: r.recorded_by_name }, recorded_at: r.created_at,
     confirmed: r.confirmed_at ? { by: r.confirmed_by, at: r.confirmed_at } : null,
     reverses_id: r.reverses_id, reversed: r.reversed_by_id ? { record_id: r.reversed_by_id, by: rev?.recorded_by ?? null, by_name: rev?.recorded_by_name ?? null, at: rev?.created_at ?? null, reason: rev?.note ?? null } : null,
@@ -282,7 +288,7 @@ export const recordsView = (rows: any[]) => {
 
 const locks = new Map<string, Promise<unknown>>()
 /** Serializes money changes per order or reservation (single shared-mode instance). */
-async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = locks.get(key) ?? Promise.resolve()
   const run = prev.catch(() => undefined).then(fn)
   locks.set(key, run)
@@ -298,7 +304,7 @@ export function assertAmount(amount: number, cur: string) {
   if (!hasAtMostDecimals(amount, d)) throw new FouladError("invalid_input", `At most ${d} decimals for ${cur.toUpperCase()}`, { reason: "too_many_decimals" })
 }
 
-async function actorName(c: C, actor: any) {
+export async function actorName(c: C, actor: any) {
   if (actor.type !== "user") return actor.name ?? null
   const [u] = await c.resolve(Modules.USER).listUsers({ id: actor.id }, { take: 1 }).catch(() => [])
   return [u?.first_name, u?.last_name].filter(Boolean).join(" ") || u?.email || null

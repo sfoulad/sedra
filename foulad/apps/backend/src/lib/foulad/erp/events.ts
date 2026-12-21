@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
+import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
@@ -88,7 +89,8 @@ export type InvoicedCore = { currency: string; vat_registered: boolean; item_sub
 export type CapturedEvent = { type: "payment.captured"; event_id: string; order_id: string; date: string; amount: number; provider: ErpProvider }
 export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
 export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
-export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number }
+/** Refunds recorded outside Sedra add invoice_ref, tax_lines and external_refund (external-refund-event.ts); every other refund keeps the five base fields. */
+export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number } & Partial<ExternalRefundEnrichment>
 /**
  * FINAL contract (contracts issue 39). A reversal cancels the receipt only: ERP posts a NEW reversing entry dated `date` (Dr receivable or
  * advance, Cr bank or cash for `amount`); the original documents are never amended; the invoice is outstanding again; the order value is
@@ -340,12 +342,21 @@ export function buildReversedEvent(
   }
 }
 
-/** payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide). */
-export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string }): Built<RefundedEvent> {
+/**
+ * payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide).
+ * With `opts.external` (a refund recorded outside Sedra and confirmed) the event also carries invoice_ref, tax_lines (the
+ * refund's exact-decimal share of the invoice) and external_refund, so ERP can issue the credit note; without it the event is
+ * exactly what it always was.
+ */
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo } }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
   const amount = roundMoney(refund.amount, BHD)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
-  return { ok: true, event: { type: "payment.refunded", event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }, core: undefined }
+  const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
+  if (!opts.external) return { ok: true, event: base, core: undefined }
+  const split = refundTaxLines(opts.external.order, amount.toFixed(3), DELIVERY_SKU)
+  if (!split.ok) return { ok: false, reason: split.reason }
+  return { ok: true, event: { ...base, invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines, external_refund: opts.external.info }, core: undefined }
 }
 
 /** payout.settled: the provider paid its net into the bank. `reference` is the provider's own settlement or batch id. */
@@ -534,7 +545,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   "order.cancelled": ["type", "event_id", "order_id", "date"],
-  "payment.refunded": ["type", "event_id", "order_id", "date", "amount"],
+  "payment.refunded": ["type", "event_id", "order_id", "date", "amount", "invoice_ref", "tax_lines", "external_refund"],
   // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
   "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
   "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
@@ -632,7 +643,7 @@ export function erpContractViolation(ev: any): string | null {
       if (!money(ev.amount)) return "amount: invalid"
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
       return null
-    case "payment.refunded": return money(ev.amount) ? null : "amount: invalid"
+    case "payment.refunded": return (money(ev.amount) ? null : "amount: invalid") ?? externalRefundViolation(ev)
     case "payment.reversed":
       if (ev.event_id.length > 90) return "event_id: at most 90 characters"
       for (const f of ["payment_id", "original_event_id", "reversal_reference"]) if (typeof ev[f] !== "string" || !ID_RE.test(ev[f])) return `${f}: invalid`
@@ -767,6 +778,8 @@ export function erpContractViolation(ev: any): string | null {
 
 /* ------------------------------------------------------------------ source field lists */
 
+/** ORDER_FIELDS plus Medusa's tax lines (rates): read only for refunds recorded outside Sedra. */
+export const REFUND_TAX_ORDER_FIELDS_EXTRA = ["items.tax_lines.rate", "shipping_methods.tax_lines.rate"]
 export const ORDER_FIELDS = [
   "id", "currency_code", "created_at", "canceled_at", "customer_id", "sales_channel_id", "total", "metadata",
   "customer.first_name", "customer.last_name",
