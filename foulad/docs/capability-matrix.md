@@ -198,11 +198,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-324 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+326 capabilities are registered (2 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 234 | 26 | 46 |
+| (no module gate) | 236 | 26 | 48 |
 | (platform administration) | 2 | 0 | 0 |
 | commerce.physical | 49 | 0 | 8 |
 | devices.vending | 3 | 0 | 0 |
@@ -211,7 +211,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-911 route files under `src/api`. Counts by prefix first; the full list follows.
+915 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -219,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 349 |
+| `/foulad/app` | 351 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -229,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 349 |
+| `/sedra/app` | 351 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
