@@ -406,7 +406,9 @@ describe("ERP refusal codes and readiness", () => {
     expect(reject("some_new_code")).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code: "some_new_code" })
     expect(permanentReason(reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
     expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
-    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
+    // Contracts issue 39: the machine code is kept whatever `error` says (the reason stays as it was).
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).toMatchObject({ reason: "http_422:invalid", code: "x_code" })
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "Free text" })).not.toHaveProperty("code")
   })
   it("503 migration_not_ready is retryable as erp_not_ready for every event type; a plain 503 stays http_503; a 422 with that code is a permanent rejection", () => {
     for (const t of ["expense.recorded", "order.invoiced", "payment.captured", "supplier.upserted"]) {

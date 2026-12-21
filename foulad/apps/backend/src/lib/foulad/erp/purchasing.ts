@@ -37,7 +37,7 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
-export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
+export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid", "payment.reversed"]
 
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
 export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[] }
@@ -408,7 +408,7 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
 
 /* ------------------------------------------------------------------ status */
 
-const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : null)
+const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : typeof n === "string" && /^\d{1,9}(\.\d{1,3})?$/.test(n) ? Number(n).toFixed(3) : null)
 
 function summaryOf(row: any) {
   const p = row.payload ?? {}
