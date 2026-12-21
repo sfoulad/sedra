@@ -1,6 +1,7 @@
 // Per-package entitlement matrix (journey 2). Reuses LAUNCH_PACKAGES (the seeded commercial plan versions), the lifecycle
 // fixtures and the real entitlementsOf / assertFeature / assertWithinLimit / planAllowsErp. No plan data is defined here
 // except two synthetic versions for the "erp_accounting unset" and "erp_accounting false" cases.
+jest.mock("../scope", () => ({ TenantScope: {} }))
 jest.mock("../plans", () => ({ resolvePlan: jest.fn() }))
 jest.mock("../erp/business", () => ({ erpBusinessOf: jest.fn() }))
 import { LAUNCH_PACKAGES } from "../../../migration-scripts/seed-commercial-packages"
