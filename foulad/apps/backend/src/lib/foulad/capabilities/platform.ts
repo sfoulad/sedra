@@ -126,7 +126,7 @@ defineCapability({
     if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return []
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}) }))
+    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, execution: r.result?.execution ?? null, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}) }))
   },
 })
 
@@ -142,7 +142,7 @@ defineCapability({
   handler: async (ctx, input) => {
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, status: ["failed", "denied"] }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, status: r.status, error: r.error, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel }))
+    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, status: r.status, error: r.error, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, approval_id: r.result_summary?.approval_id ?? null }))
   },
 })
 
@@ -158,7 +158,7 @@ defineCapability({
   handler: async (ctx, input) => {
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, ...(input.actor_id ? { actor_id: input.actor_id } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error }))
+    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error, approval_id: r.result_summary?.approval_id ?? null }))
   },
 })
 
