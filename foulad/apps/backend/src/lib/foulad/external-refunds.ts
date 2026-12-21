@@ -1,7 +1,7 @@
-import crypto from "crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { FouladError } from "./errors"
+import { buildExternalRefundKey, verifyExternalRefundKey } from "./external-refund-key"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf } from "./gateway-runtime"
 import {
@@ -26,8 +26,6 @@ export const EXTERNAL_PROVIDERS = ["benefit", "tap", "credimax"] as const
 export type ExternalProvider = (typeof EXTERNAL_PROVIDERS)[number]
 
 const keyOf = (provider: string, reference: string) => `extref:${provider}:${reference}`
-const medusaKey = (tenantId: string, provider: string, reference: string) =>
-  `${EXTERNAL_REFUND_KEY_PREFIX}${crypto.createHash("sha256").update(`${tenantId}:${provider}:${reference}`).digest("hex").slice(0, 40)}`
 const providerOfPayment = (p: OrderPayment) => /^pp_(tap|credimax|benefit)(-sandbox)?_sedra$/.exec(p.provider_id)?.[1] ?? null
 
 /** Pending external refunds of an order reserve their amount per payment. */
@@ -36,12 +34,13 @@ async function pendingRows(c: any, tenantId: string, orderId?: string) {
 }
 
 /** Reads the provider's own record of the refund. verified | mismatch (provider says otherwise) | unverifiable (cannot be asked). */
-export async function verifyWithGateway(gw: any, lookup: () => Promise<{ creds: Record<string, string>; mode: any }>, providerRef: string, reference: string, amount: number): Promise<{ result: "verified" | "mismatch" | "unverifiable"; detail?: string }> {
+export async function verifyWithGateway(gw: any, lookup: () => Promise<{ creds: Record<string, string>; mode: any }>, providerRef: string, reference: string, amount: number, currency?: string): Promise<{ result: "verified" | "mismatch" | "unverifiable"; detail?: string }> {
   if (!gw?.fetchRefund) return { result: "unverifiable", detail: "provider_lookup_not_available" }
   try {
     const { creds, mode } = await lookup()
     const r: any = await gw.fetchRefund(creds, mode, providerRef, reference)
-    if (r?.status === "refunded" && r.amount != null && Math.abs(Number(r.amount) - amount) < EPS) return { result: "verified" }
+    const sameCurrency = !currency || !r?.currency || String(r.currency).toUpperCase() === currency.toUpperCase()
+    if (r?.status === "refunded" && r.amount != null && Math.abs(Number(r.amount) - amount) < EPS && sameCurrency) return { result: "verified" }
     if ((r?.status === "refunded" && r.amount != null) || r?.status === "failed") return { result: "mismatch", detail: `provider_reports_${r.status}` }
     return { result: "unverifiable", detail: "provider_status_unknown" }
   } catch (e: any) {
@@ -49,14 +48,14 @@ export async function verifyWithGateway(gw: any, lookup: () => Promise<{ creds: 
   }
 }
 
-export async function verifyAtProvider(c: any, tenantId: string, payment: any, reference: string, amount: number) {
+export async function verifyAtProvider(c: any, tenantId: string, payment: any, reference: string, amount: number, currency?: string) {
   const d = payment?.data ?? {}
   if (!d.account_id || !d.provider_ref) return { result: "unverifiable" as const, detail: "provider_lookup_not_available" }
   return verifyWithGateway(gatewayOf(d.gateway), async () => {
     const a = await accountById(c, d.account_id)
     if (a.tenant_id !== tenantId) throw new Error("account_not_in_business")
     return { creds: credentialsOf(a), mode: a.mode }
-  }, d.provider_ref, reference, amount)
+  }, d.provider_ref, reference, amount, currency)
 }
 
 async function paymentRows(c: any, ids: string[]) {
@@ -88,7 +87,7 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
     const pay = mine.find((p: OrderPayment) => refundable(p, pending) >= i.amount - EPS)
     if (!pay) throw new FouladError("conflict", "The refund is more than what is still refundable on the payment (captured minus all refunds, including pending ones)", { reason: "exceeds_refundable" })
     const [full] = await paymentRows(c, [pay.id])
-    const check = await verifyAtProvider(c, ctx.tenantId, full, reference, i.amount)
+    const check = await verifyAtProvider(c, ctx.tenantId, full, reference, i.amount, i.currency_code)
     if (check.result === "mismatch") throw new FouladError("conflict", "The provider reports a different refund for this reference", { reason: "provider_mismatch", detail: check.detail })
     const row = await svc(c).createPaymentRecords({
       tenant_id: ctx.tenantId, target_type: "order", target_id: i.order_id, kind: "refund", method: i.provider, amount: i.amount, currency_code: b.currency_code,
@@ -118,7 +117,11 @@ async function apply(ctx: any, row: any, source: "external_verified" | "external
   const pay = b.payments.find((p: OrderPayment) => p.id === row.medusa_payment_id && !p.canceled)
   const others = (await pendingRows(c, ctx.tenantId, row.target_id)).filter((x: any) => x.id !== row.id)
   if (!pay || refundable(pay, others) < Number(row.amount) - EPS) throw new FouladError("conflict", "The refund is more than what is still refundable on the payment", { reason: "exceeds_refundable", record_id: row.id })
-  const key = medusaKey(ctx.tenantId, row.method, row.reference)
+  // The record-only key is signed (HMAC) and bound to the payment session reference: the gateway provider verifies it.
+  const [payRow] = await paymentRows(c, [pay.id])
+  const paymentRef = String(payRow?.data?.reference ?? "")
+  if (!paymentRef) throw new FouladError("conflict", "The payment has no gateway session to record against", { reason: "payment_not_gateway", record_id: row.id })
+  const key = buildExternalRefundKey({ tenantId: ctx.tenantId, provider: row.method, reference: row.reference, paymentRef })
   await refundPaymentWorkflow(c).run({ input: { payment_id: pay.id, amount: Number(row.amount), created_by: ctx.actor.id, idempotency_key: key, note: `External ${row.method} refund ${row.reference}`.slice(0, 500) } as any })
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from refund where payment_id = ? and idempotency_key = ? and deleted_at is null limit 1`, [pay.id, key])
   const u = await svc(c).updatePaymentRecords({ id: row.id, source, note: row.note, confirmed_at: new Date(), confirmed_by: ctx.actor.id, medusa_refund_id: rows[0]?.id ?? null })
@@ -137,8 +140,12 @@ export async function pendingExternalRefunds(c: any, tenantId: string) {
  */
 export async function externalRefundOfMedusaRefund(c: any, tenantId: string, paymentId: string, refund: { id: string; idempotency_key?: string | null }) {
   if (!refund.idempotency_key?.startsWith(EXTERNAL_REFUND_KEY_PREFIX)) return null
+  // A prefix without a valid signature is an ordinary refund (a caller can send any idempotency_key): never external.
+  const [payRow] = await paymentRows(c, [paymentId])
+  const signed = verifyExternalRefundKey(refund.idempotency_key, { tenantId, paymentRef: payRow?.data?.reference })
+  if (!signed) return null
   const rows = await svc(c).listPaymentRecords({ tenant_id: tenantId, kind: "refund", medusa_payment_id: paymentId }, { take: 500 })
-  const row = rows.find((r: any) => r.medusa_refund_id === refund.id) ?? rows.find((r: any) => r.reference && medusaKey(tenantId, r.method, r.reference) === refund.idempotency_key)
+  const row = rows.find((r: any) => r.medusa_refund_id === refund.id) ?? rows.find((r: any) => r.reference === signed.reference && r.method === signed.provider)
   if (!row) return { found: false as const }
   const confirmed = row.source === "external_verified" || row.source === "external_confirmed"
   return {

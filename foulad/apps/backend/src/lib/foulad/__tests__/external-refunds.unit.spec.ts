@@ -23,4 +23,9 @@ describe("external refund verification at the provider (read only)", () => {
     expect((await verifyWithGateway(gw, async () => { throw new Error("account_not_in_business") }, "c", "r", 4)).result).toBe("unverifiable")
     expect(gw.fetchRefund).not.toHaveBeenCalled()
   })
+  it("a refund the provider reports in another currency is a mismatch", async () => {
+    const gw = { fetchRefund: async () => ({ status: "refunded", amount: 4, currency: "USD" }) }
+    expect((await verifyWithGateway(gw, lookup, "c", "r", 4, "BHD")).result).toBe("mismatch")
+    expect((await verifyWithGateway(gw, lookup, "c", "r", 4, "usd")).result).toBe("verified")
+  })
 })

@@ -1,6 +1,6 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
@@ -35,14 +35,14 @@ medusaIntegrationTestRunner({
         return result as any
       }
       /** A captured BENEFIT payment (10.000 BHD) through the real payment tables, linked to the order. */
-      const captured = async (orderId: string, id: string, providerId = "pp_benefit_sedra", amount = 10) => {
+      const captured = async (orderId: string, id: string, providerId = "pp_benefit_sedra", amount = 10, tenant: any = t.A) => {
         const paymentSvc: any = c().resolve(Modules.PAYMENT)
         const link: any = c().resolve(ContainerRegistrationKeys.LINK)
         const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount }])
         await link.create({ [Modules.ORDER]: { order_id: orderId }, [Modules.PAYMENT]: { payment_collection_id: pc.id } })
         const raw = JSON.stringify({ value: String(amount), precision: 20 })
         await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at) values (?, 'bhd', ?, ?::jsonb, ?, '{}', '{}', 'authorized', ?, now(), now())`, [`payses_${id}`, amount, raw, providerId, pc.id])
-        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values (?, ?, ?::jsonb, 'bhd', ?, ?::jsonb, ?, ?, now(), now(), now())`, [id, amount, raw, providerId, JSON.stringify({ gateway: "benefit", amount }), pc.id, `payses_${id}`])
+        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values (?, ?, ?::jsonb, 'bhd', ?, ?::jsonb, ?, ?, now(), now(), now())`, [id, amount, raw, providerId, JSON.stringify({ gateway: "benefit", amount, tenant_id: tenant.tenant.id, reference: `sess_${id}` }), pc.id, `payses_${id}`])
         await pg().raw(`insert into capture (id, amount, raw_amount, payment_id, created_by, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_x', now(), now())`, [`capt_${id}`, amount, raw, id])
       }
       const refunds = async (paymentId: string) => (await pg().raw(`select id, amount::float as amount, idempotency_key, status from refund where payment_id = ? and deleted_at is null`, [paymentId])).rows
@@ -179,6 +179,19 @@ medusaIntegrationTestRunner({
         expect((await refunds("pay_ext_2")).filter((x: any) => x.idempotency_key)).toHaveLength(0)
       })
 
+      it("a caller-supplied external_refund: key without the server signature is an ordinary refund: never record-only, the provider path runs", async () => {
+        const o = await order(t.A)
+        await captured(o.id, "pay_ext_7")
+        // What POST /admin/payments/:id/refund runs for a platform admin that sends its own idempotency_key.
+        for (const forged of ["external_refund:deadbeef", `external_refund:benefit:BNF-RF-9001:${"0".repeat(64)}`]) {
+          await expect(refundPaymentWorkflow(c()).run({ input: { payment_id: "pay_ext_7", amount: 4, created_by: "user_admin", idempotency_key: forged } as any })).rejects.toBeTruthy()
+          // The provider was asked (no payment account behind this fixture, so it refuses): nothing is recorded as externally refunded.
+          const { rows: p } = await pg().raw(`select data from payment where id = 'pay_ext_7'`)
+          expect(p[0].data.refunds ?? []).toHaveLength(0)
+          expect(await refunds("pay_ext_7")).toHaveLength(0)
+        }
+      })
+
       it("is tenant scoped, people-approved and refuses amounts or decimals it cannot hold", async () => {
         const o = await order(t.A)
         await captured(o.id, "pay_ext_3")
@@ -192,7 +205,7 @@ medusaIntegrationTestRunner({
         expect((await run(t.A, "payments.refund_record_external", body(o.id, { provider_refund_reference: "BNF-RF-3004", amount: 1.2345 }))).error?.details?.reason).toBe("too_many_decimals")
         // The same reference in the other business is its own record (unique per business).
         const o4 = await order(t.B)
-        await captured(o4.id, "pay_ext_4")
+        await captured(o4.id, "pay_ext_4", "pp_benefit_sedra", 10, t.B)
         expect((await run(t.B, "payments.refund_record_external", body(o4.id, { provider_refund_reference: "BNF-RF-1001" }))).status).toBe("success")
       })
     })
