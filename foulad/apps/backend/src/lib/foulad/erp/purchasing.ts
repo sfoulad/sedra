@@ -17,7 +17,7 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set", "vat.payment_recorded"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
@@ -34,6 +34,7 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "cost_center.upserted": { prefix: "cc", suffix: "upserted" },
   "asset.acquired": { prefix: "asset", suffix: "acquired" },
   "budget.set": { prefix: "bud", suffix: "set" },
+  "vat.payment_recorded": { prefix: "vatp", suffix: "recorded" },
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
@@ -135,6 +136,8 @@ export type BankAccountInput = { code: string; account_name: string; bank_name: 
 export type StatementLineInput = { date: string; description?: string; reference?: string; deposit?: string | number; withdrawal?: string | number }
 export type StatementInput = { bank_account_code: string; lines: StatementLineInput[] }
 export type VatCloseInput = { period_start: string; period_end: string; return_reference: string }
+/** A payment of a filed VAT return to the tax authority (`pay`) or a refund received from it (`refund`); the period and reference name the return filed with vat.period_closed. */
+export type VatPaymentInput = { date: string; direction: "pay" | "refund"; amount: string | number; period_start: string; period_end: string; return_reference: string; paid_from?: "bank" | "cash"; reference?: string }
 
 export type CostCenterInput = { code: string; name_en: string; parent_code?: string }
 export type AssetInput = { date: string; name: string; category: string; cost: string | number; salvage_value?: string | number; useful_life_months: number; paid_from?: "bank" | "cash"; cost_center?: string }
@@ -174,6 +177,16 @@ export function buildVatCloseEvent(eventId: string, i: VatCloseInput) {
   return check({ type: "vat.period_closed", event_id: eventId, period_start: i.period_start, period_end: i.period_end, return_reference: i.return_reference }, false)
 }
 
+/** The payment is dated after the end of the period it settles (ERP: 422 vat_payment_date); the return is the one filed with vat.period_closed. */
+export function buildVatPaymentEvent(eventId: string, i: VatPaymentInput) {
+  if (!realDate(i.period_start) || !realDate(i.period_end)) throw unprocessable("period: start and end ISO dates")
+  if (realDate(i.date) && realDate(i.period_end) && i.date <= i.period_end) throw new FouladError("unprocessable", "A VAT payment is dated after the end of the period it settles", { reason: "vat_payment_date" })
+  return check({
+    type: "vat.payment_recorded", event_id: eventId, date: i.date, direction: i.direction, amount: decimalOf(i.amount, "amount"), period_start: i.period_start, period_end: i.period_end,
+    return_reference: i.return_reference, paid_from: i.paid_from ?? "bank", ...optional({ reference: i.reference }),
+  })
+}
+
 const svc = (c: any) => c.resolve(ERP_MODULE)
 
 /** JSON with sorted object keys, so equal requests hash equal whatever the key order. */
@@ -188,7 +201,8 @@ function keyOf(ctx: Ctx) {
 /** The bill a payment is for must be this business's own purchase.invoiced event and not a dead letter. */
 async function billOf(c: any, tenantId: string, eventId: unknown) {
   const row = typeof eventId === "string" ? await findByEventId(c, eventId) : null
-  if (!row || row.tenant_id !== tenantId || row.type !== "purchase.invoiced") throw new FouladError("not_found", "No supplier bill with this event id in this business", { reason: "bill_not_found" })
+  // An opening payable (opening.payable, captured with the opening balances) is paid like any supplier bill: ERP takes its event id as purchase_event_id.
+  if (!row || row.tenant_id !== tenantId || (row.type !== "purchase.invoiced" && row.type !== "opening.payable")) throw new FouladError("not_found", "No supplier bill with this event id in this business", { reason: "bill_not_found" })
   if (row.status === "failed_permanent") throw new FouladError("conflict", "That supplier bill was refused by accounting; fix and re-record it first", { reason: "bill_failed" })
   return row
 }
@@ -272,6 +286,14 @@ export async function closedPeriodOverlapping(c: any, tenantId: string, start: s
   return (rows[0] as { event_id: string; period_start: string; period_end: string } | undefined) ?? null
 }
 
+/** The live (not failed) vat.period_closed of this business for exactly these dates and this return reference, or null. */
+export async function filedReturnEvent(c: any, tenantId: string, start: string, end: string, reference: string) {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select event_id from foulad_erp_outbox where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'period_start' = ? and payload->>'period_end' = ? and payload->>'return_reference' = ? order by created_at asc limit 1`, [tenantId, start, end, reference])
+  return (rows[0]?.event_id as string | undefined) ?? null
+}
+
 type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
@@ -315,6 +337,12 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
       dep.push(found)
     }
     return { type: kind, event: ev, dependsOn: dep }
+  }
+  if (kind === "vat.payment_recorded") {
+    const ev = buildVatPaymentEvent(eventId, input)
+    const filed = await filedReturnEvent(ctx.container, ctx.tenantId!, String(ev.period_start), String(ev.period_end), String(ev.return_reference))
+    if (!filed) throw new FouladError("unprocessable", "No VAT return filed for exactly this period and reference: close the period first (finance.vat.close_period)", { reason: "vat_period_not_filed" })
+    return { type: kind, event: ev, dependsOn: [filed] }
   }
   if (kind === "bank_account.upserted") return { type: kind, event: buildBankAccountEvent(eventId, input), dependsOn: [] }
   if (kind === "bank.statement_imported") {
@@ -423,6 +451,7 @@ function summaryOf(row: any) {
   if (row.type === "budget.set") return { category: p.category ?? null, year: p.year ?? null, amount: moneyStr(p.amount), cost_center: p.cost_center ?? null }
   if (row.type === "bank_account.upserted") return { code: p.code ?? null, account_name: p.account_name ?? null, bank_name: p.bank_name ?? null, is_default: p.is_default ?? null }
   if (row.type === "bank.statement_imported") return { bank_account_code: p.bank_account_code ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
+  if (row.type === "vat.payment_recorded") return { date: p.date ?? null, direction: p.direction ?? null, amount: moneyStr(p.amount), period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null, paid_from: p.paid_from ?? null }
   if (row.type === "vat.period_closed") return { period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null }
   return { date: p.date ?? null, items: Array.isArray(p.items) ? p.items.length : 0 }
 }

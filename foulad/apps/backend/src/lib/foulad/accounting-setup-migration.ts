@@ -3,7 +3,7 @@ import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { accountingSetupWritesEnabled, setAccountingSetup, validDate, validFiscalYearStart } from "./accounting-setup"
-import { captureOpeningBalances, OpeningSetInput, sendOpeningReceivables } from "./accounting-setup-opening"
+import { captureOpeningBalances, OpeningSetInput, sendOpeningLedger, sendOpeningReceivables } from "./accounting-setup-opening"
 import { erpAutoProvisionEnabled, isErpTestBusiness, type ErpActor } from "./erp/outbox"
 
 /**
@@ -21,8 +21,9 @@ import { erpAutoProvisionEnabled, isErpTestBusiness, type ErpActor } from "./erp
 export const MigrationPlan = z.object({
   fiscal_year_start: z.string().max(5).optional(),
   books_start_date: z.string().max(10).optional(),
-  opening: OpeningSetInput.omit({ send_receivables: true }).optional(),
+  opening: OpeningSetInput.omit({ send_receivables: true, send_ledger_balances: true }).optional(),
   send_receivables: z.boolean().optional(),
+  send_ledger_balances: z.boolean().optional(),
 }).strict()
 export type MigrationPlanInput = z.infer<typeof MigrationPlan>
 
@@ -53,7 +54,7 @@ export async function runAccountingSetupMigration(c: any, input: { tenantId: str
   if (apply && !writesEnabled) throw new FouladError("conflict", "Accounting setup writes are not enabled", { reason: "accounting_setup_writes_disabled" })
   const dry = !apply
   const steps: Record<string, unknown> = {}
-  const counts = { settings_changed: 0, lines_created: 0, lines_existing: 0, lines_held: 0, receivables_sent: 0 }
+  const counts = { settings_changed: 0, lines_created: 0, lines_existing: 0, lines_held: 0, receivables_sent: 0, ledger_balances_sent: 0 }
   const needWrites = <T>(fn: () => Promise<T>) => (writesEnabled ? fn() : Promise.resolve(null))
   if (plan.fiscal_year_start !== undefined || plan.books_start_date !== undefined) {
     const r = await needWrites(() => setAccountingSetup(c, input.tenantId, { ...(plan.fiscal_year_start ? { fiscal_year_start: plan.fiscal_year_start } : {}), ...(plan.books_start_date ? { books_start_date: plan.books_start_date } : {}) }, { dry_run: dry }, env))
@@ -61,7 +62,7 @@ export async function runAccountingSetupMigration(c: any, input: { tenantId: str
     if (r?.changed) counts.settings_changed = 1
   }
   if (plan.opening) {
-    const r = await needWrites(() => captureOpeningBalances(c, input.tenantId, { ...plan.opening!, send_receivables: false }, input.actor, { dry_run: dry, books_start_date: plan.books_start_date ?? null }, env))
+    const r = await needWrites(() => captureOpeningBalances(c, input.tenantId, { ...plan.opening!, send_receivables: false, send_ledger_balances: false }, input.actor, { dry_run: dry, books_start_date: plan.books_start_date ?? null }, env))
     steps.opening_balances = r ?? { skipped: "accounting_setup_writes_disabled" }
     if (r) {
       counts.lines_created = dry ? r.would_create : r.created
@@ -73,6 +74,11 @@ export async function runAccountingSetupMigration(c: any, input: { tenantId: str
     const r = await sendOpeningReceivables(c, input.tenantId, input.actor, { dry_run: dry }, env)
     steps.send_receivables = r
     counts.receivables_sent = dry ? r.would_send : r.sent
+  }
+  if (plan.send_ledger_balances) {
+    const r = await sendOpeningLedger(c, input.tenantId, input.actor, { dry_run: dry }, env)
+    steps.send_ledger_balances = r
+    counts.ledger_balances_sent = dry ? r.would_send : r.sent
   }
   return { dry_run: dry, tenant_id: input.tenantId, plan_digest: digest, writes_enabled: writesEnabled, counts, steps, next: dry ? "Review the counts, then run again with the plan_digest as confirm to apply." : "Applied. Running again with the same plan changes nothing." }
 }

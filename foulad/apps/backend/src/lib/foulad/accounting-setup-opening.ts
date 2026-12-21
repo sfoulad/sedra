@@ -5,15 +5,18 @@ import { FouladError } from "./errors"
 import { accountingSetupWritesEnabled, booksStartDateOf, openingAsOfFor, validDate } from "./accounting-setup"
 import { erpBusinessOf } from "./erp/business"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { localDate } from "./erp/events"
+import { erpContractViolation, localDate } from "./erp/events"
 import { importOpeningReceivables, openingEventId } from "./erp/opening"
-import { findByEventId, type ErpActor } from "./erp/outbox"
+import { enqueueErpEvent, erpEligible, findByEventId, type ErpActor } from "./erp/outbox"
+import { latestSupplierEvent } from "./erp/purchasing"
 
 /**
  * Opening balances beyond receivables (docs/contracts/accounting-setup-readiness.md). Core captures what the merchant states the
  * books start with, validates it and keeps it as a record (model foulad_erp_opening_balance). It sends to ERP ONLY what the
- * deployed contract has an event for: `opening.receivable`, which is per order (it needs an order_id). Every other kind, and a
- * receivable without an order reference, is `held` with a reason code: no ERP event is invented, nothing is sent for them.
+ * deployed contract has an event for: `opening.receivable` (per order, needs an order_id), `opening.payable` (per supplier bill, needs
+ * a supplier_id and the bill number as the reference) and `opening.balance` (ONE event for all bank and cash lines, balanced by Opening
+ * Balance Equity). Every other kind, and a receivable without an order or a payable without a supplier, is `held` with a reason
+ * code: no ERP event is invented, nothing is sent for them.
  *
  * Money is an exact string with 3 decimals (BHD), parsed to integer fils (BigInt): no floating point anywhere in the checks. A
  * set must balance: debits equal credits (assets and supplier advances are debits; payables and customer advances are credits;
@@ -26,10 +29,11 @@ export type Side = "debit" | "credit"
 const KIND_SIDE: Record<Exclude<OpeningKind, "opening_equity">, Side> = { receivable: "debit", bank: "debit", cash: "debit", inventory: "debit", fixed_asset: "debit", supplier_advance: "debit", payable: "credit", customer_advance: "credit" }
 
 /** Closed list of refusal and hold reasons (details.reason / held_reason). */
-export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected", "duplicate_receivable", "opening_line_immutable"] as const
+export const OPENING_REASONS = ["opening_balances_unbalanced", "opening_balance_conflict", "duplicate_line", "invalid_amount", "invalid_as_of", "equity_side_required", "side_not_allowed", "order_id_only_for_receivable", "accounting_setup_writes_disabled", "erp_event_not_available", "erp_requires_order_reference", "order_not_pre_ledger", "amount_differs_from_order", "erp_not_active", "books_not_started", "opening_set_already_captured", "opening_balances_locked", "books_start_required", "as_of_not_books_start", "tax_registration_unknown", "tax_registration_required", "period_closed", "erp_rejected", "duplicate_receivable", "opening_line_immutable", "erp_requires_supplier_reference", "supplier_fields_only_for_payable", "invalid_bill_reference", "invalid_due_date"] as const
 export type OpeningReason = (typeof OPENING_REASONS)[number]
 const refuse = (code: "conflict" | "invalid_input" | "unprocessable", message: string, reason: OpeningReason, extra: Record<string, unknown> = {}) => new FouladError(code, message, { reason, ...extra })
 
+const SUPPLIER_ID_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const AMOUNT_RE = /^\d{1,12}\.\d{3}$/
 export function toFils(amount: unknown): bigint | null {
   if (typeof amount !== "string" || !AMOUNT_RE.test(amount)) return null
@@ -48,14 +52,23 @@ export const OpeningLineInput = z.object({
   amount: z.string().max(20),
   side: z.enum(["debit", "credit"]).optional(),
   order_id: z.string().trim().min(8).max(96).optional(),
+  /** Payables only: the supplier of the bill (the reference is its bill number), its name and the due date. */
+  supplier_id: z.string().trim().regex(SUPPLIER_ID_RE).optional(),
+  supplier_name: z.string().trim().min(1).max(140).regex(/^[^\u0000-\u001f]+$/).optional(),
+  due_date: z.string().max(10).optional(),
 }).strict()
-export const OpeningSetInput = z.object({ as_of: z.string().max(10), lines: z.array(OpeningLineInput).min(1).max(200), send_receivables: z.boolean().optional() }).strict()
+export const OpeningSetInput = z.object({ as_of: z.string().max(10), lines: z.array(OpeningLineInput).min(1).max(200), send_receivables: z.boolean().optional(), send_ledger_balances: z.boolean().optional() }).strict()
 export type OpeningSet = z.infer<typeof OpeningSetInput>
 
-export const openingLineId = (tenantId: string, kind: string, reference: string, asOf: string) =>
-  "ob_" + crypto.createHash("sha256").update([tenantId, kind, reference.trim().toLowerCase(), asOf].join("\u0000"), "utf8").digest("hex").slice(0, 32)
+/** `qualifier` (a payable's supplier id) is part of the key only when given, so every earlier line id is unchanged. */
+export const openingLineId = (tenantId: string, kind: string, reference: string, asOf: string, qualifier?: string | null) =>
+  "ob_" + crypto.createHash("sha256").update([tenantId, kind, reference.trim().toLowerCase(), asOf, ...(qualifier ? [qualifier.trim().toLowerCase()] : [])].join("\u0000"), "utf8").digest("hex").slice(0, 32)
 
-export type PreparedLine = { line_id: string; kind: OpeningKind; side: Side; reference: string; as_of: string; amount: string; fils: bigint; order_id: string | null; status: "captured" | "held"; held_reason: OpeningReason | null }
+/** ERP event ids: one opening.payable per line, one opening.balance per business and date (a repeat is a no-op at the outbox and at ERP). */
+export const openingPayableEventId = (lineId: string) => `${lineId}:payable`
+export const openingBalanceEventId = (tenantId: string, asOf: string) => "ob_" + crypto.createHash("sha256").update([tenantId, asOf, "balance"].join("\u0000"), "utf8").digest("hex").slice(0, 32) + ":balance"
+
+export type PreparedLine = { line_id: string; kind: OpeningKind; side: Side; reference: string; as_of: string; amount: string; fils: bigint; order_id: string | null; supplier_id: string | null; supplier_name: string | null; due_date: string | null; status: "captured" | "held"; held_reason: OpeningReason | null }
 export type Balance = { debits: string; credits: string; difference: string; balanced: boolean; suggested_equity: { side: Side; amount: string } | null }
 
 /** Pure: validates a set and returns its lines with their ERP state, or throws a refusal. No I/O. */
@@ -82,13 +95,16 @@ export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: stri
       if (orders.has(l.order_id)) throw refuse("unprocessable", `lines[${i}] repeats the order of an earlier line: one opening receivable per order`, "duplicate_receivable", { index: i, order_id: l.order_id })
       orders.add(l.order_id)
     }
-    const line_id = openingLineId(tenantId, l.kind, l.reference, set.as_of)
+    if ((l.supplier_id || l.supplier_name || l.due_date) && l.kind !== "payable") throw refuse("invalid_input", `lines[${i}].supplier_id, supplier_name and due_date apply to payables only`, "supplier_fields_only_for_payable", { index: i })
+    if (l.due_date !== undefined && (!validDate(l.due_date) || l.due_date < set.as_of)) throw refuse("invalid_input", `lines[${i}].due_date must be a real date, not before as_of`, "invalid_due_date", { index: i })
+    if (l.supplier_id && !SUPPLIER_ID_RE.test(l.reference)) throw refuse("invalid_input", `lines[${i}].reference is the bill number sent to accounting: 1 to 64 letters, digits and . _ : @ -`, "invalid_bill_reference", { index: i })
+    const line_id = openingLineId(tenantId, l.kind, l.reference, set.as_of, l.kind === "payable" ? l.supplier_id : null)
     if (seen.has(line_id)) throw refuse("invalid_input", `lines[${i}] repeats the kind and reference of an earlier line`, "duplicate_line", { index: i })
     seen.add(line_id)
     if (side === "debit") d += fils
     else c += fils
-    const held_reason: OpeningReason | null = l.kind !== "receivable" ? "erp_event_not_available" : l.order_id ? null : "erp_requires_order_reference"
-    lines.push({ line_id, kind: l.kind, side, reference: l.reference, as_of: set.as_of, amount: fromFils(fils), fils, order_id: l.order_id ?? null, status: held_reason ? "held" : "captured", held_reason })
+    const held_reason: OpeningReason | null = l.kind === "receivable" ? (l.order_id ? null : "erp_requires_order_reference") : l.kind === "payable" ? (l.supplier_id ? null : "erp_requires_supplier_reference") : l.kind === "bank" || l.kind === "cash" ? null : "erp_event_not_available"
+    lines.push({ line_id, kind: l.kind, side, reference: l.reference, as_of: set.as_of, amount: fromFils(fils), fils, order_id: l.order_id ?? null, supplier_id: l.supplier_id ?? null, supplier_name: l.supplier_name ?? null, due_date: l.due_date ?? null, status: held_reason ? "held" : "captured", held_reason })
   }
   const diff = d - c
   const balance: Balance = { debits: fromFils(d), credits: fromFils(c), difference: fromFils(diff < 0n ? -diff : diff), balanced: diff === 0n, suggested_equity: diff === 0n ? null : { side: diff > 0n ? "credit" : "debit", amount: fromFils(diff < 0n ? -diff : diff) } }
@@ -97,6 +113,8 @@ export function prepareOpeningSet(tenantId: string, set: OpeningSet, today: stri
 }
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
+/** A stored line holds other values than the line being captured (the key is the same). */
+const differs = (e: any, l: PreparedLine) => e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id || (e.supplier_id ?? null) !== l.supplier_id || (e.supplier_name ?? null) !== l.supplier_name || (e.due_date ?? null) !== l.due_date
 
 /**
  * The only places that change or remove a stored line. A line that was sent to the ledger (status `sent`, or an event id) is
@@ -116,7 +134,7 @@ async function deleteOpeningLines(c: any, rows: any[]) {
   return svc(c).deleteErpOpeningBalances(rows.map((r) => r.id))
 }
 export const __openingGuards = { updateOpeningLine, deleteOpeningLines }
-const publicLine = (r: any) => ({ id: r.line_id, kind: r.kind, side: r.side, reference: r.reference, as_of: r.as_of, amount: r.amount, order_id: r.order_id ?? null, status: r.status, held_reason: r.held_reason ?? null })
+const publicLine = (r: any) => ({ id: r.line_id, kind: r.kind, side: r.side, reference: r.reference, as_of: r.as_of, amount: r.amount, order_id: r.order_id ?? null, ...(r.supplier_id ? { supplier_id: r.supplier_id as string, supplier_name: (r.supplier_name ?? null) as string | null, due_date: (r.due_date ?? null) as string | null } : {}), status: r.status, held_reason: r.held_reason ?? null })
 export type OpeningLineView = ReturnType<typeof publicLine>
 
 /** Every captured line of the business (tenant-scoped query), oldest first. */
@@ -235,14 +253,14 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
   }
   for (const l of lines) {
     const e = existing.get(l.line_id)
-    if (e && (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id)) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
+    if (e && differs(e, l)) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
   }
   const results: CaptureLineResult[] = []
   const missing = lines.filter((l) => !existing.has(l.line_id))
   const created = new Map<string, any>()
   if (missing.length && !opts.dry_run) {
     // One array call: the service inserts the whole set in one transaction, so a failure writes none of it.
-    const input = missing.map((l) => ({ tenant_id: tenantId, line_id: l.line_id, kind: l.kind, side: l.side, reference: l.reference, as_of: l.as_of, amount: l.amount, order_id: l.order_id, status: l.status, held_reason: l.held_reason, created_by: actor.id ?? null }))
+    const input = missing.map((l) => ({ tenant_id: tenantId, line_id: l.line_id, kind: l.kind, side: l.side, reference: l.reference, as_of: l.as_of, amount: l.amount, order_id: l.order_id, supplier_id: l.supplier_id, supplier_name: l.supplier_name, due_date: l.due_date, status: l.status, held_reason: l.held_reason, created_by: actor.id ?? null }))
     try {
       for (const r of await svc(c).createErpOpeningBalances(input)) created.set(r.line_id, r)
     } catch (err) {
@@ -256,7 +274,7 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
       }
       for (const l of missing) {
         const e = again.get(l.line_id)
-        if (e.amount !== l.amount || e.side !== l.side || (e.order_id ?? null) !== l.order_id) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
+        if (differs(e, l)) throw refuse("conflict", "An opening balance with this kind, reference and date already exists with different values", "opening_balance_conflict", { reference: l.reference, kind: l.kind })
         existing.set(l.line_id, e)
       }
     }
@@ -274,7 +292,9 @@ export async function captureOpeningBalances(c: any, tenantId: string, set: Open
   }
   let sent: Awaited<ReturnType<typeof sendOpeningReceivables>> | null = null
   if (set.send_receivables && !opts.dry_run) sent = await sendOpeningReceivables(c, tenantId, actor, {}, env)
-  return { dry_run: !!opts.dry_run, as_of: set.as_of, balance, created: results.filter((r) => r.result === "created").length, existing: results.filter((r) => r.result === "exists").length, would_create: results.filter((r) => r.result === "would_create").length, held: results.filter((r) => r.status === "held").length, lines: results, sent_receivables: sent, beta: true }
+  let sentLedger: Awaited<ReturnType<typeof sendOpeningLedger>> | null = null
+  if (set.send_ledger_balances && !opts.dry_run) sentLedger = await sendOpeningLedger(c, tenantId, actor, {}, env)
+  return { dry_run: !!opts.dry_run, as_of: set.as_of, balance, created: results.filter((r) => r.result === "created").length, existing: results.filter((r) => r.result === "exists").length, would_create: results.filter((r) => r.result === "would_create").length, held: results.filter((r) => r.status === "held").length, lines: results, sent_receivables: sent, sent_ledger_balances: sentLedger, beta: true }
 }
 
 /**
@@ -340,4 +360,84 @@ export async function openingBalancesOf(c: any, tenantId: string) {
   const page = await listOpeningPage(c, tenantId)
   const rows = await syncOpeningFromOutbox(c, tenantId, page.rows)
   return { summary: summariseOpening(rows, page.truncated), lines: rows.map(publicLine), beta: true }
+}
+
+/** Pure: the opening.payable of a captured payable line. */
+export function buildOpeningPayableEvent(row: any) {
+  return { type: "opening.payable" as const, event_id: openingPayableEventId(row.line_id), date: row.as_of as string, supplier_id: row.supplier_id as string, ...(row.supplier_name ? { supplier_name: row.supplier_name as string } : {}), bill_no: row.reference as string, amount: Number(row.amount), ...(row.due_date ? { due_date: row.due_date as string } : {}) }
+}
+
+/**
+ * Pure: the ONE opening.balance of a set's bank and cash lines. Bank lines whose reference is a bank account code recorded for the
+ * business (`registeredBankCodes`) go to that account; the others are one total on the default bank account; cash is one total. The
+ * equity side is Opening Balance Equity for exactly the sum of bank and cash (the other captured kinds post against it through their
+ * own events), so the event always balances in exact thousandths. Sums are in integer fils.
+ */
+export function buildOpeningBalanceEvent(tenantId: string, rows: any[], registeredBankCodes: Set<string>) {
+  let uncoded = 0n, cash = 0n, total = 0n
+  const coded = new Map<string, bigint>()
+  for (const r of rows) {
+    const f = toFils(r.amount) ?? 0n
+    total += f
+    if (r.kind === "cash") cash += f
+    else if (registeredBankCodes.has(r.reference)) coded.set(r.reference, (coded.get(r.reference) ?? 0n) + f)
+    else uncoded += f
+  }
+  const num = (f: bigint) => Number(fromFils(f))
+  const lines: Record<string, unknown>[] = [
+    ...(uncoded > 0n ? [{ kind: "bank", amount: num(uncoded) }] : []),
+    ...[...coded.entries()].map(([code, f]) => ({ kind: "bank", amount: num(f), bank_account_code: code })),
+    ...(cash > 0n ? [{ kind: "cash", amount: num(cash) }] : []),
+    { kind: "equity", amount: num(total), equity_account: "opening_balance_equity" },
+  ]
+  return { type: "opening.balance" as const, event_id: openingBalanceEventId(tenantId, rows[0].as_of), date: rows[0].as_of as string, lines }
+}
+
+/**
+ * The emitter of the other two opening events of the ERP contract (erp-accounting-setup.md): `opening.payable` per payable line that
+ * carries a supplier, and ONE `opening.balance` for the bank and cash lines. Same gates as the receivable import (an eligible ERP
+ * business and started books; nothing is enqueued otherwise, `blocked` says why), through the same outbox (so the hold on an unknown VAT
+ * registration, the closed-period hold and retries behave as for every event). A line becomes `sent` only when its event was enqueued or
+ * already exists. `dry_run` changes nothing.
+ */
+export async function sendOpeningLedger(c: any, tenantId: string, actor: ErpActor, opts: { dry_run?: boolean } = {}, env: NodeJS.ProcessEnv = process.env) {
+  type R = { id: string; status: "sent" | "would_send" | "exists" | "skipped"; reason?: OpeningReason; event_id?: string }
+  const results: R[] = []
+  const done = (blocked: OpeningReason | null = null) => {
+    const n = (x: string) => results.filter((r) => r.status === x).length
+    return { dry_run: !!opts.dry_run, sent: n("sent"), would_send: n("would_send"), skipped: n("skipped"), results, blocked }
+  }
+  const rows: any[] = await svc(c).listErpOpeningBalances({ tenant_id: tenantId, kind: ["payable", "bank", "cash"], status: "captured" }, { take: 200, order: { created_at: "ASC", id: "ASC" } })
+  if (!rows.length) return done()
+  const gate = await erpEligible(c, tenantId, env)
+  if (!gate.ok) return done("erp_not_active")
+  const biz = await erpBusinessOf(c, tenantId)
+  if (!biz?.books_start_at) return done("books_not_started")
+  const mark = async (row: any, eventId: string) => { if (!opts.dry_run) await updateOpeningLine(c, row, { status: "sent", event_id: eventId }) }
+  const enqueue = async (type: "opening.payable" | "opening.balance", event: any, sourceId: string, dependsOn: string[], group: any[]) => {
+    const violation = erpContractViolation(event)
+    if (violation) { for (const g of group) results.push({ id: g.line_id, status: "skipped", reason: "erp_rejected" }); return }
+    if (await findByEventId(c, event.event_id)) { for (const g of group) { await mark(g, event.event_id); results.push({ id: g.line_id, status: "exists", event_id: event.event_id }) } return }
+    if (opts.dry_run) { for (const g of group) results.push({ id: g.line_id, status: "would_send", event_id: event.event_id }); return }
+    const r = await enqueueErpEvent(c, { tenantId, type, eventId: event.event_id, sourceId, event, actor, dependsOn, meta: { core: { as_of: event.date, lines: group.map((g) => g.line_id) } } }, env)
+    if (r.status === "skipped") { for (const g of group) results.push({ id: g.line_id, status: "skipped", reason: "erp_not_active" }); return }
+    for (const g of group) { await mark(g, event.event_id); results.push({ id: g.line_id, status: r.status === "exists" ? "exists" : "sent", event_id: event.event_id }) }
+  }
+  for (const r of rows.filter((x) => x.kind === "payable")) {
+    if (!r.supplier_id) { results.push({ id: r.line_id, status: "skipped", reason: "erp_requires_supplier_reference" }); continue }
+    const master = await latestSupplierEvent(c, tenantId, r.supplier_id)
+    await enqueue("opening.payable", buildOpeningPayableEvent(r), r.line_id, master ? [master.event_id] : [], [r])
+  }
+  const bankCash = rows.filter((x) => x.kind === "bank" || x.kind === "cash")
+  if (bankCash.length) {
+    const refs = [...new Set<string>(bankCash.filter((x) => x.kind === "bank").map((x) => x.reference))]
+    const { rows: accounts } = refs.length
+      ? await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select event_id, payload->>'code' as code from foulad_erp_outbox where tenant_id = ? and type = 'bank_account.upserted' and deleted_at is null and status <> 'failed_permanent' and payload->>'code' = any(?)`, [tenantId, refs])
+      : { rows: [] as any[] }
+    const byCode = new Map<string, string>(accounts.map((a: any) => [a.code, a.event_id]))
+    const event = buildOpeningBalanceEvent(tenantId, bankCash, new Set(byCode.keys()))
+    const deps = [...new Set((event.lines as any[]).filter((l) => l.bank_account_code).map((l) => byCode.get(l.bank_account_code as string)!))]
+    await enqueue("opening.balance", event, event.event_id, deps, bankCash)
+  }
+  return done()
 }
