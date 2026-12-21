@@ -1,13 +1,13 @@
 jest.mock("../scope", () => ({ TenantScope: {}, assertScopedOrder: jest.fn() }))
 const policy = { delivery_address_enforcement: "enforce" as string }
 jest.mock("../onboarding/policy", () => ({ getPolicy: jest.fn(async () => policy) }))
-jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(), tenantsOfCart: jest.fn(async () => []) }))
+jest.mock("../onboarding/commercial-gate", () => ({ assertCartCommercial: jest.fn(), assertCartSandboxAllowed: jest.fn(async () => undefined), isSandboxTestCart: jest.fn(), cartPaidBeforeLock: jest.fn(async () => false), completedCartHasOrder: jest.fn(async () => false), tenantsOfCart: jest.fn(async () => []) }))
 const hookHandlers: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ updateCartWorkflow: jest.fn(), completeCartWorkflow: { hooks: { validate: (fn: any) => hookHandlers.push(fn) } } }))
 jest.mock("../pipeline", () => ({ resolveTenant: jest.fn(async () => ({ id: "ten_1" })) }))
 import { ContainerRegistrationKeys, MedusaError, Modules } from "@medusajs/framework/utils"
 import { assertScopedOrder } from "../scope"
-import { assertCartCommercial, isSandboxTestCart } from "../onboarding/commercial-gate"
+import { assertCartCommercial, cartPaidBeforeLock, isSandboxTestCart } from "../onboarding/commercial-gate"
 import { DEFAULT_SCHEMAS } from "../address/schema"
 import { COMMUNITY_ATTRIBUTION, addressSignature, contributeBuildingFromOrder, resolveAddress, storedDeliveryStatus, toMedusaAddress, type SedraAddress } from "../address/core"
 import {
@@ -157,8 +157,12 @@ describe("checkout guard (A1, A2)", () => {
     ;(isSandboxTestCart as jest.Mock).mockResolvedValue(false)
     ;(assertCartCommercial as jest.Mock).mockRejectedValue(new FouladError("forbidden", "This business cannot take orders yet"))
     await expect(assertCartMayComplete(c, "cart_1")).rejects.toMatchObject({ type: MedusaError.Types.NOT_ALLOWED })
-    ;(isSandboxTestCart as jest.Mock).mockResolvedValue(true)
+    // Already paid (authorized or captured): the lock is not applied at completion (owner decision, PR 365).
+    ;(cartPaidBeforeLock as jest.Mock).mockResolvedValueOnce(true)
     ;(assertCartCommercial as jest.Mock).mockClear()
+    await expect(assertCartMayComplete(c, "cart_1")).resolves.toBeUndefined()
+    expect(assertCartCommercial).not.toHaveBeenCalled()
+    ;(isSandboxTestCart as jest.Mock).mockResolvedValue(true)
     await expect(assertCartMayComplete(c, "cart_1")).resolves.toBeUndefined()
     expect(assertCartCommercial).not.toHaveBeenCalled()
   })

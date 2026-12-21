@@ -103,7 +103,7 @@ describe("customer routes: every authenticated handler is gated for a phone sess
 })
 
 /** Store routes that never return or change customer account data (catalog, availability, carts, sign-in handoff). */
-const STORE_NOT_GATED = new Set(["search" /* public catalog search: product ids of one business, no customer data */, "POST booking/bookings" /* creates a NEW reservation in this session */, "auth/handoff", "auth/handoff/exchange", "booking/availability", "booking/locations", "booking/services", "booking/staff", "carts/:id/checkout-confirmation" /* a cart snapshot, no account data */, "carts/:id/checkout-policy", "carts/:id/delivery-address", "categories", "delivery-options", "payment-providers", "site", "tenant", "verification"])
+const STORE_NOT_GATED = new Set(["search" /* public catalog search: product ids of one business, no customer data */, "POST booking/bookings" /* creates a NEW reservation in this session */, "auth/handoff", "auth/handoff/exchange", "booking/availability", "booking/locations", "booking/services", "booking/staff", "carts/:id/checkout-confirmation" /* a cart snapshot, no account data */, "carts/:id/checkout-policy", "carts/:id/delivery-address", "categories", "delivery-options", "payment-providers", "site", "storefront-state" /* public publication state of one business, no customer data */, "tenant", "verification"])
 const matches = (matcher: string, p: string) => new RegExp("^" + matcher.replace(/\*/g, ".*").replace(/:[a-z_]+/g, "[^/]+") + "$").test(p)
 const gated = (p: string, m: string) => PHONE_GATED.some(([matcher, methods]) => methods.includes(m) && matches(matcher, p))
 

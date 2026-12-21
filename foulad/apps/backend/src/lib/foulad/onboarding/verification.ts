@@ -208,7 +208,7 @@ async function ownerPhone(c: C, tenantId: string) {
 
 /**
  * Whether the business may take NEW commercial transactions (orders, checkout, payments, reservations) on any
- * channel. Existing orders, fulfilment, refunds, customers and records are never affected.
+ * channel. A tenant whose status is not "active" (suspended) never can (reason business_suspended). Existing orders, fulfilment, refunds, customers and records are never affected.
  */
 export async function commercialState(c: C, tenantOrId: any) {
   const tenant = typeof tenantOrId === "string" ? await c.resolve(TENANT_MODULE).retrieveTenant(tenantOrId) : tenantOrId
@@ -218,6 +218,9 @@ export async function commercialState(c: C, tenantOrId: any) {
   const s = settingsOf(tenant)
   const selfService = s.onboarding?.self_service === true
   const base = { verification_status: status, grace_until: v?.grace_until ?? null, enforcement: policy.verification_enforcement }
+  // A suspended business (or any status that is not exactly "active") takes no new transactions on any channel, whatever its
+  // verification says; test businesses included. Fails closed. Checked before every other rule.
+  if (tenant.status !== "active") return { ...base, can_transact: false, reason: "business_suspended" }
   if (isTestBusiness(tenant) && s.verification_gate_test !== true) return { ...base, can_transact: true, reason: "test_business" }
   if (policy.verification_enforcement === "off") return { ...base, can_transact: true, reason: "enforcement_off" }
   if (policy.verification_enforcement === "new_businesses" && !selfService) return { ...base, can_transact: true, reason: "existing_business_transition" }

@@ -9,7 +9,8 @@ import { t, type Locale } from "./i18n"
  * - HTTP 503 with Retry-After: 3600. A temporary closure must not cost the store its search ranking: crawlers keep
  *   the indexed pages and retry later, where a 200 "closed" page (or noindex on a 200) would replace or drop them.
  *   The robots meta (noindex) keeps this page itself out of any index; `cache-control: no-store` so the store is back
- *   the moment the business brings it back (Core's site read is cached for at most 60 s, as for publishing).
+ *   the moment the business brings it back (the live publication gate reads Core's state on every page view, and the cached
+ *   site and tenant reads are keyed by its version, so unpublishing and republishing show on the next request).
  * - No cart, checkout, prices or scripts; only the business's name, logo and public contact details.
  * - Account and order pages stay reachable (offlineExempt), so customers can still follow orders placed before.
  */

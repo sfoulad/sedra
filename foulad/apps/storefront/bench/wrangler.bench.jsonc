@@ -1,0 +1,35 @@
+// Smart Placement benchmark Workers (owner decision 2026-11-30: benchmark before enabling).
+// NOT production: workers.dev only, no routes, no custom domains, no bindings. Deployed only by the owner, by hand,
+// following docs/storefront-placement-benchmark.md; deleted afterwards. Never used by the deploy workflow.
+// Each environment is the same storefront code; only `placement` differs.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "sedra-bench-placement",
+  "main": "../src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "env": {
+    "on": {
+      "name": "sedra-bench-placement-on",
+      "workers_dev": true,
+      "placement": { "mode": "smart" },
+      // Public read-only storefront of the foulad business (publishable keys are public by design).
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
+    },
+    "off": {
+      "name": "sedra-bench-placement-off",
+      "workers_dev": true,
+      "placement": { "mode": "off" },
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
+    },
+    "targeted": {
+      // Optional third arm: run next to the API host explicitly instead of letting Smart Placement decide.
+      "name": "sedra-bench-placement-targeted",
+      "workers_dev": true,
+      "placement": { "mode": "targeted", "hostname": "api.sedra.one" },
+      "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241" }
+    }
+  }
+}

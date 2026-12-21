@@ -6,7 +6,8 @@
  */
 const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
-jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
+const mayComplete = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: (...a: any[]) => mayComplete(...a) }))
 // The confirmation re-check (checkout-confirmation.ts) has its own tests; here the hook only has to call it.
 const stillConfirmed = jest.fn(async (..._a: any[]) => undefined)
 jest.mock("../../../lib/foulad/checkout-confirmation", () => ({ assertStillConfirmed: (...a: any[]) => stillConfirmed(...a) }))
@@ -24,7 +25,14 @@ jest.mock("../../../lib/foulad/delivery-option-guard", () => {
   const actual = jest.requireActual("../../../lib/foulad/delivery-option-guard")
   return { ...actual, assertDeliveryOptionsUsable: (...a: any[]) => deliveryOptions(...a) }
 })
-jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
+// completedCartHasOrder is the real definition (order link) against the fake query graph; the cart here has no completed_at, so only the link is read.
+jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({
+  tenantsOfCart: (...a: any[]) => tenantsOfCart(...a),
+  completedCartHasOrder: async (c: any, id: string) => {
+    const { data } = await c.resolve("query").graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: id } })
+    return !!(data as any[])[0]?.order_id
+  },
+}))
 
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -66,6 +74,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  mayComplete.mockReset().mockResolvedValue(undefined)
   tenantsOfCart.mockReset()
   qaCheckout.mockReset().mockResolvedValue(undefined)
   deliveryOptions.mockReset().mockResolvedValue(undefined)
@@ -142,6 +151,15 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     // Support can explain the automatic refund: audit row + warning with cart, cause, option and business.
     expect(auditLogs).toEqual([expect.objectContaining({ tenant_id: "shop", capability: "checkout.complete.delivery_option_refused", status: "denied", input_redacted: expect.objectContaining({ cart_id: "cart_1", cause: "disabled", option_id: "so_1" }) })])
     expect(warnings.join("\n")).toMatch(/delivery_option_unavailable cart=cart_1 cause=disabled option=so_1 tenant=shop/)
+  })
+  it("a replay for a cart that already has its order skips the store-online and commercial checks (suspended or locked business gets the existing order); a cart without an order is still checked", async () => {
+    tenantsOfCart.mockResolvedValue(["shop"])
+    mayComplete.mockRejectedValue(new Error("business_suspended"))
+    const cart = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    await expect(webhookCompletion(container(cart, { order: "order_1" }), cart)).resolves.toBeUndefined()
+    expect(mayComplete).not.toHaveBeenCalled()
+    await expect(webhookCompletion(container(cart), cart)).rejects.toThrow("business_suspended")
+    expect(mayComplete).toHaveBeenCalledTimes(1)
   })
   it("the delivery option is not re-checked once the cart has its order", async () => {
     const cart = { id: "cart_1", customer_id: null }

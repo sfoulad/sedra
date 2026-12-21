@@ -7,6 +7,9 @@
   "limits": { "cpu_ms": 150 },
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // Deploy version id: part of the anonymous HTML cache key (phase B), so each deploy starts a fresh HTML cache.
+  // Bindings are not inherited, so every environment repeats it.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // Smart placement keeps the Worker near the Amsterdam API while the CDN edge stays near GCC shoppers.
   "placement": { "mode": "smart" },
   "vars": { "MEDUSA_URL": "http://localhost:9000", "PUBLISHABLE_KEY": "set-per-env" },
@@ -15,12 +18,14 @@
   "env": {
     "foulad": {
       "name": "foulad-os-store-foulad",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "workers_dev": true,
       "routes": [{ "pattern": "foulad.sedra.one", "custom_domain": true }],
       "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_ccc8aa9718ae70bac46d4c9172f8cb3a5e8faf0dc521c30248239725d12ca241", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
     },
     "market": {
       "name": "foulad-os-store-market",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "workers_dev": true,
       "routes": [{ "pattern": "market.sedra.one", "custom_domain": true }],
       "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_b809ce6342458113b29745c05d571094f1203fd09563e64dce34959bc80b58ec", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
@@ -28,6 +33,7 @@
     "sites": {
       // Multi-business websites: the business is chosen by hostname (verified domains only).
       "name": "sedra-sites",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "workers_dev": false,
       // sites.sedra.one is the CNAME target merchants point their www hostname at (Cloudflare for SaaS). Traffic for each merchant
       // custom hostname reaches this Worker through a per-hostname Workers route "<hostname>/*" on the sedra.one zone, which Core
@@ -43,6 +49,7 @@
     },
     "midad": {
       "name": "foulad-os-store-midad",
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "workers_dev": true,
       "routes": [{ "pattern": "midad.sedra.one", "custom_domain": true }],
       "vars": { "MEDUSA_URL": "https://api.sedra.one", "PUBLISHABLE_KEY": "pk_7228499889dc4775b091c98dfcd9703734b05a3dbd98a913745ae95db545c40e", "CATALOG_IMAGE_SIZES": "1", "INLINE_FONTS": "1", "FIREBASE_PROJECT_ID": "sedra-d53d4", "FIREBASE_WEB_API_KEY": "AIzaSyCAqbkaeWAV3LhNzBGda6lFAChueMpx-qQ", "FIREBASE_WEB_APP_ID": "1:497806327671:web:7f98a21c3d5ebb412d2b72", "FIREBASE_APP_CHECK_SITE_KEY": "6LcBkT0uAAAAAP02-QAVdDqu9XVg9jimN6iTOcSH" }
