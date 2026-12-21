@@ -143,8 +143,8 @@ export type EnqueueInput = {
   dependsOn?: string[]
   /** Core's own figures and bookkeeping (never sent). */
   meta?: Record<string, unknown> | null
-  /** Record the fact as `held` (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
-  hold?: string
+  /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
+  heldRow?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -172,7 +172,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const existing = await findByEventId(c, input.eventId)
   if (existing) {
     // A fact held only because its wire shape was not deployed is released (same row, same event id) once it is built without a hold.
-    if (!input.hold && input.event && isReleasableHold(existing)) return releaseHeld(c, existing, input)
+    if (!input.heldRow && input.event && isReleasableHold(existing)) return releaseHeld(c, existing, input)
     return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
@@ -184,9 +184,9 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? erpContractViolation(input.event) : null
-  const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.hold ? null : input.failure ?? "unbuildable"
+  const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.heldRow ? null : input.failure ?? "unbuildable"
   const failed = !!failure
-  const held = !failed && input.hold ? safeReason(input.hold) : null
+  const held = !failed && input.heldRow ? safeReason(input.heldRow) : null
   const payload = input.event ?? (held ? { event_id: input.eventId, type: input.type, source_id: input.sourceId, held } : { source_id: input.sourceId })
   let row: any
   try {
