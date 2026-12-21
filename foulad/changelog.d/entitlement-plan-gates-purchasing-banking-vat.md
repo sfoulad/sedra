@@ -1,0 +1,4 @@
+entitlements: plan gates for purchasing, banking and VAT close
+
+- Core: the merchant-initiated writes `finance.purchases.{invoice,pay,suppliers.upsert,return,refund}`, `finance.bank.clear`, `finance.bank_accounts.upsert`, `finance.bank_statements.import` and `finance.vat.close_period` now declare `planFeature` (`purchasing`, `banking`, `vat_reports`), so a plan that excludes the feature refuses them with `not_in_plan` (same envelope as expenses and quotations; also for MCP and API clients). Before, those keys were catalogued as enforced but only `erp_accounting` was checked. Reads are never gated, existing ledgers keep syncing. Plans that leave the keys unset still include them. Additive.
+- Adds `entitlement-matrix.unit.spec.ts`: per-package capability and limit matrix (Start, Pro, Growth, Enterprise, unset and false `erp_accounting`).
