@@ -458,6 +458,8 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/finance/invoices/:id/document` GET
 - `/foulad/app/businesses/:tenant/finance/opening-receivables` POST
 - `/foulad/app/businesses/:tenant/finance/purchases` POST
+- `/foulad/app/businesses/:tenant/finance/purchases/advance-allocations` POST
+- `/foulad/app/businesses/:tenant/finance/purchases/advances` POST
 - `/foulad/app/businesses/:tenant/finance/purchases/payments` POST
 - `/foulad/app/businesses/:tenant/finance/purchases/refunds` POST
 - `/foulad/app/businesses/:tenant/finance/purchases/returns` POST
@@ -877,6 +879,8 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/finance/invoices/:id/document` 
 - `/sedra/app/businesses/:tenant/finance/opening-receivables` 
 - `/sedra/app/businesses/:tenant/finance/purchases` 
+- `/sedra/app/businesses/:tenant/finance/purchases/advance-allocations` 
+- `/sedra/app/businesses/:tenant/finance/purchases/advances` 
 - `/sedra/app/businesses/:tenant/finance/purchases/payments` 
 - `/sedra/app/businesses/:tenant/finance/purchases/refunds` 
 - `/sedra/app/businesses/:tenant/finance/purchases/returns` 

@@ -1957,7 +1957,9 @@
             "purchase.returned",
             "purchase.refunded",
             "tax.registration_upserted",
-            "payment.reversed"
+            "payment.reversed",
+            "supplier.advance_paid",
+            "supplier.advance_allocated"
           ],
           "mappedType": "enum"
         },
