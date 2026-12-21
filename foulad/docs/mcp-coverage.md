@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or proposals); 39 people only.
+Totals: 319 merchant capabilities; 280 available to AI (55 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -250,6 +250,7 @@ Totals: 318 merchant capabilities; 279 available to AI (54 only as approvals or 
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments, http:self-permissions |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
 | payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, http:qa-approvals-isolation |
+| payments | `payments.paid_session.complete` | yes (invoke) | yes | proposal | viewer + payments.complete_paid_session (default manager) | AI: approval, runs as the approving person | - | - |
 | payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey, qa-fixtures, http:act-as-business, http:business-activity, http:self-permissions |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments, http:act-as-business |

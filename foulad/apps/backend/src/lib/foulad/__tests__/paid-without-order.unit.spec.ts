@@ -6,7 +6,7 @@ const status = jest.fn()
 jest.mock("../gateways", () => ({ gatewayOf: () => ({ fetchStatus: (...a: any[]) => status(...a) }), redact: (s: string) => s.replace(/secret\w*/g, "[redacted]") }))
 jest.mock("../gateway-runtime", () => ({
   accountById: async (_c: any, id: string) => ({ id, tenant_id: id === "mpa_other" ? "ten_2" : "ten_1", mode: "sandbox" }),
-  credentialsOf: () => ({}), lastReturn: async () => undefined,
+  credentialsOf: () => ({}), lastReturn: async () => undefined, recordEvent: async () => undefined, sessionEvents: async () => [],
 }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { paidWithoutOrder } from "../reconciliation"
@@ -32,7 +32,7 @@ describe("paidWithoutOrder", () => {
   })
 
   it("lists a session the provider says is captured, with the cart and the action; read-only", async () => {
-    status.mockResolvedValue({ status: "captured", provider_ref: "ref_a", amount: 5, captured: 5, currency: "bhd", raw_status: "CAPTURED" })
+    status.mockResolvedValue({ status: "captured", provider_ref: "ref_payses_a", amount: 5, captured: 5, currency: "bhd", raw_status: "CAPTURED" })
     const { c } = pgWith([sess("payses_a")])
     const out = await paidWithoutOrder(c, "ten_1", period)
     expect(out).toEqual([expect.objectContaining({ result: "paid_without_order", session_id: "payses_a", cart_id: "cart_payses_a", amount_matches: true, action: "complete_cart_or_refund_in_provider_portal" })])
@@ -40,7 +40,7 @@ describe("paidWithoutOrder", () => {
   })
 
   it("flags a captured amount that differs from the session instead of offering to complete it", async () => {
-    status.mockResolvedValue({ status: "captured", provider_ref: "ref_a", amount: 5, captured: 4, currency: "bhd" })
+    status.mockResolvedValue({ status: "captured", provider_ref: "ref_payses_a", amount: 5, captured: 4, currency: "bhd" })
     const out = await paidWithoutOrder(pgWith([sess("payses_a")]).c, "ten_1", period)
     expect(out[0]).toMatchObject({ amount_matches: false, action: "review_amount_mismatch_in_provider_portal" })
   })

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { assessPaidSession, completePaidSession } from "../paid-session"
 import { defineCapability } from "../registry"
 import { listAccounts, merchantPaymentSummary } from "../merchant-payments"
 import { billingOverview } from "../billing"
@@ -33,4 +34,19 @@ defineCapability({
   description: "The business's Sedra plan, price, subscription status and recent Sedra invoices. Separate from customer payments.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, input: z.object({}).strict(),
   handler: async (ctx) => billingOverview(ctx.container, ctx.tenantId!),
+})
+
+defineCapability({
+  name: "payments.paid_session.complete",
+  title: "Complete the order for a captured payment (approval required)",
+  description: "For a payment the provider captured whose cart never became an order (listed in finance.reconciliation as paid_without_order). Re-reads the provider (amount, currency, reference, tenant), rechecks stock and that the cart still equals what was paid, then places the order exactly once through the normal cart completion. Never charges or refunds, and never changes prices, tax or quantities. If stock is gone or the details cannot be validated nothing is ordered: the item stays in reconciliation as reconciliation_required with a reason (provider_unconfirmed, amount_mismatch, currency_mismatch, cart_changed, stock_unavailable, completion_refused) in English and Arabic, and is visible in operations.failed. A repeat returns the same order. AI assistants can only PROPOSE it; a person with the permission approves it in the Sedra app.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.complete_paid_session", tenantScoped: true, humanApproval: true,
+  input: z.object({ session_id: z.string().min(3).max(64) }).strict(),
+  preview: async (ctx, i) => {
+    const a = await assessPaidSession(ctx.container, ctx.tenantId!, i.session_id)
+    if (a.state === "already_completed") return { will_complete: false, already_completed: true, order_id: a.order_id }
+    if (a.state === "blocked") return { will_complete: false, reconciliation_required: { reason: a.reason, message: a.message, details: a.details } }
+    return { will_complete: true, amount: a.amount, currency_code: a.currency_code, cart_id: a.cart_id }
+  },
+  handler: async (ctx, i) => completePaidSession(ctx.container, ctx.tenantId!, i.session_id, ctx.actor),
 })

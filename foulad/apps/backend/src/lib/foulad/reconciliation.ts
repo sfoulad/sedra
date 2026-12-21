@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
 import { nextOffsetCursor } from "./paging"
+import { paidSessionMessage, reconciliationOf, verifyCapture } from "./paid-session"
 
 /**
  * Payment reconciliation: compares what Sedra recorded for each gateway payment of a business with what the
@@ -47,11 +48,18 @@ export async function paidWithoutOrder(c: C, tenantId: string, o: { from: Date; 
       if (a.tenant_id !== tenantId) continue
       const s = await gw.fetchStatus(credentialsOf(a), a.mode, d.provider_ref, { reference: d.reference ?? r.id, returned: await lastReturn(c, tenantId, a.id, d.reference ?? r.id), extra: d })
       if (s.status !== "captured") continue
-      const amount_matches = near(Number(s.captured ?? s.amount ?? NaN), Number(r.amount)) && String(s.currency ?? "").toLowerCase() === String(r.currency_code).toLowerCase()
+      // The same strict rule as the completion action (paid-session.ts): the list and the action cannot disagree.
+      const blocked = verifyCapture({ id: r.id, amount: Number(r.amount), currency_code: r.currency_code, data: d }, s)
+      const amount_matches = !blocked
+      const recon = await reconciliationOf(c, tenantId, a.id, r.id)
       items.push({
         result: "paid_without_order", session_id: r.id, cart_id: r.cart_id ?? null, gateway: d.gateway, mode: a.mode, provider_ref: d.provider_ref,
         amount: Number(r.amount), currency_code: r.currency_code, created_at: r.created_at, provider: { status: s.status, captured: s.captured ?? null, raw_status: s.raw_status ?? null },
         amount_matches, action: amount_matches ? "complete_cart_or_refund_in_provider_portal" : "review_amount_mismatch_in_provider_portal",
+        // Additive: a person can complete it with payments.paid_session.complete (approval); a blocked attempt stays visible here.
+        complete_with: "payments.paid_session.complete",
+        ...(blocked ? { blocked: { reason: blocked.reason, message: paidSessionMessage(blocked.reason) } } : {}),
+        ...(recon ? { reconciliation: recon } : {}),
       })
     } catch (e: any) {
       items.push({ result: "provider_unavailable", session_id: r.id, cart_id: r.cart_id ?? null, gateway: d.gateway ?? null, error: redact(String(e?.message ?? e)).slice(0, 200) })
