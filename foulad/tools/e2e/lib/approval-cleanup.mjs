@@ -35,13 +35,17 @@ export function approvalCleanup({ base, token, suite = "suite" }) {
   async function pendingOnTestBusinesses() {
     const tests = await testTenantIds()
     const out = []
-    let cursor = null
-    for (let page = 0; page < 50; page++) {
-      const r = await call("GET", `/sedra/app/approvals?status=pending&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`)
-      if (r.status !== 200) break
-      for (const a of r.json?.approvals ?? []) if (tests.has(a.tenant_id)) out.push(a)
-      cursor = r.json?.next_cursor ?? null
-      if (!cursor) break
+    // A person with several businesses must name one (the API answers business_context_required with an empty list otherwise),
+    // so the pending list is read per test business.
+    for (const tenant of tests) {
+      let cursor = null
+      for (let page = 0; page < 50; page++) {
+        const r = await call("GET", `/sedra/app/approvals?status=pending&limit=100&tenant=${encodeURIComponent(tenant)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`)
+        if (r.status !== 200) break
+        for (const a of r.json?.approvals ?? []) if (tests.has(a.tenant_id) && !out.some((x) => x.id === a.id)) out.push(a)
+        cursor = r.json?.next_cursor ?? null
+        if (!cursor) break
+      }
     }
     return out
   }

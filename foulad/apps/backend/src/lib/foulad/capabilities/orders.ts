@@ -10,7 +10,8 @@ import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
-import { assertCurrencyPrecision, moneyInput } from "../money-precision"
+import { orderRefundKey, refundLockKey, sumAmounts, withRefundLock } from "../refund-lock"
+import { assertCurrencyPrecision, moneyInput, refundFitsRemaining } from "../money-precision"
 import { kindCondition } from "../customer-business"
 
 const ORDER_FIELDS = [
@@ -253,11 +254,29 @@ defineCapability({
   },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
-    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
     const amount = moneyInput(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
-    const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+    // Serialise refunds of one payment: the exact check below reads captured and refunded totals before Medusa takes its own
+    // per-payment row lock inside the refund workflow, so two approvals racing for the last 0.001 BHD could both pass it.
+    // The shared bounded advisory lock (refund-lock.ts) spans re-read, check and refund and is released after the refund commits.
+    const key = orderRefundKey(ctx, pay.id)
+    const result = await withRefundLock(ctx.container, refundLockKey(pay.id), async () => {
+      const fresh = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "payment_collections.payments.id", "payment_collections.payments.captures.amount", "payment_collections.payments.refunds.amount", "payment_collections.payments.refunds.idempotency_key"])
+      const current = (fresh.rows[0]?.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.id === pay.id)
+      // Exact check against what the payment has captured and already refunded: Medusa's own guard lets a refund above the
+      // captured amount through when the excess is below its rounding precision (0.001 BHD).
+      // A refund already made under this approval's key (a retry after a lost response) is left out of the total: Medusa replays it
+      // without sending anything again, so counting it twice would refuse the replay. A full refund (no amount) checks the payment amount.
+      const captured = sumAmounts(current?.captures), refunded = sumAmounts(current?.refunds, key)
+      if (!refundFitsRemaining(amount ?? Number(pay.amount), captured, refunded, rows[0].currency_code)) {
+        throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
+      }
+      // Server-derived idempotency key, forwarded by Medusa to the provider: a retry of this approval cannot refund twice.
+      const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}`, idempotency_key: key } as any })
+      return result
+    })
     return { payment_id: pay.id, refunded: amount ?? "full", status: (result as any)?.id ? "refunded" : "submitted" }
   },
 })

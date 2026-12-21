@@ -1,5 +1,5 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
-import { currencyDecimals, hasAtMostCurrencyDecimals, hasAtMostDecimals } from "../money-precision"
+import { currencyDecimals, hasAtMostCurrencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "../money-precision"
 import { decimalsOf } from "../offline-payments"
 import { DECIMALS, fixed } from "../gateways/types"
 import { getCapability } from "../capabilities"
@@ -125,5 +125,20 @@ describe("delivery fee follows the business currency", () => {
     expect(() => assertFeePrecision(1.0005, "bhd")).toThrow(/At most 3 decimals/)
     expect(() => assertFeePrecision(1.005, "sar")).toThrow(/At most 2 decimals/)
     expect(() => assertFeePrecision(0.001, "usd")).toThrow(/At most 2 decimals/)
+  })
+})
+
+describe("refundFitsRemaining (exact refund guard)", () => {
+  it("allows up to the captured amount minus what was refunded, exactly", () => {
+    expect(refundFitsRemaining(9.95, 9.95, 0, "bhd")).toBe(true)
+    expect(refundFitsRemaining(0.5, 9.95, 9.45, "bhd")).toBe(true)
+  })
+  it("refuses a sub-rounding overrun that Medusa's own guard lets through", () => {
+    expect(refundFitsRemaining(0.001, 9.95, 9.95, "bhd")).toBe(false)
+    expect(refundFitsRemaining(0.51, 9.95, 9.45, "bhd")).toBe(false)
+  })
+  it("uses the currency's decimals (2 for USD, 3 for BHD)", () => {
+    expect(refundFitsRemaining(0.01, 10, 10, "usd")).toBe(false)
+    expect(refundFitsRemaining(0.1 + 0.2, 0.3, 0, "usd")).toBe(true)
   })
 })

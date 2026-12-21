@@ -74,6 +74,7 @@ export function codeForEngineErrorType(type: unknown): FouladErrorCode {
  * business is not a permission problem, so it must not read "You do not have permission to do this".
  */
 export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
+  refund_in_progress: { en: "Another refund of this payment is in progress. Try again in a moment", ar: "هناك استرداد آخر لهذه الدفعة قيد التنفيذ. حاول مرة أخرى بعد قليل" },
   business_suspended: { en: "This business is suspended. Changes are disabled until it is reactivated", ar: "هذا النشاط التجاري موقوف. التعديلات معطلة حتى تتم إعادة تفعيله" },
   delivery_option_unavailable: { en: "This delivery option is no longer available. Please choose another.", ar: "خيار التوصيل هذا لم يعد متاحًا. يرجى اختيار خيار آخر." },
   // Checkout authentication policy (ADR 0016). The checkout copy (checkout-policy.ts CHECKOUT_AUTH_COPY) uses these
