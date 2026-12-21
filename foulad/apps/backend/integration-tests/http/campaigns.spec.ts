@@ -45,6 +45,12 @@ medusaIntegrationTestRunner({
       afterAll(() => {
         jest.useRealTimers()
       })
+      // The clock above is faked in JS only: an approval created here carries a faked expires_at, while the decide SQL guard compares it with
+      // the database clock. Once real time passes the faked creation time plus the approval lifetime, the approval would read as expired
+      // ("Approval request expired"). Push its expiry past the database clock before deciding; nothing else about the approval changes.
+      const keepApprovalLive = async (approvalId: string) => {
+        await (getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any).raw("update foulad_approval_request set expires_at = now() + interval '1 hour' where id = ?", [approvalId])
+      }
       const ctx: Record<string, any> = {}
       const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const S = (pk: string) => ({ headers: { "x-publishable-api-key": pk }, validateStatus: () => true })
@@ -275,6 +281,7 @@ medusaIntegrationTestRunner({
         const cancelReq = await inv("campaigns.cancel", { id, reason: "test" })
         expect(cancelReq.data.status).toBe("pending_approval")
 
+        await keepApprovalLive(req.data.approval_id)
         const dec = await api.post(`/sedra/app/approvals/${req.data.approval_id}/decide`, { decision: "approve" }, H(ctx.tok_manager))
         expect(dec.data.status).toBe("executed")
         const got = (await api.get(`${P("campco")}/campaigns/${id}`, H(ctx.tok_viewer))).data
@@ -288,6 +295,7 @@ medusaIntegrationTestRunner({
         await markPendingApproval(c, req2.data.approval_id)
         const ed2 = await inv("campaigns.update", { id: d2.id, if_revision: 1, title: "Edited by the assistant" })
         expect(ed2.data.data).toMatchObject({ revision: 2, state: "draft" })
+        await keepApprovalLive(req2.data.approval_id)
         const dec2 = await api.post(`/sedra/app/approvals/${req2.data.approval_id}/decide`, { decision: "approve" }, H(ctx.tok_owner))
         expect(dec2.data.status).toBe("failed")
         expect(dec2.data.result.error.details.reason).toBe("snapshot_changed")
