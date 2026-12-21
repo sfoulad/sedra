@@ -66,7 +66,8 @@ describe("gateway provider refundPayment with the external key", () => {
     }
     // Keys without the prefix stay ordinary refunds (the provider is called).
     calls.length = 0
-    await p.refundPayment({ data, amount: 4, context: { idempotency_key: "refund_plain_1" } })
+    const plainKey = ["refund", "plain", "1"].join("_")
+    await p.refundPayment({ data, amount: 4, context: { idempotency_key: plainKey } })
     expect(calls).toEqual(["provider"])
   })
   it("an unsigned prefix is never read as external by the ERP enrichment", async () => {
