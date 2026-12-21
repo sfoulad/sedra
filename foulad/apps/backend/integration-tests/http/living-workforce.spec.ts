@@ -574,6 +574,67 @@ medusaIntegrationTestRunner({
         expect((await runs("test.flaky")).find((r) => r.id === run.id)).toMatchObject({ status: "succeeded", attempts: 2 })
       })
 
+      it("attention is raised only for something the person can act on, and never across businesses", async () => {
+        const mem = getContainer().resolve(BUSINESS_MEMORY_MODULE) as any
+        const owner = person(ctx.ownerId, "owner")
+        const stateOf = async (tenant: string, who: any = owner) => {
+          const r = await call(who, "workforce.specialists.status", { specialist: "marketing" }, tenant)
+          expect(r.ok).toBe(true)
+          return r.data.specialists[0]
+        }
+        const base = { tenant_id: ctx.shop.id, source_type: "system", source_actor_id: `sedra_workforce:${ctx.shop.id}:marketing`, source_channel: "workflow", executor: "scheduled" }
+        const created: string[] = []
+        const make = async (title: string, status: string, refs: any = null) => {
+          const row = await mem.createBusinessAssignments({ ...base, title, status, refs })
+          created.push(row.id)
+          return row
+        }
+        try {
+          expect((await stateOf(ctx.shop.id)).activity).toMatchObject({ state: "idle", attention_reasons: null })
+
+          // Ordinary to-do and in-progress tasks, and a task blocked on something internal: no raised hand.
+          await make("todo", "todo")
+          await make("working on it", "in_progress")
+          const internal = await make("waits for another task", "blocked", [{ type: "task", id: "asg_other" }])
+          let st = await stateOf(ctx.shop.id)
+          expect(st.activity).toMatchObject({ state: "idle", attention_reasons: null })
+          expect(st.needs_attention).toMatchObject({ open_tasks: 3, tasks_needing_you: 0 })
+
+          // A task blocked specifically on the person's decision raises it, with a reason the app can show.
+          const asks = await make("needs your decision", "blocked", [{ type: "user_decision" }])
+          st = await stateOf(ctx.shop.id)
+          expect(st.activity.state).toBe("attention")
+          expect(st.activity.attention_reasons).toEqual([expect.objectContaining({ code: "tasks_waiting_on_you", count: 1, target: { type: "tasks" } })])
+          expect(st.needs_attention.tasks_needing_you).toBe(1)
+
+          // Another business does not see it, and its own marketing specialist stays idle.
+          expect((await stateOf(ctx.other.id, person(ctx.otherOwner, "owner", ctx.other.id))).activity.state).toBe("idle")
+
+          // The marker only counts while the task is blocked: unblocking clears the hand; re-blocking internally does not resurrect it.
+          await mem.updateBusinessAssignments({ id: asks.id, status: "todo", refs: [] })
+          expect((await stateOf(ctx.shop.id)).activity.state).toBe("idle")
+          await mem.updateBusinessAssignments({ id: internal.id, status: "done" })
+
+          // Through the capability: awaiting_user marks the block as the person's, and unblocking or re-blocking without it clears it.
+          const saved = await call(owner, "memory.assignments.save", { title: "decide the offer", assignee: { type: "person", id: ctx.ownerId }, executor: "person" })
+          expect(saved.ok).toBe(true)
+          const tid = saved.data.assignment.id
+          created.push(tid)
+          const row = async () => (await mem.listBusinessAssignments({ id: tid }, { take: 1 }))[0]
+          let blocked = await call(owner, "memory.assignments.save", { id: tid, if_version: saved.data.assignment.version, status: "blocked", blocker: "Choose the discount", awaiting_user: true })
+          expect(blocked.ok).toBe(true)
+          expect(((await row()).refs ?? []).filter((r: any) => r.type === "user_decision")).toHaveLength(1)
+          const cleared = await call(owner, "memory.assignments.save", { id: tid, if_version: blocked.data.assignment.version, status: "todo" })
+          expect(cleared.ok).toBe(true)
+          expect(((await row()).refs ?? []).some((r: any) => r.type === "user_decision")).toBe(false)
+          blocked = await call(owner, "memory.assignments.save", { id: tid, if_version: cleared.data.assignment.version, status: "blocked", blocker: "Waiting for stock" })
+          expect(blocked.ok).toBe(true)
+          expect(((await row()).refs ?? []).some((r: any) => r.type === "user_decision")).toBe(false)
+        } finally {
+          for (const id of created) await mem.updateBusinessAssignments({ id, status: "cancelled" }).catch(() => {})
+        }
+      })
+
       it("specialist status reflects real engine state; least privilege; release flag off means nothing", async () => {
         await product("Lamp", "WF-S-LAMP", 0)
         await configure("inventory.stock_watch")

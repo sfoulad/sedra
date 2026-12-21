@@ -1,3 +1,4 @@
+import { attentionReasonsOf, isBlockedOnUser } from "../workforce/attention-reasons"
 import { z } from "zod"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { defineCapability } from "../registry"
@@ -167,7 +168,7 @@ defineCapability({
 defineCapability({
   name: "workforce.specialists.status",
   title: "What each specialist is doing",
-  description: "Per specialist (role key, with the merchant's name for it): its responsibilities (skills and whether each is on), what it is doing now (runs in progress or queued, from real start times), what it finished recently, what needs a person (open alerts with their tasks, open tasks, approvals routed to it) and measured outcomes for the period (alerts raised and resolved, median time to resolve, escalations, tasks created and completed, runs, notifications, AI usage). Nothing is simulated: idle means no run is in progress.",
+  description: "Per specialist (role key, with the merchant's name for it): its responsibilities (skills and whether each is on), what it is doing now (runs in progress or queued, from real start times), what it finished recently, what needs a person (open alerts with their tasks, open tasks, approvals routed to it; the state is attention only for an open alert, an approval waiting for the person or a task blocked on the person's decision, never for ordinary or internally blocked tasks, and then activity.attention_reasons gives the stable reason codes, counts, bilingual wording and where to act) and measured outcomes for the period (alerts raised and resolved, median time to resolve, escalations, tasks created and completed, runs, notifications, AI usage). Nothing is simulated: idle means no run is in progress.",
   ...READ,
   input: z.object({ specialist: Specialist.optional(), period_days: z.number().int().min(1).max(90).default(7) }).strict(),
   handler: async (ctx, i) => {
@@ -193,7 +194,7 @@ defineCapability({
           coalesce(sum((usage->>'input_tokens')::int), 0)::int as input_tokens, coalesce(sum((usage->>'output_tokens')::int), 0)::int as output_tokens, coalesce(sum((usage->>'cost_usd_e4')::int), 0)::int as cost_usd_e4
           from foulad_workforce_run where tenant_id = ? and dry_run = false and deleted_at is null and created_at > ${since} group by specialist`, [t, i.period_days]),
       hideApprovals ? Promise.resolve([] as any[]) : c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: t, status: "pending" }, { take: 200, select: ["id", "capability"] }).catch(() => []),
-      c.resolve(BUSINESS_MEMORY_MODULE).listBusinessAssignments({ tenant_id: t, source_actor_id: keys.map((k) => `sedra_workforce:${t}:${k}`) }, { take: 2000, select: ["id", "status", "source_actor_id", "completed_at", "created_at"] }).catch(() => []),
+      c.resolve(BUSINESS_MEMORY_MODULE).listBusinessAssignments({ tenant_id: t, source_actor_id: keys.map((k) => `sedra_workforce:${t}:${k}`) }, { take: 2000, select: ["id", "status", "refs", "source_actor_id", "completed_at", "created_at"] }).catch(() => []),
     ])
     const periodStart = Date.now() - i.period_days * 864e5
     return {
@@ -211,7 +212,10 @@ defineCapability({
         const done = recent.filter((r) => r.specialist === d.key).sort((a, b) => +new Date(b.finished_at) - +new Date(a.finished_at))
         const pendingApprovals = approvals.filter((a: any) => specialistForCapability(a.capability) === d.key).length
         const openTasks = myTasks.filter((x: any) => ["todo", "in_progress", "blocked"].includes(x.status)).length
-        const state = working.length ? "working" : run.length ? "queued" : eps.length || pendingApprovals || openTasks ? "attention" : "idle"
+        // Only a task blocked on a decision of the person raises the hand; ordinary and internally blocked tasks do not.
+        const userTasks = myTasks.filter(isBlockedOnUser).length
+        const state = working.length ? "working" : run.length ? "queued" : eps.length || pendingApprovals || userTasks ? "attention" : "idle"
+        const attentionReasons = attentionReasonsOf(state, { alerts: eps.length, approvals: pendingApprovals, tasks: userTasks })
         return {
           key: d.key, sender_role: d.key, specialist_id: id.specialist_id, name: id.name, role: d.role, availability: id.availability,
           responsibilities: mine.map((s) => ({ skill_key: s.key, title: s.title, enabled: !!settings.find((x: any) => x.skill_key === s.key && x.enabled) })),
@@ -220,12 +224,13 @@ defineCapability({
             in_progress: working.map((r) => ({ run_id: r.id, skill_key: r.skill_key, trigger: r.trigger_type, started_at: at(r.started_at) })),
             queued: run.filter((r) => r.status === "queued").map((r) => ({ run_id: r.id, skill_key: r.skill_key, next_attempt_at: at(r.next_attempt_at) })),
             next_run_at: nextRuns.length ? new Date(Math.min(...nextRuns)).toISOString() : null,
+            attention_reasons: attentionReasons,
             last_finished: done[0] ? { run_id: done[0].id, skill_key: done[0].skill_key, status: done[0].status, finished_at: at(done[0].finished_at) } : null,
           },
           completed: done.map((r) => ({ run_id: r.id, skill_key: r.skill_key, status: r.status, trigger: r.trigger_type, started_at: at(r.started_at), finished_at: at(r.finished_at), outcome: r.outcome })),
           needs_attention: {
             open_alerts: eps.slice(0, 50).map((e) => ({ episode_id: e.id, skill_key: e.skill_key, subject_key: e.subject_key, subject: { type: e.subject_type, id: e.subject_id, label: e.label ?? null }, severity: e.severity, opened_at: at(e.opened_at), escalation_level: e.escalation_level, task_id: e.task_id ?? null, linked_specialists: (e.links ?? []).map((l: any) => l.specialist) })),
-            open_alerts_count: eps.length, open_tasks: openTasks, pending_approvals: pendingApprovals,
+            open_alerts_count: eps.length, open_tasks: openTasks, tasks_needing_you: userTasks, pending_approvals: pendingApprovals,
           },
           outcomes: {
             alerts_raised: o?.raised ?? 0, alerts_resolved: o?.resolved ?? 0, escalations: o?.escalated ?? 0,

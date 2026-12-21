@@ -3,7 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { ERP_NOT_READY, applyEvent, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
+import { ERP_NOT_READY, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import type { QuotationEventType } from "./quotation-contract"
@@ -53,6 +53,11 @@ export const holdBackoffMs = (checks: number, rand: () => number = Math.random) 
   const raw = Math.min(ERP_HOLD_BACKOFF_MAX_MS, ERP_HOLD_BACKOFF_BASE_MS * 2 ** Math.max(0, Math.min(checks, 16)))
   return Math.min(ERP_HOLD_BACKOFF_MAX_MS, Math.max(ERP_HOLD_BACKOFF_BASE_MS, Math.round(raw * (0.8 + 0.4 * rand()))))
 }
+/**
+ * `Retry-After` on a retryable answer (429, 5xx) raises the next delay to what the server asked, never above ERP_RETRY_AFTER_OUTBOX_CAP_MS
+ * (1 hour, the backoff ceiling) and never below Core's own backoff. It changes only `next_attempt_at`: attempts, the dead-letter cap,
+ * the event id and the not-ready and hold clocks are untouched. See client.ts parseRetryAfter and applyRetryAfter.
+ */
 export const ERP_DELIVERY_CAPABILITY = "accounting.erp_delivery"
 
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -377,7 +382,7 @@ async function claimDue(c: any, now: Date, limit: number): Promise<string[]> {
 /** The apply_event request as sent: the event, the originating actor and the correlation id (PR #9 envelope). */
 export type ErpRequest = { event: Record<string, unknown>; actor: ErpWireActor; correlation_id: string }
 export type Sender = (cfg: ErpGatewayConfig, business: string, req: ErpRequest) => Promise<ErpOutcome>
-export type DeliverOptions = { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; send?: Sender; config?: ErpGatewayConfig | null; rand?: () => number }
+export type DeliverOptions = { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; send?: Sender; config?: ErpGatewayConfig | null; rand?: () => number; /** Real clock in ms (default Date.now); the time a pass has already run is added to a Retry-After hint, because delays are scheduled from the start of the pass. */ clock?: () => number }
 export type DeliverSummary = { skipped?: string; claimed: number; applied: number; retrying: number; waiting_provisioning: number; dead_lettered: number }
 
 /** One delivery pass (the erp-outbox job). Never throws for a single row's failure. */
@@ -388,13 +393,15 @@ export async function deliverDue(c: any, opts: DeliverOptions = {}): Promise<Del
   const cfg = opts.config === undefined ? erpGatewayConfig(env) : opts.config
   if (!cfg) return { ...out, skipped: "not_configured" }
   const now = opts.now ?? new Date()
+  const clock = opts.clock ?? Date.now
+  const passStart = clock()
   const ids = await claimDue(c, now, opts.limit ?? 25)
   out.claimed = ids.length
   if (!ids.length) return out
   const rows = await svc(c).listErpOutboxEvents({ id: ids }, { take: ids.length, order: { created_at: "ASC" } })
   const send: Sender = opts.send ?? ((cf, b, r) => applyEvent(cf, b, r.event, r.actor, r.correlation_id))
   for (const row of rows) {
-    const r = await deliverOne(c, row, cfg, send, now, env, opts.rand)
+    const r = await deliverOne(c, row, cfg, send, now, env, opts.rand, () => clock() - passStart)
     out[r] += 1
   }
   return out
@@ -402,7 +409,7 @@ export async function deliverDue(c: any, opts: DeliverOptions = {}): Promise<Del
 
 type RowResult = "applied" | "retrying" | "waiting_provisioning" | "dead_lettered"
 
-async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender, now: Date, env: NodeJS.ProcessEnv, rand?: () => number): Promise<RowResult> {
+async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender, now: Date, env: NodeJS.ProcessEnv, rand?: () => number, elapsedMs: () => number = () => 0): Promise<RowResult> {
   // Isolation: the business id sent is the stored id of THIS row's tenant, and must equal the id bound at enqueue.
   const biz = await erpBusinessOf(c, row.tenant_id)
   if (!biz || biz.erp_business_id !== row.erp_business_id) return deadLetter(c, row, "business_mismatch", null)
@@ -421,6 +428,8 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   } catch {
     outcome = { kind: "retryable", reason: "client_error", status: null }
   }
+  // Delays are scheduled from `now` (the start of the pass): the server's Retry-After counts from this answer.
+  const retryAfter = outcome.kind === "retryable" ? elapsedAdjustedRetryAfter(outcome.retry_after_ms, elapsedMs()) : undefined
   // The "not ready" clock runs only while ERP keeps answering not ready: any other answer clears it.
   if (row.meta?.erp_not_ready_since && !(outcome.kind === "retryable" && outcome.reason === ERP_NOT_READY)) {
     const meta = withoutNotReadySince(row.meta)
@@ -459,11 +468,11 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     const since = Date.parse(String(row.meta?.erp_not_ready_since ?? "")) || now.getTime()
     if (now.getTime() - since >= ERP_NOT_READY_CAP_MS) return deadLetter(c, row, "retries_exhausted:erp_not_ready_7d", outcome.status)
     if (!row.meta?.erp_not_ready_since) await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), erp_not_ready_since: new Date(since).toISOString() } })
-    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
+    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, retryAfter)
   }
-  if (isRegistrationHoldReason(outcome.reason)) return holdForRegistration(c, row, registrationHoldCodeOf(outcome.reason), outcome.status, now, rand)
+  if (isRegistrationHoldReason(outcome.reason)) return holdForRegistration(c, row, registrationHoldCodeOf(outcome.reason), outcome.status, now, rand, retryAfter)
   if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
-  return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
+  return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand, retryAfter)
 }
 
 /**
@@ -472,7 +481,7 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
  * (`meta.registration_hold`: code, since, checks, last_at). The first answer of an episode writes ONE audit row and ONE inbox
  * item, claimed with a conditional UPDATE so concurrent workers never write two; later answers change only the counters.
  */
-async function holdForRegistration(c: any, row: any, code: string, status: number | null, now: Date, rand?: () => number): Promise<RowResult> {
+async function holdForRegistration(c: any, row: any, code: string, status: number | null, now: Date, rand?: () => number, retryAfterMs?: number | null): Promise<RowResult> {
   const prev = row.meta?.registration_hold && !row.meta.registration_hold.resolved_at ? row.meta.registration_hold : null
   const checks = (prev?.checks ?? 0) + 1
   const hold = { code, since: prev?.since ?? now.toISOString(), checks, last_at: now.toISOString(), ...(prev?.notice_ref ? { notice_ref: prev.notice_ref } : {}) }
@@ -493,7 +502,7 @@ async function holdForRegistration(c: any, row: any, code: string, status: numbe
     await svc(c).updateErpOutboxEvents({ id: row.id, meta: { ...(row.meta ?? {}), registration_hold: hold } })
   }
   await svc(c).updateErpOutboxEvents({
-    id: row.id, status: "pending", attempts: Math.max(0, row.attempts - 1), next_attempt_at: new Date(now.getTime() + holdBackoffMs(checks, rand)),
+    id: row.id, status: "pending", attempts: Math.max(0, row.attempts - 1), next_attempt_at: new Date(now.getTime() + applyRetryAfter(holdBackoffMs(checks, rand), retryAfterMs, ERP_RETRY_AFTER_OUTBOX_CAP_MS)),
     last_error_reason: safeReason(registrationHoldReasonOf(code)), last_http_status: status,
   })
   return "retrying"
@@ -552,9 +561,9 @@ async function resolveHoldNotice(c: any, row: any) {
   } catch { /* best effort */ }
 }
 
-async function reschedule(c: any, row: any, now: Date, attempts: number, reason: string, status: number | null, result: RowResult, giveBackAttempt = false, rand?: () => number): Promise<RowResult> {
+async function reschedule(c: any, row: any, now: Date, attempts: number, reason: string, status: number | null, result: RowResult, giveBackAttempt = false, rand?: () => number, retryAfterMs?: number | null): Promise<RowResult> {
   await svc(c).updateErpOutboxEvents({
-    id: row.id, status: "pending", next_attempt_at: new Date(now.getTime() + (giveBackAttempt ? ERP_BACKOFF_BASE_MS : backoffMs(attempts, rand))),
+    id: row.id, status: "pending", next_attempt_at: new Date(now.getTime() + (giveBackAttempt ? ERP_BACKOFF_BASE_MS : applyRetryAfter(backoffMs(attempts, rand), retryAfterMs, ERP_RETRY_AFTER_OUTBOX_CAP_MS))),
     ...(giveBackAttempt ? { attempts: Math.max(0, row.attempts - 1) } : {}),
     last_error_reason: safeReason(reason), last_http_status: status,
   })
