@@ -1,0 +1,4 @@
+erp: honour Retry-After on retryable gateway answers, bounded
+
+- Core, ERP gateway client. A `Retry-After` header (delta-seconds or an HTTP date) on a 429 or 5xx answer from the ERP gateway or the provisioner is now read and used as a lower bound on the next delay: an outbox event waits at least what the server asked, never less than Core's own backoff and never more than 1 hour from the hint (the existing backoff ceiling); a provisioning capacity or rate-limit pause is raised the same way, up to 3 hours. Missing, negative, fractional, malformed or past values are ignored.
+- Nothing else changes: attempt counting, the 30-attempt dead letter, the same-event-id replay, the not-ready and registration-hold clocks, uncertain outcomes and the classification of permanent errors are untouched. No migration, no new flag, no endpoint or contract change; every activation flag stays as it was.

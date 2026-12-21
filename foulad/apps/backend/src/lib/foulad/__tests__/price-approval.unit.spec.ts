@@ -4,7 +4,9 @@ import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { listCapabilities, getCapability } from "../capabilities"
 import { defineCapability, type Capability } from "../registry"
-import { decideApproval, invoke } from "../pipeline"
+import { decideApproval, invoke, NO_SIDE_EFFECT_RETRYABLE_REASONS } from "../pipeline"
+import { FouladError } from "../errors"
+import { fakeApprovalPg } from "./fake-approval-pg"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -324,7 +326,7 @@ describe("approver consent end to end: decideApproval -> pipeline ctx.approvedEx
       listApiClients: async (f: any) => (f.id === "apic_1" ? [{ id: "apic_1", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
       listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
     }
-    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, logger: { error: () => undefined } } as any)[k]) }
+    const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.EVENT_BUS]: { emit: async () => undefined }, __pg_connection__: fakeApprovalPg(() => approvals), logger: { error: () => undefined } } as any)[k]) }
     return { c, approvals }
   }
   const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }
@@ -355,5 +357,87 @@ describe("approver consent end to end: decideApproval -> pipeline ctx.approvedEx
     expect(applied).not.toHaveBeenCalled()
     expect(store.price).toBe(15)
     expect(approvals[0].status).toBe("failed")
+  })
+
+  describe("a refusal that took no side effect (refund_in_progress)", () => {
+    let busy: string | null = null
+    defineCapability({
+      name: "zz_test.refund.lock", title: "Test", description: "Test capability: refuses while a refund lock is held, with the reason set by the test.", action: "sensitive",
+      scope: "catalog:write", minRole: "manager", tenantScoped: true, humanApproval: true, mcpExempt: "unit test only",
+      input: z.object({ marker: z.string() }).strict(),
+      handler: async (_ctx, i) => {
+        if (busy) throw new FouladError("conflict", "Busy", { reason: busy })
+        applied(i.marker)
+        return { done: i.marker }
+      },
+    } as any)
+    const propose2 = (c: any) => invoke(c, ai, { capability: "zz_test.refund.lock", tenant: "ten_a", input: { marker: "r1" }, idempotency_key: `rl-key-${++n}` }, { channel: "mcp" })
+    beforeEach(() => { busy = null })
+
+    it("stays pending and retryable: 409 to the approver, decision fields cleared, retry runs once the lock is free", async () => {
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "refund_in_progress"
+      await expect(decideApproval(c, owner, p.approval_id!, "approve")).rejects.toMatchObject({ code: "conflict", status: 409, details: { reason: "refund_in_progress" } })
+      expect(approvals[0]).toMatchObject({ status: "pending", decided_by: null, decided_at: null, result: null })
+      expect(applied).not.toHaveBeenCalled()
+      // The refusal is still audited as a failed invoke row.
+      const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+      expect(gov.createAuditLogs.mock.calls.some(([r]: any[]) => r.status === "failed" && /conflict/.test(r.error ?? ""))).toBe(true)
+      // The release itself leaves exactly one audit row with the approver, approval id, reason and capability.
+      const released = gov.createAuditLogs.mock.calls.map(([r]: any[]) => r).filter((r: any) => r.error === "approval_released_no_effect")
+      expect(released).toHaveLength(1)
+      expect(released[0]).toMatchObject({ actor_id: "user_owner", capability: "zz_test.refund.lock", tenant_id: "ten_a", result_summary: { approval_id: p.approval_id, approver_id: "user_owner", reason: "refund_in_progress" } })
+      busy = null
+      const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+      expect(d.status).toBe("executed")
+      expect(applied).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not overwrite an uncertain row set by the sweep while the refusal was being handled", async () => {
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "refund_in_progress"
+      const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+      // The sweep records the started execution as uncertain before the refusal is handled.
+      const realCreate = gov.createAuditLogs.getMockImplementation?.()
+      gov.createAuditLogs.mockImplementation(async (row: any) => {
+        if (row.status === "failed" && /conflict/.test(row.error ?? "")) {
+          Object.assign(approvals[0], { status: "failed", result: { ok: false, execution: "uncertain", started_at: approvals[0].result?.started_at ?? null } })
+        }
+        return realCreate ? realCreate(row) : { id: "aud_x" }
+      })
+      // The same approver gets the stored (uncertain) outcome replayed; nothing is written over it.
+      await expect(decideApproval(c, owner, p.approval_id!, "approve")).resolves.toMatchObject({ status: "failed", replayed: true })
+      expect(approvals[0].status).toBe("failed")
+      expect(approvals[0].result.execution).toBe("uncertain")
+      expect(gov.createAuditLogs.mock.calls.some(([r]: any[]) => r.error === "approval_released_no_effect")).toBe(false)
+    })
+
+    it("a post-effect exception stays uncertain, and the allowlist holds only refund_in_progress", async () => {
+      expect([...NO_SIDE_EFFECT_RETRYABLE_REASONS]).toEqual(["refund_in_progress"])
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "boom"
+      const gov: any = c.resolve(AGENT_GOVERNANCE_MODULE)
+      const failing = gov.updateApprovalRequests.getMockImplementation?.()
+      gov.updateApprovalRequests.mockImplementation(async (row: any) => {
+        if (row.result?.execution === "failed") throw new Error("db down after effect")
+        return failing ? failing(row) : row
+      })
+      await expect(decideApproval(c, owner, p.approval_id!, "approve")).rejects.toThrow(/db down/)
+      expect(approvals[0].status).toBe("failed")
+      expect(approvals[0].result.execution).toBe("uncertain")
+    })
+
+    it("any other refusal still ends failed", async () => {
+      const { c, approvals } = container()
+      const p = await propose2(c)
+      busy = "something_else"
+      const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+      expect(d.status).toBe("failed")
+      expect(approvals[0]).toMatchObject({ status: "failed", decided_by: "user_owner" })
+      expect(approvals[0].result.execution).toBe("failed")
+    })
   })
 })

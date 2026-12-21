@@ -29,7 +29,7 @@ const FEATURES: Array<Omit<EntitlementDef, "kind" | "value_type" | "key"> & { id
   { id: "ai_integrations", name: { en: "External AI and MCP", ar: "الذكاء الاصطناعي الخارجي وMCP" }, description: "Connect external AI assistants and API integrations (Agent API, MCP). Without it, new connections are refused and existing ones stop working until it is included again; nothing is deleted. Unset in a plan means included (plans written before enforcement).", category: "integrations", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
   { id: "remove_branding", name: { en: "Remove Sedra branding", ar: "إزالة علامة سيدرا" }, description: "Hide the Sedra mark on the business's website and documents.", category: "website", availability: "available", enforcement: "recorded", depends_on: ["features.website_publishing"] },
   { id: "erp_accounting", name: { en: "ERP accounting", ar: "المحاسبة (ERP)" }, description: "A dedicated accounting ledger kept in step with sales, payments and refunds. Without it no new ledger is set up; an existing ledger keeps receiving the business's financial records, so its books stay complete. Unset in a plan means included (plans written before enforcement).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
-  { id: "expenses", name: { en: "Expenses", ar: "المصروفات" }, description: "Record business expenses and see profit before tax. Without it, recording, correcting and deleting are refused; recorded expenses stay readable. Unset in a plan means included (plans written before enforcement).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
+  { id: "expenses", name: { en: "Expenses", ar: "المصروفات" }, description: "Record business expenses and see profit before tax. Without it, recording new expenses is refused; recorded expenses stay readable and can still be corrected or deleted. Unset in a plan means included (plans written before enforcement).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: [], unset_value: true },
   { id: "invoices_full", name: { en: "Full invoices", ar: "فواتير كاملة" }, description: "Branded tax invoices, credit notes and receipts from the accounting ledger (basic sales records are always kept).", category: "accounting", availability: "available", enforcement: "enforced", depends_on: ["features.erp_accounting"], unset_value: true, beta: true },
   { id: "banking", name: { en: "Banking", ar: "الخدمات المصرفية" }, description: "Bank reconciliation against statements.", category: "accounting", availability: "available", enforcement: "enforced", depends_on: ["features.erp_accounting"], unset_value: true, beta: true },
   { id: "vat_reports", name: { en: "VAT reports", ar: "تقارير ضريبة القيمة المضافة" }, description: "VAT position of a period shaped like the NBR return, from the accounting ledger, for VAT-registered businesses. Not a filed return and not tax advice.", category: "accounting", availability: "available", enforcement: "enforced", depends_on: ["features.erp_accounting"], unset_value: true, beta: true },
@@ -69,6 +69,16 @@ export function entitlementCatalog(): EntitlementDef[] {
 /** The default media allowance in MB (limits.media_storage_mb) when no plan or custom allowance sets it. */
 export const defaultMediaAllowanceMb = () => entitlementCatalog().find((d) => d.key === "limits.media_storage_mb")?.default_value ?? 500
 
+/**
+ * Custom admin allowances are explicit and bounded: a past expiry is refused, and a grant (anything but `false`, a
+ * restriction) on an accounting feature must expire. Returns the reason code, or null when the override is acceptable.
+ */
+export function overrideProblem(o: { key: string; value: unknown; expires_at?: string }, now: Date = new Date()): "override_expired" | "override_needs_expiry" | null {
+  if (o.expires_at && new Date(o.expires_at) <= now) return "override_expired"
+  const def = entitlementCatalog().find((d) => d.key === o.key)
+  if (def?.category === "accounting" && o.value !== false && !o.expires_at) return "override_needs_expiry"
+  return null
+}
 export const catalogKeys = () => new Set(entitlementCatalog().map((d) => d.key))
 
 /** Plan classification: only "commercial" plans may be offered to customers. Unclassified plans are never commercial. */
