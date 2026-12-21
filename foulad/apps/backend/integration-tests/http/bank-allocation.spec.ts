@@ -247,7 +247,7 @@ medusaIntegrationTestRunner({
         const over: any = await A(manager(), "finance.bank.allocation.correct", { allocation_id: id, reason: "Too much", items: [{ event_id: P1, amount: "61.000" }] })
         expect(over.error.details.reason).toBe("item_over_allocated")
         expect(((await A(manager(), "finance.bank.allocation.correct", { allocation_id: "alc_000000000000000000000000", reason: "x", items: [{ event_id: P1, amount: "1.000" }] })) as any).error.code).toBe("not_found")
-        const hist: any = (await A(manager(), "finance.bank.allocations", { line_id: L(0) })).data.allocations[0]
+        const hist: any = ((await A(manager(), "finance.bank.allocations", { line_id: L(0) })) as any).data.allocations[0]
         expect(hist).toMatchObject({ allocation_id: id, version: 3, state: "active", created_by: manager().id })
         expect(hist.history.map((h: any) => [h.version, h.kind, h.erp_state])).toEqual([[1, "allocated", "pending"], [2, "corrected", "pending"], [3, "corrected", "pending"]])
       })
