@@ -2,9 +2,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
-  ORDER_FIELDS, PAYMENT_FIELDS, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildSettledEvent,
+  ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, localDate, type Built,
 } from "./events"
+import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
@@ -236,10 +237,19 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
   const { rows } = await pg(c).raw(
-    `select id, amount::text as amount, created_at, created_by from refund where payment_id = ? and deleted_at is null and status <> 'failed' order by created_at asc`, [paymentId])
+    `select id, amount::text as amount, created_at, created_by, idempotency_key from refund where payment_id = ? and deleted_at is null and status <> 'failed' order by created_at asc`, [paymentId])
   const out: EnqueueResult[] = []
   for (const r of rows) {
-    const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone })
+    // A refund recorded outside Sedra (payments.refund_record_external) is sent only once confirmed, and carries what ERP needs to
+    // issue the credit note (invoice_ref, tax_lines, external_refund). Not confirmed yet (or no ledger row): nothing is enqueued;
+    // the catch-up sweep retries. Every other refund is built exactly as before.
+    const ext = await externalRefundOfMedusaRefund(c, g.tenantId, paymentId, r)
+    if (ext && !(ext.found && ext.confirmed)) {
+      out.push({ status: "skipped", reason: ext.found ? "external_refund_pending_reconciliation" : "external_refund_record_missing" })
+      continue
+    }
+    const taxOrder = ext ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]) : null
+    const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, { timeZone: g.tenant.timezone, ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info! } } : {}) })
     // Money paid back after the books started for an order placed before: the ledger has no invoice for it. ERP posts it as a
     // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
     // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).

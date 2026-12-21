@@ -4,6 +4,11 @@ import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
+import { ERP_MODULE } from "../../src/modules/erp"
+import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { enqueueErpEvent } from "../../src/lib/foulad/erp/outbox"
+import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 
 jest.setTimeout(240 * 1000)
 
@@ -86,6 +91,70 @@ medusaIntegrationTestRunner({
         // The audit trail has the record and the actor.
         const [row] = await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ id: r.data.record.id })
         expect(row).toMatchObject({ source: "external_confirmed", confirmed_by: `user_ext_owner_${t.A.tenant.id}`, recorded_by: `user_ext_owner_${t.A.tenant.id}` })
+      })
+
+      it("ERP: the credit-note enrichment is emitted only after the refund is confirmed, once, replay safe, and only for external refunds", async () => {
+        // The ERP flag is switched on for these calls only (an explicit env object); the process environment is untouched.
+        const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+        const outbox = async (filter: any = {}) => (c().resolve(ERP_MODULE) as any).listErpOutboxEvents({ tenant_id: t.A.tenant.id, type: "payment.refunded", ...filter }, { take: 50 })
+        await ensureErpBusiness(c(), t.A.tenant.id, { booksStartAt: new Date(Date.now() - 864e5) })
+        await setErpProvisioningState(c(), t.A.tenant.id, "ready")
+        const before = (await outbox()).length
+        const o = await order(t.A)
+        await captured(o.id, "pay_ext_5")
+        // An ordinary refund of another payment keeps the five base fields.
+        const o2 = await order(t.A)
+        await captured(o2.id, "pay_ext_6")
+        await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refu_plain_6', 2, '{"value":"2","precision":20}'::jsonb, 'pay_ext_6', 'user_x', 'succeeded', now(), now())`)
+        expect((await emitPaymentRefunded(c(), "pay_ext_6", null, ON)).map((x: any) => x.status)).toEqual(["created"])
+        expect(Object.keys((await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0].payload).sort()).toEqual(["amount", "date", "event_id", "order_id", "type"])
+
+        // Pending reconciliation: no Medusa refund exists, so nothing is emitted (by the emitter or by the sweep).
+        const r = await run(t.A, "payments.refund_record_external", body(o.id, { provider_refund_reference: "BNF-RF-5001", amount: 4 }))
+        expect(r.data.status).toBe("pending_reconciliation")
+        expect(await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).toEqual([])
+        await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect((await outbox()).filter((x: any) => x.event_id !== "ref_refu_plain_6:refunded").length).toBe(before)
+
+        // Confirmed: the Medusa refund exists. The ledger row can lag the refund by a moment: while it still says pending, nothing is sent.
+        const ok = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal statement" })
+        expect(ok.data.status).toBe("recorded")
+        const [rec] = await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ id: r.data.record.id })
+        await c().resolve(MERCHANT_PAYMENTS_MODULE).updatePaymentRecords({ id: rec.id, source: "external_pending" })
+        expect((await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).map((x: any) => x.reason)).toEqual(["external_refund_pending_reconciliation"])
+        await c().resolve(MERCHANT_PAYMENTS_MODULE).updatePaymentRecords({ id: rec.id, source: "external_confirmed" })
+
+        const [refund] = await refunds("pay_ext_5")
+        const first = await emitPaymentRefunded(c(), "pay_ext_5", null, ON)
+        // The payment.refunded subscriber may already have enqueued it right after the confirm; either way there is one row.
+        expect(["created", "exists"]).toContain(first[0].status)
+        expect(first).toHaveLength(1)
+        const ev = (await outbox({ event_id: `ref_${refund.id}:refunded` }))[0]
+        expect(ev.payload).toMatchObject({
+          type: "payment.refunded", event_id: `ref_${refund.id}:refunded`, order_id: o.id, amount: 4, invoice_ref: `ord_${o.id}:invoiced`,
+          tax_lines: [], // the order carries no tax data: an explicit empty list
+          external_refund: { provider: "benefit", provider_refund_reference: "BNF-RF-5001", confirmation_source: "person_confirmed" },
+        })
+        expect(new Date(ev.payload.external_refund.confirmed_at).getTime()).toBeGreaterThan(0)
+        // Replay (subscriber redelivery, the sweep, a second confirm): the same single row.
+        expect((await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
+        await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "again" })
+        await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(await outbox({ event_id: `ref_${refund.id}:refunded` })).toHaveLength(1)
+
+        // Immutable payload: the stored event under an id is never changed. The same id with a DIFFERENT event is "exists" and the
+        // stored payload stays as first written (ERP answers a permanent 422 event_id_reused for a changed payload under an applied id).
+        const stored = (await outbox({ event_id: `ref_${refund.id}:refunded` }))[0]
+        const changed = { ...stored.payload, amount: 3.999, tax_lines: [{ sku: "X", rate: "10.00", taxable_amount: "1.000", tax_amount: "0.100" }], external_refund: { ...stored.payload.external_refund, confirmation_source: "provider_verified" } }
+        const again = await enqueueErpEvent(c(), { tenantId: t.A.tenant.id, type: "payment.refunded", eventId: stored.event_id, sourceId: refund.id, event: changed, actor: { type: "system", id: null, correlation_id: null } }, ON)
+        expect(again.status).toBe("exists")
+        const after = await outbox({ event_id: stored.event_id })
+        expect(after).toHaveLength(1)
+        expect(after[0].payload).toEqual(stored.payload)
+        // The id is the refund id's, and the enriched event was only ever created after the confirmation (the pending step above sent nothing).
+        expect(stored.event_id).toBe(`ref_${refund.id}:refunded`)
+        expect(stored.payload.invoice_ref).toBeTruthy()
+        expect((await outbox()).filter((x: any) => x.event_id.includes(refund.id))).toHaveLength(1)
       })
 
       it("refuses duplicates of a reference, a different order or amount for it, wrong currency, and over-refunds (pending counts)", async () => {

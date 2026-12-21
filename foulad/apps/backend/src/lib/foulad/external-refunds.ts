@@ -129,3 +129,20 @@ async function apply(ctx: any, row: any, source: "external_verified" | "external
 export async function pendingExternalRefunds(c: any, tenantId: string) {
   return (await pendingRows(c, tenantId)).map((r: any) => recordView(r))
 }
+
+/**
+ * The confirmed external refund behind a Medusa refund row (its idempotency key is the external-refund key), for the ERP
+ * credit-note enrichment. null for any other refund. `confirmed: false` while the ledger row is still pending (the refund row
+ * is created first, the row is updated right after), so the caller waits and the catch-up sweep retries.
+ */
+export async function externalRefundOfMedusaRefund(c: any, tenantId: string, paymentId: string, refund: { id: string; idempotency_key?: string | null }) {
+  if (!refund.idempotency_key?.startsWith(EXTERNAL_REFUND_KEY_PREFIX)) return null
+  const rows = await svc(c).listPaymentRecords({ tenant_id: tenantId, kind: "refund", medusa_payment_id: paymentId }, { take: 500 })
+  const row = rows.find((r: any) => r.medusa_refund_id === refund.id) ?? rows.find((r: any) => r.reference && medusaKey(tenantId, r.method, r.reference) === refund.idempotency_key)
+  if (!row) return { found: false as const }
+  const confirmed = row.source === "external_verified" || row.source === "external_confirmed"
+  return {
+    found: true as const, confirmed,
+    info: confirmed ? { provider: String(row.method), provider_refund_reference: String(row.reference), confirmed_at: new Date(row.confirmed_at).toISOString(), confirmation_source: row.source === "external_verified" ? ("provider_verified" as const) : ("person_confirmed" as const) } : null,
+  }
+}

@@ -84,6 +84,48 @@ not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test bus
 | `payout.settled` | `psp_<provider>_<ref>:settled` | builder ready; Core has no PSP settlement source yet, nothing is emitted |
 | `chargeback.opened` | `cb_<id>:opened` | builder ready; Core has no chargeback source yet, nothing is emitted |
 
+### `payment.refunded` for a refund recorded outside Sedra (additive)
+
+A refund the merchant completed at the provider's own portal (`payments.refund_record_external`, confirmed) is not a
+return or a cancellation, so Core issues no credit note for it. Its `payment.refunded` event therefore carries three
+additional fields. Gateway and offline refunds are unchanged (the five base fields only). The three fields come together
+or not at all (ERP needs the contract change that accepts them before a business receives such an event).
+
+```json
+{
+  "type": "payment.refunded",
+  "event_id": "ref_<refund id>:refunded",
+  "order_id": "order_...",
+  "date": "2026-12-20",
+  "amount": 4.4,
+  "invoice_ref": "ord_<order id>:invoiced",
+  "tax_lines": [
+    { "sku": "SYN-WIDGET", "rate": "10.00", "taxable_amount": "2.500", "tax_amount": "0.250" },
+    { "sku": "SEDRA-DELIVERY", "rate": "10.00", "taxable_amount": "0.250", "tax_amount": "0.025" }
+  ],
+  "external_refund": {
+    "provider": "benefit",
+    "provider_refund_reference": "BNF-RF-1001",
+    "confirmed_at": "2026-12-20T09:00:00.000Z",
+    "confirmation_source": "person_confirmed"
+  }
+}
+```
+
+- Credit-note rule: ERP issues the credit note from `invoice_ref` + `tax_lines`. Core does not issue one.
+- `invoice_ref`: the id of the order's `order.invoiced` event, the invoice to reverse.
+- `tax_lines`: the refund's share of each invoiced line (items by sku, delivery as `SEDRA-DELIVERY`), net of discounts.
+  `rate` is a percent string (2 decimals); `taxable_amount` and `tax_amount` are BHD decimal strings (3 decimals), never
+  floats. Split: each line is multiplied by refund / invoice total and rounded half away from zero; the rounding difference
+  (fils) goes to the largest line's `taxable_amount`, so all `taxable_amount` + `tax_amount` add up to exactly `amount`. A full
+  refund equals the invoice's own figures. When the order carries no tax data the list is explicitly empty (`[]`).
+- `external_refund.confirmation_source`: `provider_verified` (the provider confirmed the reference and amount) or
+  `person_confirmed` (a person with the confirm permission checked the portal or statement).
+- Emitted only after the refund is confirmed (never while `pending_reconciliation`), once per refund (same deterministic
+  `event_id`, replay safe), under the existing ERP flags (nothing is sent while they are off). VAT effective-date logic is
+  not touched. For an order placed before the books started, `invoice_ref` points at an invoice that is not in the ledger;
+  ERP posts such a refund against opening balances as for any pre-ledger refund.
+
 Bahrain VAT is taken from Core's tax lines (net prices, never recomputed); Core's expected invoice total is in `meta`.
 Delivery order is enforced in SQL (`depends_on` must be applied). A dead-lettered invoice keeps its payment waiting and
 visible in `accounting.sync_status` (`blocked_by_dead_letter`).

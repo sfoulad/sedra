@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
+import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
@@ -85,7 +86,8 @@ export type InvoicedCore = { currency: string; vat_registered: boolean; item_sub
 export type CapturedEvent = { type: "payment.captured"; event_id: string; order_id: string; date: string; amount: number; provider: ErpProvider }
 export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
 export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
-export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number }
+/** Refunds recorded outside Sedra add invoice_ref, tax_lines and external_refund (external-refund-event.ts); every other refund keeps the five base fields. */
+export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number } & Partial<ExternalRefundEnrichment>
 export type DepositEvent = { type: "deposit.received"; event_id: string; date: string; amount: number; customer_id?: string; walkin_key?: string; customer_name?: string }
 export type SettledEvent = { type: "payout.settled"; event_id: string; date: string; provider: ErpPspProvider; amount: number; reference?: string }
 export type ChargebackEvent = { type: "chargeback.opened"; event_id: string; order_id: string; date: string; provider: ErpPspProvider; amount: number; fee: number }
@@ -290,12 +292,21 @@ export function buildReturnedEvent(order: any, ret: any, opts: { timeZone?: stri
   }
 }
 
-/** payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide). */
-export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string }): Built<RefundedEvent> {
+/**
+ * payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide).
+ * With `opts.external` (a refund recorded outside Sedra and confirmed) the event also carries invoice_ref, tax_lines (the
+ * refund's exact-decimal share of the invoice) and external_refund, so ERP can issue the credit note; without it the event is
+ * exactly what it always was.
+ */
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo } }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
   const amount = roundMoney(refund.amount, BHD)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
-  return { ok: true, event: { type: "payment.refunded", event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }, core: undefined }
+  const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
+  if (!opts.external) return { ok: true, event: base, core: undefined }
+  const split = refundTaxLines(opts.external.order, amount.toFixed(3), DELIVERY_SKU)
+  if (!split.ok) return { ok: false, reason: split.reason }
+  return { ok: true, event: { ...base, invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines, external_refund: opts.external.info }, core: undefined }
 }
 
 /** payout.settled: the provider paid its net into the bank. `reference` is the provider's own settlement or batch id. */
@@ -484,7 +495,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   "order.cancelled": ["type", "event_id", "order_id", "date"],
-  "payment.refunded": ["type", "event_id", "order_id", "date", "amount"],
+  "payment.refunded": ["type", "event_id", "order_id", "date", "amount", "invoice_ref", "tax_lines", "external_refund"],
   "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
   "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference"],
   "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
@@ -580,7 +591,7 @@ export function erpContractViolation(ev: any): string | null {
       if (!money(ev.amount)) return "amount: invalid"
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
       return null
-    case "payment.refunded": return money(ev.amount) ? null : "amount: invalid"
+    case "payment.refunded": return (money(ev.amount) ? null : "amount: invalid") ?? externalRefundViolation(ev)
     case "opening.receivable": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "payout.settled":
@@ -708,6 +719,8 @@ export function erpContractViolation(ev: any): string | null {
 
 /* ------------------------------------------------------------------ source field lists */
 
+/** ORDER_FIELDS plus Medusa's tax lines (rates): read only for refunds recorded outside Sedra. */
+export const REFUND_TAX_ORDER_FIELDS_EXTRA = ["items.tax_lines.rate", "shipping_methods.tax_lines.rate"]
 export const ORDER_FIELDS = [
   "id", "currency_code", "created_at", "canceled_at", "customer_id", "sales_channel_id", "total", "metadata",
   "customer.first_name", "customer.last_name",
