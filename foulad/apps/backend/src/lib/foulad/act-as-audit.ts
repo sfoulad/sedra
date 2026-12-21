@@ -17,7 +17,7 @@ export const isActingIn = (actor: Actor, tenantId: string) => actor.actingAs?.te
  * details.reason act_as_financial_write): payments, refunds, expenses, invoices, banking, purchasing, VAT, accounting,
  * subscription changes and manual orders. Reads, including reports, stay available.
  */
-export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "expenses.record", "invoices.issue", "banking.manage", "purchasing.manage", "vat.manage"] as const
+export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "payments.complete_paid_session", "expenses.record", "invoices.issue", "banking.manage", "purchasing.manage", "vat.manage"] as const
 const FINANCIAL_CAPABILITY = /^(payments|finance|accounting|subscription)\./
 /** Money writes whose names do not start with a financial domain. Everything here is refused while acting. */
 export const ACT_AS_FINANCIAL_EXTRA = [
