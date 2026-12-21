@@ -197,6 +197,66 @@ option.
 completion, also at a payment webhook, which is then refunded. The shopper enters an email for the order and pays
 again; nothing else needs doing.
 
+## Approval with an uncertain outcome
+
+An approval whose execution started but never recorded an outcome (process crash or restart mid-run) is marked
+`failed` with `result.execution = "uncertain"` and an audit row `approval_execution_uncertain` by the
+`foulad-expire-approvals` job (30 minutes after `started_at`). It is visible to the business's own people in
+`operations.failed` (viewer and up) and `operations.audit_log` (manager and up), each audit row carrying `approval_id`, and
+in `approvals.list` with status `failed` (field `execution: "uncertain"`); all three are filtered to the business.
+Core never re-runs it: the effect may or may not have happened. The one exception is a refund refused with
+`details.reason = "refund_in_progress"` (the refund lock wait timed out before any refund): nothing ran, so the approval is
+released to `pending` (decision fields and result cleared, notification re-opened) and the approver gets a 409 to retry; the
+refusal stays in the audit log, and the release itself writes one audit row `approval_released_no_effect` (approval id, approver id, reason).
+The release does not extend `expires_at`: a released approval keeps its original expiry and can expire before it is retried. If
+the sweep had already marked the row uncertain, the release is skipped and the uncertain record is kept.
+
+Timing rules: an execution is aged from `started_at` (30 minutes). A claim whose execution never started (no marker) is
+released back to pending by the same job once its `decided_at` is 30 minutes old (it ages from `decided_at`, not from
+creation). A slow process that is still running when the sweep marks its row uncertain will overwrite the row with its real
+outcome (`executed` or `failed`) when it finishes; the `approval_execution_uncertain` audit row stays as the record that
+the sweep had given up on it, so read the row's current status first and treat an uncertain audit row with an `executed`
+approval as already reconciled.
+
+A person (owner or manager of the business) reconciles it:
+
+1. Find it: `operations.failed` (or the audit log, filter `approval_execution_uncertain`); note the approval id and kind.
+2. Check the real effect for that kind, read-only: the order and its refunds or payments records, the price or
+   product, the quotation or invoice, and the records the capability itself wrote. An approved execution runs with the capability idempotency key
+   `approval:<approval id>` (`src/lib/foulad/pipeline.ts`, `ctx.idempotencyKey`); capabilities that store a key (payment
+   records, inventory movements, expenses, subscription changes) carry it in their own records. The audit log's
+   `idempotency_key` column does NOT carry it (it holds only the key the caller sent), so search the business records, not
+   the audit log, for `approval:<id>`.
+3. If the effect happened: nothing to redo. Add a note to the business record; the approval stays `failed/uncertain`
+   as the evidence trail.
+4. If the effect did not happen and is still wanted: create a NEW request through the normal capability so a person
+   approves it again. Never edit the approval row or reset it to pending: a reset is only safe before execution started,
+   and Core does that automatically (never-started claims are released after 30 minutes).
+5. For money (refund, payment record, reversal), compare against the payment provider or offline ledger before
+   creating the new request; an uncertain money outcome is never retried on the strength of the approval alone.
+
+### Pre-deploy checklist for the approval decision change (NB-1)
+
+The first sweep after deploy returns a row stuck `approved` with no outcome (`result` null) to `pending` once its
+`decided_at` is 30 minutes old. A row left by the OLD code may already have executed its capability, so a person could then
+approve a refund or payment twice. Run against the TARGET database before deploying (read-only):
+
+```sql
+select id, tenant_id, capability, decided_by, decided_at, result
+from foulad_approval_request
+where status = 'approved' and deleted_at is null
+order by decided_at;
+```
+
+- Zero rows: nothing to do, deploy.
+- Any row: do not deploy yet. For each row, check the real effect for its capability (order, refund and payment records, price or
+  stock, quotation or invoice) as in the reconcile steps above. If the effect happened, mark it done by hand
+  (`status = 'executed'`, `result = '{"execution":"completed","note":"reconciled by hand before deploy"}'`); if it did not
+  happen and is still wanted, set `status = 'failed'` with `result = '{"execution":"uncertain","note":"reconciled by hand before deploy"}'` and create
+  a new request later; if it is no longer wanted, set `status = 'failed'` with a note. Never leave such a row `approved`.
+  Record each row id and what was done in the release evidence.
+- Only rows decided within the last 30 minutes may be live decisions in progress: wait for those to finish, then run the query again.
+
 ## Restore
 
 ```bash

@@ -414,7 +414,12 @@ await adminCheck("human approval executes the sensitive change", async () => {
     const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
     assert(p.variants[0].prices.find((x) => x.currency_code === "bhd").amount === 1, "price not applied")
     const again = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
-    assert(again.status === 409, "approval executed twice")
+    // Owner criterion: retrying a completed approval returns the original outcome and runs nothing again (PR 362).
+    assert(again.status === 200 && again.json?.status === "executed" && again.json?.replayed === true, `retry did not return the original outcome: ${again.status} ${JSON.stringify(again.json).slice(0, 200)}`)
+    const p2 = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+    assert(p2.variants[0].prices.find((x) => x.currency_code === "bhd").amount === 1, "price changed by the retry")
+    const opposite = await http("POST", `/admin/foulad/approvals/${ctx.priceApproval}/decide`, { token: ctx.merchantToken, body: { decision: "reject" } })
+    assert(opposite.status === 409, `an executed approval was decided again: ${opposite.status}`)
   })
 })
 await adminCheck("a qa-shop manager's approval publishes the AI's product (MCP-S-02, ADR 0015)", async () => {
