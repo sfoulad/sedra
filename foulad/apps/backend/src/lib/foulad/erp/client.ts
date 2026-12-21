@@ -92,6 +92,72 @@ export function signedHeaders(cfg: Pick<ErpGatewayConfig, "keyId" | "secret">, m
 }
 
 /**
+ * `Retry-After` handling (RFC 9110 section 10.2.3). The header is the server's own statement of when a retry can succeed, so Core
+ * honours it as a LOWER BOUND on its next delay for retryable ERP answers; it never shortens Core's backoff, never changes an attempt
+ * count and never turns a retryable answer into anything else. Core never trusts the value without bound: it is clamped here to
+ * ERP_RETRY_AFTER_PARSE_MAX_MS and again by each caller to its own cap (outbox: ERP_RETRY_AFTER_OUTBOX_CAP_MS, provisioning:
+ * ERP_RETRY_AFTER_PROVISION_CAP_MS), so a hostile or broken header cannot stall delivery beyond that cap.
+ */
+export const ERP_RETRY_AFTER_PARSE_MAX_MS = 7 * 24 * 60 * 60_000
+const HTTP_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+const MONTH = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+const TIME = "(\\d{2}):(\\d{2}):(\\d{2})"
+const SHORT_DAY = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+const LONG_DAY = "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+const IMF_DATE = new RegExp(`^${SHORT_DAY}, (\\d{2}) ${MONTH} (\\d{4}) ${TIME} GMT$`, "i")
+const RFC850_DATE = new RegExp(`^${LONG_DAY}, (\\d{2})-${MONTH}-(\\d{2}) ${TIME} GMT$`, "i")
+const ASCTIME_DATE = new RegExp(`^${SHORT_DAY} ${MONTH} ([ \\d]\\d) ${TIME} (\\d{4})$`, "i")
+
+/**
+ * Parses a `Retry-After` header value into milliseconds from `nowMs`: delta-seconds (digits only) or an HTTP-date (IMF-fixdate, and the
+ * obsolete RFC 850 and asctime forms). Returns null for anything missing or invalid (not a string, empty, negative, signed, fractional,
+ * exponent, NaN, Infinity, a date that does not exist), 0 for a date that is not in the future, and otherwise a whole number of
+ * milliseconds clamped to ERP_RETRY_AFTER_PARSE_MAX_MS. Pure: the clock is a parameter.
+ */
+export function parseRetryAfter(value: unknown, nowMs: number = Date.now()): number | null {
+  if (typeof value !== "string") return null
+  const v = value.trim()
+  if (!v || v.length > 64) return null
+  if (/^\d+$/.test(v)) {
+    const digits = v.replace(/^0+(?=\d)/, "")
+    // More than 9 digits is over 31 years: far above the clamp, and never converted to a possibly imprecise number.
+    return digits.length > 9 ? ERP_RETRY_AFTER_PARSE_MAX_MS : Math.min(ERP_RETRY_AFTER_PARSE_MAX_MS, Number(digits) * 1000)
+  }
+  if (!Number.isFinite(nowMs)) return null
+  let day: number, mon: string, year: number, hh: number, mm: number, ss: number
+  let m: RegExpExecArray | null
+  if ((m = IMF_DATE.exec(v))) [day, mon, year, hh, mm, ss] = [Number(m[1]), m[2], Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])]
+  else if ((m = RFC850_DATE.exec(v))) [day, mon, year, hh, mm, ss] = [Number(m[1]), m[2], Number(m[3]) < 70 ? 2000 + Number(m[3]) : 1900 + Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])]
+  else if ((m = ASCTIME_DATE.exec(v))) [day, mon, year, hh, mm, ss] = [Number(m[2].trim()), m[1], Number(m[6]), Number(m[3]), Number(m[4]), Number(m[5])]
+  else return null
+  const month = HTTP_MONTHS.indexOf(mon.toLowerCase())
+  if (month < 0 || hh > 23 || mm > 59 || ss > 59) return null
+  const t = Date.UTC(year, month, day, hh, mm, ss)
+  const d = new Date(t)
+  // A date that does not exist (31 February, day 0) rolls over in Date.UTC: refuse it instead of guessing.
+  if (!Number.isFinite(t) || d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day) return null
+  const diff = t - nowMs
+  return diff <= 0 ? 0 : Math.min(ERP_RETRY_AFTER_PARSE_MAX_MS, Math.ceil(diff))
+}
+
+/** At most this long is honoured for an outbox event: the existing backoff ceiling (ERP_BACKOFF_MAX_MS in outbox.ts, 1 hour). */
+export const ERP_RETRY_AFTER_OUTBOX_CAP_MS = 60 * 60_000
+/** At most this long is honoured for a provisioning pause: 3 hours (the existing pauses are 10 and 30 minutes; the provisioner's creation limit is hourly). */
+export const ERP_RETRY_AFTER_PROVISION_CAP_MS = 3 * 60 * 60_000
+
+/**
+ * The delay to use: Core's own `baseMs`, raised to what the server asked for but never above `capMs`, never below `baseMs`. With no usable
+ * `retryAfterMs` (undefined, null, NaN, zero, negative) the result is exactly `baseMs`. Pure.
+ */
+export function applyRetryAfter(baseMs: number, retryAfterMs: number | null | undefined, capMs: number): number {
+  if (typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return baseMs
+  return Math.max(baseMs, Math.min(capMs, Math.round(retryAfterMs)))
+}
+
+/** The parsed Retry-After of a transport answer, kept only when positive (zero asks for nothing Core does not already do). */
+const retryAfterOf = (ms: number | null | undefined): { retry_after_ms?: number } => (typeof ms === "number" && ms > 0 ? { retry_after_ms: ms } : {})
+
+/**
  * What happened to one apply_event call (contract: PR #9 status table).
  *  - `applied`: 200 with `{"message": {"ok": true, "document": ..., "duplicate": bool}}`; `duplicate` means ERP had already
  *    applied this event id, which is as good as applied.
@@ -104,7 +170,7 @@ export function signedHeaders(cfg: Pick<ErpGatewayConfig, "keyId" | "secret">, m
 export type ErpOutcome =
   | { kind: "applied"; document: string; status: number; duplicate: boolean; /** The `quotation` block ERP returns with quotation events (ERP-computed totals and status). */ result?: Record<string, unknown> }
   | { kind: "not_provisioned"; reason: "erp_site_missing"; status: 404 }
-  | { kind: "retryable"; reason: string; status: number | null }
+  | { kind: "retryable"; reason: string; status: number | null; /** What the server asked for in `Retry-After` (milliseconds, parsed and clamped by parseRetryAfter), only on 429 and 5xx answers that carried a usable value. A lower bound for the next attempt, never a replacement for Core's backoff (applyRetryAfter). */ retry_after_ms?: number }
   | { kind: "permanent"; reason: string; status: number | null; /** ERP's machine-readable `rejected` code, verbatim, only when it is a plain lowercase code word (never free text). */ code?: string }
 
 /**
@@ -157,20 +223,22 @@ const errWord = (m: any) => {
 }
 
 /** Pure classification of a gateway answer to apply_event (status and parsed JSON body, or null). */
-export function classifyResponse(status: number, body: any): ErpOutcome {
+export function classifyResponse(status: number, body: any, retryAfterMs?: number | null): ErpOutcome {
   const m = unwrap(body)
+  // Retry-After is read for 429 and 5xx only (the answers that mean "later"), and only adds a field: the reason and the kind never change.
+  const ra = status === 429 || status >= 500 ? retryAfterOf(retryAfterMs) : {}
   if (status >= 200 && status < 300) {
     const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
     const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
     return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
   // ERP's readiness gate answers 503 with code `migration_not_ready` for every event type. Nothing was posted; it is never a 422.
-  if (status === 503 && m?.code === "migration_not_ready") return { kind: "retryable", reason: ERP_NOT_READY, status }
+  if (status === 503 && m?.code === "migration_not_ready") return { kind: "retryable", reason: ERP_NOT_READY, status, ...ra }
   const holdCode = status === 503 && typeof m?.code === "string" ? (ERP_REGISTRATION_HOLD_CODES as readonly string[]).find((x) => x === m.code) : undefined
-  if (holdCode) return { kind: "retryable", reason: registrationHoldReason(holdCode), status }
+  if (holdCode) return { kind: "retryable", reason: registrationHoldReason(holdCode), status, ...ra }
   if (status === 401) return { kind: "retryable", reason: "http_401", status }
   // 423: the business is suspended; the suspension ends, so the event waits (bounded by the attempt cap, then a person retries it).
-  if (status === 408 || status === 423 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
+  if (status === 408 || status === 423 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status, ...ra }
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
@@ -178,11 +246,11 @@ export function classifyResponse(status: number, body: any): ErpOutcome {
   return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
 
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string> }>
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer; signal?: AbortSignal; redirect?: "manual" | "error" | "follow" }) => Promise<{ status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>
 
 export type ErpSendOptions = { fetchImpl?: FetchLike; nowMs?: number; nonce?: string; requestId?: string }
 
-export type Transport = { kind: "response"; status: number; body: any } | { kind: "retryable" | "permanent"; reason: string; status: null }
+export type Transport = { kind: "response"; status: number; body: any; /** Parsed `Retry-After` in milliseconds (see parseRetryAfter), when the answer carried a usable one. */ retry_after_ms?: number } | { kind: "retryable" | "permanent"; reason: string; status: null }
 
 /** An unsigned trace id the gateway forwards to ERP when it matches ^[A-Za-z0-9_.:-]{8,64}$ (otherwise it derives one from the nonce). */
 export const traceId = (s: string) => String(s ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64).padEnd(8, "0")
@@ -197,7 +265,7 @@ export async function transport(cfg: ErpGatewayConfig, method: "GET" | "POST", p
   const headers: Record<string, string> = { ...signedHeaders(cfg, method, path, business, body, opts.nowMs ?? Date.now(), nonce), "Content-Type": "application/json", Accept: "application/json" }
   if (opts.requestId) headers["X-Sedra-Request-Id"] = traceId(opts.requestId)
   const f = (opts.fetchImpl ?? (globalThis.fetch as any)) as FetchLike
-  let res: { status: number; text(): Promise<string> }
+  let res: Awaited<ReturnType<FetchLike>>
   try {
     // Redirects are never followed: the signature binds this exact path and host. A new nonce is used for every attempt
     // (the gateway accepts each nonce once), so a retry is a new request that relies on ERP's idempotency by event_id.
@@ -212,13 +280,19 @@ export async function transport(cfg: ErpGatewayConfig, method: "GET" | "POST", p
   } catch {
     parsed = null
   }
-  return { kind: "response", status: res.status, body: parsed }
+  let retryAfter: number | null = null
+  try {
+    retryAfter = parseRetryAfter(res.headers?.get("retry-after"), opts.nowMs ?? Date.now())
+  } catch {
+    retryAfter = null
+  }
+  return { kind: "response", status: res.status, body: parsed, ...retryAfterOf(retryAfter) }
 }
 
 /** Sends one signed apply_event style call. Never throws: every failure becomes an outcome with a reason code. */
 export async function sendSigned(cfg: ErpGatewayConfig, method: "GET" | "POST", path: string, business: string, body: Buffer, opts: ErpSendOptions = {}): Promise<ErpOutcome> {
   const t = await transport(cfg, method, path, business, body, opts)
-  return t.kind === "response" ? classifyResponse(t.status, t.body) : t
+  return t.kind === "response" ? classifyResponse(t.status, t.body, t.retry_after_ms) : t
 }
 
 /** The actor sent to ERP: `{user_id, role}` matching ^[A-Za-z0-9_.:@-]{1,64}$ (ERP stores it on the document). */
@@ -256,12 +330,12 @@ export type ErpAgentState = (typeof ERP_AGENT_STATES)[number]
 export type ProvisionOutcome =
   | { kind: "state"; state: ErpAgentState; error: string | null; status: number }
   | { kind: "not_started"; status: 404 }
-  | { kind: "retryable"; reason: string; status: number | null }
+  | { kind: "retryable"; reason: string; status: number | null; retry_after_ms?: number }
   /**
    * The provisioner is full or rate limited (its limits: 150 businesses in total, 30 creations per hour, one at a time). Not a
    * failure of the business: it waits, is not counted toward `failed`, and no further start is attempted for a while.
    */
-  | { kind: "capacity"; reason: "business_limit_reached" | "rate_limited"; status: number | null }
+  | { kind: "capacity"; reason: "business_limit_reached" | "rate_limited"; status: number | null; /** The provisioner's `Retry-After` in milliseconds, when it sent a usable one: a lower bound on the pause (capacityHit). */ retry_after_ms?: number }
   | { kind: "permanent"; reason: string; status: number | null }
 
 /** The words (error or detail) with which the provisioner reports that it is full. Only the matched class is kept, never the text. */
@@ -269,7 +343,8 @@ const CAPACITY_WORDS = /(business[ _-]?limit|max[ _-]?businesses|capacity|limit[
 const wordOf = (v: any) => (typeof v === "string" ? v.slice(0, 200) : "")
 
 /** POST /v1/provision answers 200 (active) or 202 (running); GET /v1/provision_status 200, or 404 when never provisioned. Flat JSON. */
-export function classifyProvision(status: number, body: any): ProvisionOutcome {
+export function classifyProvision(status: number, body: any, retryAfterMs?: number | null): ProvisionOutcome {
+  const ra = retryAfterOf(retryAfterMs)
   if ((status === 200 || status === 202) && body?.ok === true && (ERP_AGENT_STATES as readonly string[]).includes(body.state)) {
     const err = typeof body.error === "string" && body.error ? "step_failed" : null
     return { kind: "state", state: body.state, error: err, status }
@@ -278,15 +353,15 @@ export function classifyProvision(status: number, body: any): ProvisionOutcome {
   if (status === 404 && (body?.error === "not provisioned" || body?.error === "not_provisioned")) return { kind: "not_started", status: 404 }
   // Shared-database ERP refuses a start without Core's entitlement: a contract mismatch, never retried blindly.
   if (status === 422 && body?.error === "entitlement_required") return { kind: "permanent", reason: "entitlement_required", status }
-  if (status >= 300 && body?.code === "capacity_exhausted") return { kind: "capacity", reason: "business_limit_reached", status }
-  if (status >= 300 && (CAPACITY_WORDS.test(wordOf(body?.error)) || CAPACITY_WORDS.test(wordOf(body?.detail)))) return { kind: "capacity", reason: "business_limit_reached", status }
-  if (status === 429) return { kind: "capacity", reason: "rate_limited", status }
-  if (status === 401 || status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status }
+  if (status >= 300 && body?.code === "capacity_exhausted") return { kind: "capacity", reason: "business_limit_reached", status, ...ra }
+  if (status >= 300 && (CAPACITY_WORDS.test(wordOf(body?.error)) || CAPACITY_WORDS.test(wordOf(body?.detail)))) return { kind: "capacity", reason: "business_limit_reached", status, ...ra }
+  if (status === 429) return { kind: "capacity", reason: "rate_limited", status, ...ra }
+  if (status === 401 || status === 408 || status === 425 || status === 429 || status >= 500) return { kind: "retryable", reason: `http_${status}`, status, ...(status === 429 || status >= 500 ? ra : {}) }
   if (status >= 200 && status < 300) return { kind: "retryable", reason: "unexpected_provision_answer", status }
   return { kind: "permanent", reason: `http_${status}${errWord(body)}`, status }
 }
 
-const fromTransport = (t: Transport, classify: (s: number, b: any) => ProvisionOutcome): ProvisionOutcome => (t.kind === "response" ? classify(t.status, t.body) : t)
+const fromTransport = (t: Transport, classify: (s: number, b: any, retryAfterMs?: number | null) => ProvisionOutcome): ProvisionOutcome => (t.kind === "response" ? classify(t.status, t.body, t.retry_after_ms) : t)
 
 /** ERP before the shared-database release validates the body strictly and refuses the `entitlement` field it does not know yet. */
 const refusesEntitlementField = (t: Transport) => t.kind === "response" && t.status === 422 && t.body?.error === "invalid" && /unknown fields/i.test(String(t.body?.detail ?? ""))

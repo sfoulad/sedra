@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { erpBusinessOf, ensureErpBusiness, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
-import { erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
+import { ERP_RETRY_AFTER_PROVISION_CAP_MS, applyRetryAfter, erpGatewayConfig, provisionBusiness, provisionStatus, siteStatus, type ErpGatewayConfig, type ProvisionOutcome } from "./client"
 import { buildProfile } from "./events"
 import { emitProfileMaster, profileInputOf, seedMasterData } from "./master"
 import { getPolicy } from "../onboarding/policy"
@@ -230,7 +230,7 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
     outcome = await start(cfg, biz.erp_business_id, built.profile, entitlement)
     started = true
   }
-  if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"))
+  if (outcome.kind === "capacity") return capacityHit(c, biz, now, outcome.reason, c.resolve?.("logger"), outcome.retry_after_ms)
 
   if (outcome.kind === "state" && !outcome.error) {
     if (outcome.state !== "active") {
@@ -267,8 +267,9 @@ async function provisionOne(c: any, biz: any, cfg: ErpGatewayConfig, now: Date, 
  * in the queue and is tried again after the pause. No further start happens meanwhile (in-process pause), and the platform sees
  * the reason in the job heartbeat (`capacity_blocked`) and on the row (`provision:business_limit_reached`).
  */
-async function capacityHit(c: any, biz: any, now: Date, reason: "business_limit_reached" | "rate_limited", log: any): Promise<Step> {
-  const pause = reason === "business_limit_reached" ? CAPACITY_PAUSE_MS : RATE_LIMIT_PAUSE_MS
+async function capacityHit(c: any, biz: any, now: Date, reason: "business_limit_reached" | "rate_limited", log: any, retryAfterMs?: number | null): Promise<Step> {
+  // The provisioner's Retry-After raises the pause, never lowers it and never beyond ERP_RETRY_AFTER_PROVISION_CAP_MS (3 hours). Nothing else changes.
+  const pause = applyRetryAfter(reason === "business_limit_reached" ? CAPACITY_PAUSE_MS : RATE_LIMIT_PAUSE_MS, retryAfterMs, ERP_RETRY_AFTER_PROVISION_CAP_MS)
   capacityBlock = { until: now.getTime() + pause, reason }
   await svc(c).updateErpBusinesses({ id: biz.id, last_error_reason: safeReason(`provision:${reason}`), provision_next_at: new Date(now.getTime() + pause) })
   log?.warn?.(`[erp] provisioner ${reason}; no more ledgers are started until ${new Date(now.getTime() + pause).toISOString()}`)

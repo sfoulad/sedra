@@ -1,5 +1,5 @@
 import {
-  APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, classifyProvision, classifyResponse, erpGatewayConfig, newNonce,
+  APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, applyRetryAfter, classifyProvision, parseRetryAfter, ERP_RETRY_AFTER_OUTBOX_CAP_MS, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_PROVISION_CAP_MS, classifyResponse, erpGatewayConfig, newNonce,
   provisionBusiness, reconcileEvents, erpReport, erpReportBody, erpDocument, REPORT_PATH, DOCUMENT_PATH, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation,
 } from "../erp/client"
 
@@ -270,5 +270,161 @@ describe("ERP reports and documents", () => {
     expect(again).toMatchObject({ kind: "already_issued", sha256: sha })
     expect((await erpDocument(cfg, "sb0123abcd", "bad id", "invoice", "en")).kind).toBe("invalid")
     expect(DOCUMENT_PATH).toBe("/api/method/sedra_erp.api.document")
+  })
+})
+
+describe("Retry-After parsing (pure)", () => {
+  const NOW = Date.UTC(2026, 11, 21, 12, 0, 0) // Mon, 21 Dec 2026 12:00:00 GMT
+  it("reads delta-seconds as milliseconds", () => {
+    expect(parseRetryAfter("0", NOW)).toBe(0)
+    expect(parseRetryAfter("1", NOW)).toBe(1000)
+    expect(parseRetryAfter("120", NOW)).toBe(120_000)
+    expect(parseRetryAfter("  30  ", NOW)).toBe(30_000)
+    expect(parseRetryAfter("007", NOW)).toBe(7000)
+    expect(parseRetryAfter("0000000000000000000000000005", NOW)).toBe(5000)
+  })
+  it("clamps huge values instead of trusting them", () => {
+    expect(parseRetryAfter(String(ERP_RETRY_AFTER_PARSE_MAX_MS / 1000), NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+    expect(parseRetryAfter(String(ERP_RETRY_AFTER_PARSE_MAX_MS / 1000 + 1), NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+    expect(parseRetryAfter("999999999", NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+    expect(parseRetryAfter("9999999999", NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+    expect(parseRetryAfter("9".repeat(64), NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+    expect(parseRetryAfter("9".repeat(5000), NOW)).toBeNull() // absurdly long: not a header worth reading
+    expect(parseRetryAfter("Fri, 31 Dec 9999 23:59:59 GMT", NOW)).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+  })
+  it("reads an HTTP date in the future as the distance from now, and one in the past or now as 0", () => {
+    expect(parseRetryAfter("Mon, 21 Dec 2026 12:01:30 GMT", NOW)).toBe(90_000)
+    expect(parseRetryAfter("Mon, 21 Dec 2026 13:00:00 GMT", NOW)).toBe(3_600_000)
+    expect(parseRetryAfter("Mon, 21 Dec 2026 12:00:00 GMT", NOW)).toBe(0)
+    expect(parseRetryAfter("Mon, 21 Dec 2026 11:59:59 GMT", NOW)).toBe(0)
+    expect(parseRetryAfter("Sun, 06 Nov 1994 08:49:37 GMT", NOW)).toBe(0)
+    // Sub-second distance rounds up to a whole millisecond count.
+    expect(parseRetryAfter("Mon, 21 Dec 2026 12:00:01 GMT", NOW - 500)).toBe(1500)
+  })
+  it("also reads the obsolete RFC 850 and asctime forms", () => {
+    expect(parseRetryAfter("Monday, 21-Dec-26 12:02:00 GMT", NOW)).toBe(120_000)
+    expect(parseRetryAfter("Mon Dec 21 12:02:00 2026", NOW)).toBe(120_000)
+    expect(parseRetryAfter("Mon Dec  7 12:00:00 2026", NOW)).toBe(0)
+    expect(parseRetryAfter("Sunday, 06-Nov-94 08:49:37 GMT", NOW)).toBe(0)
+  })
+  it("is case-insensitive for names and ignores the weekday", () => {
+    expect(parseRetryAfter("mon, 21 dec 2026 12:00:10 gmt", NOW)).toBe(10_000)
+    expect(parseRetryAfter("Wed, 21 Dec 2026 12:00:10 GMT", NOW)).toBe(10_000)
+  })
+  it.each([
+    ["-1"], ["-0"], ["+5"], ["1.5"], ["1e3"], ["0x10"], ["5s"], ["5 s"], ["1,000"], ["NaN"], ["Infinity"], ["-Infinity"], [""], ["   "], ["abc"], ["null"], ["undefined"],
+    ["Mon, 21 Dec 2026 12:00:00"], ["Mon, 21 Dec 2026 12:00:00 UTC"], ["Mon, 21 Dec 2026 12:00:00 +0300"], ["21 Dec 2026 12:00:00 GMT"], ["2026-12-21T12:00:10Z"], ["2026-12-21"], ["Dec 21 2026"],
+    ["Mon, 31 Feb 2026 12:00:00 GMT"], ["Mon, 00 Dec 2026 12:00:00 GMT"], ["Mon, 32 Dec 2026 12:00:00 GMT"], ["Mon, 21 Foo 2026 12:00:00 GMT"], ["Mon, 21 Dec 2026 24:00:00 GMT"], ["Mon, 21 Dec 2026 12:60:00 GMT"], ["Mon, 21 Dec 2026 12:00:60 GMT"],
+    ["Mon, 21 Dec 2026 12:00:00 GMT; x"], ["10 20"], ["1\n2"],
+  ])("ignores garbage %j", (v) => {
+    expect(parseRetryAfter(v, NOW)).toBeNull()
+  })
+  it("ignores values that are not strings", () => {
+    for (const v of [undefined, null, 5, NaN, Infinity, -1, {}, [], ["5"], true]) expect(parseRetryAfter(v as any, NOW)).toBeNull()
+  })
+  it("ignores a date when the clock itself is not a finite number", () => {
+    expect(parseRetryAfter("Mon, 21 Dec 2026 12:00:10 GMT", NaN)).toBeNull()
+    expect(parseRetryAfter("10", NaN)).toBe(10_000) // delta-seconds does not need the clock
+  })
+  it("uses the real clock by default", () => {
+    const soon = new Date(Date.now() + 60_000).toUTCString()
+    const ms = parseRetryAfter(soon) as number
+    expect(ms).toBeGreaterThan(50_000)
+    expect(ms).toBeLessThanOrEqual(61_000)
+  })
+})
+
+describe("Retry-After as a bounded lower bound (pure)", () => {
+  it("never shortens the base delay and never exceeds the cap unless the base itself does", () => {
+    expect(applyRetryAfter(30_000, 120_000, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(120_000)
+    expect(applyRetryAfter(30_000, 5_000, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(30_000)
+    expect(applyRetryAfter(30_000, 30_000, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(30_000)
+    expect(applyRetryAfter(30_000, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(ERP_RETRY_AFTER_OUTBOX_CAP_MS)
+    expect(applyRetryAfter(30_000, Number.MAX_SAFE_INTEGER, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(ERP_RETRY_AFTER_OUTBOX_CAP_MS)
+    // A base above the cap (backoff jitter above one hour) is kept as it is.
+    expect(applyRetryAfter(70 * 60_000, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(70 * 60_000)
+    expect(applyRetryAfter(600_000, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_PROVISION_CAP_MS)).toBe(3 * 3_600_000)
+  })
+  it("leaves the base exactly alone for anything that is not a positive finite number", () => {
+    for (const v of [undefined, null, 0, -1, NaN, Infinity, -Infinity, "60000" as any]) expect(applyRetryAfter(42_000, v, ERP_RETRY_AFTER_OUTBOX_CAP_MS)).toBe(42_000)
+  })
+  it("documents the chosen caps", () => {
+    expect(ERP_RETRY_AFTER_OUTBOX_CAP_MS).toBe(3_600_000)
+    expect(ERP_RETRY_AFTER_PROVISION_CAP_MS).toBe(10_800_000)
+    expect(ERP_RETRY_AFTER_PARSE_MAX_MS).toBe(7 * 86_400_000)
+  })
+})
+
+describe("Retry-After on classified answers", () => {
+  it("rides on retryable 429 and 5xx answers, including the 503 gates, without changing kind or reason", () => {
+    expect(classifyResponse(429, null, 7000)).toEqual({ kind: "retryable", reason: "http_429", status: 429, retry_after_ms: 7000 })
+    expect(classifyResponse(503, null, 7000)).toEqual({ kind: "retryable", reason: "http_503", status: 503, retry_after_ms: 7000 })
+    expect(classifyResponse(500, { error: "internal, retry" }, 1)).toEqual({ kind: "retryable", reason: "http_500", status: 500, retry_after_ms: 1 })
+    expect(classifyResponse(503, { message: { code: "migration_not_ready" } }, 9000)).toEqual({ kind: "retryable", reason: "erp_not_ready", status: 503, retry_after_ms: 9000 })
+    expect(classifyResponse(503, { message: { code: "tax_registration_unknown" } }, 9000)).toEqual({ kind: "retryable", reason: "registration_hold:tax_registration_unknown", status: 503, retry_after_ms: 9000 })
+  })
+  it("is absent when the header was missing, zero or unusable, so existing outcomes are unchanged", () => {
+    for (const ra of [undefined, null, 0, -5, NaN]) expect(classifyResponse(503, null, ra as any)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("is never attached to other retryable statuses, to applied, to not_provisioned or to permanent errors", () => {
+    expect(classifyResponse(401, null, 5000)).toEqual({ kind: "retryable", reason: "http_401", status: 401 })
+    for (const s of [408, 423, 425]) expect(classifyResponse(s, null, 5000)).toEqual({ kind: "retryable", reason: `http_${s}`, status: s })
+    expect(classifyResponse(200, { message: { ok: true, document: "D-1" } }, 5000)).toEqual({ kind: "applied", document: "D-1", status: 200, duplicate: false })
+    expect(classifyResponse(200, {}, 5000)).toEqual({ kind: "retryable", reason: "missing_document_name", status: 200 })
+    expect(classifyResponse(404, null, 5000)).toEqual({ kind: "not_provisioned", reason: "erp_site_missing", status: 404 })
+    expect(classifyResponse(404, { error: "not found" }, 5000).kind).toBe("permanent")
+    expect(classifyResponse(403, { message: { error: "business binding mismatch" } }, 5000)).toEqual({ kind: "permanent", reason: "http_403:business_binding_mismatch", status: 403 })
+    expect(classifyResponse(422, { message: { error: "rejected", code: "period_closed" } }, 5000)).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "period_closed" })
+  })
+  it("provisioning: carried on capacity and on 429 and 5xx retryable answers only", () => {
+    expect(classifyProvision(429, { error: "slow down" }, 600_000)).toEqual({ kind: "capacity", reason: "rate_limited", status: 429, retry_after_ms: 600_000 })
+    expect(classifyProvision(409, { code: "capacity_exhausted" }, 4_000)).toEqual({ kind: "capacity", reason: "business_limit_reached", status: 409, retry_after_ms: 4_000 })
+    expect(classifyProvision(503, { detail: "business limit reached" }, 4_000)).toEqual({ kind: "capacity", reason: "business_limit_reached", status: 503, retry_after_ms: 4_000 })
+    expect(classifyProvision(502, { error: "upstream" }, 4_000)).toEqual({ kind: "retryable", reason: "http_502", status: 502, retry_after_ms: 4_000 })
+    expect(classifyProvision(401, null, 4_000)).toEqual({ kind: "retryable", reason: "http_401", status: 401 })
+    expect(classifyProvision(422, { error: "entitlement_required" }, 4_000)).toEqual({ kind: "permanent", reason: "entitlement_required", status: 422 })
+    expect(classifyProvision(202, { ok: true, state: "requested", error: null }, 4_000)).toEqual({ kind: "state", state: "requested", error: null, status: 202 })
+    expect(classifyProvision(429, null)).toEqual({ kind: "capacity", reason: "rate_limited", status: 429 })
+  })
+})
+
+describe("Retry-After read from the response headers by the transport", () => {
+  const withHeaders = (status: number, body: any, headers: Record<string, string>) => async () => ({
+    status, text: async () => JSON.stringify(body), headers: { get: (n: string) => headers[n.toLowerCase()] ?? null },
+  })
+  const NOW = Date.UTC(2026, 11, 21, 12, 0, 0)
+  const send = (f: any) => applyEvent(cfg, "sb0123abcd", { type: "order.invoiced", event_id: "ord_o_1:invoiced" }, { user_id: "user_01", role: "user" }, "corr-12345678", { fetchImpl: f, nowMs: NOW })
+  it("a 429 with delta-seconds exposes retry_after_ms", async () => {
+    expect(await send(withHeaders(429, {}, { "retry-after": "45" }))).toEqual({ kind: "retryable", reason: "http_429", status: 429, retry_after_ms: 45_000 })
+  })
+  it("a 503 with an HTTP date exposes the distance from the request clock", async () => {
+    expect(await send(withHeaders(503, {}, { "retry-after": "Mon, 21 Dec 2026 12:05:00 GMT" }))).toEqual({ kind: "retryable", reason: "http_503", status: 503, retry_after_ms: 300_000 })
+  })
+  it("a huge header is clamped at the parse ceiling, never passed on as given", async () => {
+    const out = (await send(withHeaders(503, {}, { "retry-after": "99999999999999999999" }))) as any
+    expect(out.retry_after_ms).toBe(ERP_RETRY_AFTER_PARSE_MAX_MS)
+  })
+  it.each([["-5"], ["soon"], [""], ["0"], ["Sun, 06 Nov 1994 08:49:37 GMT"]])("an unusable or zero header %j leaves the outcome exactly as before", async (v) => {
+    expect(await send(withHeaders(503, {}, { "retry-after": v }))).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("a missing header, and a fetch result without headers at all, leave the outcome as before", async () => {
+    expect(await send(withHeaders(503, {}, {}))).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+    expect(await send(async () => ({ status: 503, text: async () => "{}" }))).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("a headers object that throws is treated as no header", async () => {
+    const f = async () => ({ status: 503, text: async () => "{}", headers: { get: () => { throw new Error("boom") } } })
+    expect(await send(f)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
+  it("never changes a permanent or applied answer", async () => {
+    expect(await send(withHeaders(422, { message: { error: "invalid" } }, { "retry-after": "60" }))).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422 })
+    expect(await send(withHeaders(200, { message: { ok: true, document: "D-9" } }, { "retry-after": "60" }))).toEqual({ kind: "applied", document: "D-9", status: 200, duplicate: false })
+  })
+  it("network errors and timeouts carry no Retry-After", async () => {
+    const f = async () => { throw Object.assign(new Error("x"), { name: "TimeoutError" }) }
+    expect(await send(f)).toEqual({ kind: "retryable", reason: "timeout", status: null })
+  })
+  it("provisioning and status calls read it too", async () => {
+    const out = await provisionBusiness(cfg, "sb0123abcd", { names: { legal_en: "T" } }, { fetchImpl: withHeaders(429, { error: "rate" }, { "retry-after": "900" }) as any, nowMs: NOW })
+    expect(out).toEqual({ kind: "capacity", reason: "rate_limited", status: 429, retry_after_ms: 900_000 })
   })
 })
