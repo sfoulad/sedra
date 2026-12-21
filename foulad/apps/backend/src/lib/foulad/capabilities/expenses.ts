@@ -55,7 +55,7 @@ defineCapability({
   name: "finance.expenses.update",
   title: "Correct a business expense",
   description: "Corrects a recorded expense (date, amount, category, payment method, supplier, description, vat_amount (null clears it), vat_recoverable, supplier_vat_number, document_number, or adds a receipt). An expense created from another record (source other than manual, for example a supplier bill) cannot be changed here (409 managed_by_source). Every change is kept in the expense history with the previous and new values and who made it. Send if_revision (the expense's revision) to refuse the change if someone else edited it meanwhile (409 revision_conflict). The approval preview shows the expense before and after (amount, VAT, recoverable flag, net and cost) and each changed field. AI assistants can only PROPOSE it; a person approves it in the Sedra app.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true, planFeature: "expenses",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
   input: z.object({
     id: Id,
     if_revision: z.number().int().min(1).optional(),
@@ -87,7 +87,7 @@ defineCapability({
   name: "finance.expenses.delete",
   title: "Delete a business expense",
   description: "Deletes an expense recorded by mistake. It is removed from lists and reports, but kept with its history (who deleted it, when and why). An expense with a source other than manual is deleted through its source record (409 managed_by_source). AI assistants can only PROPOSE it; a person approves it in the Sedra app.",
-  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true, planFeature: "expenses",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "expenses.record", tenantScoped: true, vendorAware: true, humanApproval: true,
   input: z.object({ id: Id, reason: z.string().trim().max(500).optional() }).strict(),
   preview: async (_ctx, i) => ({ will_delete: i.id, reason: i.reason ?? null }),
   handler: async (ctx, i) => writeResult(ctx, await deleteExpense(ctx, i.id, i.reason)),

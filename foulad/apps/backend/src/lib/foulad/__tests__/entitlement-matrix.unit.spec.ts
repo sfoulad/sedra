@@ -1,12 +1,12 @@
 // Per-package entitlement matrix (journey 2). Reuses LAUNCH_PACKAGES (the seeded commercial plan versions), the lifecycle
 // fixtures and the real entitlementsOf / assertFeature / assertWithinLimit / planAllowsErp. No plan data is defined here
 // except two synthetic versions for the "erp_accounting unset" and "erp_accounting false" cases.
-jest.mock("../scope", () => ({ TenantScope: {} }))
+jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../plans", () => ({ resolvePlan: jest.fn() }))
 jest.mock("../erp/business", () => ({ erpBusinessOf: jest.fn() }))
 import { LAUNCH_PACKAGES } from "../../../migration-scripts/seed-commercial-packages"
 import { assertFeature, assertWithinLimit, entitlementsOf } from "../business-modules"
-import { entitlementCatalog, explainEntitlements } from "../entitlement-catalog"
+import { entitlementCatalog, explainEntitlements, overrideProblem } from "../entitlement-catalog"
 import { planAllowsErp } from "../erp/outbox"
 import { advance, hasPaidAccess } from "../subscriptions/lifecycle"
 import { activePro, ctxAt, days, free, T0 } from "../subscriptions/__tests__/fixtures"
@@ -130,10 +130,34 @@ describe("downgrade / lapse / past_due use the one plan resolver (no second enti
     const trial = advance(free({ plan_code: "pro", status: "trialing", trial_ends_at: days(T0, -1) }), ctx)
     expect(trial.state.plan_code).toBe("start")
   })
-  it("while past_due inside grace the paid plan stays (as coded); whether NEW postings are refused then is an OPEN policy question", async () => {
+  it("past_due inside the grace period retains the paid plan and every existing accounting entitlement (decided policy)", async () => {
     const inGrace = advance(activePro({ status: "past_due", grace_ends_at: days(T0, 3), current_period_end: days(T0, -4) }), ctx)
     expect(inGrace.state.plan_code).toBe("pro")
     expect(inGrace.state.status).toBe("past_due")
+    expect(hasPaidAccess(inGrace.state, ctx)).toBe(true)
+    use(ver(inGrace.state.plan_code))
+    const e = await ent()
+    for (const f of ACCOUNTING) expect(e.features[f]).toBe(true)
+  })
+  it("just before grace expiry still retains; just after it the account falls to Start and new gated writes are refused", async () => {
+    const edge = advance(activePro({ status: "past_due", grace_ends_at: days(T0, 0.001), current_period_end: days(T0, -7) }), ctx)
+    const after = advance(activePro({ status: "past_due", grace_ends_at: days(T0, -0.001), current_period_end: days(T0, -7) }), ctx)
+    expect(after.state.plan_code).toBe("start")
+    use(ver(after.state.plan_code))
+    await expect(assertFeature(container(), "ten_1", "purchasing", "no")).rejects.toMatchObject({ details: { reason: "not_in_plan", feature: "purchasing", plan: "start" } })
+    expect(edge.state.plan_code).toBe("pro")
+  })
+  it("a paid-package trial grants the trial plan's entitlements: the plan data has NO separate trial entitlement set (offer carries only trial_days), so nothing narrower is invented", async () => {
+    for (const code of ["pro", "growth"]) {
+      const p: any = ver(code)
+      expect(Object.keys(p.offer).filter((k) => /trial/.test(k))).toEqual(["trial_days"])
+      expect(Object.keys(p.entitlements).sort()).toEqual(["features", "limits", "modules"])
+    }
+    const trial = advance(free({ plan_code: "pro", status: "trialing", trial_ends_at: days(T0, 5) }), ctx)
+    expect(trial.state.plan_code).toBe("pro")
+    use(ver(trial.state.plan_code))
+    const e = await ent()
+    for (const f of ACCOUNTING) expect(e.features[f]).toBe(true)
   })
 })
 
@@ -147,27 +171,64 @@ describe("no path grants what the plan lacks", () => {
     expect(g.features.purchasing).toBe(true)
     expect(g.overrides).toEqual([expect.objectContaining({ key: "features.purchasing", reason: "pilot" })])
     expect(explainEntitlements(g, ver("start") as any).find((x) => x.key === "features.purchasing")).toMatchObject({ source: "custom_allowance", plan_value: false })
+    expect(g.overrides).toHaveLength(1)
     // the grant is per key: it does not turn on erp_accounting or any other accounting key
     for (const f of ACCOUNTING.filter((x) => x !== "purchasing")) expect(g.features[f]).toBe(false)
+  })
+  it("overrides are tenant-scoped: entitlementsOf asks only for the tenant's own rows and one tenant's allowance never reaches another", async () => {
+    use(ver("start"))
+    const rows = [{ tenant_id: "ten_a", key: "features.banking", value: true, reason: "pilot", expires_at: null }]
+    const c = { resolve: () => ({ listEntitlementOverrides: async (f: any) => rows.filter((r) => r.tenant_id === f.tenant_id) }) }
+    expect((await entitlementsOf(c, "ten_a")).features.banking).toBe(true)
+    expect((await entitlementsOf(c, "ten_b")).features.banking).toBe(false)
+  })
+  it("a custom allowance is explicit: an accounting grant needs an expiry, a past expiry is refused, a restriction (false) needs none", () => {
+    const soon = new Date(Date.now() + 86_400_000).toISOString(), gone = new Date(Date.now() - 1000).toISOString()
+    expect(overrideProblem({ key: "features.purchasing", value: true })).toBe("override_needs_expiry")
+    expect(overrideProblem({ key: "features.purchasing", value: true, expires_at: soon })).toBeNull()
+    expect(overrideProblem({ key: "features.purchasing", value: true, expires_at: gone })).toBe("override_expired")
+    expect(overrideProblem({ key: "features.purchasing", value: false })).toBeNull()
+    expect(overrideProblem({ key: "limits.staff", value: 10 })).toBeNull()
   })
   it("an override with an unknown key or group changes no known entitlement", async () => {
     use(ver("start"))
     const e = await ent([{ key: "features.not_a_key", value: true, reason: "x", expires_at: null }, { key: "bogus.erp_accounting", value: true, reason: "x", expires_at: null }])
     for (const f of ACCOUNTING) expect(e.features[f]).toBe(false)
   })
-  it("every merchant-initiated accounting WRITE capability declares the plan feature that gates it (pipeline refuses it with not_in_plan, MCP/API clients included)", () => {
+  it("only NEW merchant-initiated records for an unavailable feature are plan-gated (pipeline refuses with not_in_plan, MCP/API clients included)", () => {
     const gate: Record<string, string> = {
-      "finance.expenses.create": "expenses", "finance.expenses.update": "expenses", "finance.expenses.delete": "expenses",
+      "finance.expenses.create": "expenses",
       "finance.quotations.save": "quotations", "finance.quotations.send": "quotations", "finance.quotations.lost": "quotations", "finance.quotations.convert": "quotations",
-      "finance.purchases.invoice": "purchasing", "finance.purchases.pay": "purchasing", "finance.purchases.suppliers.upsert": "purchasing", "finance.purchases.return": "purchasing", "finance.purchases.refund": "purchasing",
-      "finance.bank.clear": "banking", "finance.bank_accounts.upsert": "banking", "finance.bank_statements.import": "banking",
-      "finance.vat.close_period": "vat_reports",
+      "finance.purchases.invoice": "purchasing", "finance.purchases.suppliers.upsert": "purchasing",
+      "finance.bank_accounts.upsert": "banking", "finance.bank_statements.import": "banking",
     }
     const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
     for (const [name, feature] of Object.entries(gate)) {
       const c: any = caps.get(name)
       expect([name, c?.action !== "read", c?.planFeature]).toEqual([name, true, feature])
     }
+  })
+  it("existing obligations, settlements and corrections are NEVER plan-gated: supplier payment, return, refund, bank clearance, VAT period close, expense correction and deletion", () => {
+    const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
+    for (const name of [
+      "finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.bank.clear", "finance.vat.close_period",
+      "finance.expenses.update", "finance.expenses.delete", "finance.payments.record", "finance.payments.refund_record", "finance.payments.reverse",
+    ]) {
+      const c: any = caps.get(name)
+      if (!c) continue // a capability under another name in this build is covered by the sweep below
+      expect([name, c.planFeature]).toEqual([name, undefined])
+    }
+    for (const name of ["finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.bank.clear", "finance.vat.close_period", "finance.expenses.update", "finance.expenses.delete"]) expect(caps.has(name)).toBe(true)
+  })
+  it("every plan-gated capability is a merchant-initiated write that names an enforced catalogue feature (no invented gate)", () => {
+    const enforced = new Set(entitlementCatalog().filter((d) => d.enforcement === "enforced").map((d) => d.key))
+    for (const c of listCapabilities() as any[]) if (c.planFeature) expect([c.name, c.action, enforced.has(`features.${c.planFeature}`)]).toEqual([c.name, "write", true])
+  })
+  it("features.invoices_full backs only READ capabilities (list, get, PDF link): there is no invoice write to gate and none is invented", () => {
+    const caps = (listCapabilities() as any[]).filter((c) => c.name.startsWith("finance.invoices."))
+    expect(caps.map((c) => c.name).sort()).toEqual(["finance.invoices.document_link", "finance.invoices.get", "finance.invoices.list"])
+    for (const c of caps) expect([c.name, c.action, c.planFeature]).toEqual([c.name, "read", undefined])
+    expect(entitlementCatalog().find((d) => d.key === "features.invoices_full")).toMatchObject({ category: "accounting", depends_on: ["features.erp_accounting"] })
   })
   it("no READ capability carries a planFeature: historical financial reads and exports are never plan-gated by the pipeline", () => {
     for (const c of listCapabilities() as any[]) if (c.planFeature) expect([c.name, c.action]).not.toEqual([c.name, "read"])

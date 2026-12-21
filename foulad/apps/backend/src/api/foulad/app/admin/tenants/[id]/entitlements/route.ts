@@ -6,7 +6,7 @@ import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { entitlementsOf, invalidateModuleGate } from "../../../../../../../lib/foulad/business-modules"
 import { BUSINESS_MODULE } from "../../../../../../../modules/business"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
-import { catalogKeys, explainEntitlements } from "../../../../../../../lib/foulad/entitlement-catalog"
+import { catalogKeys, explainEntitlements, overrideProblem } from "../../../../../../../lib/foulad/entitlement-catalog"
 import { assignPlan } from "../../../../../../../lib/foulad/plans"
 
 const Body = z.object({
@@ -31,6 +31,11 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   if (!t) throw new FouladError("not_found", "Business not found")
   const svc = (req.scope as any).resolve(BUSINESS_MODULE)
   if (b.plan_version !== undefined && !b.plan_code) throw new FouladError("invalid_input", "plan_version needs plan_code")
+  if (b.override) {
+    const problem = overrideProblem(b.override)
+    if (problem === "override_expired") throw new FouladError("invalid_input", "expires_at must be in the future", { reason: problem })
+    if (problem === "override_needs_expiry") throw new FouladError("invalid_input", "A custom allowance on an accounting feature needs expires_at", { reason: problem, key: b.override.key })
+  }
   if (b.plan_code) await assignPlan(req.scope, t.id, b.plan_code, { version: b.plan_version })
   if (b.override) {
     const existing = await svc.listEntitlementOverrides({ tenant_id: t.id, key: b.override.key }, { take: 10 })

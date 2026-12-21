@@ -52,7 +52,7 @@ defineCapability({
   name: "finance.vat.close_period",
   title: "Close a filed VAT period",
   description: "Records that a VAT return was filed and closes the accounting period: period_start and period_end (YYYY-MM-DD, end not before start) and the return_reference of the filing. Afterwards accounting refuses any posting dated inside the period, so later events dated in it fail with a reason code; check the VAT report (finance.erp_report) first. Overlapping a period already marked as filed is 409 period_overlap. Sedra does not submit to the tax authority. Needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
-  planFeature: "vat_reports", action: "write", scope: "orders:write", minRole: "viewer", permission: "vat.manage", tenantScoped: true, humanApproval: true,
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "vat.manage", tenantScoped: true, humanApproval: true,
   input: z.object({ period_start: Dt, period_end: Dt, return_reference: z.string().min(1).max(64) }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "vat.period_closed", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "vat.period_closed", i),
