@@ -60,6 +60,23 @@ medusaIntegrationTestRunner({
         expect(await approvalStatus(apr.id)).toBe("rejected")
       })
 
+      it("the real marketplace reject hook is idempotent: run again, sequentially and concurrently, it changes nothing and never throws", async () => {
+        const { getCapability } = require("../../src/lib/foulad/registry")
+        const hook = getCapability("marketplace.participants.approve").onReject
+        const { p, apr } = await apply()
+        await decideApproval(getContainer(), admin, apr.id, "reject", "Not a fit")
+        const before = await (getContainer().resolve(MARKETPLACE_MODULE) as any).retrieveMarketplaceParticipation(p.id)
+        await hook(getContainer(), admin, { participation_id: p.id }, "Not a fit")
+        await Promise.all([hook(getContainer(), admin, { participation_id: p.id }, "Not a fit"), hook(getContainer(), admin, { participation_id: p.id }, "Not a fit")])
+        const after = await (getContainer().resolve(MARKETPLACE_MODULE) as any).retrieveMarketplaceParticipation(p.id)
+        expect(after.status).toBe("rejected")
+        expect(after.decided_at).toEqual(before.decided_at)
+        // Two hooks racing on a still-pending application: one decides, the other tolerates it.
+        const second = await apply()
+        await expect(Promise.all([hook(getContainer(), admin, { participation_id: second.p.id }, null), hook(getContainer(), admin, { participation_id: second.p.id }, null)])).resolves.toBeDefined()
+        expect(await statusOf(second.p.id)).toBe("rejected")
+      })
+
       it("withdrawing the application closes its approval", async () => {
         const { p, apr } = await apply()
         const owner = { type: "user" as const, id: "user_it_owner", scopes: "*" as const, platformAdmin: false, memberships: { [p.merchant_tenant_id]: "owner" as const } }
