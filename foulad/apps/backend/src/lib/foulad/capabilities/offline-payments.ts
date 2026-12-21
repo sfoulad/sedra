@@ -9,6 +9,7 @@ import {
   OFFLINE_METHOD_IDS, assertAmount, attachReceipt, balanceOf, balanceView, confirmPayment, listRecords, offlineMethodsView, recordPayment, recordRefund,
   recordsView, reversePayment, setOfflineMethods,
 } from "../offline-payments"
+import { EXTERNAL_PROVIDERS, confirmExternalRefund, recordExternalRefund } from "../external-refunds"
 import { PERMISSION_KEYS, memberPermissions, permissionCatalog, withOverride } from "../permissions"
 
 /**
@@ -65,6 +66,38 @@ defineCapability({
     return { will_refund: { amount: i.amount, method: i.method }, balance: balanceView(raw) }
   },
   handler: async (ctx, i) => recordRefund(ctx, { ...i, target: targetOf(i), method: i.method as any, idempotency_key: ctx.idempotencyKey ?? null }),
+})
+
+defineCapability({
+  name: "payments.refund_record_external",
+  title: "Record a refund completed at the provider",
+  description: "Records a refund that was ALREADY completed outside Sedra, for example in the BENEFIT merchant portal. It never sends a refund to the provider. Needs the provider's own refund reference (unique per business: recording the same reference twice is refused) and a confirmation note (what you saw in the portal). The amount and currency are checked against the order's captured payment and the total of all refunds can never exceed it. If the provider can confirm the refund itself it is recorded at once; otherwise it stays pending reconciliation (no change to the order) until a person confirms it with payments.refund_external_confirm. The credit note and tax treatment follow the existing refund path to accounting. AI assistants can only PROPOSE it: an authorized person approves it in the Sedra app.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.refund_record_external", tenantScoped: true, humanApproval: true,
+  input: z.object({
+    order_id: z.string().min(3).max(64),
+    provider: z.enum(EXTERNAL_PROVIDERS),
+    provider_refund_reference: z.string().trim().min(3).max(120),
+    amount: z.number().positive().max(10_000_000),
+    currency_code: z.string().trim().length(3),
+    confirmation_note: z.string().trim().min(5).max(500),
+    refunded_at: z.string().datetime({ offset: true }).optional(),
+  }).strict(),
+  preview: async (ctx, i) => {
+    const raw = await balanceOf(ctx, { type: "order", id: i.order_id })
+    assertAmount(i.amount, raw.currency_code)
+    return { will_record: { provider: i.provider, provider_refund_reference: i.provider_refund_reference, amount: i.amount, currency_code: i.currency_code }, provider_is_not_contacted: true, balance: balanceView(raw) }
+  },
+  handler: async (ctx, i) => recordExternalRefund(ctx, i as any),
+})
+
+defineCapability({
+  name: "payments.refund_external_confirm",
+  title: "Confirm a refund recorded from the provider",
+  description: "Confirms a pending refund recorded with payments.refund_record_external after checking it against the provider portal or statement. The refund is then recorded against the order's payment (order totals and accounting follow). It never contacts the provider. People only; default: owners.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.refund_external_confirm", tenantScoped: true, humanApproval: true,
+  input: z.object({ record_id: z.string().min(3).max(64), confirmation_note: z.string().trim().min(5).max(500) }).strict(),
+  preview: async (ctx, i) => ({ will_confirm: i.record_id, provider_is_not_contacted: true }),
+  handler: async (ctx, i) => confirmExternalRefund(ctx, i.record_id, i.confirmation_note),
 })
 
 defineCapability({
