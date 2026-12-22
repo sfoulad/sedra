@@ -1958,6 +1958,11 @@
             "purchase.refunded",
             "tax.registration_upserted",
             "payment.reversed",
+            "inventory.adjusted",
+            "inventory.counted",
+            "inventory.transferred",
+            "inventory.written_off",
+            "inventory.reversed",
             "supplier.advance_paid",
             "supplier.advance_allocated"
           ],
