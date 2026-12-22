@@ -1,4 +1,4 @@
-import { buildDepositEvent, erpContractViolation } from "../erp/events"
+import { buildDepositEvent, depositProviderEnabled, erpContractViolation } from "../erp/events"
 import { RELEASE_CATALOGUE } from "../erp/release-allowlist"
 import { FEE_VAT_UNDECIDED, HELD_BOOKING_UNCONFIRMED, buildBookingInvoiceEvent, bookingKey, bookingInvoicedEventId, bookingReceiptEventId, planBookingEvents, splitBookingPrice, type BookingPlanInput } from "../erp/booking-wire"
 
@@ -263,7 +263,7 @@ describe("booking financial lifecycle mapping (synthetic)", () => {
 
   it("A5: deposit.received carries provider for credimax|benefit|tap only, never for cash, bank transfer or other; psp_fee only when known", () => {
     const pay = (provider_id: string) => ({ id: "pay_01SYNTH", amount: 5, currency_code: "bhd", provider_id, captured_at: "2026-12-01T08:00:00Z", captures: [{ id: "capt_1", amount: 5, created_at: "2026-12-01T08:00:00Z" }] })
-    const b = (provider_id: string, pspFee?: unknown) => buildDepositEvent(pay(provider_id), { customer_id: "cus_01SYNTH00000000000000001", customer_name: "Synthetic" }, { timeZone: "Asia/Bahrain", pspFee }) as any
+    const b = (provider_id: string, pspFee?: unknown) => buildDepositEvent(pay(provider_id), { customer_id: "cus_01SYNTH00000000000000001", customer_name: "Synthetic" }, { timeZone: "Asia/Bahrain", pspFee, withProvider: true }) as any
     for (const [id, want] of [["pp_credimax_credimax", "credimax"], ["pp_benefit_benefit", "benefit"], ["pp_tap_tap", "tap"]]) {
       expect(b(id).event.provider).toBe(want)
       expect(viol(b(id).event)).toBeNull()
@@ -282,6 +282,21 @@ describe("booking financial lifecycle mapping (synthetic)", () => {
     expect(viol({ ...e, psp_fee: 5 })).toMatch(/psp_fee/)
     const { provider: _p, ...bank } = e
     expect(viol({ ...bank, psp_fee: 0.1 })).toMatch(/psp_fee/)
+  })
+
+  it("A5 flag: SEDRA_ERP_DEPOSIT_PROVIDER is fail-closed; OFF the deposit event is byte-identical to main's (golden), whatever the provider", () => {
+    for (const v of [undefined, "", "0", "off", "false", "maybe", " "]) expect(depositProviderEnabled({ SEDRA_ERP_DEPOSIT_PROVIDER: v } as any)).toBe(false)
+    for (const v of ["1", "true", "ON", "yes"]) expect(depositProviderEnabled({ SEDRA_ERP_DEPOSIT_PROVIDER: v } as any)).toBe(true)
+    expect(depositProviderEnabled({} as any)).toBe(false)
+    const pay = (provider_id: string) => ({ id: "pay_01SYNTH", amount: 5, currency_code: "bhd", provider_id, captured_at: "2026-12-01T08:00:00Z", captures: [{ id: "capt_1", amount: 5, created_at: "2026-12-01T08:00:00Z" }] })
+    const golden = '{"type":"deposit.received","event_id":"pay_pay_01SYNTH:deposit","date":"2026-12-01","amount":5,"customer_id":"cus_01SYNTH00000000000000001","customer_name":"Synthetic"}'
+    const goldenWalkin = '{"type":"deposit.received","event_id":"pay_pay_01SYNTH:deposit","date":"2026-12-01","amount":5,"walkin_key":"walkin","customer_name":"Walk-in customer"}'
+    for (const id of ["pp_credimax_credimax", "pp_benefit_benefit", "pp_tap_tap", "pp_system_default"]) {
+      for (const opts of [{ timeZone: "Asia/Bahrain" }, { timeZone: "Asia/Bahrain", withProvider: false }, { timeZone: "Asia/Bahrain", pspFee: 0.1 }]) {
+        expect(JSON.stringify((buildDepositEvent(pay(id), { customer_id: "cus_01SYNTH00000000000000001", customer_name: "Synthetic" }, opts) as any).event)).toBe(golden)
+        expect(JSON.stringify((buildDepositEvent(pay(id), {}, opts) as any).event)).toBe(goldenWalkin)
+      }
+    }
   })
 
   it("every event id is stable and a replay of the plan adds no second row id (idempotent through ordering)", () => {

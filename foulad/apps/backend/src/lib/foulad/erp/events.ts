@@ -290,8 +290,15 @@ function capturedSum(payment: any, cur: string) {
 }
 const capturedAt = (payment: any) => payment.captured_at ?? (payment.captures ?? []).map((c: any) => c.created_at).filter(Boolean).sort().pop() ?? new Date()
 
+/**
+ * SEDRA_ERP_DEPOSIT_PROVIDER (fail-closed, OFF unless 1/true/on/yes): send `provider` (and `psp_fee`) on deposit.received. Enable only after
+ * sedra-erp #125 is DEPLOYED: an older ERP refuses the unknown field (422) and the deposit would dead-letter. Off = the event is byte-identical to before.
+ */
+export const DEPOSIT_PROVIDER_ENV = "SEDRA_ERP_DEPOSIT_PROVIDER"
+export const depositProviderEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[DEPOSIT_PROVIDER_ENV] ?? "").trim())
+
 /** deposit.received: a captured payment that settles a booking (no order, so no invoice yet): a customer advance in ERP. */
-export function buildDepositEvent(payment: any, booking: { customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string; pspFee?: unknown }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
+export function buildDepositEvent(payment: any, booking: { customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string; pspFee?: unknown; /** depositProviderEnabled(env); absent = off */ withProvider?: boolean }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
   const cur = String(payment.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
   const amount = capturedSum(payment, cur)
@@ -299,7 +306,7 @@ export function buildDepositEvent(payment: any, booking: { customer_id?: string 
   const name = String(booking.customer_name ?? "").trim().slice(0, 140)
   // Card providers only (cash, bank_transfer and other are refused by ERP as deposit_psp_invalid): no provider means a bank receipt.
   const provider = providerOf(payment.provider_id)
-  const psp = (ERP_PSP_PROVIDERS as readonly string[]).includes(provider) ? (provider as ErpPspProvider) : null
+  const psp = opts.withProvider === true && (ERP_PSP_PROVIDERS as readonly string[]).includes(provider) ? (provider as ErpPspProvider) : null
   // psp_fee only when Core knows it (the provider's fee is never estimated), needs a provider and stays below the amount.
   const fee = psp && opts.pspFee != null ? roundMoney(opts.pspFee, BHD) : null
   if (fee !== null && (!Number.isFinite(fee) || fee < 0 || fee >= amount)) return { ok: false, reason: "invalid_amount" }

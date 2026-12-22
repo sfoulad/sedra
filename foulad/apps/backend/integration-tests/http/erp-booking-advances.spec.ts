@@ -90,10 +90,15 @@ medusaIntegrationTestRunner({
         expect((await rows()).length).toBe(before)
       })
 
-      it("a card deposit carries its provider (tap) on deposit.received; the contract mirror accepted it", async () => {
-        const b = await mkBooking({ status: "confirmed", provider: "pp_tap_tap" })
-        await emitPaymentCaptured(c(), b.payId, null, ON)
-        expect(await byId(b.depositEventId)).toMatchObject({ type: "deposit.received", status: "pending", payload: expect.objectContaining({ provider: "tap" }) })
+      it("a card deposit carries its provider (tap) only with SEDRA_ERP_DEPOSIT_PROVIDER on; off, the stored deposit has no provider", async () => {
+        const off = await mkBooking({ status: "confirmed", provider: "pp_tap_tap" })
+        await emitPaymentCaptured(c(), off.payId, null, ON)
+        const offRow = await byId(off.depositEventId)
+        expect(offRow).toMatchObject({ type: "deposit.received", status: "pending" })
+        expect(Object.keys(offRow.payload).sort()).toEqual(["amount", "customer_name", "date", "event_id", "type", "walkin_key"])
+        const on = await mkBooking({ status: "confirmed", provider: "pp_tap_tap" })
+        await emitPaymentCaptured(c(), on.payId, null, { ...ON, SEDRA_ERP_DEPOSIT_PROVIDER: "1" })
+        expect(await byId(on.depositEventId)).toMatchObject({ type: "deposit.received", status: "pending", payload: expect.objectContaining({ provider: "tap" }) })
       })
 
       it("deposit -> completion invoice with advances -> balance receipt: invoice applies the deposit and waits for it, the receipt waits for the invoice", async () => {

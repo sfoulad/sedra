@@ -68,6 +68,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_CUSTOMER_AUTH_V2` | Customer authentication | activation | mode on | owner (Railway variable, redeploy) | Customer authentication v2 (ADR 0019): sign-in required, guest checkout prohibited. On by default; 1 or unset = everywhere, qa = test businesses only, anything else = off (development and tests only). |
 | `SEDRA_DISABLE_ERP_AUTO_PROVISION` | Accounting (ERP) | kill switch | real-merchant provisioning off | owner (Railway variable, redeploy) | Always wins over SEDRA_ERP_REAL_MERCHANT_ACTIVATION: no new ledger is started for a real merchant. |
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
+| `SEDRA_ERP_DEPOSIT_PROVIDER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of the optional provider (credimax, benefit, tap) on deposit.received, which routes the receipt to PSP Clearing in ERP. Off: the deposit event is byte-identical to before (no provider). Enable only after ERP #125 (booking advances) is deployed; an older ERP refuses the unknown field. |
 | `SEDRA_ERP_EXPENSE_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract. |
 | `SEDRA_ERP_INVENTORY_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them. |
 | `SEDRA_ERP_LINE_TAX_CLASS` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Adds the original per-line tax_class and rate (from the order's persisted tax lines) to order.invoiced lines. Held until ERP confirms the two optional line fields; leave off until then. |
@@ -1172,7 +1173,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-180 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+181 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1289,6 +1290,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_EMAIL_TENANT_MONTHLY_BUDGET` | Email | config | unset | owner (Railway variable, redeploy) | Per-business monthly email budget. |
 | `SEDRA_ERP_BACKFILL_PER_PASS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Backfill rows per job pass. |
 | `SEDRA_ERP_BUSINESS_PARTY` | Accounting (ERP) | ignored | unset | owner (Railway variable, redeploy) | Documented in a code comment only; not read. |
+| `SEDRA_ERP_DEPOSIT_PROVIDER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of the optional provider (credimax, benefit, tap) on deposit.received, which routes the receipt to PSP Clearing in ERP. Off: the deposit event is byte-identical to before (no provider). Enable only after ERP #125 (booking advances) is deployed; an older ERP refuses the unknown field. |
 | `SEDRA_ERP_EXPENSE_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract. |
 | `SEDRA_ERP_EXPENSE_HOLD_CODES` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Extra gateway error codes that hold an expense instead of failing it. |
 | `SEDRA_ERP_GATEWAY_URL` | Accounting (ERP) | config | gateway not configured | owner (Railway variable, redeploy) | ERP gateway base URL (https only). With the key id and signing secret it is the gateway configuration; unset means nothing is sent and outbox rows wait. |
