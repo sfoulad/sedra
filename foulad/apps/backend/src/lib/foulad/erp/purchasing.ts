@@ -94,6 +94,15 @@ export function decimalOf(v: unknown, field: string): number {
   return Number(s)
 }
 
+/** The same value as an exact decimal string with 3 places ("2.500"): money and quantities of purchase orders go on the wire as strings, never as binary floats. */
+export function exact3(v: unknown, field: string, allowZero = false): string {
+  const n = allowZero ? decimalOfOrZero(v, field) : decimalOf(v, field)
+  const [i, f = ""] = (typeof v === "string" ? v.trim() : String(v)).split(".")
+  const out = `${i.replace(/^0+(?=\d)/, "")}.${f.padEnd(3, "0")}`
+  if (Number(out) !== n) throw unprocessable(`${field}: a positive decimal with at most 3 decimal places`)
+  return out
+}
+
 /** Like decimalOf, but zero is allowed (a salvage value). */
 export function decimalOfOrZero(v: unknown, field: string): number {
   if (Number(v) === 0 && /^0(\.0{1,3})?$/.test(String(v).trim())) return 0
@@ -171,7 +180,7 @@ export function buildAllocationEvent(eventId: string, i: AllocationInput) {
   return check({ type: "supplier.advance_allocated", event_id: eventId, date: i.date, advance_event_id: i.advance_event_id, purchase_event_id: i.purchase_event_id, amount: decimalOf(i.amount, "amount") })
 }
 
-const poLines = (lines: unknown) => (Array.isArray(lines) ? lines : []).map((l: any, n) => ({ sku: String(l?.sku ?? ""), qty: decimalOf(l?.qty, `lines[${n}].qty`), price: decimalOfOrZero(l?.price, `lines[${n}].price`) }))
+const poLines = (lines: unknown) => (Array.isArray(lines) ? lines : []).map((l: any, n) => ({ sku: String(l?.sku ?? ""), qty: exact3(l?.qty, `lines[${n}].qty`), price: exact3(l?.price, `lines[${n}].price`, true) }))
 
 export function buildPurchaseOrderEvent(eventId: string, i: PurchaseOrderInput) {
   return check({
@@ -195,7 +204,7 @@ export function buildPurchaseOrderRefEvent(type: "purchase_order.opened" | "purc
 }
 
 export function buildPurchaseOrderReceivedEvent(eventId: string, i: PurchaseOrderReceiveInput) {
-  const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({ sku: String(l?.sku ?? ""), quantity: decimalOf(l?.quantity, `lines[${n}].quantity`), received_at: i.received_at }))
+  const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({ sku: String(l?.sku ?? ""), quantity: exact3(l?.quantity, `lines[${n}].quantity`), received_at: i.received_at }))
   return check({ type: "purchase_order.received", event_id: eventId, po_id: i.po_id, lines }, false)
 }
 
@@ -379,32 +388,65 @@ export async function filedReturnEvent(c: any, tenantId: string, start: string, 
   return (rows[0]?.event_id as string | undefined) ?? null
 }
 
-type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
+/** `poDeps`: the dependencies that are purchase-order events (an order's create and open): the ones that must be released before this row. */
+type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[]; poDeps?: string[] }
+
+/** A cancelled order accepts nothing more (ERP would answer 422 and the row would be a permanent dead letter): refused here, 409. */
+async function refuseCancelled(ctx: Ctx, orderId: string) {
+  const cancelled = await latestOrderEvent(ctx.container, ctx.tenantId!, orderId, "purchase_order.cancelled")
+  if (cancelled) throw new FouladError("conflict", "This purchase order is cancelled", { reason: "purchase_order_cancelled", po_id: orderId, cancelled_by: cancelled.event_id })
+}
+
+/** A procurement row is a purchase_order.* event, or a supplier bill that names an order (it waits for the order's open). */
+const isProcurementRow = (kind: string, event: Record<string, unknown>) => isProcurementKind(kind) || (kind === "purchase.invoiced" && !!event.purchase_order_event_id)
+
+/**
+ * With SEDRA_ERP_PROCUREMENT on, a new procurement row may only wait for rows that can still be delivered. A dependency that is held
+ * (an older create or open nobody released yet) or dead-lettered would leave the new row pending for ever (delivery waits for every
+ * dependency to be applied), so it is refused: 409 purchase_order_dependency_held. While the flag is off the new row is held itself
+ * and is released with its dependencies, in order, by accounting.release_held.
+ */
+async function requireDeliverableDeps(ctx: Ctx, ids: string[]) {
+  for (const id of ids) {
+    const dep = await findByEventId(ctx.container, id)
+    if (!dep || dep.tenant_id !== ctx.tenantId) throw new FouladError("not_found", "A purchase order record this one waits for is missing", { reason: "purchase_order_not_found", event_id: id })
+    if (dep.status === "held") throw new FouladError("conflict", "A purchase order record this one waits for is still held: release it first (accounting.release_held), then record this again", { reason: "purchase_order_dependency_held", event_id: id, held_reason: dep.last_error_reason ?? null })
+    if (!["pending", "sent", "applied"].includes(dep.status)) throw new FouladError("conflict", "A purchase order record this one waits for was refused or skipped", { reason: "purchase_order_failed", event_id: id })
+  }
+}
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
   if (kind === "purchase.invoiced") {
     const ev: any = buildInvoiceEvent(eventId, input)
     const dep: string[] = []
+    const poDeps: string[] = []
     if (ev.purchase_order_event_id) {
       const order = await ownEvent(ctx.container, ctx.tenantId!, String(ev.purchase_order_event_id), "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
-      dep.push(order.event_id)
+      // ERP needs the order submitted before it is billed against: wait for the latest open, and never for a cancelled order.
+      await refuseCancelled(ctx, order.event_id)
+      const opened = await latestOrderEvent(ctx.container, ctx.tenantId!, order.event_id, "purchase_order.opened")
+      if (!opened) throw new FouladError("conflict", "Open the purchase order before billing against it", { reason: "purchase_order_not_open", po_id: order.event_id })
+      dep.push(order.event_id, opened.event_id)
+      poDeps.push(order.event_id, opened.event_id)
     }
     for (const a of ev.advances ?? []) {
       const adv = await ownEvent(ctx.container, ctx.tenantId!, a.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
       if (adv.payload?.supplier_id && adv.payload.supplier_id !== ev.supplier_id) throw advanceMismatch(adv.event_id, eventId)
       dep.push(adv.event_id)
     }
-    return { type: kind, event: ev, dependsOn: dep }
+    return { type: kind, event: ev, dependsOn: dep, poDeps }
   }
   if (kind === "purchase_order.create") return { type: kind, event: buildPurchaseOrderEvent(eventId, input), dependsOn: [] }
   if (kind === "purchase_order.updated") {
     const order = await ownEvent(ctx.container, ctx.tenantId!, input.po_id, "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
+    await refuseCancelled(ctx, order.event_id)
     const last = await latestOrderEvent(ctx.container, ctx.tenantId!, order.event_id, "purchase_order.updated")
     const dep = [order.event_id, ...(last ? [last.event_id] : [])]
-    return { type: kind, event: buildPurchaseOrderUpdateEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: dep }
+    return { type: kind, event: buildPurchaseOrderUpdateEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: dep, poDeps: dep }
   }
   if (kind === "purchase_order.opened" || kind === "purchase_order.cancelled" || kind === "purchase_order.received") {
     const order = await ownEvent(ctx.container, ctx.tenantId!, input.po_id, "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
+    await refuseCancelled(ctx, order.event_id)
     const dep = [order.event_id]
     // An order is opened before goods are received against it, and a receipt waits for the open (ERP refuses a receipt for a draft).
     if (kind === "purchase_order.received") {
@@ -413,7 +455,7 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
       dep.push(opened.event_id)
     }
     const ev = kind === "purchase_order.received" ? buildPurchaseOrderReceivedEvent(eventId, input) : buildPurchaseOrderRefEvent(kind, eventId, input)
-    return { type: kind, event: ev, dependsOn: dep }
+    return { type: kind, event: ev, dependsOn: dep, poDeps: dep }
   }
   if (kind === "supplier.advance_paid") return { type: kind, event: buildAdvanceEvent(eventId, input), dependsOn: [] }
   if (kind === "supplier.advance_allocated") {
@@ -494,11 +536,12 @@ export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, inp
   await requireActiveErp(ctx.container, ctx.tenantId!, env)
   const previewId = eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview")
   const s = await shape(ctx, kind, input, previewId)
+  if (procurementEnabled(env) && isProcurementRow(kind, s.event)) await requireDeliverableDeps(ctx, s.poDeps ?? [])
   if (kind === "purchase.invoiced") {
     const dup = await duplicateBillOf(ctx.container, ctx.tenantId!, String(s.event.supplier_id), String(s.event.bill_no), previewId)
     if (dup) throw duplicateBill(dup)
   }
-  return { would_enqueue: { type: s.type, event: { ...s.event, event_id: undefined }, waits_for: s.dependsOn }, beta: true }
+  return { would_enqueue: { type: s.type, event: { ...s.event, event_id: undefined }, waits_for: s.dependsOn, ...(isProcurementRow(kind, s.event) && !procurementEnabled(env) ? { held: HELD_PROCUREMENT_UNCONFIRMED } : {}) }, beta: true }
 }
 
 /** Validates, then enqueues exactly one event. Nothing is enqueued when the business is not active or the input is refused. */
@@ -511,10 +554,16 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   const requestHash = crypto.createHash("sha256").update(stableJson({ kind, input }), "utf8").digest("hex")
   let s = await shape(ctx, kind, input, eventId)
   // Procurement is held (stored, never delivered) until ERP confirms the wire on issue 39 and SEDRA_ERP_PROCUREMENT is turned on.
-  const procurement = isProcurementKind(kind)
-  const hold = procurement && !procurementEnabled(env) ? { hold: HELD_PROCUREMENT_UNCONFIRMED } : {}
-  const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn, meta: { request_hash: requestHash }, ...hold }, env)
-  let r: Awaited<ReturnType<typeof enqueue>>
+  // A supplier bill that names an order is part of the same chain: held with the order, released with it. The payload is built once here
+  // and never rewritten (a replay of the key returns the stored row; releasing only changes status, never the payload).
+  const enqueue = async () => {
+    const procurement = isProcurementRow(kind, s.event)
+    const enabled = procurementEnabled(env)
+    if (procurement && enabled && !(await findByEventId(ctx.container, eventId))) await requireDeliverableDeps(ctx, s.poDeps ?? [])
+    const hold = procurement && !enabled ? { hold: HELD_PROCUREMENT_UNCONFIRMED } : {}
+    return enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn, meta: { request_hash: requestHash, ...(procurement ? { procurement: { kind } } : {}) }, ...hold }, env)
+  }
+  let r: Awaited<ReturnType<typeof enqueueErpEvent>>
   if (kind === "purchase.invoiced") {
     // One bill per supplier and bill number: the check and the enqueue run under a transaction-scoped advisory lock, so two
     // requests with different keys cannot both pass. The same key (same event id) is a replay and never a duplicate.

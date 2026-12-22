@@ -6,6 +6,8 @@
  * Core keeps no purchase order, no receipt and no balance. The ERP is the system of record: `po_id` is the event id of the
  * `purchase_order.create` event, the same value a supplier bill sends as `purchase_order_event_id`.
  *
+ * Money on the wire is an exact 3-decimal string ("2.500"); this mirror accepts strings and numbers.
+ *
  * HELD (default off): ERP answers "not available to Core until ERP posts deployed". Until the owner turns SEDRA_ERP_PROCUREMENT on
  * (after ERP confirms the wire on issue 39), every row is stored `held` with reason HELD_PROCUREMENT_UNCONFIRMED and nothing is
  * delivered.
@@ -16,6 +18,8 @@ export const isPurchaseOrderType = (t: unknown): t is PurchaseOrderEventType => 
 
 export const PROCUREMENT_ENV = "SEDRA_ERP_PROCUREMENT"
 export const HELD_PROCUREMENT_UNCONFIRMED = "erp_procurement_unconfirmed"
+/** The event types a held procurement row can have: the five purchase_order.* events and a supplier bill that names an order (linked purchase.invoiced). */
+export const PROCUREMENT_RELEASE_TYPES = [...PURCHASE_ORDER_EVENT_TYPES, "purchase.invoiced"] as const
 export const procurementEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[PROCUREMENT_ENV] ?? "").trim())
 
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
@@ -29,7 +33,12 @@ const ALLOWED: Record<PurchaseOrderEventType, string[]> = {
   "purchase_order.received": ["type", "event_id", "po_id", "lines"],
 }
 const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v
-const money = (v: unknown, zero = false, max = 1e9) => typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) && v <= max && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6
+/** Money and quantity as ERP takes it: an exact decimal string with at most 3 places (what Core sends) or, for compatibility, a number with at most 3 places. */
+const DEC_RE = /^\d{1,10}(\.\d{1,3})?$/
+const money = (v: unknown, zero = false, max = 1e9) => {
+  const n = typeof v === "string" ? (DEC_RE.test(v) ? Number(v) : NaN) : typeof v === "number" ? v : NaN
+  return Number.isFinite(n) && (zero ? n >= 0 : n > 0) && n <= max && (typeof v === "string" || Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6)
+}
 const noCtl = (s: string) => ![...s].some((c) => c.charCodeAt(0) < 32)
 
 function party(ev: any): string | null {

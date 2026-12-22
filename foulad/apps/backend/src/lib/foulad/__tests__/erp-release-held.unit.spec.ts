@@ -177,6 +177,93 @@ describe("booking rows need their own default-OFF flag (SEDRA_ERP_BOOKING_RELEAS
   })
 })
 
+describe("held purchase orders (erp_procurement_unconfirmed): release in dependency order, all or none", () => {
+  const PROC = "erp_procurement_unconfirmed"
+  const PO = "po_0123456789abcdef01234567:create"
+  const evCreate = { type: "purchase_order.create", event_id: PO, date: "2026-12-10", supplier_id: "sup_1", lines: [{ sku: "A", qty: "6.000", price: "2.500" }] }
+  const evOpen = { type: "purchase_order.opened", event_id: "poo_0123456789abcdef01234567:opened", po_id: PO }
+  const evUpdate = { type: "purchase_order.updated", event_id: "pou_0123456789abcdef01234567:updated", po_id: PO, version: 1, required_by: "2026-12-30" }
+  const evRecv = { type: "purchase_order.received", event_id: "por_0123456789abcdef01234567:received", po_id: PO, lines: [{ sku: "A", quantity: "4.000", received_at: "2026-12-12" }] }
+  const evBill = { type: "purchase.invoiced", event_id: "pur_0123456789abcdef01234567:invoiced", date: "2026-12-12", supplier_id: "sup_1", bill_no: "B-1", lines: [{ sku: "A", qty: 4, price: 2.5 }], vat: true, purchase_order_event_id: PO }
+  const po = (event: any, deps: string[] = [], o: any = {}) => ({ event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.event_id, status: "held", last_error_reason: PROC, payload: event, depends_on: deps, meta: { procurement: { kind: event.type } }, ...o })
+  // deliberately stored out of order
+  const chain = (o: Record<string, any> = {}) => [
+    po(evBill, [PO, evOpen.event_id], o.bill), po(evRecv, [PO, evOpen.event_id], o.recv), po(evUpdate, [PO], o.update), po(evOpen, [PO], o.open), po(evCreate, [], o.create),
+  ]
+  const ALL = `${PROC}:purchase_order.create|purchase_order.opened|purchase_order.updated|purchase_order.cancelled|purchase_order.received|purchase.invoiced`
+  const penv = (o: Record<string, string> = {}) => envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALL, SEDRA_ERP_PROCUREMENT: "1", ...o })
+  const pbase = (o: any = {}) => ({ tenantId: T1, reasons: [PROC], env: penv(), ...o })
+  const prun = async (w: W, o: any = {}) => { const d = await releaseHeldEvents(w.c, { ...pbase(o), dryRun: true }); return d.event_ids.length ? releaseHeldEvents(w.c, { ...pbase(o), eventIds: d.event_ids, digest: d.digest }) : d }
+
+  it("releases create, open, update, receive and the linked bill in dependency order, payloads untouched", async () => {
+    const w = world(chain())
+    const before = payloads(w)
+    const r = await prun(w)
+    const order = r.event_ids
+    expect(order).toHaveLength(5)
+    expect(order[0]).toBe(PO)
+    expect(order.indexOf(evOpen.event_id)).toBeLessThan(order.indexOf(evRecv.event_id))
+    expect(order.indexOf(evOpen.event_id)).toBeLessThan(order.indexOf(evBill.event_id))
+    expect(w.rows.every((x) => x.status === "pending" && x.last_error_reason === null)).toBe(true)
+    expect(payloads(w)).toBe(before)
+  })
+  it.each([[undefined], ["0"], ["off"]])("is refused while SEDRA_ERP_PROCUREMENT is %j, even when the allowlist names the reason", async (v) => {
+    const env = penv(); if (v === undefined) delete env.SEDRA_ERP_PROCUREMENT; else env.SEDRA_ERP_PROCUREMENT = v
+    const w = world(chain()); const snap = snapshot(w)
+    const d = await discover(w, { env, reasons: [PROC] })
+    expect(d.event_ids).toEqual([])
+    expect(new Set(d.blocked.map((b) => b.detail))).toEqual(new Set(["procurement_flag_off"]))
+    await refused(releaseHeldEvents(w.c, { ...pbase({ env }), eventIds: [PO], digest: "0".repeat(64) }), "release_set_changed")
+    expect(snapshot(w)).toBe(snap)
+  })
+  it("refuses rows without the procurement marker and a bill that names no order", async () => {
+    const w = world([po(evCreate, [], { meta: {} }), po({ ...evBill, purchase_order_event_id: undefined }, [])])
+    const d = await releaseHeldEvents(w.c, { ...pbase(), dryRun: true })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked.map((b) => b.detail).sort()).toEqual(["not_a_linked_bill", "not_a_procurement_row"])
+  })
+  it("a type outside the allowlist keeps its dependants held: all or none of the chain, never a dependant without its parent", async () => {
+    const w = world(chain())
+    const env = penv({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${PROC}:purchase_order.create|purchase_order.received|purchase.invoiced` })   // open is not named
+    const r = await prun(w, { env })
+    expect(r.event_ids).toEqual([PO])
+    expect(w.by(evRecv.event_id).status).toBe("held")
+    expect(w.by(evBill.event_id).status).toBe("held")
+  })
+  it("a create that fails the contract keeps the whole chain held, and the bound approval is refused if the set drifts", async () => {
+    const w = world(chain({ create: { payload: { ...evCreate, lines: [] } } }))
+    const d = await releaseHeldEvents(w.c, { ...pbase(), dryRun: true })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked.find((b) => b.event_id === PO)!.detail).toMatch(/^contract:/)
+    expect(w.rows.every((x) => x.status === "held")).toBe(true)
+    const w2 = world(chain()); const ok = await releaseHeldEvents(w2.c, { ...pbase(), dryRun: true })
+    w2.by(evOpen.event_id).payload = { ...evOpen, po_id: "po_ffffffffffffffffffffffff:create" }
+    await refused(releaseHeldEvents(w2.c, { ...pbase(), eventIds: ok.event_ids, digest: ok.digest }), "release_set_changed")
+    expect(w2.rows.every((x) => x.status === "held")).toBe(true)
+  })
+  it("a dependency that is dead-lettered, missing or skipped refuses the row and what waits for it", async () => {
+    for (const gone of [null, "failed_permanent", "skipped"]) {
+      const rows = chain().slice(0, 4)                                                                       // the create is not held
+      if (gone) rows.push(po(evCreate, [], { status: gone, last_error_reason: "x" }))
+      const w = world(rows)
+      const d = await releaseHeldEvents(w.c, { ...pbase(), dryRun: true })
+      expect(d.event_ids).toEqual([])
+      expect(new Set(d.blocked.map((b) => b.detail))).toContain("dependency_unusable")
+      expect(w.rows.slice(0, 4).every((x) => x.status === "held")).toBe(true)
+    }
+  })
+  it("a dependency that is already pending or applied does not block; another tenant's rows are never released", async () => {
+    const w = world([...chain().slice(1).map((r) => r), po(evCreate, [], { status: "applied", last_error_reason: null }), po({ ...evCreate, event_id: PO }, [], { tenant_id: T2 })])
+    const r = await prun(w)
+    expect(r.event_ids).toHaveLength(4)
+    expect(w.rows.filter((x) => x.tenant_id === T2).every((x) => x.status === "held")).toBe(true)
+  })
+  it("never releases a held row of this reason under another reason's allowlist", async () => {
+    const w = world(chain())
+    await refused(releaseHeldEvents(w.c, { ...pbase({ env: penv({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${BOOKING}:order.invoiced` }) }), dryRun: true }), "release_not_allowlisted")
+  })
+})
+
 describe("B2 releasable false and no guessing", () => {
   it("rejects meta.releasable === false for every row shape, with the reason recorded in the result only", async () => {
     const w = world([bk(bkInvoice, { meta: { booking_lifecycle: {}, releasable: false } }), invRow(M1, { meta: { releasable: false, inventory_movement: {} } }), refundRow({ meta: { releasable: false } }), invRow(MSALE)])

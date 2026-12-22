@@ -20,7 +20,7 @@ jest.mock("../erp/outbox", () => ({
 }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { erpContractViolation } from "../erp/events"
-import { buildInvoiceEvent, buildPurchaseOrderEvent, buildPurchaseOrderReceivedEvent, buildPurchaseOrderRefEvent, buildPurchaseOrderUpdateEvent, eventIdFor, previewPurchasing, recordPurchasing, shapeRow } from "../erp/purchasing"
+import { exact3, buildInvoiceEvent, buildPurchaseOrderEvent, buildPurchaseOrderReceivedEvent, buildPurchaseOrderRefEvent, buildPurchaseOrderUpdateEvent, eventIdFor, previewPurchasing, recordPurchasing, shapeRow } from "../erp/purchasing"
 import { HELD_PROCUREMENT_UNCONFIRMED, PROCUREMENT_ENV, procurementEnabled } from "../erp/purchase-order-contract"
 import { getCapability } from "../registry"
 import "../capabilities/purchasing"
@@ -48,8 +48,12 @@ beforeEach(() => rows().clear())
 describe("purchase_order.* events", () => {
   it("create builds exact decimals ERP accepts and refuses what ERP refuses", () => {
     const ev: any = buildPurchaseOrderEvent(eventIdFor("purchase_order.create", "ten_1", actor, "key-12345678"), order)
-    expect(ev).toMatchObject({ type: "purchase_order.create", required_by: "2026-12-20", lines: [{ sku: "A", qty: 6, price: 2.5 }] })
+    expect(ev).toMatchObject({ type: "purchase_order.create", required_by: "2026-12-20", lines: [{ sku: "A", qty: "6.000", price: "2.500" }] })
     expect(erpContractViolation(ev)).toBeNull()
+    expect(erpContractViolation({ ...ev, lines: [{ sku: "A", qty: 6, price: 2.5 }] })).toBeNull()          // the mirror accepts numbers as well as strings
+    expect(erpContractViolation({ ...ev, lines: [{ sku: "A", qty: "6.0005", price: "2.500" }] })).toMatch(/qty/)
+    expect(erpContractViolation({ ...ev, lines: [{ sku: "A", qty: "6", price: "-1" }] })).toMatch(/price/)
+    expect(erpContractViolation({ ...ev, lines: [{ sku: "A", qty: "6", price: "1e3" }] })).toMatch(/price/)
     const v = (o: any) => { try { buildPurchaseOrderEvent("po_0123456789abcdef01234567:create", { ...order, ...o }) } catch (e: any) { return e.details?.violation } return null }
     expect(v({ required_by: "2026-12-01" })).toMatch(/required_by/)
     expect(v({ lines: [] })).toMatch(/lines/)
@@ -80,7 +84,7 @@ describe("purchase_order.* events", () => {
     expect(buildPurchaseOrderRefEvent("purchase_order.opened", "poo_0123456789abcdef01234567:opened", { po_id: po })).toEqual({ type: "purchase_order.opened", event_id: "poo_0123456789abcdef01234567:opened", po_id: po })
     expect(erpContractViolation({ type: "purchase_order.cancelled", event_id: "poc_0123456789abcdef01234567:cancelled", po_id: po, lines: [] })).toMatch(/lines: unknown field/)
     const rc: any = buildPurchaseOrderReceivedEvent("por_0123456789abcdef01234567:received", { po_id: po, received_at: "2026-12-12T14:30:00Z", lines: [{ sku: "A", quantity: "4" }, { sku: "B", quantity: "1.250" }] })
-    expect(rc.lines).toEqual([{ sku: "A", quantity: 4, received_at: "2026-12-12T14:30:00Z" }, { sku: "B", quantity: 1.25, received_at: "2026-12-12T14:30:00Z" }])
+    expect(rc.lines).toEqual([{ sku: "A", quantity: "4.000", received_at: "2026-12-12T14:30:00Z" }, { sku: "B", quantity: "1.250", received_at: "2026-12-12T14:30:00Z" }])
     expect(erpContractViolation(rc)).toBeNull()
     expect(erpContractViolation({ ...rc, lines: [rc.lines[0], { ...rc.lines[1], received_at: "2026-12-13" }] })).toMatch(/one received_at/)
     expect(erpContractViolation({ ...rc, lines: [{ ...rc.lines[0], price: 1 }] })).toMatch(/invalid/)
@@ -109,7 +113,14 @@ describe("held by default", () => {
     const b: any = await recordPurchasing(ctx("key-bbbbbbbb"), "purchase_order.create", order, ON)
     expect(rows().get(b.event_id)).toMatchObject({ status: "pending", last_error_reason: null })
   })
-  it("a supplier bill is not held by the procurement flag", async () => {
+  it("money and quantities are exact 3-decimal strings on the wire, never floats", async () => {
+    const a: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase_order.create", { ...order, lines: [{ sku: "A", qty: "6", price: "2.5" }, { sku: "B", qty: 1.1, price: 0 }, { sku: "C", qty: "0.001", price: "1234567.125" }] }, ON)
+    expect(rows().get(a.event_id).payload.lines).toEqual([{ sku: "A", qty: "6.000", price: "2.500" }, { sku: "B", qty: "1.100", price: "0.000" }, { sku: "C", qty: "0.001", price: "1234567.125" }])
+    expect(exact3("007.5", "x")).toBe("7.500")
+    expect(() => exact3("1.2345", "x")).toThrow()
+    expect(() => exact3(NaN, "x")).toThrow()
+  })
+  it("a supplier bill without an order is not held by the procurement flag", async () => {
     const r: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase.invoiced", { date: "2026-12-12", supplier_id: "sup_1", bill_no: "B-1", lines: [{ sku: "A", qty: "1", price: "1" }] }, {})
     expect(rows().get(r.event_id).status).toBe("pending")
   })
@@ -147,12 +158,25 @@ describe("order lifecycle flows", () => {
     const bill: any = await recordPurchasing(ctx("key-dddddddd"), "purchase.invoiced", { date: "2026-12-12", supplier_id: "sup_1", bill_no: "B-9", lines: [{ sku: "A", qty: "1", price: "1" }] }, ON)
     await expect(recordPurchasing(ctx("key-eeeeeeee"), "purchase_order.cancelled", { po_id: bill.event_id }, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_not_found" } })
   })
-  it("a bill that names an order waits for it; a foreign order is refused", async () => {
+  it("a bill that names an order waits for its create and its latest open; a foreign order is refused", async () => {
     const po: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase_order.create", order, ON)
+    const op: any = await recordPurchasing(ctx("key-dddddddd"), "purchase_order.opened", { po_id: po.event_id }, ON)
     const bill = { date: "2026-12-12", supplier_id: "sup_1", bill_no: "B-1", lines: [{ sku: "A", qty: "6", price: "2.5" }], purchase_order_event_id: po.event_id }
     const r: any = await recordPurchasing(ctx("key-bbbbbbbb"), "purchase.invoiced", bill, ON)
-    expect(r.waits_for).toEqual([po.event_id])
+    expect(r.waits_for).toEqual([po.event_id, op.event_id])
     await expect(recordPurchasing(ctx("key-cccccccc", "ten_2"), "purchase.invoiced", { ...bill, bill_no: "B-2" }, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_not_found" } })
+  })
+  it("bill before open: a linked bill is refused (409 purchase_order_not_open) until the order is opened, and never for a cancelled order", async () => {
+    const po: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase_order.create", order, ON)
+    const bill = { date: "2026-12-12", supplier_id: "sup_1", bill_no: "B-1", lines: [{ sku: "A", qty: "6", price: "2.5" }], purchase_order_event_id: po.event_id }
+    await expect(recordPurchasing(ctx("key-bbbbbbbb"), "purchase.invoiced", bill, ON)).rejects.toMatchObject({ code: "conflict", details: { reason: "purchase_order_not_open" } })
+    await expect(previewPurchasing(ctx("key-bbbbbbbb"), "purchase.invoiced", bill, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_not_open" } })
+    expect([...rows().values()].filter((r) => r.type === "purchase.invoiced")).toHaveLength(0)
+    await recordPurchasing(ctx("key-cccccccc"), "purchase_order.opened", { po_id: po.event_id }, ON)
+    await recordPurchasing(ctx("key-dddddddd"), "purchase_order.cancelled", { po_id: po.event_id }, ON)
+    await expect(recordPurchasing(ctx("key-eeeeeeee"), "purchase.invoiced", { ...bill, bill_no: "B-2" }, ON)).rejects.toMatchObject({ code: "conflict", details: { reason: "purchase_order_cancelled" } })
+    for (const [k, i] of [["purchase_order.opened", {}], ["purchase_order.updated", { required_by: "2026-12-30" }], ["purchase_order.received", { received_at: "2026-12-12", lines: [{ sku: "A", quantity: "1" }] }], ["purchase_order.cancelled", {}]] as const)
+      await expect(recordPurchasing(ctx(`key-${k.slice(15, 19)}zzzz`), k, { po_id: po.event_id, ...i }, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_cancelled" } })
   })
   it("replaying a key is the same event; the same key with other content is an idempotency conflict", async () => {
     const a: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase_order.create", order, ON)
@@ -186,5 +210,69 @@ describe("capabilities", () => {
   })
   it("a proposal is validated like a direct call (dry run refuses what ERP refuses)", async () => {
     await expect(getCapability(names[0])!.preview!(ctx("key-aaaaaaaa"), { ...order, required_by: "2026-01-01" } as any)).rejects.toMatchObject({ details: { reason: "erp_contract_violation" } })
+  })
+})
+
+describe("held chain: release path support and no stranded dependents", () => {
+  const bill = (po: string, n = 1) => ({ date: "2026-12-12", supplier_id: "sup_1", bill_no: `B-${n}`, lines: [{ sku: "A", qty: "6", price: "2.5" }], purchase_order_event_id: po })
+  /** No pending or sent row may wait for a held row: delivery waits for every dependency to be applied, so that row would never move. */
+  const orphans = () => [...rows().values()].filter((r) => ["pending", "sent"].includes(r.status) && (r.depends_on ?? []).some((d: string) => rows().get(d)?.status === "held"))
+  const chain = async (env: any, k: string) => {
+    const po: any = await recordPurchasing(ctx(`${k}-create-1`), "purchase_order.create", order, env)
+    const op: any = await recordPurchasing(ctx(`${k}-open-123`), "purchase_order.opened", { po_id: po.event_id }, env)
+    return { po, op }
+  }
+  it("while the flag is off the whole chain is held, including a linked bill, with a procurement marker and no payload change on replay", async () => {
+    const { po, op } = await chain({}, "off")
+    const u: any = await recordPurchasing(ctx("off-update-1"), "purchase_order.updated", { po_id: po.event_id, required_by: "2026-12-25" }, {})
+    const rc: any = await recordPurchasing(ctx("off-recv-123"), "purchase_order.received", { po_id: po.event_id, received_at: "2026-12-12", lines: [{ sku: "A", quantity: "1" }] }, {})
+    const b: any = await recordPurchasing(ctx("off-bill-123"), "purchase.invoiced", bill(po.event_id), {})
+    for (const r of [po, op, u, rc, b]) expect(rows().get(r.event_id)).toMatchObject({ status: "held", last_error_reason: HELD_PROCUREMENT_UNCONFIRMED, meta: { procurement: { kind: rows().get(r.event_id).type } } })
+    expect(rows().get(b.event_id).depends_on).toEqual([po.event_id, op.event_id])
+    expect(orphans()).toEqual([])
+    const before = JSON.stringify(rows().get(po.event_id))
+    const again: any = await recordPurchasing(ctx("off-create-1"), "purchase_order.create", order, ON)        // same key, flag now on
+    expect(again).toMatchObject({ event_id: po.event_id, duplicate: true })
+    expect(JSON.stringify(rows().get(po.event_id))).toBe(before)                                                  // still held, payload byte-identical
+    await expect(recordPurchasing(ctx("off-create-1"), "purchase_order.create", { ...order, supplier_id: "sup_2" }, ON)).rejects.toMatchObject({ code: "idempotency_conflict" })
+    expect(JSON.stringify(rows().get(po.event_id))).toBe(before)
+  })
+  it("flipping the flag on never leaves a pending dependant behind a held create: every step that waits for a held record is refused", async () => {
+    const { po, op } = await chain({}, "hold")
+    const attempts: [string, any][] = [
+      ["purchase_order.opened", { po_id: po.event_id }],
+      ["purchase_order.updated", { po_id: po.event_id, required_by: "2026-12-25" }],
+      ["purchase_order.received", { po_id: po.event_id, received_at: "2026-12-12", lines: [{ sku: "A", quantity: "1" }] }],
+      ["purchase_order.cancelled", { po_id: po.event_id }],
+      ["purchase.invoiced", bill(po.event_id)],
+    ]
+    let n = 0
+    for (const [k, i] of attempts) {
+      const key = `on-${++n}-abcdefgh`
+      await expect(recordPurchasing(ctx(key), k as any, i, ON)).rejects.toMatchObject({ code: "conflict", details: { reason: "purchase_order_dependency_held" } })
+      await expect(previewPurchasing(ctx(key), k as any, i, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_dependency_held" } })
+      expect(orphans()).toEqual([])
+    }
+    expect(rows().size).toBe(2)                                           // nothing was stored by the refused calls
+    // Releasing the two held rows (what accounting.release_held does: status only) makes the dependants recordable, in order.
+    for (const r of [po, op]) Object.assign(rows().get(r.event_id), { status: "pending", last_error_reason: null })
+    const b: any = await recordPurchasing(ctx("on-bill-abcdefgh"), "purchase.invoiced", bill(po.event_id), ON)
+    expect(rows().get(b.event_id).status).toBe("pending")
+    expect(orphans()).toEqual([])
+    // A dead-lettered dependency is refused as well (it would never be applied).
+    rows().get(op.event_id).status = "failed_permanent"
+    await expect(recordPurchasing(ctx("on-recv-abcdefgh"), "purchase_order.received", { po_id: po.event_id, received_at: "2026-12-12", lines: [{ sku: "A", quantity: "1" }] }, ON)).rejects.toMatchObject({ details: { reason: "purchase_order_not_open" } })
+  })
+  it("a new order recorded after the flip is not affected by older held orders", async () => {
+    await chain({}, "old")
+    const fresh: any = await recordPurchasing(ctx("new-create-12"), "purchase_order.create", order, ON)
+    const o: any = await recordPurchasing(ctx("new-open-1234"), "purchase_order.opened", { po_id: fresh.event_id }, ON)
+    expect(o.waits_for).toEqual([fresh.event_id])
+    expect(orphans()).toEqual([])
+  })
+  it("the dry run of a held step says it is held", async () => {
+    const p: any = await previewPurchasing(ctx("prev-1234567"), "purchase_order.create", order, {})
+    expect(p.would_enqueue.held).toBe(HELD_PROCUREMENT_UNCONFIRMED)
+    expect((await previewPurchasing(ctx("prev-1234568"), "purchase_order.create", order, ON) as any).would_enqueue).not.toHaveProperty("held")
   })
 })

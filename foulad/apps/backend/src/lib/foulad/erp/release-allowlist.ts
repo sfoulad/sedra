@@ -20,11 +20,13 @@ export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
  * Own default-OFF gate of the booking rows (erp_booking_unconfirmed). The ERP has not confirmed the booking mapping, so naming the
  * reason in the allowlist is not enough: rowRefusal also needs this flag. Fail-closed: only 1/true/on/yes turn it on.
  */
+import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
+
 export const BOOKING_RELEASE_ENV = "SEDRA_ERP_BOOKING_RELEASE"
 export const bookingReleaseEnabled = (env: NodeJS.ProcessEnv = process.env) => ["1", "true", "on", "yes"].includes(String(env[BOOKING_RELEASE_ENV] ?? "").trim().toLowerCase())
 
 /** Hold reasons that are never releasable by this module, whatever the env says. Pinned by a unit test. */
-export const NEVER_RELEASABLE_REASONS = ["wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified", "erp_procurement_unconfirmed"] as const
+export const NEVER_RELEASABLE_REASONS = ["wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified"] as const
 
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 
@@ -34,6 +36,8 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
   // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key. Needs SEDRA_ERP_BOOKING_RELEASE as well.
+  // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
+  erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
   erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]

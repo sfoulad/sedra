@@ -18,17 +18,21 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(5)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_booking_unconfirmed", "erp_not_deployed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_booking_unconfirmed", "erp_not_deployed", "erp_procurement_unconfirmed"])
   })
   it("ignores prototype keys", () => {
     expect(parse("__proto__:order.invoiced;constructor:x").allow).toEqual({})
   })
 
-  it("reasons that are never releasable stay out of the catalogue and out of any parsed allowlist (erp_procurement_unconfirmed included)", () => {
+  it("reasons that are never releasable stay out of the catalogue and out of any parsed allowlist", () => {
     for (const r of NEVER_RELEASABLE_REASONS) {
       expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(r)
       expect(parse(`${r}:order.invoiced|purchase_order.created`).allow).toEqual({})
     }
+  })
+  it("the procurement catalogue is the five purchase_order types and the linked bill, nothing else", () => {
+    expect([...RELEASE_CATALOGUE.erp_procurement_unconfirmed].sort()).toEqual(["purchase.invoiced", "purchase_order.cancelled", "purchase_order.create", "purchase_order.opened", "purchase_order.received", "purchase_order.updated"])
+    expect(parse("erp_procurement_unconfirmed:purchase_order.create|order.invoiced|purchase.paid").allow).toEqual({ erp_procurement_unconfirmed: ["purchase_order.create"] })
   })
   it("the booking flag is fail-closed", () => {
     expect(bookingReleaseEnabled({})).toBe(false)

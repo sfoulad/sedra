@@ -449,7 +449,7 @@ medusaIntegrationTestRunner({
         const rcv: any = await A("finance.purchase_orders.receive", { po_id: po.data.event_id, received_at: "2026-12-08", lines: [{ sku: "SKU-1", quantity: "2.500" }] })
         expect([...rcv.data.waits_for].sort()).toEqual([po.data.event_id, open.data.event_id].sort())
         const billed: any = await A("finance.purchases.invoice", bill({ bill_no: "PO-B1", supplier_id: "sup_po", date: "2026-12-09", purchase_order_event_id: po.data.event_id }))
-        expect(billed.data.waits_for).toEqual([po.data.event_id])
+        expect([...billed.data.waits_for].sort()).toEqual([po.data.event_id, open.data.event_id].sort())
         expect((await rows({ event_id: billed.data.event_id }))[0].payload.purchase_order_event_id).toBe(po.data.event_id)
         const foreign: any = await run(ownerB(), "finance.purchase_orders.open", { po_id: po.data.event_id }, { tenant: "pur-b" })
         expect(foreign.error).toMatchObject({ details: { reason: "purchase_order_not_found" } })
