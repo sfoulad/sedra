@@ -97,7 +97,8 @@ medusaIntegrationTestRunner({
 
       it("ERP: the credit-note enrichment is emitted only after the refund is confirmed, once, replay safe, and only for external refunds", async () => {
         // The ERP flag is switched on for these calls only (an explicit env object); the process environment is untouched.
-        const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+        const OFF = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+        const ON = { ...OFF, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
         const outbox = async (filter: any = {}) => (c().resolve(ERP_MODULE) as any).listErpOutboxEvents({ tenant_id: t.A.tenant.id, type: "payment.refunded", ...filter }, { take: 50 })
         await ensureErpBusiness(c(), t.A.tenant.id, { booksStartAt: new Date(Date.now() - 864e5) })
         await setErpProvisioningState(c(), t.A.tenant.id, "ready")
@@ -108,7 +109,15 @@ medusaIntegrationTestRunner({
         const o2 = await order(t.A)
         await captured(o2.id, "pay_ext_6")
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refu_plain_6', 2, '{"value":"2","precision":20}'::jsonb, 'pay_ext_6', 'user_x', 'succeeded', now(), now())`)
+        // Gate OFF (default): the standalone refund is HELD (inspectable, counted, never delivered); replay adds no row; no second credit note.
+        expect((await emitPaymentRefunded(c(), "pay_ext_6", null, OFF)).map((x: any) => x.status)).toEqual(["created"])
+        const heldRow = (await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0]
+        expect(heldRow).toMatchObject({ status: "held", last_error_reason: "erp_not_deployed" })
+        expect((await emitPaymentRefunded(c(), "pay_ext_6", null, OFF)).map((x: any) => x.status)).toEqual(["exists"])
+        // Gate ON (ERP deployed): the same row is released in place under the same event id.
         expect((await emitPaymentRefunded(c(), "pay_ext_6", null, ON)).map((x: any) => x.status)).toEqual(["created"])
+        expect((await outbox({ event_id: "ref_refu_plain_6:refunded" }))).toHaveLength(1)
+        expect((await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0]).toMatchObject({ status: "pending", last_error_reason: null })
         expect(Object.keys((await outbox({ event_id: "ref_refu_plain_6:refunded" }))[0].payload).sort()).toEqual(["amount", "date", "event_id", "invoice_ref", "order_id", "tax_lines", "type"])
 
         // Pending reconciliation: no Medusa refund exists, so nothing is emitted (by the emitter or by the sweep).

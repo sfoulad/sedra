@@ -159,7 +159,17 @@ A refund that is not a return, a cancellation or a receipt reversal (no `order.r
 Medusa) carries `invoice_ref` and the same exact `tax_lines`, **without** `external_refund`; ERP issues the money-only credit note and pays it. Cumulative
 standalone refunds above the invoice total are refused by Core before anything is enqueued. Pre-ledger orders and refunds that follow a return or
 cancellation keep the five base fields. Id `ref_<refund id>:refunded` and the stored payload are unchanged on re-send. A standalone refund moves no stock and
-emits no inventory event. ERP accepts the pair on its `feat/standalone-refund` branch; until it is deployed the existing flags keep everything off.
+emits no inventory event.
+
+**Status: gated OFF; the ERP change is pending.** ERP main currently requires all three of `invoice_ref`, `tax_lines` and `external_refund` on
+`payment.refunded`, so the pair-only shape is rejected today. The ERP-side pair-only change (`external_refund` optional; `external_refund` alone
+still invalid) is not merged or deployed. Until it is, the standalone path is closed by the fail-closed flag `SEDRA_ERP_STANDALONE_REFUND` (default
+OFF): a standalone refund is recorded in the outbox as `held` with reason `erp_not_deployed` (the event as built, inspectable, counted against the
+invoice cap, never delivered). Setting the flag after ERP deploys releases those rows in place under the same event id. Also held, never sent: a
+refund whose order was amended after invoicing (`invoice_amended`, the posted invoice no longer matches the order, so `invoice_ref`/`tax_lines`
+would not reverse it) and a standalone refund whose posted invoice cannot be verified (`invoice_unverified`). The cap is cumulative over every
+payment and stored refund row of the order, and one refund id is one event id (`ref_<refund id>:refunded`), so a second credit note for the same
+refund cannot be created. Refunds recorded outside Sedra (all three fields) are not affected.
 
 ### payment.reversed (additive, same gates as `payment.refunded`)
 

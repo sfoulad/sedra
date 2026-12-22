@@ -4,6 +4,7 @@ import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
+import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
 import { lineTaxTreatment, lineTaxViolation, type LineTaxTreatment } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
@@ -361,14 +362,14 @@ export function buildReversedEvent(
  * decision on contracts issue 39) the event carries invoice_ref and tax_lines only; `external_refund` is not required. `priorRefunded`
  * (decimal string) is what earlier standalone refunds of the order already took from the invoice.
  */
-export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo }; standalone?: { order: any; priorRefunded?: string } }): Built<RefundedEvent> {
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo; priorRefunded?: string }; standalone?: { order: any; priorRefunded?: string } }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
   const amount = roundMoney(refund.amount, BHD)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
   if (!opts.external && !opts.standalone) return { ok: true, event: base, core: undefined }
   const src = opts.external ?? opts.standalone!
-  const split = refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, opts.standalone?.priorRefunded)
+  const split = refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, src.priorRefunded)
   if (!split.ok) return { ok: false, reason: split.reason }
   const pair = { invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines }
   // A standalone refund (no return, cancellation or reversal) carries the pair only; ERP issues the money-only credit note from it.
@@ -566,7 +567,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
   "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
   "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
-  "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference"],
+  "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference", "gross", "fee_total", "adjustment"],  // = SETTLED_EXTRA_FIELDS (settlement-event.ts); literal here: settlement-event imports this module, a top-level read would hit an import cycle
   "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
@@ -656,6 +657,7 @@ export const ERP_EXPENSE_CATEGORIES = BUDGET_CATEGORIES
  */
 export function erpContractViolation(ev: any): string | null {
   if (!ev || typeof ev !== "object") return "event: object expected"
+  if (ev.type === CHARGEBACK_RESOLVED) return chargebackResolvedViolation(ev)   // held proposal: erp/settlement-event.ts
   if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
   const t = ev.type as ErpEventType
   if (!ERP_TYPES.includes(t)) return "type: unsupported"
@@ -726,7 +728,7 @@ export function erpContractViolation(ev: any): string | null {
     case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
     case "payout.settled":
       if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"
-      return money(ev.amount) ? (ev.reference === undefined || SHORT_RE.test(String(ev.reference)) ? null : "reference: invalid") : "amount: invalid"
+      return money(ev.amount) ? (ev.reference === undefined || SHORT_RE.test(String(ev.reference)) ? settledDetailViolation(ev) : "reference: invalid") : "amount: invalid"
     case "chargeback.opened":
       if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"
       return money(ev.amount) && money(ev.fee ?? 0, true) ? null : "amount: invalid"
