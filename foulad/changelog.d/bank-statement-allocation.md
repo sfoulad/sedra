@@ -1,6 +1,9 @@
-Bank statement allocation, Core side (contracts issue 39, final v1), behind the existing ERP flags (nothing is sent while they are off)
+Bank statement allocation, Core side (contracts issue 39, final v1), default OFF behind SEDRA_ERP_BANK_ALLOCATION and the existing ERP flags (nothing is sent while they are off)
 
-- New permission banking.reconcile and capabilities finance.bank.allocate, finance.bank.allocation.correct, finance.bank.allocation.reverse (all approval-gated, act as business refused) with reads finance.bank.statement_lines and finance.bank.allocations; routes under /sedra/app and /foulad/app.
-- Three new ERP outbox event types (bank.allocated, bank.allocation_corrected, bank.allocation_reversed), mirrored in the contract validation; the outbox type constraint is extended by a generated migration.
+- New permission banking.reconcile and capabilities finance.bank.allocate, finance.bank.allocation.correct, finance.bank.allocation.reverse (all approval-gated, act as business refused) with reads finance.bank.statement_lines and finance.bank.allocations; routes under /sedra/app and /foulad/app. A proposal by an AI assistant must bind the allocation version (correct, reverse) and a fixed date.
+- Amount rule (ERPNext native): each item amount is exactly the lesser of the line's remaining and the voucher's remaining, item by item. Core refuses anything else before enqueueing: item_over_allocated, line_over_allocated, or amount_not_expressible (with the expected amount). The clearable read now carries allocated and remaining per item.
+- Failed and held allocations are listed with erp_state and ERP's code and never reuse capacity silently (allocation_held, allocation_failed, allocation_version_failed, allocation_reversal_failed). Allocation and bank.cleared exclude each other under one lock (already_allocated / already_cleared). New events wait (depends_on) for pending releases of the same line or items.
+- Three new ERP outbox event types (bank.allocated, bank.allocation_corrected, bank.allocation_reversed), mirrored in the contract validation; the outbox type constraint is extended by one generated migration.
 - payment.reversed journals can now be allocated and cleared. ERP's machine code is kept on every permanent non-200 answer that carries one.
+- Recorded exchange producer for the ERP bridge: erp-exchange-bank-allocation.jsonl and .expect.json.
 - Contract and Apple operations: docs/contracts/bank-allocation.md.

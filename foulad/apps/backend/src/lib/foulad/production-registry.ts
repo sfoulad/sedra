@@ -12,6 +12,7 @@ import { contactOtpEnabled } from "./business-contact-otp"
 import { erpAutoProvisionEnabled, erpSyncEnabled } from "./erp/outbox"
 import { expenseEmitterEnabled } from "./erp/expense-emit"
 import { vatPaymentEmitterEnabled } from "./erp/purchasing"
+import { bankAllocationEnabled } from "./erp/bank-allocation-state"
 import { inventoryEmitterEnabled } from "./erp/inventory-movement"
 import { standaloneRefundEnabled } from "./erp/external-refund-event"
 import { parseReleaseAllowlist } from "./erp/release-allowlist"
@@ -89,6 +90,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ERP_VAT_PAYMENT_EMITTER: () => onOff(vatPaymentEmitterEnabled(PROD)),
   SEDRA_ERP_INVENTORY_EMITTER: () => onOff(inventoryEmitterEnabled(PROD)),
   SEDRA_ERP_STANDALONE_REFUND: () => onOff(standaloneRefundEnabled(PROD)),
+  SEDRA_ERP_BANK_ALLOCATION: () => onOff(bankAllocationEnabled(PROD)),
   SEDRA_ERP_LINE_TAX_CLASS: () => onOff(lineTaxClassEnabled(PROD)),
   SEDRA_ERP_RELEASE_HELD_ALLOWLIST: () => { const a = parseReleaseAllowlist(PROD).allow; const n = Object.values(a).reduce((t, x) => t + x.length, 0); return n ? `on (${Object.keys(a).length} reason(s), ${n} type(s))` : "off (nothing releasable)" },
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
