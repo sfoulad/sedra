@@ -299,14 +299,16 @@ medusaIntegrationTestRunner({
         expect(r3.error.details.reason).toBe("changes_not_requested")
       })
 
-      it("records the request for changes in the audit log with the comment excerpt and hash, and finds old requests by outcome", async () => {
+      it("records the request for changes in the audit log with a comment excerpt and hash, and finds old requests by outcome", async () => {
         const id = await propose("audit", 1)
-        const why = "Please use quantity 2; secret token sk_live_abcdefghijklmnop"
+        const why = `Please use quantity 2. ${"x".repeat(300)}`
         await sendBack(id, why)
         const logs = await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: a.tenant.id, capability: "test.rc_probe", action_class: "sensitive" }, { take: 50, order: { created_at: "DESC" } })
         const entry = logs.find((l: any) => l.result_summary?.approval_id === id && l.result_summary?.decision === "request_changes")
         expect(entry.result_summary).toMatchObject({ outcome: "changes_requested", comment_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
-        expect(entry.result_summary.comment_excerpt).toContain("Please use quantity 2")
+        expect(entry.result_summary.comment_excerpt).toBe(why.slice(0, 120)) // an excerpt only, never the whole comment
+        expect(entry.result_summary.comment_sha256).toBe(require("crypto").createHash("sha256").update(why).digest("hex"))
+        expect(JSON.stringify(entry.result_summary)).not.toContain(why)
         // The outcome filter is a query, not a scan of the newest rows: 210 later rejections do not hide the old request.
         const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
         await gov.createApprovalRequests(Array.from({ length: 210 }, (_, i) => ({ tenant_id: a.tenant.id, capability: "test.rc_probe", input: { marker: `bulk${i}`, qty: 1 }, status: "rejected", requested_by_type: "api_client", requested_by_id: "apic_rc_bulk", expires_at: new Date(Date.now() + 3600_000) })))

@@ -32,4 +32,4 @@ If the proposal's capability has a reject hook with a side effect (marketplace p
 
 ## Audit
 
-Requesting changes writes an audit row with `status: "denied"` (the audit status values are unchanged: a new value would need a migration and every audit reader to learn it) and `result_summary: { approval_id, decision: "request_changes", outcome: "changes_requested", comment_excerpt (first 120 characters, redacted), comment_sha256 }`. A refused revision is a `denied` row (`conflict: The revised proposal would run without a person's approval...`).
+Requesting changes writes an audit row with `status: "denied"` (the audit status values are unchanged: a new value would need a migration and every audit reader to learn it) and `result_summary: { approval_id, decision: "request_changes", outcome: "changes_requested", comment_excerpt (first 120 characters), comment_sha256 }`. A refused revision is a `denied` row (`conflict: The revised proposal would run without a person's approval...`).
