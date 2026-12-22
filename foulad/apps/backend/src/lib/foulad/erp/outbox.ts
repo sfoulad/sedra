@@ -173,6 +173,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   if (existing) return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
+  if (input.hold && input.event) return skipHeld(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
@@ -217,6 +218,26 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
       meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** Held, not failed: status `skipped`, the hold reason, the exact ERP event kept in meta for release once ERP confirms its fields. */
+async function skipHeld(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.hold },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.hold, depends_on: input.dependsOn ?? [],
+      meta: { held: input.hold, held_event: input.event },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -463,7 +484,7 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   }
   // An event ERP refuses with a machine code (a filed period, a repeated supplier invoice, a voucher already reconciled...) is held with
   // that code as its reason (a person decides; never retried).
-  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status)
+  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status, outcome.code)
   // ERP not ready (the site's migration has not run), any event type: not exhausted by the attempt cap, but bounded in time. The first
   // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
   if (outcome.reason === ERP_NOT_READY) {
@@ -572,8 +593,9 @@ async function reschedule(c: any, row: any, now: Date, attempts: number, reason:
   return result
 }
 
-async function deadLetter(c: any, row: any, reason: string, status: number | null): Promise<RowResult> {
-  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status })
+async function deadLetter(c: any, row: any, reason: string, status: number | null, code?: string): Promise<RowResult> {
+  // ERP's machine code (when it sent one) is on the reason (`http_422:<error>:<code>`) and in meta.erp_code for a person or a report to read.
+  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status, ...(code ? { meta: { ...(row.meta ?? {}), erp_code: code } } : {}) })
   await auditDeadLetter(c, { ...row, ...updated, last_error_reason: safeReason(reason) })
   return "dead_lettered"
 }

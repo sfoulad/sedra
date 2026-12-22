@@ -85,7 +85,7 @@ export const resetQuoteSupportCache = () => statusCache.clear()
 /** Quotation events that ERP refused as an unknown event type: 422 `invalid` (Core validates its own events, so "invalid" means ERP does not know the type). */
 async function refusedAsUnknownType(c: any, tenantId: string) {
   const { rows } = await pg(c).raw(
-    `select 1 from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = any(?) and status = 'failed_permanent' and last_error_reason = 'http_422:invalid' limit 1`, [tenantId, QUOTE_TYPES])
+    `select 1 from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = any(?) and status = 'failed_permanent' and (last_error_reason = 'http_422:invalid' or last_error_reason like 'http_422:invalid:%') limit 1`, [tenantId, QUOTE_TYPES])
   return rows.length > 0
 }
 

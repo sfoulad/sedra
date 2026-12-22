@@ -1,5 +1,5 @@
 import { buildRefundedEvent, erpContractViolation } from "../erp/events"
-import { refundTaxLines } from "../erp/external-refund-event"
+import { creditWithinInvoice, refundTaxLines, returnedValue } from "../erp/external-refund-event"
 
 const info = { provider: "benefit", provider_refund_reference: "BNF-RF-1001", confirmed_at: "2026-12-20T09:00:00.000Z", confirmation_source: "person_confirmed" as const }
 // Net 10.000 + 10% = 11.000 (widget), net 5.000 + 10% = 5.500 (gadget), delivery net 1.000 + 10% = 1.100: invoice total 17.600 BHD.
@@ -74,5 +74,76 @@ describe("payment.refunded for refunds recorded outside Sedra", () => {
     expect(erpContractViolation({ ...ev, tax_lines: [{ ...ev.tax_lines[0], tax_amount: 0.25 }] })).toMatch(/tax_amount/)
     expect(erpContractViolation({ ...ev, external_refund: { ...info, confirmation_source: "guess" } })).toMatch(/confirmation_source/)
     expect(erpContractViolation({ ...ev, external_refund: { ...info, provider: "stripe" } })).toMatch(/provider/)
+  })
+})
+
+describe("payment.refunded for a standalone offline or gateway refund (owner decision, contracts issue 39)", () => {
+  const build = (amount: string, standalone: any = { order: order() }, id = "refund_9") =>
+    buildRefundedEvent({ id, amount, created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { standalone }) as any
+
+  it("carries invoice_ref and exact tax_lines but no external_refund, with the deterministic id, and passes the mirror", () => {
+    const r = build("4.400")
+    expect(r.ok).toBe(true)
+    expect(Object.keys(r.event).sort()).toEqual(["amount", "date", "event_id", "invoice_ref", "order_id", "tax_lines", "type"])
+    expect(r.event).toMatchObject({ type: "payment.refunded", event_id: "ref_refund_9:refunded", invoice_ref: "ord_order_01ABC:invoiced", amount: 4.4 })
+    expect(r.event.tax_lines.map((l: any) => l.sku)).toEqual(["SYN-WIDGET", "SYN-GADGET", "SEDRA-DELIVERY"])
+    expect(sum(r.event.tax_lines)).toBe(4400)
+    for (const l of r.event.tax_lines) for (const k of ["taxable_amount", "tax_amount"]) expect(l[k]).toMatch(/^\d+\.\d{3}$/)
+    expect(erpContractViolation(r.event)).toBeNull()
+  })
+
+  it("is the same split as the external refund, so only external_refund differs", () => {
+    const ext = (buildRefundedEvent({ id: "refund_9", amount: "4.400", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { order: order(), info } }) as any).event
+    const { external_refund, ...rest } = ext
+    expect(build("4.400").event).toEqual(rest)
+  })
+
+  it("refuses an amount above the invoice and cumulative standalone refunds above it", () => {
+    expect(build("17.601")).toEqual({ ok: false, reason: "invalid_amount" })
+    expect(build("10.000", { order: order(), priorRefunded: "7.600" }).ok).toBe(true)
+    expect(build("10.001", { order: order(), priorRefunded: "7.600" })).toEqual({ ok: false, reason: "invalid_amount" })
+  })
+
+  it("sends an explicit empty list for an order with no tax data, and refuses non-BHD", () => {
+    const none = { id: "o", items: [{ id: "i", quantity: 1, variant_sku: "A", subtotal: 5, discount_subtotal: 0, tax_total: 0 }], shipping_methods: [] }
+    expect(build("2.000", { order: none }).event.tax_lines).toEqual([])
+    expect(buildRefundedEvent({ id: "r", amount: "2", created_at: "2026-12-06T09:00:00Z" }, "o", "usd", { standalone: { order: none } })).toEqual({ ok: false, reason: "unsupported_currency" })
+  })
+
+  it("the mirror still refuses external_refund alone and a lone invoice_ref", () => {
+    const ev = build("4.400").event
+    expect(erpContractViolation({ ...ev, tax_lines: undefined })).toMatch(/come together/)
+    expect(erpContractViolation({ ...ev, invoice_ref: undefined, external_refund: info })).toMatch(/come together/)
+    expect(erpContractViolation({ ...ev, external_refund: { ...info, provider: "cash" } })).toMatch(/provider/)
+  })
+
+  it("a refund that follows a return or cancellation stays the five base fields", () => {
+    const r = buildRefundedEvent({ id: "refund_1", amount: "4", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", {}) as any
+    expect(Object.keys(r.event).sort()).toEqual(["amount", "date", "event_id", "order_id", "type"])
+  })
+})
+
+
+describe("a return or cancellation after a standalone refund never credits the invoice twice", () => {
+  // The order() invoice: widget 11.000 (2 pcs), gadget 5.500, delivery 1.100 = 17.600.
+  const check = (c: any) => creditWithinInvoice(order(), "SEDRA-DELIVERY", { standaloneRefunded: "0.000", earlierReturns: [], thisReturn: null, ...c })
+  it("values returned lines at the invoice's own prices and never above the ordered quantity", () => {
+    expect(returnedValue(order(), [{ sku: "SYN-WIDGET", qty: 1 }], "SEDRA-DELIVERY")).toBe("5.500")
+    expect(returnedValue(order(), [{ sku: "SYN-WIDGET", qty: 9 }], "SEDRA-DELIVERY")).toBe("11.000")
+    expect(returnedValue(order(), [{ sku: "NOPE", qty: 1 }], "SEDRA-DELIVERY")).toBe("0.000")
+  })
+  it("a return is allowed while refunds + returns stay within the invoice", () => {
+    expect(check({ standaloneRefunded: "5.000", thisReturn: [{ sku: "SYN-WIDGET", qty: 1 }] }).ok).toBe(true)
+  })
+  it("a return after a refund that already credited those lines is held", () => {
+    expect(check({ standaloneRefunded: "17.600", thisReturn: [{ sku: "SYN-GADGET", qty: 1 }] }).ok).toBe(false)
+    expect(check({ standaloneRefunded: "12.200", thisReturn: [{ sku: "SYN-GADGET", qty: 1 }] }).ok).toBe(false) // 12.200 + 5.500 > 17.600
+    expect(check({ standaloneRefunded: "12.100", thisReturn: [{ sku: "SYN-GADGET", qty: 1 }] }).ok).toBe(true)
+  })
+  it("earlier returns count, and a cancellation credits only what is left", () => {
+    expect(check({ earlierReturns: [[{ sku: "SYN-WIDGET", qty: 2 }]], thisReturn: [{ sku: "SYN-WIDGET", qty: 1 }] }).ok).toBe(true) // 11.000 + 5.500 within 17.600
+    expect(check({ earlierReturns: [[{ sku: "SYN-WIDGET", qty: 2 }]] })).toMatchObject({ ok: true, credited: "17.600" })
+    expect(check({ standaloneRefunded: "0.001" }).ok).toBe(false) // cancellation of an order already partly refunded
+    expect(check({}).ok).toBe(true)
   })
 })

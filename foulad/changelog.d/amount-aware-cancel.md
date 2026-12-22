@@ -1,0 +1,5 @@
+Cancellation after standalone refunds or returns now posts only the REMAINING credit (held until ERP confirms the wire)
+
+- Core computes remaining = invoice (per sku, taxable + tax) minus every earlier standalone refund's `tax_lines` and each return's share, exact 3dp decimal strings, floored at zero and capped at the invoice total. Money only: no stock movement, no lines; returns keep `order.returned` and the inventory path.
+- Proposed wire (sedra-internal-contracts issue 39): `order.cancelled` with optional `credit_amount` + `tax_lines` (same shape as `payment.refunded`, summing to `credit_amount`); id `ord_<order>:cancelled` unchanged. Nothing earlier credited: the plain event as today.
+- HELD: while `CANCEL_AMOUNT_WIRE_CONFIRMED` is false such an event is recorded as `skipped` (`erp_amount_cancel_unconfirmed`, exact event in `meta.held_event`) and never sent; a fully credited invoice sends nothing. Replaces the earlier `credit_exceeds_invoice` hold of a cancellation after a refund. No flag changes. Tests: `erp-cancel-correction.unit.spec.ts` (synthetic).

@@ -153,6 +153,14 @@ or not at all (ERP needs the contract change that accepts them before a business
   not touched. For an order placed before the books started, `invoice_ref` points at an invoice that is not in the ledger;
   ERP posts such a refund against opening balances as for any pre-ledger refund.
 
+### `payment.refunded` for a standalone offline or gateway refund (owner decision, contracts issue 39)
+
+A refund that is not a return, a cancellation or a receipt reversal (no `order.returned` / `order.cancelled` for the order, none received or cancelled in
+Medusa) carries `invoice_ref` and the same exact `tax_lines`, **without** `external_refund`; ERP issues the money-only credit note and pays it. Cumulative
+standalone refunds above the invoice total are refused by Core before anything is enqueued. Pre-ledger orders and refunds that follow a return or
+cancellation keep the five base fields. Id `ref_<refund id>:refunded` and the stored payload are unchanged on re-send. A standalone refund moves no stock and
+emits no inventory event. ERP accepts the pair on its `feat/standalone-refund` branch; until it is deployed the existing flags keep everything off.
+
 ### payment.reversed (additive, same gates as `payment.refunded`)
 
 A reversal corrects a receipt that was recorded by mistake. Unlike `payment.refunded` (which follows a credit note and lowers the
