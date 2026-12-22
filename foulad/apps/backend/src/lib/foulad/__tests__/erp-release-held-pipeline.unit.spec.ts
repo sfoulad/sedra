@@ -2,6 +2,7 @@
 // approved execution) against in-memory fakes: nothing calls the ERP, a database or any provider, and no flag is changed.
 jest.mock("../scope", () => ({ TenantScope: { stockLocationIds: async () => ["sloc_1"] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../rate-limit", () => ({ rateLimit: () => ({ allowed: true, remaining: 99 }) }))   // the tests make many calls as one actor
+import "./support/synthetic-hold"
 import fs from "node:fs"
 import path from "node:path"
 import { Modules } from "@medusajs/framework/utils"
@@ -15,7 +16,7 @@ import { fakeApprovalPg } from "./fake-approval-pg"
 import { NO_PLANS } from "./plan-fakes"
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "erp-contract-events.json"), "utf8"))
-const HOLD = "erp_booking_unconfirmed"
+const HOLD = "erp_synthetic_hold"
 const inv = { ...fx["order.invoiced"], event_id: "inv_bkg_syn_1:invoiced", order_id: "bkg_syn_1" }
 const cap = { ...fx["payment.captured"], event_id: "pay_rec_syn_1:captured", order_id: "bkg_syn_1" }
 
@@ -70,7 +71,7 @@ const platform: Actor = { type: "user", id: "user_platform", scopes: "*", platfo
 const owner: Actor = { type: "user", id: "user_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
 const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["platform:write"], platformAdmin: true, memberships: { ten_a: "owner" } }
 let n = 0
-const ALLOW = "erp_booking_unconfirmed:order.invoiced|payment.captured"
+const ALLOW = "erp_synthetic_hold:order.invoiced|payment.captured"
 const propose = (c: any, actor: Actor, channel: any = "rest", tenant: string = "ten_a", input: any = { reasons: [HOLD] }, dry = false) =>
   invoke(c, actor, { capability: "accounting.release_held", tenant, input, dry_run: dry, idempotency_key: `rel-key-${++n}` }, { channel })
 /** Step 1 (dry run) then the request bound to what it returned: what a person approves. */

@@ -1,3 +1,4 @@
+import "../../src/lib/foulad/__tests__/support/synthetic-hold"
 import fs from "node:fs"
 import path from "node:path"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
@@ -13,7 +14,7 @@ import { heldInventoryRow } from "../../src/lib/foulad/erp/inventory-wire"
 jest.setTimeout(240 * 1000)
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "../../src/lib/foulad/__tests__/fixtures/erp-contract-events.json"), "utf8"))
-const BOOKING = "erp_booking_unconfirmed"
+const BOOKING = "erp_synthetic_hold"
 const NOT_DEPLOYED = "erp_not_deployed"
 const ALLOW = `${BOOKING}:order.invoiced|payment.captured;${NOT_DEPLOYED}:inventory.adjusted|payment.refunded`
 const ENV_KEYS = ["SEDRA_DISABLE_ERP_SYNC", "SEDRA_ERP_RELEASE_HELD_ALLOWLIST", "SEDRA_ERP_INVENTORY_EMITTER", "SEDRA_ERP_STANDALONE_REFUND"] as const

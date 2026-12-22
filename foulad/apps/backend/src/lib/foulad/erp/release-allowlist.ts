@@ -3,7 +3,7 @@
  *
  * SEDRA_ERP_RELEASE_HELD_ALLOWLIST maps each HOLD REASON to the explicit set of EVENT TYPES that may be released under it:
  *
- *   erp_not_deployed:inventory.adjusted|inventory.counted;erp_booking_unconfirmed:order.invoiced|payment.captured
+ *   erp_not_deployed:inventory.adjusted|inventory.counted
  *
  * Reasons are separated by `;`, types by `|`. Unset, empty or malformed releases nothing. A reason named without types, a type that
  * is not in the code-side catalogue of that reason, an unknown reason and a wildcard are all dropped (never widened), so the
@@ -16,6 +16,14 @@
  */
 export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
 
+/**
+ * Hold reasons that are never releasable by this module, whatever the env says. Pinned by a unit test.
+ * erp_booking_unconfirmed is here on purpose: booking rows stay held until booking readiness has its own independent default-OFF gate
+ * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it. erp_booking_unmapped (a booking fact with no
+ * accepted ERP mapping, a payload-free stub) is never releasable either.
+ */
+export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified"] as const
+
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 
 /** reason -> the event types the code is able to release under it (the ceiling of the env allowlist). */
@@ -23,8 +31,6 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
-  // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key.
-  erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]
 

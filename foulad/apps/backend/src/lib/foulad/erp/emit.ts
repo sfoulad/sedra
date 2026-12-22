@@ -190,7 +190,7 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
 }
 
 async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
-  const { rows } = await pg(c).raw(`select tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
+  const { rows } = await pg(c).raw(`select id, tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
   const b = rows[0]
   if (!b) return { status: "skipped", reason: "no_order" }
   const gate = await erpEligible(c, b.tenant_id, env)
@@ -206,7 +206,7 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
     const { data: [cu] } = await query.graph({ entity: "customer", fields: ["first_name", "last_name"], filters: { id: b.customer_id } })
     name = [cu?.first_name, cu?.last_name].filter(Boolean).join(" ") || null
   }
-  const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
+  const built = buildDepositEvent(payment, { id: b.id, customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 

@@ -1,4 +1,4 @@
-import { RELEASE_ALLOWLIST_ENV, RELEASE_CATALOGUE, parseReleaseAllowlist, releaseAllowlistActive } from "../erp/release-allowlist"
+import { NEVER_RELEASABLE_REASONS, RELEASE_ALLOWLIST_ENV, RELEASE_CATALOGUE, parseReleaseAllowlist, releaseAllowlistActive } from "../erp/release-allowlist"
 
 const parse = (v?: string) => parseReleaseAllowlist(v === undefined ? {} : { [RELEASE_ALLOWLIST_ENV]: v })
 
@@ -8,8 +8,8 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(releaseAllowlistActive({})).toBe(false)
   })
   it("maps each reason to the explicit set of types, inside the code catalogue only", () => {
-    const r = parse("erp_not_deployed:inventory.adjusted|payment.refunded;erp_booking_unconfirmed:order.invoiced")
-    expect(r.allow).toEqual({ erp_not_deployed: ["inventory.adjusted", "payment.refunded"], erp_booking_unconfirmed: ["order.invoiced"] })
+    const r = parse("erp_not_deployed:inventory.adjusted|payment.refunded")
+    expect(r.allow).toEqual({ erp_not_deployed: ["inventory.adjusted", "payment.refunded"] })
     expect(r.dropped).toEqual([])
   })
   it("drops, never widens: unknown reasons and types, a reason with no types, wildcards, other reasons that exist as holds", () => {
@@ -18,7 +18,20 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(5)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_booking_unconfirmed", "erp_not_deployed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_not_deployed"])
+  })
+  it("booking rows are never releasable: erp_booking_unconfirmed and erp_booking_unmapped are outside the catalogue, dropped by the parser and listed as never releasable", () => {
+    for (const r of ["erp_booking_unconfirmed", "erp_booking_unmapped"]) {
+      expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(r)
+      expect(NEVER_RELEASABLE_REASONS).toContain(r)
+      for (const v of [`${r}:order.invoiced|payment.captured|deposit.received|payment.refunded`, r, `${r}:*`]) {
+        const p = parse(v)
+        expect(p.allow).toEqual({})
+        expect(p.dropped.length).toBeGreaterThan(0)
+      }
+    }
+    expect(parse("erp_not_deployed:inventory.adjusted;erp_booking_unconfirmed:order.invoiced").allow).toEqual({ erp_not_deployed: ["inventory.adjusted"] })
+    expect(releaseAllowlistActive({ [RELEASE_ALLOWLIST_ENV]: "erp_booking_unconfirmed:order.invoiced" })).toBe(false)
   })
   it("ignores prototype keys", () => {
     expect(parse("__proto__:order.invoiced;constructor:x").allow).toEqual({})

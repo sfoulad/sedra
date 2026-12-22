@@ -76,12 +76,16 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
              order by p.captured_at asc limit ?`,
       args: [tenantId, since, limit],
     },
-    // A completed, cancelled or no-show booking with money or a fee and no booking lifecycle row (held or otherwise) yet. Cancelled with nothing paid, or completed, free of charge, owes nothing.
+    // A completed booking with no invoice row yet, or a cancelled / no-show booking with money paid and no refund or reversal row of its deposit yet.
+    // A cancellation emits no order.cancelled (ERP refuses it for a never-invoiced order), so the invoice or cancel row is no longer its marker.
+    // A retained fee is never invoiced, so a no-show or a cancellation that keeps everything owes no row. Money recorded after the first emission is a known gap.
     bookingFinancials: {
       sql: `select b.id from foulad_booking b
-             where b.tenant_id = ? and b.deleted_at is null and b.status in ('completed', 'cancelled', 'no_show') and b.updated_at >= ?
-               and (b.status in ('completed', 'no_show') or b.paid_amount > 0) and b.price > 0
-               and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.source_id = b.id and x.type in ('order.invoiced', 'order.cancelled') and x.payload->>'event_id' is not null)
+             where b.tenant_id = ? and b.deleted_at is null and b.status in ('completed', 'cancelled', 'no_show') and b.updated_at >= ? and b.price > 0
+               and ((b.status = 'completed'
+                     and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.source_id = b.id and x.type = 'order.invoiced' and x.payload->>'event_id' is not null))
+                 or (b.status in ('cancelled', 'no_show') and b.paid_amount > 0
+                     and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.meta->'booking_lifecycle'->>'booking' = b.id and x.type in ('payment.refunded', 'payment.reversed'))))
              order by b.updated_at desc limit ?`,
       args: [tenantId, since, limit],
     },

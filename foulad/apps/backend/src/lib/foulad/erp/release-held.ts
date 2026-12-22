@@ -121,8 +121,6 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     if (!inventoryEmitterEnabled(env)) return { detail: "inventory_emitter_off", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED && row.type === "payment.refunded") {
     if (!standaloneRefundEnabled(env)) return { detail: "standalone_refund_flag_off", kind: "releasable" }
-  } else if (reason === "erp_booking_unconfirmed") {
-    if (!row.meta?.booking_lifecycle || typeof row.meta.booking_lifecycle !== "object") return { detail: "not_a_booking_row", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }

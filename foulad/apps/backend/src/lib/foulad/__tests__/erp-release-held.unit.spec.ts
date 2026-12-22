@@ -4,6 +4,7 @@ jest.mock("../../../modules/erp", () => ({ ERP_MODULE: "erp" }))
 const mockSync = jest.fn()
 const mockEligible = jest.fn()
 jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a) }))
+import "./support/synthetic-hold"
 import fs from "node:fs"
 import path from "node:path"
 import { holdReasonOf, isHoldRow, releaseHeldEvents } from "../erp/release-held"
@@ -11,7 +12,7 @@ import { heldInventoryRow } from "../erp/inventory-wire"
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "erp-contract-events.json"), "utf8"))
 const T1 = "ten_synthetic_1", T2 = "ten_synthetic_2"
-const BOOKING = "erp_booking_unconfirmed"
+const BOOKING = "erp_synthetic_hold"
 const NOT_DEPLOYED = "erp_not_deployed"
 const NO_EVENT = "erp_no_event_for_movement"
 const FULL_ALLOWLIST = `${NOT_DEPLOYED}:inventory.adjusted|inventory.counted|inventory.written_off|inventory.reversed|payment.refunded;${BOOKING}:deposit.received|order.invoiced|order.cancelled|payment.captured|payment.refunded|payment.reversed`
@@ -154,10 +155,6 @@ describe("B1 the shared erp_not_deployed reason: per-reason type sets and emitte
     expect(d.blocked[0].detail).toBe("inventory_emitter_off")
   })
 
-  it("a booking-reason row without booking lifecycle meta is refused", async () => {
-    const w = world([bk(bkInvoice, { meta: {} })])
-    expect((await discover(w)).blocked[0].detail).toBe("not_a_booking_row")
-  })
 })
 
 describe("B2 releasable false and no guessing", () => {
