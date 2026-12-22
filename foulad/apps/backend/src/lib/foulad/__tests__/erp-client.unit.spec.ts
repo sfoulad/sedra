@@ -1,6 +1,6 @@
 import {
   APPLY_EVENT_PATH, ERP_MAX_BODY_BYTES, PROVISION_PATH, PROVISION_STATUS_PATH, RECONCILE_PATH, STATUS_PATH, applyEvent, applyEventBody, applyRetryAfter, elapsedAdjustedRetryAfter, classifyProvision, parseRetryAfter, ERP_RETRY_AFTER_OUTBOX_CAP_MS, ERP_RETRY_AFTER_PARSE_MAX_MS, ERP_RETRY_AFTER_PROVISION_CAP_MS, classifyResponse, erpGatewayConfig, newNonce,
-  provisionBusiness, reconcileEvents, erpReport, erpReportBody, erpDocument, REPORT_PATH, DOCUMENT_PATH, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation,
+  provisionBusiness, reconcileEvents, erpReport, erpReportBody, erpDocument, REPORT_PATH, DOCUMENT_PATH, sendSigned, signRequest, signedHeaders, signingString, siteStatus, traceId, wireActor, wireCorrelation, ERP_TAX_TREATMENT_PERMANENT_CODES, permanentReason,
 } from "../erp/client"
 
 /**
@@ -402,6 +402,20 @@ describe("Retry-After on classified answers", () => {
       expect(classifyResponse(422, { message: { error: "invalid", code } })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422, code })
     }
     expect(classifyResponse(422, { message: { error: "invalid" } })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422 })
+  })
+  it("tax-treatment and credit-note codes of sedra-erp#122 are permanent with the code kept, in both answer shapes, and never retried", () => {
+    expect([...ERP_TAX_TREATMENT_PERMANENT_CODES]).toEqual(["tax_treatment_mismatch", "line_tax_incomplete", "line_tax_class_conflict", "cancel_amount_incomplete", "cancel_amount_invalid", "credit_note_open", "refund_credit_note_required"])
+    for (const code of ERP_TAX_TREATMENT_PERMANENT_CODES) {
+      for (const error of ["invalid", "rejected"]) {
+        const wrapped = classifyResponse(422, { message: { error, code, detail: "free text that must never be kept" } })
+        expect(wrapped).toEqual({ kind: "permanent", reason: `http_422:${error}`, status: 422, code })
+        expect(classifyResponse(422, { error, code })).toEqual(wrapped)   // the flat gateway shape
+        expect(permanentReason(wrapped as any)).toBe(`http_422:${error}:${code}`)
+      }
+      // A retry-after hint never turns a 422 into a retry, and the same code on a 5xx is still the ERP's transient error, not a refusal.
+      expect(classifyResponse(422, { message: { error: "invalid", code } }, 5000).kind).toBe("permanent")
+      expect(classifyResponse(503, { message: { code } }).kind).toBe("retryable")
+    }
   })
   it("provisioning: carried on capacity and on 429 and 5xx retryable answers only", () => {
     expect(classifyProvision(429, { error: "slow down" }, 600_000)).toEqual({ kind: "capacity", reason: "rate_limited", status: 429, retry_after_ms: 600_000 })

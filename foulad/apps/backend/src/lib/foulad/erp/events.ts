@@ -4,7 +4,7 @@ import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
-import { lineTaxTreatment, lineTaxViolation, type LineTaxTreatment } from "./line-tax-treatment"
+import { erpModelTotalFils, invoiceTaxHold, lineTaxTreatment, lineTaxViolation, type LineTaxTreatment, type TaxHoldReason } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
 /**
@@ -85,6 +85,8 @@ export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
   lines: AdapterLine[]
+  /** Only with SEDRA_ERP_LINE_TAX_CLASS: always `false`. Line prices are NET of VAT; the flag pins the ERP to exclusive pricing whatever the business preference says. */
+  prices_include_tax?: false
   /** 2 to 12 instalments adding up to the invoice total (ERP payment_plan); only when the order has instalment terms. */
   payment_plan?: PlanRow[]
 }
@@ -126,6 +128,8 @@ export type ErpProfile = {
 export type ProfileEvent = { type: "profile.updated"; event_id: string; profile: ErpProfile }
 
 export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input" | "marketplace_unsupported"
+  /** Tax-treatment holds (SEDRA_ERP_LINE_TAX_CLASS only, line-tax-treatment.ts): the invoice is kept as a `held` row with this reason, never dead-lettered, never sent. */
+  | TaxHoldReason
 export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
 
 export function roundMoney(v: unknown, currency: string): number {
@@ -192,7 +196,9 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   }
   let shippingNet = 0
   let shippingTax = 0
-  // Delivery net per tax treatment (one group, hence one line, unless the flag is on and the methods were taxed differently).
+  // Delivery net per tax treatment: one group and one line (the summed shipping), unless the flag is on and the methods were taxed differently.
+  // Several groups never reach the wire: the ERP posts all delivery under ONE sku with ONE class, so invoiceTaxHold holds that invoice.
+  let chargedRaw = items.reduce((s, i) => s + (num(i.subtotal) - (i.discount_subtotal !== undefined && i.discount_subtotal !== null ? num(i.discount_subtotal) : (i.adjustments ?? []).reduce((a: number, x: any) => a + num(x.amount), 0)) + num(i.tax_total)), 0)
   const deliveryGroups = new Map<string, { net: number; treatment: LineTaxTreatment | null }>()
   for (const m of order.shipping_methods ?? []) {
     const gross = m.subtotal !== undefined && m.subtotal !== null ? num(m.subtotal) : num(m.amount)
@@ -200,12 +206,19 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
     if (!Number.isFinite(net1) || net1 < 0) return { ok: false, reason: "invalid_amount" }
     shippingNet += net1
     shippingTax += num(m.tax_total)
+    chargedRaw += gross - num(m.discount_subtotal) + num(m.tax_total)
     const treatment = opts.lineTaxClass ? lineTaxTreatment(m.tax_lines) : null
     const key = treatment ? `${treatment.tax_class}|${treatment.rate}` : ""
     deliveryGroups.set(key, { net: (deliveryGroups.get(key)?.net ?? 0) + net1, treatment })
   }
   shippingNet = roundMoney(shippingNet, cur)
   if (shippingNet > 0) for (const g of deliveryGroups.values()) if (roundMoney(g.net, cur) > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: roundMoney(g.net, cur), ...(g.treatment ?? {}) })
+  if (opts.lineTaxClass) {
+    const hold = invoiceTaxHold(lines, DELIVERY_SKU)
+    if (hold) return { ok: false, reason: hold }
+    const model = erpModelTotalFils(lines)
+    if (model !== null && (model !== Math.round(roundMoney(chargedRaw, cur) * 1000))) return { ok: false, reason: "held_total_drift" }
+  }
   const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
   const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
   const shippingTaxR = roundMoney(shippingTax, cur)
@@ -223,6 +236,7 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
       ...(order.customer_id ? { customer_id: billToBusiness ? businessPartyId(String(order.customer_id)) : String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
       customer_name: order.customer_id ? (billToBusiness ? clean(order.metadata?.bill_to_name, 140) || name.slice(0, 140) || null : name.slice(0, 140) || null) : "Walk-in customer",
       lines,
+      ...(opts.lineTaxClass && lines.some((l) => l.tax_class) ? { prices_include_tax: false as const } : {}),
       ...(terms && expectedTotal > 0 ? { payment_plan: scheduleOf(terms, date, expectedTotal, cur) } : {}),
     },
     core: {
@@ -556,7 +570,7 @@ export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
 const ALLOWED: Record<ErpEventType, string[]> = {
-  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "payment_plan"],
+  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "prices_include_tax", "payment_plan"],
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   "order.cancelled": ["type", "event_id", "order_id", "date"],
@@ -749,7 +763,7 @@ export function erpContractViolation(ev: any): string | null {
     return null
   }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true, true) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.invoiced": return party() ?? skuLines(true, true) ?? (ev.prices_include_tax !== undefined && ev.prices_include_tax !== false ? "prices_include_tax: false or absent (line prices are net)" : null) ?? planViolation(ev.payment_plan, ev.date)
     case "order.returned": return skuLines(false)
     case "order.cancelled": return null
     case "payment.captured":
