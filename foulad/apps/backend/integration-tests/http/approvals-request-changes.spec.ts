@@ -66,6 +66,8 @@ medusaIntegrationTestRunner({
 
         // The reason (the changes wanted) is required, and a person's own request cannot be sent back.
         await expect(decideApproval(c(), owner(), first, "request_changes")).rejects.toMatchObject({ details: { reason: "changes_required" } })
+        const noText: any = await decideApproval(c(), owner(), first, "request_changes").catch((e: any) => e.toJSON())
+        expect(noText.user_message.ar).toMatch(/\S/)
         const sent: any = await decideApproval(c(), owner(), first, "request_changes", "  Use quantity 2, not 1  ")
         expect(sent).toMatchObject({ id: first, status: "rejected", outcome: "changes_requested", requested_changes: "Use quantity 2, not 1" })
         expect(executions).toEqual([])
