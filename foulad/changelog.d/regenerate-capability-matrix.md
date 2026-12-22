@@ -1,0 +1,1 @@
+Regenerate docs/capability-matrix.md: #399 and #400 each updated the route counts from a base without the other's routes, so main's matrix said 917 route files while the code has 919 and the production-registry unit spec failed on every branch. No code change.
