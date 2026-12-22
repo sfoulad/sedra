@@ -151,6 +151,7 @@ medusaIntegrationTestRunner({
         const r = await api.post(`/sedra/app/admin/users/${u}/sessions/revoke`, {}, H(adminTok))
         spy.mockRestore()
         expect(r.status).toBeGreaterThanOrEqual(500)
+        expect(JSON.stringify(r.data)).toContain("session_cleanup_incomplete")
         expect(JSON.stringify(r.data)).not.toContain(a.token)
         expect(await enabled(a.token)).toBe(true)
         const r2 = await api.post(`/sedra/app/admin/users/${u}/sessions/revoke`, {}, H(adminTok))

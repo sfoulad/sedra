@@ -1,4 +1,5 @@
 import { appRoute } from "../../../../../_route"
+import { FouladError } from "../../../../../../../../lib/foulad/errors"
 import { audit } from "../../../../../../../../lib/foulad/admin-audit"
 import { disablePushForUser } from "../../../../../../../../lib/foulad/push-devices"
 import { APP_ACCESS_MODULE } from "../../../../../../../../modules/app-access"
@@ -16,6 +17,7 @@ export const POST = appRoute({ superAdmin: true, limit: 20 }, async (req, _b, ct
   try { pushDisabled = await disablePushForUser(req.scope, req.params.id, [], { strict: true }) } catch (e) { pushFailed = e }
   const result = { user_id: req.params.id, revoked: live.length, push_unregistered: pushDisabled }
   await audit(req.scope, ctx!.actor, null, "admin.sessions.revoke", "sensitive", { user_id: req.params.id }, pushFailed ? { ...result, push_unregister_failed: true } : result)
-  if (pushFailed) throw pushFailed
+  // Stable, retryable answer: never the raw driver error (its message can echo a device token).
+  if (pushFailed) throw new FouladError("unavailable", "Sessions were revoked but some push tokens could not be unregistered. Retry the request.", { reason: "session_cleanup_incomplete", retryable: true })
   return result
 })
