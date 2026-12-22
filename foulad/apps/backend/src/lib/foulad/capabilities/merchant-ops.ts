@@ -6,6 +6,7 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { assertScopedOrder, TenantScope } from "../scope"
+import { assertRecordWritable } from "../customer-record-guard"
 import { businessCustomer, businessCustomers, customerHistory, updateRelationship } from "../customers"
 import { CUSTOMER_CHANGE_REASONS } from "../customer-change-reasons"
 import { BusinessProfileInput, CUSTOMER_KINDS, CUSTOMER_SORTS, KIND_FILTERS, createBusinessCustomer, saveClassification, updateBusinessCustomerContact } from "../customer-business"
@@ -80,25 +81,30 @@ defineCapability({
   name: "customers.notes.update",
   title: "Update customer notes",
   description: "Replaces the business's private notes about a customer (visible to this business's team only). Marketing consent can only be given by the customer and is not changed here.",
-  action: "write", scope: "customers:read", minRole: "operator", tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:read", minRole: "operator", permission: "customers.manage", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ customer_id: z.string().min(3).max(64), notes: z.string().max(2000).nullable() }).strict(),
-  preview: async (_ctx, i) => ({ will_set_notes_for: i.customer_id }),
-  handler: async (ctx, i) => mask(ctx, await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { notes: i.notes })),
+  preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_set_notes_for: i.customer_id } },
+  handler: async (ctx, i) => {
+    const out: any = await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { notes: i.notes })
+    // The outcome of an approved run is stored on the approval row: keep note text and contact details out of it.
+    if (ctx.approvedExecution) { const { notes: _n, ...relationship } = out.relationship; return { customer_id: i.customer_id, relationship } }
+    return mask(ctx, out)
+  },
 })
 
 defineCapability({
   name: "customers.relationship.set",
   title: "Block, unblock or withdraw consent for a customer",
-  description: "Blocks or unblocks a customer of this business (status blocked or active), withdraws their marketing consent (marketing_consent false) or sets which channels this business may use (communication_preferences). A reason code is required to block or withdraw consent. Giving marketing consent is only ever the customer's own action and is refused here (consent_customer_only). Blocking is a record for this business's team: it does not change the customer's account or stop their orders. A customer who asked for erasure cannot be changed (customer_erased). Private to this business; needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with field names and the reason code. Supports dry_run.",
+  description: "Blocks or unblocks a customer of this business (status blocked or active), withdraws their marketing consent (marketing_consent false) or sets which channels this business may use (communication_preferences). A reason code is required to block or withdraw consent. Giving marketing consent is only ever the customer's own action and is refused here (consent_customer_only). Blocking is ENFORCED by Core for this business only: the customer can place no new order, booking, checkout or payment with it (403, details.reason customer_blocked), while history, existing orders, refunds, disputes and support continue, other businesses are unaffected and unblocking restores everything. Marketing consent withdrawal and channel settings are only RECORDED: no sender reads them yet. Channels can only be switched off by staff. A customer who asked for erasure cannot be changed (customer_erased). Private to this business; needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with field names and the reason code. Supports dry_run.",
   action: "write", scope: "customers:read", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     customer_id: z.string().min(3).max(64),
     status: z.enum(["active", "blocked"]).optional(),
     marketing_consent: z.literal(false).optional(),
-    communication_preferences: z.object({ email: z.boolean().optional(), sms: z.boolean().optional(), whatsapp: z.boolean().optional(), push: z.boolean().optional() }).strict().optional(),
+    communication_preferences: z.object({ email: z.literal(false).optional(), sms: z.literal(false).optional(), whatsapp: z.literal(false).optional(), push: z.literal(false).optional() }).strict().optional(),
     reason: z.enum(CUSTOMER_CHANGE_REASONS).optional(),
   }).strict().refine((b) => b.status !== undefined || b.marketing_consent !== undefined || b.communication_preferences !== undefined, "Send status, marketing_consent or communication_preferences"),
-  preview: async (_ctx, i) => ({ will_update_customer: i.customer_id, will_set: ["status", "marketing_consent", "communication_preferences"].filter((k) => (i as any)[k] !== undefined), reason: i.reason ?? null }),
+  preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_update_customer: i.customer_id, will_set: ["status", "marketing_consent", "communication_preferences"].filter((k) => (i as any)[k] !== undefined), reason: i.reason ?? null } },
   handler: async (ctx, i) => {
     const { customer_id, ...patch } = i
     const out: any = await updateRelationship(ctx.container, ctx.actor, ctx.tenantId!, customer_id, patch)
@@ -113,7 +119,7 @@ defineCapability({
   title: "Customer record history",
   description: "What this business's team changed on one customer's record, newest first: notes, consent withdrawals, blocks and unblocks, classification and contact corrections, with when, who (a person id or an assistant), the field names and the reason code. Never shows note text or contact values. Also returns the current block and consent state and the first and last activity with this business. Order and reservation history is in customers.get. Managers and owners only; the customer must belong to this business (404 otherwise). Paged with before (the next_cursor).",
   action: "read", scope: "customers:read", minRole: "manager", tenantScoped: true,
-  input: z.object({ customer_id: z.string().min(3).max(64), limit: z.number().int().min(1).max(100).default(25), before: z.string().max(40).optional() }).strict(),
+  input: z.object({ customer_id: z.string().min(3).max(64), limit: z.number().int().min(1).max(100).default(25), before: z.string().max(100).optional() }).strict(),
   handler: async (ctx, i) => customerHistory(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { limit: i.limit, before: i.before }),
 })
 
@@ -124,7 +130,7 @@ defineCapability({
   action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ customer_id: z.string().min(3).max(64), kind: z.enum(CUSTOMER_KINDS).optional(), business: BusinessProfileInput.partial().optional(), reason: z.string().max(200).optional() }).strict()
     .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
-  preview: async (_ctx, i) => ({ will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) }),
+  preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) } },
   handler: async (ctx, i) => mask(ctx, await saveClassification(ctx.container, ctx.actor, ctx.tenantId!, i.customer_id, { kind: i.kind, profile: i.business, reason: i.reason })),
 })
 
@@ -138,7 +144,7 @@ defineCapability({
     first_name: z.string().max(80).nullable().optional(), last_name: z.string().max(80).nullable().optional(),
     email: z.string().max(190).nullable().optional(), phone: z.string().max(24).nullable().optional(),
   }).strict().refine((b) => b.first_name !== undefined || b.last_name !== undefined || b.email !== undefined || b.phone !== undefined, "Send at least one of first_name, last_name, email or phone"),
-  preview: async (_ctx, i) => ({ will_update_customer: i.customer_id, fields: ["first_name", "last_name", "email", "phone"].filter((k) => (i as any)[k] !== undefined) }),
+  preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_update_customer: i.customer_id, fields: ["first_name", "last_name", "email", "phone"].filter((k) => (i as any)[k] !== undefined) } },
   handler: async (ctx, i) => {
     const { customer_id, ...patch } = i
     const out = await updateBusinessCustomerContact(ctx.container, ctx.actor, ctx.tenantId!, customer_id, patch)

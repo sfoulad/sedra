@@ -86,6 +86,33 @@ medusaIntegrationTestRunner({
         expect((await rel(tA, cu.id)).status).toBe("erased")
       })
 
+      it("an erased customer is refused on every write, including no relationship row, notes, channels, classification and dry run", async () => {
+        const cu = await shopper(tA, "erased2@example.com")
+        await customers().updateCustomers(cu.id, { metadata: { sedra_erased_at: new Date().toISOString() } })
+        const m = mem(tA, "manager")
+        const gone = { code: "conflict", details: { reason: "customer_erased" } }
+        // No relationship row exists (the erased marker lives on the customer record only): nothing is created.
+        expect((await set(m, tA, { customer_id: cu.id, status: "blocked", reason: "other" })).error).toMatchObject(gone)
+        expect((await set(m, tA, { customer_id: cu.id, status: "active" })).error).toMatchObject(gone)
+        expect((await set(m, tA, { customer_id: cu.id, status: "blocked", reason: "other" }, { dry_run: true })).error).toMatchObject(gone)
+        expect((await set(m, tA, { customer_id: cu.id, communication_preferences: { sms: false } })).error).toMatchObject(gone)
+        expect((await set(m, tA, { customer_id: cu.id, marketing_consent: false, reason: "other" })).error).toMatchObject(gone)
+        expect((await call(m, tA, "customers.notes.update", { customer_id: cu.id, notes: "free text" })).error).toMatchObject(gone)
+        expect((await call(m, tA, "customers.notes.update", { customer_id: cu.id, notes: "x" }, { dry_run: true })).error).toMatchObject(gone)
+        expect((await call(m, tA, "customers.kind.set", { customer_id: cu.id, kind: "retail" })).error).toMatchObject(gone)
+        expect((await call(m, tA, "customers.contact.update", { customer_id: cu.id, first_name: "X" })).error).toMatchObject(gone)
+        expect(await rel(tA, cu.id)).toBeUndefined()
+      })
+
+      it("staff can switch a channel off but never on, and a client cannot name the consent source", async () => {
+        const cu = await shopper(tA, "chan@example.com")
+        const m = mem(tA, "manager")
+        expect((await set(m, tA, { customer_id: cu.id, communication_preferences: { sms: true } })).error.code).toBe("invalid_input")
+        expect((await set(m, tA, { customer_id: cu.id, marketing_consent: false, reason: "other", consent_source: "customer" })).error.code).toBe("invalid_input")
+        expect((await set(m, tA, { customer_id: cu.id, communication_preferences: { email: false } })).ok).toBe(true)
+        expect((await rel(tA, cu.id)).communication_preferences).toMatchObject({ email: false })
+      })
+
       it("vendor seats, viewers, operators and a manager without customers.manage are refused", async () => {
         const cu = await shopper(tA, "perm@example.com")
         const input = { customer_id: cu.id, status: "blocked", reason: "abuse" }
@@ -134,9 +161,14 @@ medusaIntegrationTestRunner({
         const m = mem(tA, "manager")
         const ownerA = mem(tA, "owner", "user_rc_ownerh")
         const secret = "calls at midnight about discount"
-        await call(mem(tA, "operator"), tA, "customers.notes.update", { customer_id: cu.id, notes: secret })
+        expect((await call(mem(tA, "operator"), tA, "customers.notes.update", { customer_id: cu.id, notes: secret })).error.code).toMatch(/forbidden/)
+        await call(m, tA, "customers.notes.update", { customer_id: cu.id, notes: secret })
+        await call(m, tA, "customers.kind.set", { customer_id: cu.id, kind: "retail", reason: "free text with a private detail" })
         await set(m, tA, { customer_id: cu.id, status: "blocked", reason: "abuse" })
         await set(m, tA, { customer_id: cu.id, status: "active" })
+        await (getContainer().resolve(TENANT_MODULE) as any).updateCustomerRelationships({ id: (await rel(tA, cu.id)).id, marketing_consent: true, consent_source: "customer" })
+        await set(ownerA, tA, { customer_id: cu.id, marketing_consent: false, reason: "customer_request" })
+        // Withdrawing again changes nothing and adds no event.
         await set(ownerA, tA, { customer_id: cu.id, marketing_consent: false, reason: "customer_request" })
         // The same customer is also a customer of B; B's changes never show in A's history.
         await link(tB, cu.id)
@@ -146,22 +178,25 @@ medusaIntegrationTestRunner({
         expect(h.ok).toBe(true)
         expect(h.data.current).toMatchObject({ status: "active", marketing_consent: false })
         const evs = h.data.events
-        expect(evs.length).toBe(4)
+        expect(evs.length).toBe(5)
         expect(evs[0]).toMatchObject({ type: "relationship", consent_withdrawn: true, reason: "customer_request", by: { type: "person", id: "user_rc_ownerh" } })
         expect(evs[1]).toMatchObject({ status_change: "unblocked" })
         expect(evs[2]).toMatchObject({ status_change: "blocked", reason: "abuse" })
-        expect(evs[3].fields).toEqual(["notes"])
+        expect(evs[3]).toMatchObject({ type: "classification" })
+        expect(evs[3].reason).toBeUndefined()
+        expect(evs[4].fields).toEqual(["notes"])
         expect(evs.every((e: any) => e.label.en && e.label.ar)).toBe(true)
         const text = JSON.stringify(h.data)
         expect(text).not.toContain(secret)
         expect(text).not.toContain("hist@example.com")
         expect(text).not.toContain("fraud_risk")
+        expect(text).not.toContain("private detail")
         // Paging: one event, then the rest through before.
         const p1 = await call(m, tA, "customers.history", { customer_id: cu.id, limit: 2 })
         expect(p1.data.events).toHaveLength(2)
         expect(p1.data.next_cursor).toBeTruthy()
         const p2 = await call(m, tA, "customers.history", { customer_id: cu.id, limit: 2, before: p1.data.next_cursor })
-        expect(p2.data.events.map((e: any) => e.id)).toEqual(evs.slice(2).map((e: any) => e.id))
+        expect(p2.data.events.map((e: any) => e.id)).toEqual(evs.slice(2, 4).map((e: any) => e.id))
         expect((await call(m, tA, "customers.history", { customer_id: cu.id, before: "nope" })).error.details.reason).toBe("invalid_cursor")
       })
     })

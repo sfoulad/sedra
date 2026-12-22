@@ -136,6 +136,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   // Customer relationship controls (docs/contracts/customer-relationship-controls.md).
   consent_customer_only: { en: "Marketing consent can only be given by the customer. You can record a withdrawal", ar: "موافقة التسويق يمنحها العميل فقط. يمكنك تسجيل سحبها" },
   reason_required: { en: "Choose a reason to block a customer or withdraw consent", ar: "اختر سببًا لحظر العميل أو سحب الموافقة" },
+  customer_blocked: { en: "This business cannot accept new orders or bookings from you right now. Please contact the business.", ar: "لا يمكن لهذا النشاط التجاري قبول طلبات أو حجوزات جديدة منك حاليًا. يرجى التواصل مع النشاط التجاري." },
+  channel_customer_only: { en: "Only the customer can turn a channel on. You can turn a channel off", ar: "العميل وحده يمكنه تفعيل القناة. يمكنك إيقافها" },
   customer_erased: { en: "This customer asked for their data to be erased, so the record cannot be changed", ar: "طلب هذا العميل حذف بياناته، لذلك لا يمكن تعديل السجل" },
 }
 
