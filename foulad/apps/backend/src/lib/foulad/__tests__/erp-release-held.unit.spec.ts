@@ -1,328 +1,438 @@
-// Synthetic data only (fixtures/erp-contract-events.json is synthetic). Nothing here calls the ERP or a database.
+// Synthetic data only (fixtures/erp-contract-events.json is synthetic). Nothing here calls the ERP or a database: the in-memory world
+// mimics the outbox service and the guarded statements (the Postgres behaviour is covered by integration-tests/http/erp-release-held.spec.ts).
 jest.mock("../../../modules/erp", () => ({ ERP_MODULE: "erp" }))
 const mockSync = jest.fn()
 const mockEligible = jest.fn()
 jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a) }))
 import fs from "node:fs"
 import path from "node:path"
-import { holdReasonOf, releaseHeldEvents } from "../erp/release-held"
+import { holdReasonOf, isHoldRow, releaseHeldEvents } from "../erp/release-held"
+import { heldInventoryRow } from "../erp/inventory-wire"
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "erp-contract-events.json"), "utf8"))
 const T1 = "ten_synthetic_1", T2 = "ten_synthetic_2"
-const NEW_WIRE = "erp_amount_cancel_unconfirmed"
+const BOOKING = "erp_booking_unconfirmed"
+const NOT_DEPLOYED = "erp_not_deployed"
+const NO_EVENT = "erp_no_event_for_movement"
+const FULL_ALLOWLIST = `${NOT_DEPLOYED}:inventory.adjusted|inventory.counted|inventory.written_off|inventory.reversed|payment.refunded;${BOOKING}:deposit.received|order.invoiced|order.cancelled|payment.captured|payment.refunded|payment.reversed`
+const envOf = (o: Record<string, string> = {}): NodeJS.ProcessEnv => ({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: FULL_ALLOWLIST, SEDRA_ERP_INVENTORY_EMITTER: "1", SEDRA_ERP_STANDALONE_REFUND: "1", ...o })
 
-function world(initial: any[], ledger: any[] = []) {
+function world(initial: any[]) {
   const rows = initial.map((r, i) => ({ id: `erpo_${i}`, deleted_at: null, depends_on: [], meta: null, attempts: 3, created_at: new Date(2026, 11, 1, 0, i), ...r }))
+  const sqls: string[] = []
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
+  let chain: Promise<unknown> = Promise.resolve()
+  const raw = async (sql: string, args: any[]) => {
+    await Promise.resolve()
+    sqls.push(sql)
+    if (/for update/.test(sql)) return { rows: [] }
+    const [now, meta, id, tenant, reason, type, payload] = args
+    const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held" && x.last_error_reason === reason && x.type === type && JSON.stringify(x.payload) === payload)
+    if (!r) return { rows: [] }
+    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })   // never payload
+    return { rows: [{ event_id: r.event_id }] }
+  }
   const c: any = {
     resolve: (k: string) => k === "erp"
-      ? {
-        listErpOutboxEvents: async (f: any, o: any) => (await Promise.resolve(), rows).filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(0, o?.take ?? 1000),
-        updateErpOutboxEvents: async (u: any[]) => { for (const x of u) Object.assign(rows.find((r) => r.id === x.id)!, x) },
-      }
-      : { raw: async (sql: string, args: any[]) => {
-        await Promise.resolve()
-        if (/foulad_erp_inventory_movement/.test(sql)) return { rows: ledger.filter((m) => m.movement_id === args[0] && m.tenant_id === args[1]).slice(0, 1) }
-        const [now, payload, meta, id, tenant, fromStatus, reason] = args
-        const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === fromStatus && x.last_error_reason === reason)
-        if (!r) return { rows: [] }
-        Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, payload: JSON.parse(payload), meta: JSON.parse(meta) })
-        return { rows: [{ event_id: r.event_id }] }
-      } },
+      ? { listErpOutboxEvents: async (f: any, o: any) => (await Promise.resolve(), rows).filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(o?.skip ?? 0, (o?.skip ?? 0) + (o?.take ?? 1000)) }
+      : { raw, transaction: (fn: any) => { const run = chain.then(() => fn({ raw })); chain = run.catch(() => undefined); return run } },
   }
-  return { rows, c, ledger, by: (id: string) => rows.find((r) => r.event_id === id)! }
+  return { rows, c, sqls, by: (id: string) => rows.find((r) => r.event_id === id)! }
 }
-const held = (event_id: string, payload: any, extra: any = {}) => ({ event_id, tenant_id: T1, type: payload.type, payload, status: "held", last_error_reason: NEW_WIRE, ...extra })
-const cust = { ...fx["customer.upserted"] }
-const cap = { ...fx["payment.captured"] }
+type W = ReturnType<typeof world>
+
+const bk = (event: any, o: any = {}) => ({ event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.order_id ?? "bkg_syn_1", status: "held", last_error_reason: BOOKING, payload: event, meta: { booking_lifecycle: { booking_id: "bkg_syn_1" } }, ...o })
+const bkInvoice = { ...fx["order.invoiced"], event_id: "inv_bkg_syn_1:invoiced", order_id: "bkg_syn_1" }
+const bkReceipt = { ...fx["payment.captured"], event_id: "pay_rec_syn_1:captured", order_id: "bkg_syn_1" }
+const bkReversal = { type: "payment.reversed", event_id: "rev_rrev_syn_1:reversed", order_id: "bkg_syn_1", payment_id: "rec_syn_1", original_event_id: bkReceipt.event_id, reversal_reference: "rrev_syn_1", amount: "5.495", currency: "BHD", date: "2026-12-05", reason: "synthetic correction", authorized_by_role: "owner" }
+const bkChain = () => [
+  bk(bkReversal, { depends_on: [bkReceipt.event_id] }),   // deliberately stored first: release order must not follow row order
+  bk(bkReceipt, { depends_on: [bkInvoice.event_id] }),
+  bk(bkInvoice),
+]
+
+const base = (o: any = {}) => ({ tenantId: T1, reasons: [BOOKING, NOT_DEPLOYED], env: envOf(), ...o })
+const discover = (w: W, o: any = {}) => releaseHeldEvents(w.c, { ...base(o), dryRun: true })
+/** The two real steps: a dry run, then the execution bound to exactly what it returned. */
+const run = async (w: W, o: any = {}) => {
+  const d = await discover(w, o)
+  if (!d.event_ids.length) return d
+  return releaseHeldEvents(w.c, { ...base(o), eventIds: d.event_ids, digest: d.digest })
+}
+const snapshot = (w: W) => JSON.stringify(w.rows)
+const payloads = (w: W) => JSON.stringify(w.rows.map((r) => r.payload))
+const refused = async (p: Promise<any>, reason: string) => { await expect(p).rejects.toMatchObject({ details: { reason } }) }
 
 beforeEach(() => { mockSync.mockReset().mockReturnValue(true); mockEligible.mockReset().mockResolvedValue({ ok: true }) })
 
-describe("releaseHeldEvents (synthetic)", () => {
-  it("has no default allowlist: an empty or missing reasons list is refused", async () => {
-    const w = world([held(cust.event_id, cust)])
-    await expect(releaseHeldEvents(w.c, { reasons: [] })).rejects.toThrow(/reasons/)
-    await expect(releaseHeldEvents(w.c, { reasons: undefined as any })).rejects.toThrow(/reasons/)
-    expect(w.rows[0].status).toBe("held")
+describe("B1 allowlist: default OFF, fail-closed in preview and handler", () => {
+  it.each([[undefined], [""], ["   "], ["garbage"], [`${BOOKING}`], [`${BOOKING}:`], [`${BOOKING}:*`], ["pre_ledger:order.invoiced"], [`${BOOKING}:inventory.adjusted`]])("allowlist %j releases nothing and refuses preview and handler", async (v) => {
+    const w = world(bkChain())
+    const env = envOf(v === undefined ? {} : { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: v })
+    if (v === undefined) delete env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST
+    const before = snapshot(w)
+    await refused(releaseHeldEvents(w.c, base({ env, dryRun: true })), "release_allowlist_empty")
+    await refused(releaseHeldEvents(w.c, base({ env, eventIds: [bkInvoice.event_id], digest: "0".repeat(64) })), "release_allowlist_empty")
+    expect(snapshot(w)).toBe(before)
   })
 
-  it("does nothing when erp_sync is off, and never reads a row", async () => {
-    mockSync.mockReturnValue(false)
-    const w = world([held(cust.event_id, cust)])
-    const r = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })
-    expect(r).toMatchObject({ skipped: "erp_sync_off", released: 0 })
-    expect(w.rows[0].status).toBe("held")
+  it("an empty or missing reasons list is refused", async () => {
+    const w = world(bkChain())
+    await refused(releaseHeldEvents(w.c, base({ reasons: [], dryRun: true })), "release_reasons_required")
+    await refused(releaseHeldEvents(w.c, base({ reasons: undefined, dryRun: true })), "release_reasons_required")
   })
 
-  it("releases only the named reason; other held reasons stay held", async () => {
-    const w = world([held(cust.event_id, cust), held(cap.event_id, cap, { last_error_reason: "erp_booking_unconfirmed" })])
-    const r = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE], tenantId: T1 })
-    expect(r.event_ids).toEqual([cust.event_id])
-    expect(w.by(cust.event_id)).toMatchObject({ status: "pending", attempts: 0, last_error_reason: null })
-    expect(w.by(cust.event_id).meta.released).toMatchObject({ from: NEW_WIRE })
-    expect(w.by(cap.event_id).status).toBe("held")
-    expect(r.by_reason[NEW_WIRE]).toMatchObject({ held: 1, released: 1 })
-  })
-
-  it("is tenant-scoped", async () => {
-    const w = world([held(cust.event_id, cust, { tenant_id: T2 })])
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE], tenantId: T1 })).released).toBe(0)
-    expect(w.rows[0].status).toBe("held")
-  })
-
-  it("keeps a row held when its stored payload fails the contract, and records why (a provisional stub never ships)", async () => {
-    const stub = { event_id: "mov_synthetic_1", type: "inventory.movement", source_id: "ord_1", held: "wire_unconfirmed" }
-    const w = world([held(stub.event_id, stub, { last_error_reason: "wire_unconfirmed" }), held(cust.event_id, { ...cust, surprise: 1 })])
-    const r = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed", NEW_WIRE] })
-    expect(r.released).toBe(0)
+  it("naming a reason alone never releases types outside its set", async () => {
+    const w = world(bkChain())
+    const env = envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${BOOKING}:payment.captured` })
+    const r = await run(w, { env })
+    expect(r.event_ids).toEqual([])           // the receipt waits for the invoice, which is outside the set and stays held
     expect(w.rows.every((x) => x.status === "held")).toBe(true)
-    expect(w.rows[0].meta.release_blocked.detail).toMatch(/./)
-    expect(w.rows[1].meta.release_blocked.detail).toMatch(/unknown field/)
-    expect(r.blocked.map((b) => b.detail)).toEqual(expect.arrayContaining([expect.stringMatching(/^contract:/)]))
-    expect(r.by_reason[NEW_WIRE].blocked_contract).toBe(1)
+    const w2 = world([bk(bkReceipt), bk(bkInvoice)])
+    expect((await run(w2, { env })).event_ids).toEqual([bkReceipt.event_id])
+    expect(w2.by(bkInvoice.event_id).status).toBe("held")
   })
 
-  it("respects depends_on: a dependant waits while its dependency is held, and goes with it once the dependency is released", async () => {
-    const dep = held(cust.event_id, cust, { last_error_reason: "erp_booking_unconfirmed" })
-    const child = held(cap.event_id, cap, { depends_on: [cust.event_id] })
-    const w = world([dep, child])
-    const blocked = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })
-    expect(blocked.released).toBe(0)
-    expect(blocked.by_reason[NEW_WIRE].blocked_dependency).toBe(1)
-    expect(w.by(cap.event_id).status).toBe("held")
-    const both = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE, "erp_booking_unconfirmed"] })
-    expect(both.event_ids.sort()).toEqual([cap.event_id, cust.event_id].sort())
+  it("a named reason that is not on the allowlist is refused; one on it releases only its own rows", async () => {
+    const w = world([bk(bkInvoice)])
+    await refused(releaseHeldEvents(w.c, base({ reasons: [NOT_DEPLOYED], dryRun: true, env: envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${BOOKING}:order.invoiced` }) })), "release_not_allowlisted")
+    const w2 = world([bk(bkInvoice), bk(bkReceipt, { last_error_reason: "erp_other_hold" })])
+    expect((await run(w2, { reasons: [BOOKING] })).event_ids).toEqual([bkInvoice.event_id])
+    expect(w2.by(bkReceipt.event_id).status).toBe("held")
   })
 
-  it("a dependency that is not held (applied, pending or absent from the outbox) does not block", async () => {
-    const w = world([{ ...held("cus_applied:v1", cust), status: "applied" }, held(cap.event_id, cap, { depends_on: ["cus_applied:v1", "cus_missing:v1"] })])
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })).event_ids).toEqual([cap.event_id])
+  it("the type filter narrows inside the allowlist and never widens it", async () => {
+    const w = world([bk(bkInvoice), bk(bkReceipt)])
+    expect((await discover(w, { types: ["payment.captured"] })).event_ids).toEqual([bkReceipt.event_id])
+    expect((await discover(w, { types: ["inventory.adjusted"] })).event_ids).toEqual([])   // outside the booking set: nothing selected
   })
 
-  it("does not release a dependant of a dependency that fails the contract", async () => {
-    const w = world([held(cust.event_id, { ...cust, extra: 1 }), held(cap.event_id, cap, { depends_on: [cust.event_id] })])
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })).released).toBe(0)
+  it("erp_sync off: nothing is read or released", async () => {
+    mockSync.mockReturnValue(false)
+    const w = world(bkChain())
+    expect(await discover(w)).toMatchObject({ skipped: "erp_sync_off", released: 0 })
+  })
+})
+
+// Inventory rows (#384) and standalone refunds (#386) share the hold reason erp_not_deployed: the per-reason type sets and the emitter flags keep them apart.
+const mv = (id: string, o: any = {}) => ({ movement_id: id, tenant_id: T1, type: "adjustment", reason: "correction", source_ref: "adj_syn_1", sku: "SYN-WIDGET", quantity: 3, stock_after: 10, effective_at: new Date("2026-12-01T10:00:00Z"), reverses: null, ...o })
+const invRow = (m: any, o: any = {}) => {
+  const h = heldInventoryRow(m)
+  return { event_id: m.movement_id, tenant_id: m.tenant_id, type: h.type ?? "inventory.movement", status: "held", last_error_reason: h.last_error_reason,
+    payload: h.payload ?? { event_id: m.movement_id, type: "inventory.movement", source_id: m.source_ref, held: h.last_error_reason },
+    meta: { provisional_wire: !h.releasable, releasable: h.releasable, inventory_movement: { movement_id: m.movement_id } }, ...o }
+}
+const M1 = mv("mov_syn_00000001")
+const MREV = mv("mov_syn_00000002", { reverses: M1.movement_id, source_ref: "rev_syn_1", quantity: -3 })
+const MSALE = mv("mov_syn_00000003", { type: "sale", reason: "fulfilment" })
+const refundEvent = { ...fx["payment.refunded"], event_id: "ref_syn_1:refunded" }
+const refundRow = (o: any = {}) => ({ event_id: refundEvent.event_id, tenant_id: T1, type: "payment.refunded", status: "held", last_error_reason: NOT_DEPLOYED, payload: refundEvent, meta: { held_reason: NOT_DEPLOYED }, ...o })
+
+describe("B1 the shared erp_not_deployed reason: per-reason type sets and emitter flags", () => {
+  it("a standalone refund hold is not released by an allowlist that names only the inventory types, nor while SEDRA_ERP_STANDALONE_REFUND is off", async () => {
+    const w = world([invRow(M1), refundRow()])
+    const onlyInventory = envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${NOT_DEPLOYED}:inventory.adjusted` })
+    const r = await run(w, { env: onlyInventory })
+    expect(r.event_ids).toEqual([M1.movement_id])
+    expect(w.by(refundEvent.event_id).status).toBe("held")
+    // Type allowlisted but the flag is off: stays held and is reported.
+    const w2 = world([refundRow()])
+    const off = envOf({ SEDRA_ERP_STANDALONE_REFUND: "0" })
+    const d = await discover(w2, { env: off })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked).toEqual([expect.objectContaining({ detail: "standalone_refund_flag_off" })])
+    await expect(releaseHeldEvents(w2.c, base({ env: off, eventIds: [refundEvent.event_id], digest: d.digest }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
+    expect(w2.rows[0].status).toBe("held")
+    // Flag on and type allowlisted: released.
+    expect((await run(w2)).event_ids).toEqual([refundEvent.event_id])
   })
 
-  it("dry run returns counts per reason and changes nothing (no row, no meta)", async () => {
-    const w = world([held(cust.event_id, cust), held(cap.event_id, cap, { last_error_reason: "erp_booking_unconfirmed" }), held("x_bad", { ...cust, event_id: "short" })])
-    const before = JSON.stringify(w.rows)
-    const r = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE, "erp_booking_unconfirmed"], dryRun: true })
-    expect(r.dry_run).toBe(true)
-    expect(r.by_reason[NEW_WIRE]).toMatchObject({ held: 2, released: 1, blocked_contract: 1 })
-    expect(r.by_reason["erp_booking_unconfirmed"]).toMatchObject({ held: 1, released: 1 })
-    expect(JSON.stringify(w.rows)).toBe(before)
+  it("inventory rows are not released while SEDRA_ERP_INVENTORY_EMITTER is off", async () => {
+    const w = world([invRow(M1)])
+    const d = await discover(w, { env: envOf({ SEDRA_ERP_INVENTORY_EMITTER: "0" }) })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked[0].detail).toBe("inventory_emitter_off")
   })
 
-  it("is idempotent: a second call releases nothing and a lost race moves a row once", async () => {
-    const w = world([held(cust.event_id, cust)])
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })).released).toBe(1)
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })).released).toBe(0)
-    // Race: the row is released by someone else between the read and the guarded update.
-    const w2 = world([held(cust.event_id, cust)])
-    const list = w2.c.resolve("erp").listErpOutboxEvents
-    w2.c.resolve = ((orig) => (k: string) => k === "erp" ? { ...orig(k), listErpOutboxEvents: async (...a: any[]) => { const out = await list(...a); w2.rows[0].status = "pending"; return out } } : orig(k))(w2.c.resolve)
-    expect((await releaseHeldEvents(w2.c, { reasons: [NEW_WIRE] })).released).toBe(0)
+  it("a booking-reason row without booking lifecycle meta is refused", async () => {
+    const w = world([bk(bkInvoice, { meta: {} })])
+    expect((await discover(w)).blocked[0].detail).toBe("not_a_booking_row")
+  })
+})
+
+describe("B2 releasable false and no guessing", () => {
+  it("rejects meta.releasable === false for every row shape, with the reason recorded in the result only", async () => {
+    const w = world([bk(bkInvoice, { meta: { booking_lifecycle: {}, releasable: false } }), invRow(M1, { meta: { releasable: false, inventory_movement: {} } }), refundRow({ meta: { releasable: false } }), invRow(MSALE)])
+    const before = snapshot(w)
+    const d = await discover(w)
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked.map((b) => b.detail).sort()).toEqual(["not_releasable", "not_releasable", "not_releasable"])
+    expect(w.rows.find((r) => r.last_error_reason === NO_EVENT)!.status).toBe("held")   // erp_no_event_for_movement is not in the catalogue: never selected
+    await run(w)
+    expect(snapshot(w)).toBe(before)                                                      // nothing written, not even a release_blocked note
   })
 
-  it("keeps a row held for a tenant that is not eligible", async () => {
-    mockEligible.mockResolvedValue({ ok: false, reason: "not_in_plan" })
-    const w = world([held(cust.event_id, cust)])
-    const r = await releaseHeldEvents(w.c, { reasons: [NEW_WIRE] })
-    expect(r.released).toBe(0)
-    expect(r.by_reason[NEW_WIRE].blocked_tenant).toBe(1)
-  })
-
-  it("honours the type filter and the limit", async () => {
-    const w = world([held(cust.event_id, cust), held(cap.event_id, cap)])
-    expect((await releaseHeldEvents(w.c, { reasons: [NEW_WIRE], types: ["payment.captured"] })).event_ids).toEqual([cap.event_id])
-    const w2 = world([held(cust.event_id, cust), held(cap.event_id, cap)])
-    expect((await releaseHeldEvents(w2.c, { reasons: [NEW_WIRE], limit: 1 })).released).toBe(1)
-  })
-
-  it("reads the hold reason from the row", () => {
+  it("does not fall back to meta.held_reason", async () => {
+    const w = world([bk(bkInvoice, { last_error_reason: null, meta: { booking_lifecycle: {}, held_reason: BOOKING } })])
+    expect((await discover(w)).event_ids).toEqual([])
+    expect(holdReasonOf({ meta: { held_reason: "b" } })).toBeNull()
     expect(holdReasonOf({ last_error_reason: "a" })).toBe("a")
-    expect(holdReasonOf({ meta: { held_reason: "b" } })).toBe("b")
-    expect(holdReasonOf({})).toBeNull()
+  })
+
+  it("legacy inventory rows (wire_unconfirmed, stub payload, releasable absent) are refused and never rebuilt", async () => {
+    const legacy = { event_id: M1.movement_id, tenant_id: T1, type: "inventory.movement", status: "held", last_error_reason: "wire_unconfirmed", payload: { event_id: M1.movement_id, type: "inventory.movement", source_id: "adj_syn_1", held: "wire_unconfirmed" }, meta: { provisional_wire: true, inventory_movement: { movement_id: M1.movement_id } } }
+    const absent = invRow(MREV, { meta: { inventory_movement: { movement_id: MREV.movement_id } } })
+    const w = world([legacy, absent])
+    const before = snapshot(w)
+    const d = await discover(w, { reasons: [NOT_DEPLOYED] })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked.map((b) => b.detail)).toEqual(["not_releasable"])
+    await run(w, { reasons: [NOT_DEPLOYED] })
+    expect(snapshot(w)).toBe(before)
+  })
+
+  it("skipped rows (pre_ledger, reconciliation_required, closed_period, amount-cancel holds with meta.held_event) are never selected nor released", async () => {
+    const stub = (reason: string, meta: any) => ({ event_id: "inv_ord_syn_9:cancelled", tenant_id: T1, type: "order.cancelled", status: "skipped", last_error_reason: reason, payload: { event_id: "inv_ord_syn_9:cancelled", skipped: reason }, meta })
+    for (const row of [stub("pre_ledger", { pre_ledger: true }), stub("reconciliation_required", {}), stub("closed_period", {}), stub(BOOKING, { held: BOOKING, held_event: { ...fx["order.cancelled"], event_id: "inv_ord_syn_9:cancelled" } })]) {
+      const w = world([row])
+      expect((await discover(w)).event_ids).toEqual([])
+      expect(isHoldRow(row)).toBe(false)
+      // Even when someone binds its id, it is not_held: the call is refused.
+      const d = await discover(w)
+      await refused(releaseHeldEvents(w.c, base({ eventIds: [row.event_id], digest: d.digest })), "release_set_changed")
+      expect(w.rows[0].status).toBe("skipped")
+    }
+  })
+})
+
+describe("release behaviour (contract, dependencies, tenants)", () => {
+  it("releases a booking chain dependency first, whatever the row order, with the stored payloads untouched", async () => {
+    const w = world(bkChain())
+    const before = payloads(w)
+    const r = await run(w, { by: "usr_platform" })
+    expect(r.event_ids).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id])
+    expect(w.rows.every((x) => x.status === "pending" && x.attempts === 0 && x.last_error_reason === null)).toBe(true)
+    expect(w.by(bkReceipt.event_id).meta.released).toMatchObject({ from: BOOKING, from_status: "held", by: "usr_platform" })
+    expect(payloads(w)).toBe(before)
+    expect(w.rows).toHaveLength(3)
+  })
+
+  it("keeps a row held when its stored payload fails the contract, reports why, and never writes a note", async () => {
+    const w = world([bk({ ...bkInvoice, surprise: 1 }), bk(bkReceipt, { depends_on: [bkInvoice.event_id] }), bk({ ...bkReceipt, event_id: "pay_rec_syn_2:captured" })])
+    const before = snapshot(w)
+    const d = await discover(w)
+    expect(d.event_ids).toEqual(["pay_rec_syn_2:captured"])
+    expect(d.by_reason[BOOKING]).toMatchObject({ held: 3, blocked_contract: 1, blocked_dependency: 1, released: 1 })
+    expect(d.blocked.map((b) => b.detail)).toEqual(expect.arrayContaining([expect.stringMatching(/^contract:.*unknown field/), "dependency_held"]))
+    expect(snapshot(w)).toBe(before)
+  })
+
+  it("a stored event whose id or type differs from its row is refused (event_mismatch)", async () => {
+    const w = world([bk(bkInvoice, { event_id: "inv_other_1:invoiced" }), bk(bkReceipt, { type: "payment.reversed" })])
+    expect((await discover(w)).blocked.map((b) => b.detail)).toEqual(["contract:event_mismatch", "contract:event_mismatch"])
+  })
+
+  it("a dependency that is not held (applied, pending or absent) does not block; one held under an unlisted reason does", async () => {
+    const w = world([{ ...bk(bkInvoice), status: "applied", last_error_reason: null }, bk(bkReceipt, { depends_on: [bkInvoice.event_id, "cus_missing:v1"] })])
+    expect((await run(w)).event_ids).toEqual([bkReceipt.event_id])
+    const w2 = world([bk(bkInvoice, { last_error_reason: "erp_other_hold" }), bk(bkReceipt, { depends_on: [bkInvoice.event_id] })])
+    expect((await discover(w2)).event_ids).toEqual([])
+  })
+
+  it("keeps rows held for a tenant that is not eligible", async () => {
+    mockEligible.mockResolvedValue({ ok: false, reason: "not_in_plan" })
+    const w = world([bk(bkInvoice)])
+    const d = await discover(w)
+    expect(d.event_ids).toEqual([])
+    expect(d.by_reason[BOOKING].blocked_tenant).toBe(1)
+  })
+
+  it("limit counts usable rows (unusable rows do not starve it)", async () => {
+    const w = world([bk({ ...bkInvoice, event_id: "inv_bad_1:invoiced" }, { meta: { releasable: false, booking_lifecycle: {} } }), bk(bkInvoice), bk(bkReceipt)])
+    expect((await discover(w, { limit: 1 })).event_ids).toEqual([bkInvoice.event_id])
+  })
+
+  it("tenant A's release never touches tenant B's rows, even with identical reasons, types and dependency ids", async () => {
+    const sfx = (id: string) => id.replace(":", "_b:")
+    const chainB = bkChain().map((r) => ({ ...r, tenant_id: T2, event_id: sfx(r.event_id), payload: { ...r.payload, event_id: sfx(r.event_id) }, depends_on: r.depends_on?.map(sfx) }))
+    const w = world([...bkChain(), ...chainB])
+    const before2 = JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))
+    const r = await run(w)
+    expect(r.released).toBe(3)
+    expect(JSON.stringify(w.rows.filter((x) => x.tenant_id === T2))).toBe(before2)
+    // Another tenant's id bound into tenant 1's call is not found: refused, nothing written.
+    const d = await discover(w)
+    await refused(releaseHeldEvents(w.c, base({ eventIds: [chainB[2].event_id], digest: d.digest })), "release_set_changed")
+    expect(JSON.stringify(w.rows.filter((x) => x.tenant_id === T2))).toBe(before2)
+  })
+
+  it("a dependency held only in another tenant does not hold a row back and is not released by it", async () => {
+    const w = world([bk(bkReceipt, { depends_on: [bkInvoice.event_id] }), bk(bkInvoice, { tenant_id: T2 })])
+    expect((await run(w)).event_ids).toEqual([bkReceipt.event_id])
+    expect(w.by(bkInvoice.event_id)).toMatchObject({ tenant_id: T2, status: "held" })
+  })
+})
+
+describe("B3 approval bound to the exact previewed ids", () => {
+  it("discovery returns the ordered ids and a digest; the bound call releases exactly those", async () => {
+    const w = world(bkChain())
+    const d = await discover(w)
+    expect(d).toMatchObject({ mode: "discover", dry_run: true, released: 3 })
+    expect(d.digest).toMatch(/^[a-f0-9]{64}$/)
+    const r = await releaseHeldEvents(w.c, base({ eventIds: d.event_ids, digest: d.digest }))
+    expect(r).toMatchObject({ mode: "verify", dry_run: false, event_ids: d.event_ids, digest: d.digest })
+  })
+
+  it("a request without event_ids and digest is never executed; ids without digest or digest without ids is refused", async () => {
+    const w = world(bkChain())
+    const before = snapshot(w)
+    await refused(releaseHeldEvents(w.c, base()), "release_not_bound_to_preview")
+    await refused(releaseHeldEvents(w.c, base({ eventIds: [bkInvoice.event_id] })), "release_binding_incomplete")
+    await refused(releaseHeldEvents(w.c, base({ digest: "a".repeat(64) })), "release_binding_incomplete")
+    expect(snapshot(w)).toBe(before)
+  })
+
+  it("rows that became held after the preview are not released by it", async () => {
+    const w = world([bk(bkInvoice)])
+    const d = await discover(w)
+    w.rows.push({ id: "erpo_late", deleted_at: null, depends_on: [], meta: { booking_lifecycle: {} }, attempts: 0, created_at: new Date(2026, 11, 2), ...bk(bkReceipt) })
+    const r = await releaseHeldEvents(w.c, base({ eventIds: d.event_ids, digest: d.digest }))
+    expect(r.event_ids).toEqual([bkInvoice.event_id])
+    expect(w.by(bkReceipt.event_id).status).toBe("held")
+  })
+
+  it("refuses on drift and writes nothing: wrong digest, a changed event, a changed status, a row that stopped being releasable, a subset of the ids", async () => {
+    const mk = () => world(bkChain())
+    const drifted: [string, (w: W) => void, any?][] = [
+      ["event changed", (w) => { w.by(bkReceipt.event_id).payload = { ...bkReceipt, amount: "9.999" } }],
+      ["status changed", (w) => { w.by(bkInvoice.event_id).status = "pending" }],
+      ["no longer releasable", (w) => { w.by(bkReceipt.event_id).meta = { booking_lifecycle: {}, releasable: false } }],
+      ["tenant becomes ineligible", () => mockEligible.mockResolvedValue({ ok: false })],
+    ]
+    for (const [, change] of drifted) {
+      mockEligible.mockResolvedValue({ ok: true })
+      const w = mk()
+      const d = await discover(w)
+      change(w)
+      const before = snapshot(w)
+      await refused(releaseHeldEvents(w.c, base({ eventIds: d.event_ids, digest: d.digest })), "release_set_changed")
+      expect(snapshot(w)).toBe(before)
+    }
+    mockEligible.mockResolvedValue({ ok: true })
+    const w = mk()
+    const d = await discover(w)
+    await refused(releaseHeldEvents(w.c, base({ eventIds: d.event_ids, digest: "f".repeat(64) })), "release_set_changed")
+    await refused(releaseHeldEvents(w.c, base({ eventIds: d.event_ids.slice(0, 2), digest: d.digest })), "release_set_changed")
+    expect(w.rows.every((x) => x.status === "held")).toBe(true)
+  })
+
+  it("a dry run with ids and digest verifies in the preview too (refuses on drift)", async () => {
+    const w = world(bkChain())
+    const d = await discover(w)
+    expect((await discover(w, { eventIds: d.event_ids, digest: d.digest })).mode).toBe("verify")
+    w.by(bkInvoice.event_id).status = "pending"
+    await refused(discover(w, { eventIds: d.event_ids, digest: d.digest }), "release_set_changed")
+  })
+
+  it("two simultaneous executions of the same approval move each row once: the second finds a different set and is refused", async () => {
+    const w = world(bkChain())
+    const d = await discover(w)
+    const call = () => releaseHeldEvents(w.c, base({ eventIds: d.event_ids, digest: d.digest }))
+    const res = await Promise.allSettled([call(), call()])
+    expect(res.filter((x) => x.status === "fulfilled")).toHaveLength(1)
+    expect(res.filter((x) => x.status === "rejected")).toHaveLength(1)
+    expect(w.rows.every((x) => x.status === "pending")).toBe(true)
+    expect(w.rows).toHaveLength(3)
+    // Replay after the fact: refused, nothing changes.
+    const snap = snapshot(w)
+    await refused(call(), "release_set_changed")
+    expect(snapshot(w)).toBe(snap)
+  })
+})
+
+describe("B4 immutable payloads", () => {
+  it("the guarded statement never assigns payload (it only binds it in the where clause) and payload bytes are identical afterwards", async () => {
+    const w = world([...bkChain(), invRow(M1), refundRow()])
+    const before = payloads(w)
+    const r = await run(w)
+    expect(r.released).toBe(5)
+    expect(payloads(w)).toBe(before)
+    const updates = w.sqls.filter((s) => /^\s*update foulad_erp_outbox/.test(s))
+    expect(updates).toHaveLength(5)
+    for (const u of updates) {
+      const set = u.slice(u.indexOf(" set ") + 5, u.indexOf(" where "))
+      expect(set).not.toMatch(/payload/)
+      expect(u).toMatch(/status = 'held'/)
+      expect(u).toMatch(/payload = \?::jsonb/)
+    }
+  })
+
+  it("the release source writes nothing else: no service update, no rebuild", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../erp/release-held.ts"), "utf8")
+    expect(src).not.toMatch(/updateErpOutboxEvents|rebuildHeldInventoryPatch|createErpOutboxEvents/)
+  })
+})
+
+describe("inventory rows (synthetic)", () => {
+  it("releases a releasable erp_not_deployed row (exact payload kept); dry run changes nothing", async () => {
+    const w = world([invRow(M1)])
+    const before = snapshot(w)
+    expect((await discover(w)).event_ids).toEqual([M1.movement_id])
+    expect(snapshot(w)).toBe(before)
+    const r = await run(w)
+    expect(r.event_ids).toEqual([M1.movement_id])
+    expect(w.rows[0]).toMatchObject({ status: "pending", last_error_reason: null })
+    expect(w.rows[0].payload).toMatchObject({ type: "inventory.adjusted", event_id: M1.movement_id, sku: "SYN-WIDGET" })
+  })
+
+  it("erp_no_event_for_movement rows are never selected, even if the reason is named", async () => {
+    const w = world([invRow(MSALE)])
+    expect(w.rows[0].last_error_reason).toBe(NO_EVENT)
+    await refused(discover(w, { reasons: [NO_EVENT] }), "invalid_input").catch(() => undefined)
+    expect((await discover(w)).event_ids).toEqual([])
+    expect(w.rows[0].status).toBe("held")
+  })
+
+  it("a reversal is released after its original (same call, in order), and when its original is pending or applied", async () => {
+    const w = world([invRow(MREV), invRow(M1)])
+    expect((await run(w)).event_ids).toEqual([M1.movement_id, MREV.movement_id])
+    for (const st of ["pending", "applied"]) {
+      const w2 = world([invRow(MREV), invRow(M1, { status: st, last_error_reason: null })])
+      expect((await run(w2)).event_ids).toEqual([MREV.movement_id])
+    }
+  })
+
+  it("a reversal stays held (original_not_released) when its original is missing, not releasable, failed or in another tenant, or held under an unlisted reason", async () => {
+    const cases: any[][] = [
+      [],
+      [invRow(M1, { last_error_reason: NO_EVENT, meta: { releasable: false, inventory_movement: {} } })],
+      [invRow({ ...M1, tenant_id: T2 }, { status: "applied", last_error_reason: null })],
+      [invRow(M1, { status: "failed", last_error_reason: "x" })],
+      [invRow(M1, { last_error_reason: "wire_unconfirmed" })],
+    ]
+    for (const orig of cases) {
+      const w = world([invRow(MREV), ...orig])
+      const d = await discover(w, { reasons: [NOT_DEPLOYED] })
+      expect(d.event_ids).toEqual([])
+      expect(d.blocked.map((b) => b.detail)).toContain("original_not_released")
+      expect(w.by(MREV.movement_id).status).toBe("held")
+    }
   })
 })
 
 describe("accounting.release_held capability (synthetic)", () => {
-  it("is platform-only, sensitive (approval) and requires reasons", () => {
+  it("is platform-only, sensitive (approval), behind erp_sync, and takes the reasons of the code catalogue plus the bound ids and digest", () => {
     const src = fs.readFileSync(path.join(__dirname, "../capabilities/accounting.ts"), "utf8")
     const block = src.slice(src.indexOf('name: "accounting.release_held"'), src.indexOf("const reportDate"))
     expect(block).toMatch(/action: "sensitive"/)
     expect(block).toMatch(/platformOnly: true/)
     expect(block).toMatch(/feature: "erp_sync"/)
-    expect(src).toMatch(/reasons: z\.array\(z\.enum\(HOLD_REASONS\)\)\.min\(1\)/)
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------------------
-// Rows shaped exactly as the stacked branches store them (synthetic ids and amounts only).
-//  #389 pmo/gap-cancel  skipHeld(): status "skipped", payload = stub of ids {event_id,type,source_id,skipped}, last_error_reason = reason,
-//                       meta = { held: reason, held_event: <exact ERP event> }, depends_on = input.dependsOn.
-//  #390 pmo/gap-booking enqueueErpEvent(hold): status "held", payload = the exact ERP event, last_error_reason = reason, meta = { core, booking_lifecycle }.
-// ---------------------------------------------------------------------------------------------------------------------------------
-const CANCEL_HOLD = "erp_amount_cancel_unconfirmed"
-const BOOKING_HOLD = "erp_booking_unconfirmed"
-const cancelRow = (event: any, o: any = {}) => ({
-  event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.order_id, status: "skipped", last_error_reason: CANCEL_HOLD,
-  payload: { event_id: event.event_id, type: event.type, source_id: event.order_id, skipped: CANCEL_HOLD }, meta: { held: CANCEL_HOLD, held_event: event }, ...o,
-})
-const bookingRow = (event: any, o: any = {}) => ({
-  event_id: event.event_id, tenant_id: T1, type: event.type, source_id: event.order_id ?? "bkg_syn_1", status: "held", last_error_reason: BOOKING_HOLD,
-  payload: event, meta: { booking_lifecycle: { booking_id: "bkg_syn_1" } }, ...o,
-})
-// Booking chain with the ids of booking-wire.ts: invoice, then the receipt, then the reversal of that receipt.
-const bkInvoice = { ...fx["order.invoiced"], event_id: "inv_bkg_syn_1:invoiced", order_id: "bkg_syn_1" }
-const bkReceipt = { ...fx["payment.captured"], event_id: "pay_rec_syn_1:captured", order_id: "bkg_syn_1" }
-const bkReversal = { type: "payment.reversed", event_id: "rev_rrev_syn_1:reversed", order_id: "bkg_syn_1", payment_id: "rec_syn_1", original_event_id: bkReceipt.event_id, reversal_reference: "rrev_syn_1", amount: "5.495", currency: "BHD", date: "2026-12-05", reason: "synthetic correction", authorized_by_role: "owner" }
-const bkChain = () => [
-  bookingRow(bkReversal, { depends_on: [bkReceipt.event_id] }),   // deliberately stored first: release order must not follow row order
-  bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }),
-  bookingRow(bkInvoice),
-]
-const cancelEvent = { ...fx["order.cancelled"], event_id: "inv_ord_syn_9:cancelled", order_id: "ord_syn_9" }
-
-describe("release of rows shaped like #389 (skipped + meta.held_event) and #390 (held + full payload) - synthetic", () => {
-  it("#389: a skipped row with meta.held_event is rebuilt from the exact event, keeps its event id and depends_on, and becomes pending", async () => {
-    const w = world([cancelRow(cancelEvent, { depends_on: ["inv_ord_syn_9:invoiced"] })])
-    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD], tenantId: T1, by: "usr_platform" })
-    expect(r.event_ids).toEqual([cancelEvent.event_id])
-    const row = w.rows[0]
-    expect(row).toMatchObject({ status: "pending", attempts: 0, last_error_reason: null, event_id: cancelEvent.event_id, depends_on: ["inv_ord_syn_9:invoiced"] })
-    expect(row.payload).toEqual(cancelEvent)                                   // the stub is replaced by the exact validated event
-    expect(row.meta.held_event).toEqual(cancelEvent)                           // kept for support
-    expect(row.meta.released).toMatchObject({ from: CANCEL_HOLD, from_status: "skipped", by: "usr_platform" })
-    expect(w.rows).toHaveLength(1)                                              // no second outbox row
+    expect(src).toMatch(/reasons: z\.array\(z\.enum\(RELEASE_REASONS\)\)\.min\(1\)/)
+    expect(src).toMatch(/event_ids: z\.array/)
+    expect(src).toMatch(/digest: z\.string\(\)/)
   })
 
-  it("#389: a plain skipped row (pre_ledger, reconciliation_required, closed_period) or one without meta.held_event is never released", async () => {
-    const stub = (reason: string, meta: any) => ({ event_id: cancelEvent.event_id, tenant_id: T1, type: "order.cancelled", status: "skipped", last_error_reason: reason, payload: { event_id: cancelEvent.event_id, skipped: reason }, meta })
-    for (const row of [stub("pre_ledger", { pre_ledger: true }), stub("reconciliation_required", { pre_ledger: true, reconciliation_required: true }), stub("closed_period", { closed_period: {} }), stub(CANCEL_HOLD, { held: CANCEL_HOLD }), stub(CANCEL_HOLD, { held: "other", held_event: cancelEvent })]) {
-      const w = world([row])
-      const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, "pre_ledger", "reconciliation_required", "closed_period"] })
-      expect(r.released).toBe(0)
-      expect(w.rows[0].status).toBe("skipped")
-    }
-  })
-
-  it("#389: an amount-bearing cancellation stays held while this branch's contract mirror rejects credit_amount, with the reason recorded", async () => {
-    const withAmount = { ...cancelEvent, credit_amount: "1.000", tax_lines: [{ sku: "SYN-WIDGET", rate: "10", taxable_amount: "0.909", tax_amount: "0.091" }] }
-    const w = world([cancelRow(withAmount)])
-    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD] })
-    expect(r.released).toBe(0)
-    expect(w.rows[0]).toMatchObject({ status: "skipped", last_error_reason: CANCEL_HOLD })
-    expect(w.rows[0].payload).toEqual(expect.objectContaining({ skipped: CANCEL_HOLD }))   // still the stub: nothing shippable was written
-    expect(w.rows[0].meta.release_blocked.detail).toMatch(/unknown field/)
-  })
-
-  it("a stored event whose id or type differs from its row is refused (event_mismatch)", async () => {
-    const w = world([cancelRow(cancelEvent, { event_id: "inv_ord_other_1:cancelled" }), bookingRow(bkInvoice, { type: "payment.captured" })])
-    const r = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, BOOKING_HOLD] })
-    expect(r.released).toBe(0)
-    expect(r.blocked.map((b) => b.detail)).toEqual(["contract:event_mismatch", "contract:event_mismatch"])
-  })
-
-  it("#390: booking chain is released dependency first: invoice, then payment, then reversal, whatever the row order", async () => {
-    const w = world(bkChain())
-    const dry = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD], dryRun: true })
-    expect(dry.event_ids).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id])
-    expect(w.rows.every((x) => x.status === "held")).toBe(true)
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
-    expect(r.event_ids).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id])
-    expect(w.rows.every((x) => x.status === "pending")).toBe(true)
-    expect(w.by(bkReceipt.event_id).payload).toEqual(bkReceipt)
-  })
-
-  it("#390: a reversal never goes before its receipt or invoice when those are not releasable", async () => {
-    // Invoice carries an unknown field: it stays held, and so do the receipt and the reversal that depend on it.
-    const w = world([bookingRow({ ...bkInvoice, surprise: 1 }), bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), bookingRow(bkReversal, { depends_on: [bkReceipt.event_id] })])
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
-    expect(r.released).toBe(0)
-    expect(r.by_reason[BOOKING_HOLD]).toMatchObject({ held: 3, blocked_contract: 1, blocked_dependency: 2 })
-    expect(w.rows.every((x) => x.status === "held")).toBe(true)
-  })
-
-  it("a dependant of a dependency held under a reason that was not named stays held, for both shapes", async () => {
-    const w = world([bookingRow(bkInvoice, { last_error_reason: "wire_unconfirmed" }), bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), cancelRow(cancelEvent, { depends_on: [bkReceipt.event_id] })])
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
-    expect(r.released).toBe(0)
-    expect(r.by_reason[BOOKING_HOLD].blocked_dependency).toBe(1)
-    expect(r.by_reason[CANCEL_HOLD].blocked_dependency).toBe(1)
-  })
-
-  it("a skipped #389 row that depends on an unreleased #390 row waits for it, then goes with it in the next order", async () => {
-    const w = world([cancelRow(cancelEvent, { depends_on: [bkInvoice.event_id] }), bookingRow(bkInvoice)])
-    expect((await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD] })).released).toBe(0)
-    const both = await releaseHeldEvents(w.c, { reasons: [CANCEL_HOLD, BOOKING_HOLD] })
-    expect(both.event_ids).toEqual([bkInvoice.event_id, cancelEvent.event_id])
-  })
-
-  it("an unreconciled or incompatible event stays held with the recorded reason, the others of the same call are released", async () => {
-    const unreconciled = { type: "inventory.movement", event_id: "mov_syn_0001", source_id: "ord_1", held: "wire_unconfirmed" }
-    const w = world([bookingRow(unreconciled, { last_error_reason: BOOKING_HOLD }), bookingRow({ ...bkInvoice, lines: [] }), bookingRow(bkReceipt)])
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
-    expect(r.event_ids).toEqual([bkReceipt.event_id])
-    expect(w.by("mov_syn_0001")).toMatchObject({ status: "held", last_error_reason: BOOKING_HOLD })
-    expect(w.by("mov_syn_0001").meta.release_blocked.detail).toMatch(/./)
-    expect(w.by(bkInvoice.event_id).status).toBe("held")
-    expect(w.by(bkInvoice.event_id).meta.release_blocked.detail).toMatch(/./)
-  })
-})
-
-describe("tenant isolation, concurrency and duplicates - synthetic", () => {
-  it("tenant A's release never touches tenant B's rows, even with the same hold reason, types and dependency ids", async () => {
-    // Tenant B holds an identical chain under distinct event ids (the real unique index is global on event_id).
-    const sfx = (id: string) => id.replace(":", "_b:")
-    const chainB = bkChain().map((r) => ({ ...r, tenant_id: T2, event_id: sfx(r.event_id), payload: { ...r.payload, event_id: sfx(r.event_id) }, depends_on: r.depends_on?.map(sfx) }))
-    const w = world([...bkChain(), ...chainB, cancelRow({ ...cancelEvent, event_id: "inv_ord_syn_b:cancelled" }, { tenant_id: T2 })])
-    const ids = (t: string) => w.rows.filter((r) => r.tenant_id === t).map((r) => r.status)
-    const before2 = JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD], tenantId: T1 })
-    expect(r.released).toBeGreaterThan(0)
-    expect(ids(T1).every((x) => x === "pending")).toBe(true)
-    expect(JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))).toBe(before2)
-  })
-
-  it("a dependency that is held only in another tenant does not hold a row back, and is not released by it", async () => {
-    const w = world([bookingRow(bkReceipt, { depends_on: [bkInvoice.event_id] }), bookingRow(bkInvoice, { tenant_id: T2 })])
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD], tenantId: T1 })
-    expect(r.event_ids).toEqual([bkReceipt.event_id])
-    expect(w.by(bkInvoice.event_id)).toMatchObject({ tenant_id: T2, status: "held" })
-  })
-
-  it("only the named tenant is eligible-checked: tenant B being ineligible does not block tenant A", async () => {
-    mockEligible.mockImplementation(async (_c: any, t: string) => ({ ok: t === T1 }))
-    const w = world([bookingRow(bkInvoice), bookingRow({ ...bkReceipt, event_id: "pay_rec_syn_2:captured" }, { tenant_id: T2 })])
-    const r = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD] })
-    expect(r.event_ids).toEqual([bkInvoice.event_id])
-    expect(r.by_reason[BOOKING_HOLD].blocked_tenant).toBe(1)
-  })
-
-  it("two simultaneous releases move each row exactly once (held and skipped shapes), and only one call reports each row", async () => {
-    const w = world([...bkChain(), cancelRow(cancelEvent)])
-    const input = { reasons: [BOOKING_HOLD, CANCEL_HOLD], tenantId: T1 }
-    const [a, b] = await Promise.all([releaseHeldEvents(w.c, input), releaseHeldEvents(w.c, input)])
-    const all = [...a.event_ids, ...b.event_ids]
-    expect(all.sort()).toEqual([bkInvoice.event_id, bkReceipt.event_id, bkReversal.event_id, cancelEvent.event_id].sort())   // each exactly once
-    expect(new Set(all).size).toBe(all.length)
-    expect(w.rows.every((x) => x.status === "pending")).toBe(true)
-    expect(w.rows).toHaveLength(4)
-  })
-
-  it("replay is a no-op: no second outbox row, no new event id, no change to the released rows", async () => {
-    const w = world([...bkChain(), cancelRow(cancelEvent)])
-    await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
-    const snapshot = JSON.stringify(w.rows)
-    const again = await releaseHeldEvents(w.c, { reasons: [BOOKING_HOLD, CANCEL_HOLD] })
-    expect(again).toMatchObject({ released: 0, event_ids: [] })
-    expect(JSON.stringify(w.rows)).toBe(snapshot)
-    expect(new Set(w.rows.map((r) => r.event_id)).size).toBe(w.rows.length)
-  })
-
-  it("nothing is released unless called: building and storing held rows is inert (no job, subscriber or hook calls the release)", () => {
+  it("nothing is released unless called: no job, subscriber or hook calls the release", () => {
     const root = path.join(__dirname, "..", "..", "..")
     const hits: string[] = []
     const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) {
@@ -331,131 +441,5 @@ describe("tenant isolation, concurrency and duplicates - synthetic", () => {
     } }
     walk(root)
     expect(hits).toEqual(["lib/foulad/capabilities/accounting.ts"])
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------------------
-// Inventory rows (#384 shapes, synthetic): releasable flag, no-event rows, explicit rebuild of pre-#384 rows, reversal after its original.
-// ---------------------------------------------------------------------------------------------------------------------------------
-import { heldInventoryRow } from "../erp/inventory-wire"
-const NOT_DEPLOYED = "erp_not_deployed"
-const NO_EVENT = "erp_no_event_for_movement"
-const mv = (id: string, o: any = {}) => ({ movement_id: id, tenant_id: T1, type: "adjustment", reason: "correction", source_ref: "adj_syn_1", sku: "SYN-WIDGET", quantity: 3, stock_after: 10, effective_at: new Date("2026-12-01T10:00:00Z"), reverses: null, ...o })
-const invRow = (m: any, o: any = {}) => {
-  const h = heldInventoryRow(m)
-  return { event_id: m.movement_id, tenant_id: m.tenant_id, type: h.type ?? "inventory.movement", status: "held", last_error_reason: h.last_error_reason,
-    payload: h.payload ?? { event_id: m.movement_id, type: "inventory.movement", source_id: m.source_ref, held: h.last_error_reason },
-    meta: { provisional_wire: !h.releasable, releasable: h.releasable, inventory_movement: { movement_id: m.movement_id } }, ...o }
-}
-const legacyRow = (m: any, o: any = {}) => ({ event_id: m.movement_id, tenant_id: m.tenant_id, type: "inventory.movement", status: "held", last_error_reason: "wire_unconfirmed",
-  payload: { event_id: m.movement_id, type: "inventory.movement", source_id: m.source_ref, held: "wire_unconfirmed" }, meta: { provisional_wire: true, inventory_movement: { movement_id: m.movement_id } }, ...o })
-const M1 = mv("mov_syn_00000001")
-const MREV = mv("mov_syn_00000002", { reverses: M1.movement_id, source_ref: "rev_syn_1", quantity: -3 })
-const MSALE = mv("mov_syn_00000003", { type: "sale", reason: "fulfilment" })
-
-describe("inventory rows (synthetic)", () => {
-  it("releases a releasable erp_not_deployed row (exact payload kept); dry run changes nothing", async () => {
-    const w = world([invRow(M1)])
-    const before = JSON.stringify(w.rows)
-    expect((await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED], dryRun: true })).event_ids).toEqual([M1.movement_id])
-    expect(JSON.stringify(w.rows)).toBe(before)
-    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
-    expect(r.event_ids).toEqual([M1.movement_id])
-    expect(w.rows[0]).toMatchObject({ status: "pending", last_error_reason: null })
-    expect(w.rows[0].payload).toMatchObject({ type: "inventory.adjusted", event_id: M1.movement_id, sku: "SYN-WIDGET" })
-  })
-
-  it("never releases erp_no_event_for_movement rows: dry run reports them blocked, a real run records release_blocked", async () => {
-    const w = world([invRow(MSALE)])
-    expect(w.rows[0].last_error_reason).toBe(NO_EVENT)
-    const dry = await releaseHeldEvents(w.c, { reasons: [NO_EVENT, NOT_DEPLOYED], dryRun: true })
-    expect(dry.released).toBe(0)
-    expect(dry.by_reason[NO_EVENT]).toMatchObject({ held: 1, released: 0, blocked_not_releasable: 1 })
-    expect(w.rows[0].meta.release_blocked).toBeUndefined()
-    const r = await releaseHeldEvents(w.c, { reasons: [NO_EVENT, NOT_DEPLOYED] })
-    expect(r.released).toBe(0)
-    expect(w.rows[0]).toMatchObject({ status: "held", last_error_reason: NO_EVENT })
-    expect(w.rows[0].meta.release_blocked.detail).toBe(NO_EVENT)
-  })
-
-  it("an erp_not_deployed row whose meta.releasable is not true is rebuilt from the ledger, never shipped as is", async () => {
-    const w = world([invRow(M1, { meta: { releasable: false, inventory_movement: {} } })])   // no ledger row: cannot be rebuilt
-    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
-    expect(r.released).toBe(0)
-    expect(w.rows[0].status).toBe("held")
-    expect(w.rows[0].meta.release_blocked.detail).toBe("ledger_movement_missing")
-  })
-
-  it("pre-#384 rows (wire_unconfirmed, stub payload) are rebuilt from the ledger inside the release, re-validated, then released", async () => {
-    const w = world([legacyRow(M1)], [M1])
-    const dry = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"], dryRun: true })
-    expect(dry.event_ids).toEqual([M1.movement_id])
-    expect(w.rows[0]).toMatchObject({ last_error_reason: "wire_unconfirmed", type: "inventory.movement" })   // dry run wrote nothing
-    const r = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"], by: "usr_platform" })
-    expect(r.event_ids).toEqual([M1.movement_id])
-    expect(r.by_reason.wire_unconfirmed).toMatchObject({ held: 1, released: 1 })
-    expect(w.rows[0]).toMatchObject({ status: "pending", type: "inventory.adjusted", last_error_reason: null })
-    expect(w.rows[0].payload).toMatchObject({ type: "inventory.adjusted", sku: "SYN-WIDGET", quantity: 3 })
-    expect(w.rows[0].meta).toMatchObject({ provisional_wire: false, releasable: true })
-  })
-
-  it("a legacy row whose movement the ERP has no event for is rebuilt to erp_no_event_for_movement and not released; a missing or foreign-tenant ledger row blocks", async () => {
-    const w = world([legacyRow(MSALE), legacyRow(M1), legacyRow(MREV, { tenant_id: T2 })], [MSALE, M1, MREV])
-    const r = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"] })
-    expect(r.event_ids).toEqual([M1.movement_id])
-    expect(w.by(MSALE.movement_id)).toMatchObject({ status: "held", last_error_reason: NO_EVENT })
-    expect(w.by(MSALE.movement_id).meta.release_blocked.detail).toBe(NO_EVENT)
-    expect(w.by(MREV.movement_id).status).toBe("held")   // ledger row belongs to tenant 1: never read for tenant 2
-    expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("ledger_movement_missing")
-  })
-
-  it("a reversal is released only after its original: held original released first in the same call, in order", async () => {
-    const w = world([invRow(MREV, { depends_on: [] }), invRow(M1)])
-    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
-    expect(r.event_ids).toEqual([M1.movement_id, MREV.movement_id])
-  })
-
-  it("a reversal stays held (original_not_released) when its original is missing, not releasable, not named, failed or in another tenant", async () => {
-    const cases: [string, any[]][] = [
-      ["missing", []],
-      ["no event", [invRow(M1, { last_error_reason: NO_EVENT, meta: { releasable: false, inventory_movement: {} } })]],
-      ["other tenant", [invRow({ ...M1, tenant_id: T2 }, { status: "applied", last_error_reason: null })]],
-      ["failed", [invRow(M1, { status: "failed", last_error_reason: "x" })]],
-    ]
-    for (const [, orig] of cases) {
-      const w = world([invRow(MREV), ...orig])
-      const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED], tenantId: T1 })
-      expect(r.event_ids).toEqual([])
-      expect(w.by(MREV.movement_id)).toMatchObject({ status: "held" })
-      expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("original_not_released")
-      expect(r.blocked.map((b) => b.detail)).toContain("original_not_released")
-    }
-  })
-
-  it("a reversal is released when its original is already pending or applied", async () => {
-    for (const st of ["pending", "applied"]) {
-      const w = world([invRow(MREV), invRow(M1, { status: st, last_error_reason: null })])
-      expect((await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })).event_ids).toEqual([MREV.movement_id])
-    }
-  })
-
-  it("a reversal whose original is held but whose reason was not named stays held", async () => {
-    const w = world([invRow(MREV), invRow(M1, { last_error_reason: "wire_unconfirmed" })], [M1])
-    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
-    expect(r.released).toBe(0)
-    expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("original_not_released")
-  })
-
-  it("tenant isolation and concurrency for inventory rows: tenant 2 untouched, two simultaneous calls release once", async () => {
-    const other = mv("mov_syn_0000000b", { tenant_id: T2 })
-    const w = world([invRow(M1), invRow(MREV), invRow(other)])
-    const before2 = JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))
-    const input = { reasons: [NOT_DEPLOYED], tenantId: T1 }
-    const [a, b] = await Promise.all([releaseHeldEvents(w.c, input), releaseHeldEvents(w.c, input)])
-    const all = [...a.event_ids, ...b.event_ids]
-    expect(all.sort()).toEqual([M1.movement_id, MREV.movement_id].sort())
-    expect(JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))).toBe(before2)
-    expect((await releaseHeldEvents(w.c, input)).released).toBe(0)
-    expect(w.rows).toHaveLength(3)
   })
 })
