@@ -24,6 +24,9 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
   // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key.
+  // ERP 422 credit_note_open on an amount-aware order.cancelled (credit-note-hold.ts). The row keeps the event as built; release re-checks live that a
+  // related refund was applied and nothing related is still waiting (the release module). Default OFF like every entry: the env allowlist names it or nothing is released.
+  erp_credit_note_open: ["order.cancelled"],
   erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]

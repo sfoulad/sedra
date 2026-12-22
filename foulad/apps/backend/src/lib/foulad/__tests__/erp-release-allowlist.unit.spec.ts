@@ -18,7 +18,7 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(5)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_booking_unconfirmed", "erp_not_deployed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_booking_unconfirmed", "erp_credit_note_open", "erp_not_deployed"])
   })
   it("ignores prototype keys", () => {
     expect(parse("__proto__:order.invoiced;constructor:x").allow).toEqual({})

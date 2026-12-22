@@ -4,6 +4,7 @@ import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
+import { supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -100,6 +101,28 @@ defineCapability({
   input: releaseHeldInput,
   preview: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), dryRun: true }),
   handler: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), by: ctx.actor.id }),
+})
+
+defineCapability({
+  name: "accounting.supersede_blocked",
+  title: "Correct an event blocked by a closed period",
+  description: "Accounting correction by a person, never by AI or integrations: an accounting event that ERP refused because its date is inside a closed accounting period (event_id of the blocked event) is superseded by a NEW event with a NEW event id, the same content and the corrected date (YYYY-MM-DD, outside every filed period) and a reason. The original stays blocked and visible in reconciliation with a reference to its correction; Sedra never changes the date of the original or reuses its event id, and never changes a date by itself. Use dry_run to see the new event id first. Refused when the event was already superseded, was not refused for a closed period, or the new date is inside a filed period.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "vat.manage",
+  tenantScoped: true,
+  humanOnly: true,
+  mcpExempt: "An accounting correction in a closed period is decided and made by a person in the Sedra app; AI assistants may read the blocked items in the bank_reconciliation report but never correct them.",
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    new_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+    reason: z.string().trim().min(3).max(300),
+    dry_run: z.boolean().optional(),
+  }).strict(),
+  preview: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true }),
+  handler: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null }),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

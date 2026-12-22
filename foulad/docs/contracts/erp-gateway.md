@@ -127,8 +127,55 @@ never a constant. When the ERP accepts more standard rates, change that one cons
 automatic release: the same event id would carry the same figures).
 
 Permanent answers: a 422 with `tax_treatment_mismatch`, `line_tax_incomplete`, `line_tax_class_conflict`, `cancel_amount_incomplete`,
-`cancel_amount_invalid`, `credit_note_open` or `refund_credit_note_required` is permanent: the row is dead-lettered at once with reason
+`cancel_amount_invalid` or `refund_credit_note_required` is permanent: the row is dead-lettered at once with reason
 `http_422:<error>:<code>`, never retried (every 422 is, with its code kept; the list is `ERP_TAX_TREATMENT_PERMANENT_CODES`).
+`credit_note_open` is the one exception (below).
+
+#### `credit_note_open`: a recoverable hold (owner directive 2026-12-22)
+
+ERP answers `credit_note_open` (422) to an amount-aware `order.cancelled` while the order has a credit note with a balance still to refund. Its
+published contract (sedra-erp `docs/core-contracts/erp-held-event-release.md`) says the event is held and sent again under the SAME event id after the
+`payment.refunded` that pays the credit note. Core therefore:
+
+- moves the row `sent -> held` with reason `erp_credit_note_open` (catalogue entry, type `order.cancelled` only) instead of the dead letter. The stored
+  payload and event id are never written (byte-identical; tested by md5). `meta.erp_hold` records the code, the episode, `original_event_id`, the
+  blocking dependency (`kind: related_refund`, order id, `named_by_erp: false`: ERP names no document, Core derives it from its own outbox, same tenant
+  and order) and the refunds applied or waiting at hold time;
+- revalidates inside the existing sweep (tenant-scoped, display and audit only): eligible means a related `payment.refunded` of the same order was applied
+  after the hold opened and none is still pending, sent, held or dead-lettered. A dead-lettered related refund keeps the hold;
+- never releases by itself. Release stays `accounting.release_held`: allowlist `erp_credit_note_open:order.cancelled` (default OFF), the previewed
+  `event_ids` and digest (the digest binds the refunds that resolved the hold) and a person's approval. Eligibility is recomputed from live state in the preview and again under the
+  row locks at release; a stored flag alone never releases anything. Two concurrent releases: one wins, the other is refused (`release_set_changed`);
+- sends the released row under the same event id (ERP replays are `duplicate: true`), so a release plus a retry cannot create a second event or posting;
+- if ERP answers `credit_note_open` again after a release (a partial refund left a balance), the row is held again with `episode` + 1, eligibility
+  reset and a new approval needed. It never dead-letters and never loops by itself.
+
+`refund_credit_note_required` stays dead-lettered: its resolution is a refund carrying `invoice_ref` and `tax_lines`, that is a changed payload, and an event id is never reused with
+changed financial content. ERP returns no machine-readable "resolvable by" field (its body is `error`, `code`, free-text `detail`, `event_id`), so the hold
+is decided on 422 + code + event type; see "ERP confirmation still needed" below. Reachability: the Core `order.cancelled` event of this base has no amount
+fields, so ERP raises `credit_note_open` only once Core emits the amount-aware cancellation (not in this change).
+
+#### `period_closed`: stays blocked, resolved only by a new audited event
+
+A 422 `period_closed` keeps the ORIGINAL event as the dead letter (`failed_permanent`, `meta.erp_code: period_closed`); Core never changes an accounting
+date to get past a closed period, and `accounting.retry_failed` requeues the same bytes (ERP refuses them again). Where Core itself skipped a fact dated inside a VAT period it filed, the row stays `skipped` / `closed_period`.
+Both shapes are visible in the `bank_reconciliation` report (`period_blocked_items`: event id, type, origin, date, the closed window when Core knows it
+else `null`, `superseded_by`, `correction_required`) and in `accounting.sync_status` (`dead_period_closed`, `held_closed_period`).
+
+The only resolution is `accounting.supersede_blocked` (people only, manager with `vat.manage`, tenant-scoped, audited, `dry_run` available): it creates a NEW
+outbox event with a NEW deterministic event id (`<original>:corr<hash of original id and new date>`), the stored original content with only `date` changed, and
+the reference `supersedes` / `corrects_event_id` in the new row's `meta` (not in the payload: ERP rejects unknown fields). The original is not rewritten: only its
+`meta.superseded_by` is set (one guarded update, so two concurrent corrections cannot both post), which excludes it from retry and from dependants waiting on it
+(a dependant is released once the correction is applied). The new date must be outside every period Core filed. A row Core skipped stores only ids and cannot be superseded yet
+(`payload_not_stored`). A different amount or payload needs a Core-built event and is not offered. `enqueueErpEvent` refuses (`event_id_reused_with_different_payload`, nothing written) any event
+under the id of a sent, applied, dead-lettered or held row whose financial content differs.
+
+#### ERP confirmation still needed (contracts issue 39)
+
+1. A machine-readable resolvable-by field on `credit_note_open` (for example `resolvable_by: "payment.refunded"`) and, ideally, the blocking credit note id and its outstanding amount, so Core does not infer the dependency or the "enough was refunded" condition.
+2. Whether an additive reference field (`supersedes` / `corrects_event_id`) is accepted on the apply_event envelope; until then it lives in Core's `meta` only.
+3. Whether ERP raises `credit_note_open` for any event other than the amount-aware `order.cancelled`, and the amount-aware cancellation fields Core must send.
+4. Whether ERP can return the closed Accounting Period window with `period_closed`.
 
 Refund basis: Core's refundable basis (per-line rounding of net and tax) can sit a few fils either side of the ERP invoice total, on
 exclusive and inclusive orders alike. A refund above the basis is refused in Core as `invalid_amount`; a refund of the full charge can

@@ -1,0 +1,5 @@
+accounting: ERP credit_note_open is a recoverable hold; period_closed is resolved only by a new audited event
+
+- Core: an ERP 422 `credit_note_open` on an `order.cancelled` now moves the row to `held` (reason `erp_credit_note_open`) instead of the dead letter; the stored event and event id are untouched, the related refund is derived by Core, the sweep revalidates, and release stays behind the allowlist (default OFF), the previewed digest and a person's approval. Other 422 codes, including `refund_credit_note_required`, stay dead letters.
+- Core: `period_closed` keeps the original event blocked; it is listed in the `bank_reconciliation` report as `period_blocked_items` (additive) and counted as `dead_period_closed` and `held_credit_note_open` in `accounting.sync_status` (additive). New capability `accounting.supersede_blocked` (people only, `vat.manage`) creates a new event under a new id that references the original. Dates are never changed automatically; an event id is never reused with different content (`enqueueErpEvent` returns `refused`).
+- No migration, no new environment flag; every activation flag stays OFF. Contract: docs/contracts/erp-gateway.md.
