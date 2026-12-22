@@ -32,6 +32,7 @@ const ROWS: Row[] = [
   { name: "finance.departments.upsert", scope: "orders:write", minRole: "viewer", permission: "departments.manage", kind: "proposal", untrusted: false, route: "POST finance/departments" },
   { name: "finance.opening_receivables.import", scope: "orders:write", minRole: "viewer", permission: "banking.manage", kind: "proposal", untrusted: false, route: "POST finance/opening-receivables" },
   { name: "finance.vat.close_period", scope: "orders:write", minRole: "viewer", permission: "vat.manage", kind: "proposal", untrusted: false, route: "POST finance/vat/periods" },
+  { name: "finance.vat.record_payment", scope: "orders:write", minRole: "viewer", permission: "vat.manage", kind: "proposal", untrusted: false, route: "POST finance/vat/payments" },
   { name: "finance.invoices.list", scope: "reports:read", minRole: "manager", kind: "read", untrusted: true, route: "GET finance/invoices" },
   { name: "finance.invoices.get", scope: "reports:read", minRole: "manager", kind: "read", untrusted: true, route: "GET finance/invoices/[id]" },
   { name: "finance.invoices.document_link", scope: "reports:read", minRole: "manager", kind: "read", untrusted: false, route: "GET finance/invoices/[id]/document" },
@@ -59,6 +60,7 @@ const INPUT: Record<string, any> = {
   "finance.departments.upsert": { code: "D1", name_en: "Sales" },
   "finance.opening_receivables.import": {},
   "finance.vat.close_period": { period_start: "2026-01-01", period_end: "2026-03-31", return_reference: "R1" },
+  "finance.vat.record_payment": { date: "2026-04-20", direction: "pay", amount: "10.000", period_start: "2026-01-01", period_end: "2026-03-31", return_reference: "R1" },
   "finance.invoices.list": {},
   "finance.invoices.get": { id: "inv_123" },
   "finance.invoices.document_link": { id: "inv_123" },
@@ -122,7 +124,7 @@ describe("registry contract of the rows documented on 2026-12-16", () => {
 
   it("every money, bank, ledger-configuration and tax capability is a proposal for AI (never a direct write)", () => {
     const money = ROWS.filter((r) => /^(accounting\.|finance\.(assets|bank|budgets|cost_centers|departments|opening_receivables|vat))/.test(r.name) && r.kind !== "read")
-    expect(money.length).toBe(10)
+    expect(money.length).toBe(11)
     for (const r of money) expect(getCapability(r.name)!.humanApproval).toBe(true)
   })
 

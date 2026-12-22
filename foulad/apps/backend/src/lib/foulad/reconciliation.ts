@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
 import { nextOffsetCursor } from "./paging"
+import { classifyMismatch, sumAmounts } from "./reconciliation-classify"
 import { paidSessionMessage, reconciliationOf, verifyCapture } from "./paid-session"
 
 /**
@@ -9,7 +10,6 @@ import { paidSessionMessage, reconciliationOf, verifyCapture } from "./paid-sess
  * provider reports now (status, captured and refunded amounts). Read-only; it never changes a payment.
  */
 type C = any
-const near = (a: number, b: number) => Math.abs(a - b) < 0.0005
 
 /** Gateway payments of the business in the period, newest first: the rows reconcile() checks. */
 const GATEWAY_PAYMENTS = `from payment p
@@ -101,19 +101,21 @@ export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Dat
       let refunded: number | null = s.refunded ?? null
       let refunds_source = refunded === null ? "not_reported" : "payment"
       if (refunded === null && gw.fetchRefund && Array.isArray(d.refunds) && d.refunds.length) {
-        refunded = 0
+        const parts: unknown[] = []
         for (const x of d.refunds) {
           const rf = await gw.fetchRefund(creds, a.mode, d.provider_ref, x.ref)
-          if (rf.status === "refunded") refunded += Number(rf.amount ?? x.amount ?? 0)
+          if (rf.status === "refunded") parts.push(rf.amount ?? x.amount ?? 0)
         }
+        refunded = Number(sumAmounts(parts))
         refunds_source = "refund_lookup"
       } else if (refunded === null && !(Array.isArray(d.refunds) && d.refunds.length)) {
         refunded = 0
         refunds_source = "none_sent"
       }
       const provider = { status: s.status, captured: s.captured ?? 0, refunded, refunds_source, raw_status: s.raw_status ?? null }
-      const match = near(provider.captured, sedra.captured) && (refunded === null || near(refunded, sedra.refunded))
-      items.push({ ...base, provider, result: match ? "matched" : "mismatch" })
+      // Exact decimals (reconciliation-classify.ts). Additive: a mismatch also says what differs and which existing human step resolves it.
+      const verdict = classifyMismatch({ captured: r.captured, refunded: r.refunded }, provider)
+      items.push({ ...base, provider, result: verdict.matched ? "matched" : "mismatch", ...(verdict.matched ? {} : { mismatch_kinds: verdict.kinds, next_steps: verdict.next_steps }) })
     } catch (e: any) {
       items.push({ ...base, result: "provider_unavailable", error: redact(String(e?.message ?? e)).slice(0, 200) })
     }

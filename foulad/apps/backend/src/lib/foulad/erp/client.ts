@@ -193,6 +193,8 @@ export type ErpOutcome =
 export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
   "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
   "tax_registration_unknown",
+  // Opening balances and VAT settlement (erp-accounting-setup.md, erp-vat-payments): permanent refusals, held for a person, never retried.
+  "opening_date_mismatch", "opening_unbalanced", "unknown_bank_account", "opening_account_missing", "vat_period_not_filed", "vat_payment_date", "vat_not_registered", "funding_account_missing", "settlement_cancelled",
 ])
 const CODE_WORD = /^[a-z][a-z0-9_]{1,39}$/
 export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> => {
@@ -212,6 +214,16 @@ export const ERP_REGISTRATION_HOLD_PREFIX = "registration_hold:"
 export const registrationHoldReason = (code: string) => `${ERP_REGISTRATION_HOLD_PREFIX}${code}`
 export const isRegistrationHoldReason = (reason: unknown): reason is string => typeof reason === "string" && reason.startsWith(ERP_REGISTRATION_HOLD_PREFIX)
 export const registrationHoldCodeOf = (reason: string) => reason.slice(ERP_REGISTRATION_HOLD_PREFIX.length)
+
+/**
+ * Codes the ERP answers with 422 for a tax-treatment or credit-note state that a retry cannot change (sedra-erp #122; contract:
+ * docs/contracts/erp-gateway.md, Per-line tax treatment and Amount-aware cancellation). classifyResponse already reads every 422 as
+ * permanent and keeps the code, so none of them is retried or held for a replay; this list names them for tests and for the audit
+ * trail, and nothing branches on it.
+ */
+export const ERP_TAX_TREATMENT_PERMANENT_CODES = [
+  "tax_treatment_mismatch", "line_tax_incomplete", "line_tax_class_conflict", "cancel_amount_incomplete", "cancel_amount_invalid", "credit_note_open", "refund_credit_note_required",
+] as const
 
 /** The dead-letter reason of a permanent refusal: ERP's machine code is appended when it sent one. */
 export const permanentReason = (outcome: { reason: string; code?: string }) => (outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
