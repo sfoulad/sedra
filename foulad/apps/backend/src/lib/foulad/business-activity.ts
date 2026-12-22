@@ -65,6 +65,8 @@ export const ACTIVITY_KINDS: Record<string, Kind> = {
   "finance.purchases.suppliers.upsert": k("supplier.saved", "purchase", "Supplier saved", "تم حفظ بيانات مورد"),
   "finance.purchases.return": k("purchase.returned", "purchase", "Supplier credit note recorded", "تم تسجيل إشعار دائن من مورد"),
   "finance.purchases.refund": k("purchase.refunded", "purchase", "Supplier refund recorded", "تم تسجيل استرداد من مورد"),
+  "finance.purchases.advance": k("supplier.advance_paid", "purchase", "Supplier advance recorded", "تم تسجيل دفعة مقدمة لمورد"),
+  "finance.purchases.advance_allocate": k("supplier.advance_allocated", "purchase", "Supplier advance applied to a bill", "تم تطبيق دفعة مقدمة على فاتورة مورد"),
   "finance.cost_centers.upsert": k("cost_center.created", "report", "Cost center added", "تمت إضافة مركز تكلفة"),
   "finance.assets.acquire": k("asset.recorded", "purchase", "Fixed asset recorded", "تم تسجيل أصل ثابت"),
   "finance.budgets.set": k("budget.set", "report", "Budget set", "تم تحديد ميزانية"),

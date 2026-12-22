@@ -54,6 +54,8 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "finance.purchases.suppliers.upsert": { en: "Proposed supplier details: review and record them yourself", ar: "بيانات مورد مقترحة: راجعها وسجّلها بنفسك" },
   "finance.purchases.return": { en: "Proposed supplier credit note: review and record it yourself", ar: "إشعار دائن مقترح من مورد: راجعه وسجّله بنفسك" },
   "finance.purchases.refund": { en: "Proposed supplier refund: review and record it yourself", ar: "استرداد مقترح من مورد: راجعه وسجّله بنفسك" },
+  "finance.purchases.advance": { en: "Proposed supplier advance: review and record it yourself", ar: "دفعة مقدمة مقترحة لمورد: راجعها وسجّلها بنفسك" },
+  "finance.purchases.advance_allocate": { en: "Proposed supplier advance allocation: review and record it yourself", ar: "تخصيص دفعة مقدمة لمورد مقترح: راجعه وسجّله بنفسك" },
   "customers.contact.update": { en: "Proposed change to a customer's name, email or phone: review and approve", ar: "تغيير مقترح لاسم العميل أو بريده أو هاتفه: راجعه ووافق عليه" },
   "finance.bank.clear": { en: "Proposed bank clearance: review and approve", ar: "تسوية بنكية مقترحة: راجعها ووافق عليها" },
   "payments.paid_session.complete": { en: "Complete the order for a captured payment: review the payment and approve", ar: "إكمال الطلب لدفعة محصّلة: راجع الدفعة ووافق" },

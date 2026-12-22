@@ -20,7 +20,7 @@ jest.mock("../erp/outbox", () => ({
 }))
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { erpContractViolation } from "../erp/events"
-import { buildRefundEvent, buildReturnEvent, buildSupplierEvent, eventIdFor, listSuppliers, previewPurchasing, recordPurchasing, shapeRow } from "../erp/purchasing"
+import { buildAdvanceEvent, buildAllocationEvent, buildInvoiceEvent, buildRefundEvent, buildReturnEvent, buildSupplierEvent, eventIdFor, listSuppliers, previewPurchasing, recordPurchasing, shapeRow } from "../erp/purchasing"
 import { getCapability } from "../registry"
 import "../capabilities/purchasing"
 
@@ -171,9 +171,63 @@ describe("purchase.refunded", () => {
   })
 })
 
+describe("supplier advances", () => {
+  const advRow = (supplier = "sup_1", status = "applied", tenant = "ten_1", id = "sadv_0123456789abcdef01234567:paid") => { rows().set(id, { event_id: id, tenant_id: tenant, type: "supplier.advance_paid", status, payload: { supplier_id: supplier } }); return id }
+  const billRow = (supplier = "sup_1", id = "pur_0123456789abcdef01234567:invoiced") => { rows().set(id, { event_id: id, tenant_id: "ten_1", type: "purchase.invoiced", status: "applied", payload: { supplier_id: supplier } }); return id }
+  it("builds events ERP accepts: bank by default, exact amounts, no unknown fields", () => {
+    const a: any = buildAdvanceEvent(eventIdFor("supplier.advance_paid", "ten_1", actor, "key-12345678"), { date: "2026-12-10", supplier_id: "sup_1", supplier_name: "Gulf", amount: "10.250", reference: "R-1" })
+    expect(a).toMatchObject({ type: "supplier.advance_paid", amount: 10.25, paid_from: "bank", reference: "R-1" })
+    expect(erpContractViolation(a)).toBeNull()
+    expect(erpContractViolation({ ...a, paid_from: "card" })).toMatch(/paid_from/)
+    expect(erpContractViolation({ ...a, amount: 0 })).toMatch(/amount/)
+    expect(erpContractViolation({ ...a, currency: "BHD" })).toMatch(/unknown field/)
+    expect(() => buildAdvanceEvent("sadv_0123456789abcdef01234567:paid", { date: "2026-12-10", supplier_id: "sup_1", amount: "1.2345" })).toThrow()
+    const al: any = buildAllocationEvent(eventIdFor("supplier.advance_allocated", "ten_1", actor, "key-12345678"), { date: "2026-12-10", advance_event_id: "sadv_0123456789abcdef01234567:paid", purchase_event_id: "pur_0123456789abcdef01234567:invoiced", amount: "4.000" })
+    expect(al).toMatchObject({ type: "supplier.advance_allocated", amount: 4 })
+    expect(erpContractViolation(al)).toBeNull()
+    expect(erpContractViolation({ ...al, advance_event_id: "x" })).toMatch(/advance_event_id/)
+    expect(erpContractViolation({ ...al, supplier_id: "s" })).toMatch(/unknown field/)
+  })
+  it("advances on a bill follow the ERP contract: 1 to 20, each once, positive exact amounts", () => {
+    const base = { date: "2026-12-10", supplier_id: "sup_1", bill_no: "B-1", lines: [{ sku: "A", qty: "1", price: "2" }] }
+    const adv = "sadv_0123456789abcdef01234567:paid"
+    const ev: any = buildInvoiceEvent("pur_0123456789abcdef01234567:invoiced", { ...base, advances: [{ advance_event_id: adv, amount: "1.500" }] })
+    expect(ev.advances).toEqual([{ advance_event_id: adv, amount: 1.5 }])
+    expect(erpContractViolation(ev)).toBeNull()
+    expect(buildInvoiceEvent("pur_0123456789abcdef01234567:invoiced", base).advances).toBeUndefined()
+    expect(erpContractViolation({ ...ev, advances: [] })).toMatch(/advances/)
+    expect(erpContractViolation({ ...ev, advances: [ev.advances[0], ev.advances[0]] })).toMatch(/duplicate/)
+    expect(erpContractViolation({ ...ev, advances: [{ advance_event_id: adv, amount: 1, note: "x" }] })).toMatch(/advances/)
+    expect(erpContractViolation({ ...ev, advances: Array.from({ length: 21 }, (_, i) => ({ advance_event_id: `sadv_${String(i).padStart(10, "0")}`, amount: 1 })) })).toMatch(/advances/)
+  })
+  it("an allocation waits for its advance and its bill, and refuses foreign, failed, wrong-type and other-supplier ones", async () => {
+    const adv = advRow(), bill = billRow()
+    const r: any = await recordPurchasing(ctx("key-aaaaaaaa"), "supplier.advance_allocated", { date: "2026-12-11", advance_event_id: adv, purchase_event_id: bill, amount: "2.000" }, {})
+    expect(r).toMatchObject({ type: "supplier.advance_allocated", waits_for: [adv, bill], amount: "2.000" })
+    const run = (a: string, b: string, key: string) => recordPurchasing(ctx(key), "supplier.advance_allocated", { date: "2026-12-11", advance_event_id: a, purchase_event_id: b, amount: "1" }, {})
+    await expect(run(bill, bill, "key-bbbbbbbb")).rejects.toMatchObject({ details: { reason: "advance_not_found" } })
+    await expect(run(advRow("sup_1", "applied", "ten_2", "sadv_ffffffffffffffffffffffff:paid"), bill, "key-cccccccc")).rejects.toMatchObject({ details: { reason: "advance_not_found" } })
+    await expect(run(advRow("sup_1", "failed_permanent", "ten_1", "sadv_eeeeeeeeeeeeeeeeeeeeeeee:paid"), bill, "key-dddddddd")).rejects.toMatchObject({ details: { reason: "advance_failed" } })
+    await expect(run(adv, adv, "key-eeeeeeee")).rejects.toMatchObject({ details: { reason: "bill_not_found" } })
+    await expect(run(adv, billRow("sup_2", "pur_aaaaaaaaaaaaaaaaaaaaaaaa:invoiced"), "key-ffffffff")).rejects.toMatchObject({ details: { reason: "advance_supplier_mismatch" } })
+  })
+  it("a bill that names advances waits for them and refuses an advance of another supplier", async () => {
+    const adv = advRow()
+    const bill = { date: "2026-12-11", bill_no: "B-9", lines: [{ sku: "A", qty: "1", price: "2" }], advances: [{ advance_event_id: adv, amount: "1" }] }
+    const r: any = await recordPurchasing(ctx("key-aaaaaaaa"), "purchase.invoiced", { ...bill, supplier_id: "sup_1" }, {})
+    expect(r.waits_for).toEqual([adv])
+    await expect(recordPurchasing(ctx("key-bbbbbbbb"), "purchase.invoiced", { ...bill, supplier_id: "sup_2", bill_no: "B-10" }, {})).rejects.toMatchObject({ details: { reason: "advance_supplier_mismatch" } })
+    await expect(recordPurchasing(ctx("key-cccccccc"), "purchase.invoiced", { ...bill, supplier_id: "sup_1", bill_no: "B-11", advances: [{ advance_event_id: "sadv_9999999999999999:paid", amount: "1" }] }, {})).rejects.toMatchObject({ details: { reason: "advance_not_found" } })
+  })
+  it("status rows summarise them", () => {
+    expect(shapeRow({ event_id: "e", type: "supplier.advance_paid", status: "applied", payload: { date: "2026-12-10", supplier_id: "s", amount: 2, paid_from: "cash" } })).toMatchObject({ supplier_id: "s", amount: "2.000", paid_from: "cash" })
+    expect(shapeRow({ event_id: "e", type: "supplier.advance_allocated", status: "failed_permanent", last_error_reason: "advance_not_available", payload: { amount: 1, advance_event_id: "a", purchase_event_id: "b" } })).toMatchObject({ amount: "1.000", state: "failed", failure_reason: "advance_not_available" })
+  })
+})
+
 describe("capabilities", () => {
   it("are manager-level purchasing writes that an AI assistant can only propose", () => {
-    for (const n of ["finance.purchases.suppliers.upsert", "finance.purchases.return", "finance.purchases.refund"]) {
+    for (const n of ["finance.purchases.suppliers.upsert", "finance.purchases.return", "finance.purchases.refund", "finance.purchases.advance", "finance.purchases.advance_allocate"]) {
       expect(getCapability(n)).toMatchObject({ action: "write", scope: "orders:write", permission: "purchasing.manage", tenantScoped: true, humanApproval: true })
     }
   })

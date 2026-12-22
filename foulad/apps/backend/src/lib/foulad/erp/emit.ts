@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
@@ -426,13 +427,27 @@ export async function emitPaymentReversed(c: any, reversalRecordId: string, corr
  * payout.settled: a PSP paid its net into the bank. Core has no settlement source yet (no provider settlement report or
  * webhook is ingested), so nothing calls this; it is the enqueue point for the day that source exists.
  */
-export async function emitPayoutSettled(c: any, tenantId: string, s: { provider: string; reference: string; amount: unknown; settled_at: string | Date }, actor: ErpActor = { type: "system", id: null, correlation_id: null }, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+export async function emitPayoutSettled(c: any, tenantId: string, s: { provider: string; reference: string; amount: unknown; settled_at: string | Date; gross?: unknown; fee_total?: unknown; adjustment?: unknown }, actor: ErpActor = { type: "system", id: null, correlation_id: null }, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
   const gate = await erpEligible(c, tenantId, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   await ensureErpBusiness(c, tenantId)
-  const built = buildSettledEvent(s, { timeZone: gate.tenant.timezone })
-  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built, "payout.settled", `${s.provider}_${s.reference}`, actor, env)
+  const extended = s.gross !== undefined || s.fee_total !== undefined || s.adjustment !== undefined
+  const built = extended ? buildSettledWithDetail(s, { timeZone: gate.tenant.timezone }) : buildSettledEvent(s, { timeZone: gate.tenant.timezone })
+  // gross / fee_total / adjustment are an unconfirmed ERP wire (contracts issue 39): validated, never enqueued until ERP accepts them.
+  if (extended) return { status: "skipped", reason: built.ok ? HELD_SETTLEMENT_WIRE : "unbuildable" }
+  return enqueueBuilt(c, { tenantId, tenant: gate.tenant }, built as any, "payout.settled", `${s.provider}_${s.reference}`, actor, env)
+}
+
+/**
+ * chargeback.resolved (won | lost | reversed): HELD. ERP has not confirmed the type (contracts issue 39), so nothing is enqueued; the
+ * only figures it may ever carry are operator-entered from the provider's dispute file. No caller exists.
+ */
+export async function emitChargebackResolved(c: any, tenantId: string, _d: Parameters<typeof buildChargebackResolvedEvent>[0], _actor?: ErpActor, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
+  if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
+  const gate = await erpEligible(c, tenantId, env)
+  if (!gate.ok) return { status: "skipped", reason: gate.reason }
+  return { status: "skipped", reason: HELD_SETTLEMENT_WIRE }
 }
 
 /** chargeback.opened: a provider took a disputed payment back. Core does not record disputes yet (the CrediMax DISPUTED status is read, never stored): the enqueue point for when it does. */
