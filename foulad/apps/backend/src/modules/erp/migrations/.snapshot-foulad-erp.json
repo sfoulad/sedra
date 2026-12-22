@@ -1957,7 +1957,12 @@
             "purchase.returned",
             "purchase.refunded",
             "tax.registration_upserted",
-            "payment.reversed"
+            "payment.reversed",
+            "inventory.adjusted",
+            "inventory.counted",
+            "inventory.transferred",
+            "inventory.written_off",
+            "inventory.reversed"
           ],
           "mappedType": "enum"
         },

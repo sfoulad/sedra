@@ -3,6 +3,7 @@ import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
+import { lineTaxTreatment, lineTaxViolation, type LineTaxTreatment } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
 /**
@@ -76,7 +77,9 @@ export type ErpPspProvider = (typeof ERP_PSP_PROVIDERS)[number]
 export type ErpProvider = ErpPspProvider | "cash" | "bank_transfer" | "other"
 
 /** `list_price` (optional): the net unit price before any discount, at least `price`. Sent only where a promotion or discount applied; absent means the discount is not recorded, never "no discount" (sedra-erp#58). */
-export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number }
+export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number
+  /** Only with SEDRA_ERP_LINE_TAX_CLASS and only together: the original tax treatment of the line from its persisted tax lines (line-tax-treatment.ts). */
+  tax_class?: LineTaxTreatment["tax_class"]; rate?: string }
 export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
@@ -157,7 +160,7 @@ export const lineSku = (i: any) => String(i.variant_sku || i.variant_id || i.id)
  * the quantity does not give the line's net amount, the last unit carries the difference as a second line of the same
  * sku (a few fils at most), so the invoice net equals Core's. Delivery is a line of the service item DELIVERY_SKU.
  */
-export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatRegistered: boolean }): Built<InvoicedEvent, InvoicedCore> {
+export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatRegistered: boolean; lineTaxClass?: boolean }): Built<InvoicedEvent, InvoicedCore> {
   const cur = String(order.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
   const items: any[] = (order.items ?? []).filter((i: any) => num(i.quantity) > 0)
@@ -178,7 +181,8 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
     const sku = lineSku(i)
     const residue = roundMoney(lineNet - price * qty, cur)
     const list = itemDiscount > 0 ? roundMoney(num(i.subtotal) / qty, cur) : undefined
-    const withList = (p: number): AdapterLine => (list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p })
+    const treatment = opts.lineTaxClass ? lineTaxTreatment(i.tax_lines) : null
+    const withList = (p: number): AdapterLine => ({ ...(list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p }), ...(treatment ?? {}) })
     if (residue !== 0 && Number.isInteger(qty) && qty >= 2 && price + residue >= 0) {
       lines.push({ ...withList(price), qty: qty - 1 }, { ...withList(roundMoney(price + residue, cur)), qty: 1 })
     } else {
@@ -187,15 +191,20 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   }
   let shippingNet = 0
   let shippingTax = 0
+  // Delivery net per tax treatment (one group, hence one line, unless the flag is on and the methods were taxed differently).
+  const deliveryGroups = new Map<string, { net: number; treatment: LineTaxTreatment | null }>()
   for (const m of order.shipping_methods ?? []) {
     const gross = m.subtotal !== undefined && m.subtotal !== null ? num(m.subtotal) : num(m.amount)
     const net1 = roundMoney(gross - num(m.discount_subtotal), cur)
     if (!Number.isFinite(net1) || net1 < 0) return { ok: false, reason: "invalid_amount" }
     shippingNet += net1
     shippingTax += num(m.tax_total)
+    const treatment = opts.lineTaxClass ? lineTaxTreatment(m.tax_lines) : null
+    const key = treatment ? `${treatment.tax_class}|${treatment.rate}` : ""
+    deliveryGroups.set(key, { net: (deliveryGroups.get(key)?.net ?? 0) + net1, treatment })
   }
   shippingNet = roundMoney(shippingNet, cur)
-  if (shippingNet > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: shippingNet })
+  if (shippingNet > 0) for (const g of deliveryGroups.values()) if (roundMoney(g.net, cur) > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: roundMoney(g.net, cur), ...(g.treatment ?? {}) })
   const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
   const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
   const shippingTaxR = roundMoney(shippingTax, cur)
@@ -541,7 +550,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -579,6 +588,54 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "expense.reversed": ["type", "event_id", "date", "original_event_id", "reason"],
   // Dated tri-state registration (issue 39; ERP erp-tax-registration.md). Not emitted until activation: see registration-event.ts.
   "tax.registration_upserted": REGISTRATION_EVENT_FIELDS,
+  // Inventory movements (ERP inventory_events.py ALLOWED; docs/core-contracts/erp-inventory-movements.md). Held, never delivered, until the ERP says it is deployed.
+  "inventory.adjusted": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse", "unit_cost"],
+  "inventory.counted": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse", "unit_cost"],
+  "inventory.written_off": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse"],
+  "inventory.reversed": ["type", "event_id", "source_ref", "original_event_id", "effective_at", "reason"],
+}
+
+/** ERP's inventory reason sets per event type (inventory_events.py REASONS); a reversal's reason is a free lower case code. */
+export const ERP_INVENTORY_REASONS = {
+  "inventory.adjusted": ["correction", "found", "lost", "theft", "sample", "other"],
+  "inventory.counted": ["cycle_count", "full_count", "opening"],
+  "inventory.written_off": ["damaged", "expired", "other"],
+} as const
+const INVENTORY_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"]
+const RECEIVED_RE = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+
+/** inventory_events.validate, mirrored: the first violated rule as `field: reason`, or null. */
+function inventoryContractViolation(ev: any): string | null {
+  const t = ev.type as string
+  if (typeof ev.source_ref !== "string" || !SHORT_RE.test(ev.source_ref)) return "source_ref: invalid"
+  const m = typeof ev.effective_at === "string" ? RECEIVED_RE.exec(ev.effective_at) : null
+  if (!m || Number.isNaN(Date.parse(m[1])) || Number(m[2] ?? 0) > 23 || Number(m[3] ?? 0) > 59 || Number(m[4] ?? 0) > 59) return "effective_at: ISO date or date and time expected"
+  const code = (v: unknown, allowed?: readonly string[]) => typeof v === "string" && /^[a-z][a-z0-9_]{1,39}$/.test(v) && (!allowed || allowed.includes(v))
+  if (t === "inventory.reversed") {
+    if (typeof ev.original_event_id !== "string" || !ID_RE.test(ev.original_event_id)) return "original_event_id: invalid"
+    if (ev.original_event_id === ev.event_id) return "original_event_id: a reversal cannot reverse itself"
+    return code(ev.reason) ? null : "reason: lower case code of 2 to 40 characters"
+  }
+  if (typeof ev.sku !== "string" || ev.sku.length < 1 || ev.sku.length > 64 || /[\u0000-\u001f]/.test(ev.sku)) return "sku: invalid"
+  if (!code(ev.reason, ERP_INVENTORY_REASONS[t as keyof typeof ERP_INVENTORY_REASONS])) return "reason: not allowed for this event type"
+  if (ev.warehouse != null && (typeof ev.warehouse !== "string" || ev.warehouse.length < 1 || ev.warehouse.length > 140 || /[\u0000-\u001f]/.test(ev.warehouse))) return "warehouse: invalid"
+  const q = ev.quantity
+  if (typeof q !== "number" && typeof q !== "string") return "quantity: number expected"
+  const n = Number(q)
+  if (typeof q === "string" && !/^-?\d+(\.\d+)?$/.test(q)) return "quantity: not a number"
+  if (!Number.isFinite(n) || Math.abs(n) > 1e6) return "quantity: out of range"
+  if (Math.abs(Math.round(n * 1000) - n * 1000) > 1e-6) return "quantity: at most 3 decimal places"
+  if (n === 0 && t !== "inventory.counted") return "quantity: must not be zero"
+  if (n < 0 && t !== "inventory.adjusted") return "quantity: must not be negative"
+  if (ev.unit_cost != null) {
+    const c = ev.unit_cost
+    if (typeof c !== "number" && typeof c !== "string") return "unit_cost: number expected"
+    const u = Number(c)
+    if (!Number.isFinite(u) || u <= 0 || u > 1e9) return "unit_cost: out of range"
+    if (Math.abs(Math.round(u * 1e6) - u * 1e6) > 1e-3) return "unit_cost: at most 6 decimal places"
+    if (t === "inventory.adjusted" && n < 0) return "unit_cost: only for an increase"
+  }
+  return null
 }
 
 /** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
@@ -601,6 +658,7 @@ export function erpContractViolation(ev: any): string | null {
   const money = (v: unknown, zero = false) => typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) && v <= 1e9 && Math.abs(Math.round(v * 1000) - v * 1000) < 1e-6
   const dateOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
   if (t === "tax.registration_upserted") return registrationContractViolation(ev)
+  if (INVENTORY_TYPES.includes(t)) return inventoryContractViolation(ev)
   const lifecycleOrder = ["order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "payment.captured", "order.invoiced", "chargeback.opened", "opening.receivable"]
   if (lifecycleOrder.includes(t) && (typeof ev.order_id !== "string" || !ID_RE.test(ev.order_id))) return "order_id: invalid"
   const DATELESS = ["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set", "tax.registration_upserted"]
@@ -612,15 +670,17 @@ export function erpContractViolation(ev: any): string | null {
     if (ev.customer_name != null && (typeof ev.customer_name !== "string" || ev.customer_name.length > 140)) return "customer_name: invalid"
     return null
   }
-  const skuLines = (withPrice: boolean) => {
+  const skuLines = (withPrice: boolean, taxFields = false) => {
     if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 200) return "lines: 1 to 200 lines"
     const seen = new Set<string>()
     for (const [i, l] of ev.lines.entries()) {
-      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price"] : ["sku", "qty"]).includes(k))
+      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price", ...(taxFields ? ["tax_class", "rate"] : [])] : ["sku", "qty"]).includes(k))
       if (!l || extra.length || typeof l.sku !== "string" || l.sku.length < 1 || l.sku.length > 64) return `lines[${i}]: invalid`
       if (!money(l.qty) || l.qty > 1e6) return `lines[${i}].qty: invalid`
       if (withPrice && !money(l.price, true)) return `lines[${i}].price: invalid`
       if (withPrice && l.list_price !== undefined && (!money(l.list_price, true) || l.list_price < l.price)) return `lines[${i}].list_price: invalid`
+      const tax = taxFields ? lineTaxViolation(l, `lines[${i}]`) : null
+      if (tax) return tax
       if (!withPrice) {
         if (seen.has(l.sku)) return "lines: duplicate sku"
         seen.add(l.sku)
@@ -641,7 +701,7 @@ export function erpContractViolation(ev: any): string | null {
     return null
   }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.invoiced": return party() ?? skuLines(true, true) ?? planViolation(ev.payment_plan, ev.date)
     case "order.returned": return skuLines(false)
     case "order.cancelled": return null
     case "payment.captured":
@@ -711,6 +771,7 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.event_id.length > 90) return "event_id: at most 90 characters for a purchase return"
       if (ev.reason != null && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
       return skuLines(false)
+    case "inventory.adjusted": case "inventory.counted": case "inventory.written_off": case "inventory.reversed": return inventoryContractViolation(ev)   // handled above; kept for exhaustiveness
     case "purchase.refunded":
       if (typeof ev.purchase_return_event_id !== "string" || !ID_RE.test(ev.purchase_return_event_id)) return "purchase_return_event_id: invalid"
       if (ev.paid_to !== undefined && !["bank", "cash"].includes(ev.paid_to)) return "paid_to: bank or cash"

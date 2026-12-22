@@ -8,6 +8,7 @@ import {
 import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
+import { LINE_TAX_ORDER_FIELDS_EXTRA, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
@@ -113,13 +114,14 @@ function fallbackId(type: string, sourceId: string) {
 /** order.invoiced for an order placed or completed (ERP facts: customer, items and delivery item first). */
 export async function emitOrderInvoiced(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
-  const order = await orderOf(c, orderId)
+  const lineTaxClass = lineTaxClassEnabled(env)
+  const order = await orderOf(c, orderId, lineTaxClass ? [...ORDER_FIELDS, ...LINE_TAX_ORDER_FIELDS_EXTRA] : ORDER_FIELDS)
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return g
   // An invoice is the first fact of a ledger it requests: the books start at the order itself, so this order is inside them.
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
-  const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: vatRegistrationOf(g.tenant).registered })
+  const built = buildInvoicedEvent(order, { timeZone: g.tenant.timezone, vatRegistered: vatRegistrationOf(g.tenant).registered, lineTaxClass })
   if (pre) return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { preLedger: true })
   // An order with an item of another business (marketplace) cannot be posted to one ledger: kept as a dead letter with the
   // reason, never touching the vendor's outbox (ensureOrderMaster would otherwise emit the vendor's items for the vendor).

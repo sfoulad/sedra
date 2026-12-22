@@ -98,7 +98,7 @@ defineCapability({
     const c = ctx.container
     await TenantScope.assertStockLocation(c, ctx.tenantId!, input.location_id)
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
-    const { data } = await query.graph({ entity: "variant", fields: ["id", "product_id", "inventory_items.inventory_item_id"], filters: { id: input.variant_id } })
+    const { data } = await query.graph({ entity: "variant", fields: ["id", "sku", "product_id", "inventory_items.inventory_item_id"], filters: { id: input.variant_id } })
     const v = data[0]
     if (!v) throw new FouladError("not_found", "Variant not found in this business")
     await assertScopedProduct(ctx, v.product_id)
@@ -113,7 +113,7 @@ defineCapability({
       if (lvl) await updateInventoryLevelsWorkflow(c).run({ input: { updates: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
       else await createInventoryLevelsWorkflow(c).run({ input: { inventory_levels: [{ inventory_item_id: itemId, location_id: input.location_id, stocked_quantity: target }] } })
       // Inventory movement ledger (SEDRA_ERP_INVENTORY_EMITTER, default off): recorded under the same inventory-item lock as the write; never fails the change.
-      await safely(c, "inventory.levels.set", () => recordAdjustment(c, { tenantId: ctx.tenantId!, variantId: input.variant_id, inventoryItemId: itemId, locationId: input.location_id, before: current, after: target, key: ctx.idempotencyKey ?? `set:${crypto.randomUUID()}`, actor: movementActor(ctx.actor), note: input.note }))
+      await safely(c, "inventory.levels.set", () => recordAdjustment(c, { tenantId: ctx.tenantId!, variantId: input.variant_id, sku: v.sku ?? null, inventoryItemId: itemId, locationId: input.location_id, before: current, after: target, key: ctx.idempotencyKey ?? `set:${crypto.randomUUID()}`, actor: movementActor(ctx.actor), note: input.note }))
       return { variant_id: input.variant_id, location_id: input.location_id, previous: current, stocked_quantity: target }
     }
     // Flag off: exactly the previous code path (no lock, no extra reads).
