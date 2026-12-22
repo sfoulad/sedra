@@ -95,13 +95,44 @@ contracts issue 39. Each `order.invoiced` line MAY carry two more optional field
 ```
 
 - `tax_class`: `standard`, `zero` or `exempt`. `rate`: percent decimal string, 2 places (`/^\d+\.\d{2}$/`). `standard` needs a rate above
-  `0.00`; `zero` and `exempt` need `0.00` (Core's contract mirror refuses anything else before sending).
+  `0.00`; `zero` and `exempt` need `0.00`. The ERP accepts exactly `10.00` for `standard` (`tax_treatment_mismatch` otherwise): Core's
+  contract mirror refuses anything else before sending, and an order taxed at another standard rate is held (below).
 - Source: the order's PERSISTED Medusa tax lines for that line (what the customer was actually charged), never current product data.
   Total rate of the tax lines above 0 gives `standard` with that rate; tax lines present with every rate 0 give `exempt` when a tax
   line's code, name or description says "exempt" (case-insensitive), otherwise `zero`. A line with NO persisted tax line (a business
   that is not VAT registered, or a line Core added no tax to) carries neither field: Core never states a class it did not apply.
 - Both lines of a rounding-residue split of one sku carry the same class. The delivery line (`SEDRA-DELIVERY`) follows the shipping
-  tax lines; delivery methods taxed differently become one delivery line per treatment (the net still adds up).
+  tax lines of the methods that carry a charge: ONE delivery line per invoice with the summed shipping net when they share one
+  treatment (a free method adds nothing and decides nothing).
+- `prices_include_tax: false` travels on the invoice whenever a line states its class. Line prices are always NET of VAT (Medusa's
+  `subtotal` after discounts, whatever the region or price list says), so the flag pins the ERP to exclusive pricing whatever the
+  business preference is. Core does not use the ERP gross-price mode.
+
+#### Holds (Core keeps the invoice, nothing is sent)
+
+An invoice Core knows the ERP would refuse for good is kept as a `held` outbox row with a reason (no event body, never a dead letter,
+never retried) and a person decides. Its payment and credit-note rows wait behind it. Core never invents a VAT figure, never guesses
+one class for a group that has several, and never rewrites a rate. Only with `SEDRA_ERP_LINE_TAX_CLASS` on.
+
+| Held reason | When | Why (ERP) |
+| --- | --- | --- |
+| `held_mixed_delivery_tax` | the shipping methods with a charge carry different treatments, or a classed one beside one with none | ERP `_one_class_per_sku`: one sku, one class (`line_tax_class_conflict`). Distinct delivery skus are not used: every refund and credit basis in Core posts delivery under `SEDRA-DELIVERY`, and a new sku would need its own master data and refund mapping |
+| `held_sku_tax_conflict` | one item sku on several lines with different (or missing) treatments | same rule |
+| `held_unsupported_tax_rate` | a line is standard-rated at a persisted rate other than `10.00` | ERP accepts only 10.00 as the standard rate (`tax_treatment_mismatch`) |
+| `held_total_drift` | every line states a class and the total the ERP computes (net prices, VAT 10.00 percent of the standard nets rounded once) differs from what the customer was charged | a fil of difference leaves a receipt unallocated or makes a full refund exceed the ERP invoice total (`refund_exceeds_invoice`). Seen only on tax-inclusive prices (the net of a line is an irrational share of the gross); exclusive prices never drift |
+
+The accepted standard rate is an ERP capability mirror (`ERP_ACCEPTED_STANDARD_RATE` in `erp/line-tax-treatment.ts`), used only to
+hold. The rate on the wire is always the one persisted on the order by the Sedra VAT provider (`modules/tax-sedra`, `lib/foulad/vat.ts`),
+never a constant. When the ERP accepts more standard rates, change that one constant. Holds are released by a person (there is no
+automatic release: the same event id would carry the same figures).
+
+Permanent answers: a 422 with `tax_treatment_mismatch`, `line_tax_incomplete`, `line_tax_class_conflict`, `cancel_amount_incomplete`,
+`cancel_amount_invalid`, `credit_note_open` or `refund_credit_note_required` is permanent: the row is dead-lettered at once with reason
+`http_422:<error>:<code>`, never retried (every 422 is, with its code kept; the list is `ERP_TAX_TREATMENT_PERMANENT_CODES`).
+
+Refund basis: Core's refundable basis (per-line rounding of net and tax) can sit a few fils either side of the ERP invoice total, on
+exclusive and inclusive orders alike. A refund above the basis is refused in Core as `invalid_amount`; a refund of the full charge can
+therefore be refused when the basis is below it. Not changed here (reported to the owner).
 - ERP is asked to post a line with the given class regardless of the item master, to check the rate against its template (mismatch:
   422 `tax_treatment_mismatch`, no invoice), and to credit each refunded line with the class of the ORIGINAL invoice line. The
   `tax_lines[].rate` of a refund (below) always equals the `rate` the invoice line carried (`0.00` for zero and exempt).

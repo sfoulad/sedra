@@ -213,6 +213,16 @@ export const registrationHoldReason = (code: string) => `${ERP_REGISTRATION_HOLD
 export const isRegistrationHoldReason = (reason: unknown): reason is string => typeof reason === "string" && reason.startsWith(ERP_REGISTRATION_HOLD_PREFIX)
 export const registrationHoldCodeOf = (reason: string) => reason.slice(ERP_REGISTRATION_HOLD_PREFIX.length)
 
+/**
+ * Codes the ERP answers with 422 for a tax-treatment or credit-note state that a retry cannot change (sedra-erp #122; contract:
+ * docs/contracts/erp-gateway.md, Per-line tax treatment and Amount-aware cancellation). classifyResponse already reads every 422 as
+ * permanent and keeps the code, so none of them is retried or held for a replay; this list names them for tests and for the audit
+ * trail, and nothing branches on it.
+ */
+export const ERP_TAX_TREATMENT_PERMANENT_CODES = [
+  "tax_treatment_mismatch", "line_tax_incomplete", "line_tax_class_conflict", "cancel_amount_incomplete", "cancel_amount_invalid", "credit_note_open", "refund_credit_note_required",
+] as const
+
 /** The dead-letter reason of a permanent refusal: ERP's machine code is appended when it sent one. */
 export const permanentReason = (outcome: { reason: string; code?: string }) => (outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)
 
