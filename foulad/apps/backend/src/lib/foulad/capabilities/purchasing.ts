@@ -19,11 +19,11 @@ const Line = z.object({ sku: z.string().max(64), qty: Money, price: Money }).str
 defineCapability({
   name: "finance.purchases.invoice",
   title: "Record a supplier bill",
-  description: "Records a supplier bill (purchase invoice) in the business's accounting ledger: bill date (YYYY-MM-DD), supplier_id (and optional supplier_name, which creates the supplier in the ledger the first time), the supplier's bill_no, and 1 to 200 lines of { sku, qty, price } (price per unit, decimal strings, BHD 3 decimals; every sku must already exist as an item in accounting). vat (default true) applies the 10% Bahrain input VAT. Needs an active accounting (ERP) connection: otherwise 409 erp_not_active and nothing is recorded; input accounting would refuse is 422. A second bill with the same supplier_id and bill_no is refused with 409 duplicate_bill unless the earlier one failed. Returns the event_id to pay the bill against (finance.purchases.pay) and finance.purchases.status shows when accounting applied it. AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  description: "Records a supplier bill (purchase invoice) in the business's accounting ledger: bill date (YYYY-MM-DD), supplier_id (and optional supplier_name, which creates the supplier in the ledger the first time), the supplier's bill_no, and 1 to 200 lines of { sku, qty, price } (price per unit, decimal strings, BHD 3 decimals; every sku must already exist as an item in accounting). vat (default true) applies the 10% Bahrain input VAT. Needs an active accounting (ERP) connection: otherwise 409 erp_not_active and nothing is recorded; input accounting would refuse is 422. A second bill with the same supplier_id and bill_no is refused with 409 duplicate_bill unless the earlier one failed. Optional advances (1 to 20 of { advance_event_id, amount } from finance.purchases.advance, each once, same supplier) are applied to the bill once accounting posts it, all or nothing. Returns the event_id to pay the bill against (finance.purchases.pay) and finance.purchases.status shows when accounting applied it. AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   planFeature: "purchasing", action: "write", scope: "orders:write", minRole: "viewer",
   permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
-  input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), bill_no: z.string().max(64), vat: z.boolean().optional(), lines: z.array(Line).max(200) }).strict(),
+  input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), bill_no: z.string().max(64), vat: z.boolean().optional(), lines: z.array(Line).max(200), advances: z.array(z.object({ advance_event_id: EventId, amount: Money }).strict()).min(1).max(20).optional() }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "purchase.invoiced", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "purchase.invoiced", i),
 })
@@ -82,6 +82,30 @@ defineCapability({
 })
 
 defineCapability({
+  name: "finance.purchases.advance",
+  title: "Record a supplier advance",
+  description: "Records money paid to a supplier on account, before or without a bill: payment date (YYYY-MM-DD), supplier_id (and optional supplier_name), amount (decimal string, BHD 3 decimals), paid_from (bank, default, or cash) and an optional reference. Accounting holds it as an unapplied supplier advance (Dr Creditors, Cr bank or cash) until it is applied to a bill with finance.purchases.advance_allocate or the advances of finance.purchases.invoice. Needs an active accounting (ERP) connection (409 erp_not_active otherwise); input accounting would refuse is 422. Returns the event_id to allocate against. AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), amount: Money, paid_from: z.enum(["bank", "cash"]).optional(), reference: z.string().max(140).optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "supplier.advance_paid", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "supplier.advance_paid", i),
+})
+
+defineCapability({
+  name: "finance.purchases.advance_allocate",
+  title: "Apply a supplier advance to a bill",
+  description: "Applies part or all of an unapplied supplier advance (finance.purchases.advance) to a supplier bill (finance.purchases.invoice) of the same supplier: date (YYYY-MM-DD), advance_event_id, purchase_event_id and amount (decimal string, BHD 3 decimals). Both must belong to this business and not be failed (404 advance_not_found or bill_not_found, 409 advance_failed or bill_failed, 409 advance_supplier_mismatch). Accounting refuses an amount above what is unapplied or above the bill's outstanding when it applies the event (it then shows as failed with a reason code such as advance_not_available or allocation_exceeds_bill). Needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ date: Dt, advance_event_id: EventId, purchase_event_id: EventId, amount: Money }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "supplier.advance_allocated", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "supplier.advance_allocated", i),
+})
+
+defineCapability({
   name: "finance.bank.clear",
   title: "Mark bank items cleared",
   description: "Marks payments as cleared by the bank on a statement date (YYYY-MM-DD): items are 1 to 200 distinct event ids of this business's recorded payments, deposits, refunds, payouts, expenses or supplier payments (for example the event_id returned by finance.purchases.pay). Only the clearance date changes in accounting; no amounts. Items must exist in this business or the call is 422; needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
@@ -96,7 +120,7 @@ defineCapability({
 defineCapability({
   name: "finance.purchases.status",
   title: "Purchasing and bank clearing status",
-  description: "What was sent to accounting for supplier bills, supplier payments and bank clearances, newest first: each event's state (pending, applied with its accounting document, or failed with a reason code), what it waits for and a short summary. Filter by event_id, type (purchase.invoiced, purchase.paid, purchase.returned, purchase.refunded, supplier.upserted, bank.cleared) and state. verify=true also asks accounting whether each event has its document (read-only). Without an active accounting connection it returns available=false with reason erp_not_active and no events. Beta.",
+  description: "What was sent to accounting for supplier bills, supplier payments and bank clearances, newest first: each event's state (pending, applied with its accounting document, or failed with a reason code), what it waits for and a short summary. Filter by event_id, type (purchase.invoiced, purchase.paid, purchase.returned, purchase.refunded, supplier.advance_paid, supplier.advance_allocated, supplier.upserted, bank.cleared) and state. verify=true also asks accounting whether each event has its document (read-only). Without an active accounting connection it returns available=false with reason erp_not_active and no events. Beta.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
   input: z.object({
     event_id: EventId.optional(), type: z.enum(PURCHASING_EVENT_TYPES).optional(), state: z.enum(["pending", "applied", "failed"]).optional(),
