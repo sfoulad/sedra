@@ -359,7 +359,7 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
  * receipt only: no credit note, no VAT change, the order value is unchanged (ERP is asked to reverse the receipt and make the
  * invoice outstanding again). It waits only for the receipt event it reverses (depends_on = [original_event_id]; the invoice precedes the receipt), never for a credit note.
  * Same gates as payment.refunded (SEDRA_ERP_SYNC and a test business); idempotent on the event id of the reversal record.
- * Reservations (bookings) have no invoice: their reversals are not ledger facts and are skipped.
+ * A reservation's reversal is planned with its booking lifecycle (booking-emit.ts), held until ERP confirms the mapping.
  */
 export async function emitPaymentReversed(c: any, reversalRecordId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
@@ -369,6 +369,8 @@ export async function emitPaymentReversed(c: any, reversalRecordId: string, corr
       where r.id = ? and r.kind = 'reversal' and r.deleted_at is null limit 1`, [reversalRecordId])
   const rec = rows[0]
   if (!rec) return { status: "skipped", reason: "not_a_reversal" }
+  // A booking reversal is a ledger fact too (held until ERP confirms the booking mapping): the booking lifecycle emitter plans it.
+  if (rec.target_type === "booking") return (await require("./booking-emit").emitBookingFinancials(c, rec.target_id, correlationId, env))[0] ?? { status: "skipped", reason: "no_order" }
   if (rec.target_type !== "order" || !rec.medusa_payment_id) return { status: "skipped", reason: "no_order" }
   const order = await orderOf(c, rec.target_id, ["id", "sales_channel_id", "created_at"])
   const g = await gateFor(c, order, env)

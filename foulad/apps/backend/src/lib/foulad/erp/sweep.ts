@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type ReconcileResult } from "./client"
+import { emitBookingFinancials } from "./booking-emit"
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded, emitPaymentReversed, notAReversalRefund } from "./emit"
 import { seedMasterData } from "./master"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
@@ -38,12 +39,12 @@ export const INVOICE_TOLERANCE = 0.002
 export const AMOUNT_TOLERANCE = 0.0005
 export const RECONCILE_MAX_REQUEUES = 3
 
-export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; reversals: number; errors: number; seeded: number; requested: number }
+export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; reversals: number; bookingFinancials: number; errors: number; seeded: number; requested: number }
 
 type Q = { sql: string; args: any[] }
 
 /** Source facts without an outbox row, per kind. `since` bounds the lookback; every query is scoped to the tenant. */
-function queries(tenantId: string, since: Date, limit: number, booksStart: Date | null = null): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds" | "reversals", Q> {
+function queries(tenantId: string, since: Date, limit: number, booksStart: Date | null = null): Record<"invoices" | "payments" | "bookingPayments" | "bookingFinancials" | "cancellations" | "returns" | "refunds" | "reversals", Q> {
   // An unbuilt dead letter (no ERP event in its payload) does not count as a row: the emitter heals it when the fact can be built now.
   const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr} and x.payload->>'event_id' is not null)`
   // One event per capture (the first under the original id): a payment is missing facts while it has more captures than real outbox rows.
@@ -73,6 +74,15 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
               join foulad_booking b on b.payment_collection_id = p.payment_collection_id and b.deleted_at is null and b.tenant_id = ?
              where p.deleted_at is null and p.captured_at is not null and p.captured_at >= ? and ${noRow(`'pay_' || p.id || ':deposit'`)}
              order by p.captured_at asc limit ?`,
+      args: [tenantId, since, limit],
+    },
+    // A completed, cancelled or no-show booking with money or a fee and no booking lifecycle row (held or otherwise) yet. Cancelled with nothing paid, or completed, free of charge, owes nothing.
+    bookingFinancials: {
+      sql: `select b.id from foulad_booking b
+             where b.tenant_id = ? and b.deleted_at is null and b.status in ('completed', 'cancelled', 'no_show') and b.updated_at >= ?
+               and (b.status in ('completed', 'no_show') or b.paid_amount > 0) and b.price > 0
+               and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.source_id = b.id and x.type in ('order.invoiced', 'order.cancelled') and x.payload->>'event_id' is not null)
+             order by b.updated_at desc limit ?`,
       args: [tenantId, since, limit],
     },
     cancellations: {
@@ -109,7 +119,7 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
 
 export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv; now?: Date; lookbackDays?: number; batch?: number; skipMaster?: boolean } = {}): Promise<SweepSummary> {
   const env = opts.env ?? process.env
-  const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, reversals: 0, errors: 0, seeded: 0, requested: 0 }
+  const out: SweepSummary = { businesses: 0, invoices: 0, payments: 0, cancellations: 0, returns: 0, refunds: 0, reversals: 0, bookingFinancials: 0, errors: 0, seeded: 0, requested: 0 }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
   // No backfill: the sweep never creates a ledger (lazy provisioning). `requested` stays 0 (kept for the summary shape).
   const now = opts.now ?? new Date()
@@ -138,6 +148,7 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
     }
     await run("invoices", (r) => emitOrderInvoiced(c, r.id, corr, env), "invoices")
     await run("payments", (r) => emitPaymentCaptured(c, r.id, corr, env), "payments")
+    await run("bookingFinancials", (r) => emitBookingFinancials(c, r.id, corr, env), "bookingFinancials")
     await run("bookingPayments", (r) => emitPaymentCaptured(c, r.id, corr, env), "payments")
     await run("cancellations", (r) => emitOrderCancelled(c, r.id, corr, env), "cancellations")
     await run("returns", (r) => emitOrderReturned(c, r.order_id, r.id, corr, env), "returns")
