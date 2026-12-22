@@ -551,7 +551,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -584,6 +584,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
   "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
   "opening.receivable": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  // sedra-erp docs/core-contracts/erp-accounting-setup.md (opening balances) and erp-tax-registration.md (VAT payments); validated by opening_rules.py and events.py.
+  "opening.payable": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "amount", "due_date"],
+  "opening.balance": ["type", "event_id", "date", "lines"],
+  "vat.payment_recorded": ["type", "event_id", "date", "direction", "amount", "period_start", "period_end", "return_reference", "paid_from", "reference"],
   "cost_center.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "asset.acquired": ["type", "event_id", "date", "name", "category", "cost", "salvage_value", "useful_life_months", "paid_from", "cost_center"],
   "budget.set": ["type", "event_id", "category", "year", "amount", "cost_center"],
@@ -858,6 +862,39 @@ export function erpContractViolation(ev: any): string | null {
     case "vat.period_closed":
       if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
       return typeof ev.return_reference === "string" && SHORT_RE.test(ev.return_reference) ? null : "return_reference: invalid"
+    case "vat.payment_recorded":
+      if (!["pay", "refund"].includes(ev.direction)) return "direction: pay or refund"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (!money(ev.amount)) return "amount: invalid"
+      if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
+      if (typeof ev.return_reference !== "string" || !SHORT_RE.test(ev.return_reference)) return "return_reference: invalid"
+      return ev.reference === undefined || (typeof ev.reference === "string" && ev.reference.length >= 1 && ev.reference.length <= 140 && !/[\u0000-\u001f]/.test(ev.reference)) ? null : "reference: invalid"
+    case "opening.payable":
+      if (typeof ev.supplier_id !== "string" || !SHORT_RE.test(ev.supplier_id)) return "supplier_id: invalid"
+      if (ev.supplier_name !== undefined && (typeof ev.supplier_name !== "string" || ev.supplier_name.trim().length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
+      if (typeof ev.bill_no !== "string" || !SHORT_RE.test(ev.bill_no)) return "bill_no: invalid"
+      if (ev.due_date !== undefined && (!dateOk(ev.due_date) || ev.due_date < ev.date)) return "due_date: ISO date, not before the opening date"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "opening.balance": {
+      if (!Array.isArray(ev.lines) || ev.lines.length < 2 || ev.lines.length > 50) return "lines: 2 to 50 lines"
+      let assets = 0, equity = 0
+      const seen = new Set<string>()
+      for (const [i, l] of ev.lines.entries()) {
+        const extra = Object.keys(l ?? {}).filter((k) => !["kind", "amount", "bank_account_code", "equity_account"].includes(k))
+        if (!l || extra.length || !["bank", "cash", "equity"].includes(l.kind)) return `lines[${i}]: invalid`
+        if (!money(l.amount)) return `lines[${i}].amount: invalid`
+        if (l.bank_account_code !== undefined && (l.kind !== "bank" || typeof l.bank_account_code !== "string" || !SHORT_RE.test(l.bank_account_code))) return `lines[${i}].bank_account_code: invalid`
+        if (l.equity_account !== undefined && (l.kind !== "equity" || !["opening_balance_equity", "capital", "retained_earnings"].includes(l.equity_account))) return `lines[${i}].equity_account: invalid`
+        const key = `${l.kind}:${l.bank_account_code ?? l.equity_account ?? ""}`
+        if (seen.has(key)) return `lines[${i}]: the same ${l.kind} line twice`
+        seen.add(key)
+        const thousandths = Math.round(l.amount * 1000)
+        if (l.kind === "equity") equity += thousandths
+        else assets += thousandths
+      }
+      if (!assets || !equity) return "lines: at least one bank or cash line and one equity line"
+      return assets === equity ? null : "lines: bank and cash must equal equity"
+    }
     case "profile.updated":
       return ev.profile && typeof ev.profile === "object" && Number.isInteger(ev.profile.version) ? null : "profile: invalid"
   }
