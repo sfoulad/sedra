@@ -17,7 +17,7 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "supplier.advance_paid", "supplier.advance_allocated", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
@@ -26,6 +26,8 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "supplier.upserted": { prefix: "sup", suffix: "upserted" },
   "purchase.returned": { prefix: "pret", suffix: "returned" },
   "purchase.refunded": { prefix: "pref", suffix: "refunded" },
+  "supplier.advance_paid": { prefix: "sadv", suffix: "paid" },
+  "supplier.advance_allocated": { prefix: "sadva", suffix: "allocated" },
   "bank.cleared": { prefix: "bnk", suffix: "cleared" },
   "department.upserted": { prefix: "dept", suffix: "upserted" },
   "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
@@ -40,7 +42,11 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
 export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
 
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
-export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[] }
+export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[]; advances?: { advance_event_id: string; amount: string | number }[] }
+/** advances: supplier advances (finance.purchases.advance) applied to the bill once ERP posts it; 1 to 20, each advance once. */
+export type AdvanceUse = { advance_event_id: string; amount: string | number }
+export type AdvanceInput = { date: string; supplier_id: string; supplier_name?: string; amount: string | number; paid_from?: "bank" | "cash"; reference?: string }
+export type AllocationInput = { date: string; advance_event_id: string; purchase_event_id: string; amount: string | number }
 export type PaymentInput = { date: string; purchase_event_id: string; amount: string | number; paid_from?: "bank" | "cash" }
 /** A field left out keeps what accounting already holds; null clears it. */
 export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string | null; vat_number?: string | null; commercial_registration?: string | null; email?: string | null; phone?: string | null; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } | null }
@@ -100,6 +106,7 @@ export function buildInvoiceEvent(eventId: string, i: InvoiceInput) {
   return check({
     type: "purchase.invoiced", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
     bill_no: i.bill_no, lines, vat: i.vat ?? true,
+    ...(i.advances !== undefined ? { advances: (Array.isArray(i.advances) ? i.advances : []).map((a, n) => ({ advance_event_id: String(a?.advance_event_id ?? ""), amount: decimalOf(a?.amount, `advances[${n}].amount`) })) } : {}),
   })
 }
 
@@ -124,6 +131,17 @@ export function buildReturnEvent(eventId: string, i: ReturnInput) {
 
 export function buildRefundEvent(eventId: string, i: RefundInput) {
   return check({ type: "purchase.refunded", event_id: eventId, date: i.date, purchase_return_event_id: i.purchase_return_event_id, amount: decimalOf(i.amount, "amount"), paid_to: i.paid_to ?? "bank" })
+}
+
+export function buildAdvanceEvent(eventId: string, i: AdvanceInput) {
+  return check({
+    type: "supplier.advance_paid", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
+    amount: decimalOf(i.amount, "amount"), paid_from: i.paid_from ?? "bank", ...(i.reference ? { reference: i.reference } : {}),
+  })
+}
+
+export function buildAllocationEvent(eventId: string, i: AllocationInput) {
+  return check({ type: "supplier.advance_allocated", event_id: eventId, date: i.date, advance_event_id: i.advance_event_id, purchase_event_id: i.purchase_event_id, amount: decimalOf(i.amount, "amount") })
 }
 
 export function buildClearEvent(eventId: string, i: ClearInput) {
@@ -210,6 +228,10 @@ async function ownEvent(c: any, tenantId: string, eventId: unknown, type: string
   return row
 }
 
+const advanceMismatch = (advance: string, bill: string) => new FouladError("conflict", "That advance was paid to a different supplier than the bill", { reason: "advance_supplier_mismatch", advance_event_id: advance, purchase_event_id: bill })
+/** An advance is applied to a bill of the same supplier (ERP refuses advance_supplier_mismatch); checked from the two source events when both carry their supplier. */
+const sameSupplier = (advance: any, bill: any) => advance.payload?.supplier_id && bill.payload?.supplier_id && advance.payload.supplier_id !== bill.payload.supplier_id
+
 /** Every item must be this business's own payment or journal event (never another business's id). */
 async function checkClearable(c: any, tenantId: string, items: unknown, exceptEventId: string) {
   const ids = Array.isArray(items) ? items.filter((x): x is string => typeof x === "string") : []
@@ -275,7 +297,24 @@ export async function closedPeriodOverlapping(c: any, tenantId: string, start: s
 type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
-  if (kind === "purchase.invoiced") return { type: kind, event: buildInvoiceEvent(eventId, input), dependsOn: [] }
+  if (kind === "purchase.invoiced") {
+    const ev: any = buildInvoiceEvent(eventId, input)
+    const dep: string[] = []
+    for (const a of ev.advances ?? []) {
+      const adv = await ownEvent(ctx.container, ctx.tenantId!, a.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
+      if (adv.payload?.supplier_id && adv.payload.supplier_id !== ev.supplier_id) throw advanceMismatch(adv.event_id, eventId)
+      dep.push(adv.event_id)
+    }
+    return { type: kind, event: ev, dependsOn: dep }
+  }
+  if (kind === "supplier.advance_paid") return { type: kind, event: buildAdvanceEvent(eventId, input), dependsOn: [] }
+  if (kind === "supplier.advance_allocated") {
+    const ev = buildAllocationEvent(eventId, input)
+    const adv = await ownEvent(ctx.container, ctx.tenantId!, input.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
+    const bill = await ownEvent(ctx.container, ctx.tenantId!, input.purchase_event_id, "purchase.invoiced", "bill_not_found", "bill_failed", "supplier bill")
+    if (sameSupplier(adv, bill)) throw advanceMismatch(adv.event_id, bill.event_id)
+    return { type: kind, event: ev, dependsOn: [adv.event_id, bill.event_id] }
+  }
   if (kind === "purchase.paid") {
     const ev = buildPaymentEvent(eventId, input)
     const bill = await billOf(ctx.container, ctx.tenantId!, input.purchase_event_id)
@@ -412,10 +451,12 @@ const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : null)
 
 function summaryOf(row: any) {
   const p = row.payload ?? {}
-  if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null }
+  if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null, ...(Array.isArray(p.advances) ? { advances: p.advances.length } : {}) }
   if (row.type === "supplier.upserted") return { supplier_id: p.supplier_id ?? null, version: p.version ?? null, name_en: p.name_en ?? null }
   if (row.type === "purchase.returned") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, reason: p.reason ?? null }
   if (row.type === "purchase.refunded") return { date: p.date ?? null, purchase_return_event_id: p.purchase_return_event_id ?? null, amount: moneyStr(p.amount), paid_to: p.paid_to ?? null }
+  if (row.type === "supplier.advance_paid") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
+  if (row.type === "supplier.advance_allocated") return { date: p.date ?? null, advance_event_id: p.advance_event_id ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount) }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
   if (row.type === "department.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
   if (row.type === "cost_center.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }

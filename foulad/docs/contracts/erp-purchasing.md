@@ -97,7 +97,7 @@ Example: `GET .../finance/bank-clearances/clearable?limit=2`
 4. No `due_date` (ERP uses the bill date) and no payment terms. Blocked: ERP #81 (payment terms, ageing) is an open draft and `purchase.invoiced` carries no `due_date` on ERP main.
 5. Only stock or item lines: every line needs an existing item `sku` (`product.upserted`); there are no non-stock, service or free-text expense lines.
 6. `bill_no` uniqueness per supplier is not enforced by ERP's contract; Core refuses a live duplicate (`duplicate_bill`) before enqueueing, so ERP itself would still accept one sent by another path.
-7. (Credit note and refund done in Core: `finance.purchases.return` emits `purchase.returned`, `finance.purchases.refund` emits `purchase.refunded`.) Still open: bill cancellation or amendment. Purchase orders, goods receipts and supplier advances exist in ERP but are not built in Core (not in the offered entitlement; owner decision).
+7. (Credit note and refund done in Core: `finance.purchases.return` emits `purchase.returned`, `finance.purchases.refund` emits `purchase.refunded`.) Still open: bill cancellation or amendment. Supplier advances are done in Core (see Supplier advances below). Purchase orders and goods receipts exist in ERP but are not built in Core (not in the offered entitlement; owner decision).
 8. `purchase.paid` has no bank account choice (default bank or cash accounts only), no payment reference and no multi-bill allocation; an overpayment is refused by ERP only when applied (dead letter, not 422 at Core, because Core keeps no balances).
 9. `bank.cleared` marks payments by event id only: there are no statement lines, amounts, bank account or statement balance in the event, so ERP cannot verify a clearance against a statement; an unknown item fails the whole event at apply time, and ERP-originated payment entries (feed ids) cannot be cleared.
 10. ERP has no list or get for these documents: the list comes from Core's outbox; `reconcile` only returns amount and outstanding.
@@ -111,6 +111,15 @@ All three are default-off behind the existing ERP eligibility gate (no binding o
 - `finance.purchases.return` (`POST .../finance/purchases/returns`): supplier credit note against a recorded bill, `purchase.returned` with SKU lines and a reason; `bill_not_found` 404, `bill_failed` 409.
 - `finance.purchases.refund` (`POST .../finance/purchases/refunds`): `purchase.refunded`, `paid_to` is `bank` or `cash`; `return_not_found` 404, `return_failed` 409.
 - `finance.purchases.status` `type` also accepts `supplier.upserted`, `purchase.returned`, `purchase.refunded`.
+
+## Supplier advances (Beta)
+
+Same gates as above (default-off ERP gate, `purchasing.manage`, AI only proposes). Wire contract: sedra-erp `docs/core-contracts/erp-purchasing-banking.md`.
+
+- `finance.purchases.advance` (`POST .../finance/purchases/advances`): `supplier.advance_paid` `{ date, supplier_id, supplier_name?, amount, paid_from (bank default | cash), reference? }`. ERP holds it as an unapplied supplier advance. Core sends no `purchase_order_event_id` (no purchase orders in Core).
+- `finance.purchases.advance_allocate` (`POST .../finance/purchases/advance-allocations`): `supplier.advance_allocated` `{ date, advance_event_id, purchase_event_id, amount }`; waits for the advance and the bill. Core refuses an advance or bill that is not this business's own (404 `advance_not_found` / `bill_not_found`), is a dead letter (409 `advance_failed` / `bill_failed`) or belongs to another supplier (409 `advance_supplier_mismatch`). Over-allocation (`advance_not_available`, `allocation_exceeds_bill`) is refused by ERP when applied, since Core keeps no balances.
+- `finance.purchases.invoice` accepts optional `advances` (1 to 20 of `{ advance_event_id, amount }`, each once): ERP applies them when it posts the bill, all or nothing; the bill waits for those advances.
+- `finance.purchases.status` `type` also accepts `supplier.advance_paid`, `supplier.advance_allocated`.
 
 Idempotency: a reused `Idempotency-Key` with different content is 409-class `idempotency_conflict` (the request hash is kept with the outbox row), the same content is a replay (`duplicate: true`). The routes need the `Idempotency-Key` header (400 without) and `purchasing.manage` (403 without).
 

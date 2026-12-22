@@ -1962,7 +1962,9 @@
             "inventory.counted",
             "inventory.transferred",
             "inventory.written_off",
-            "inventory.reversed"
+            "inventory.reversed",
+            "supplier.advance_paid",
+            "supplier.advance_allocated"
           ],
           "mappedType": "enum"
         },

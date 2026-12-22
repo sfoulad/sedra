@@ -437,6 +437,36 @@ medusaIntegrationTestRunner({
         expect(okRoute.data).toMatchObject({ type: "supplier.upserted", state: "pending" })
       })
 
+      it("supplier advances: an advance, its allocation to a bill and advances on a bill wait for what they name; foreign, failed and other-supplier ones are refused", async () => {
+        const adv: any = await A("finance.purchases.advance", { date: "2026-12-05", supplier_id: "sup_adv", supplier_name: "Advance Co", amount: "10.000", paid_from: "cash", reference: "ADV-1" })
+        expect(adv.ok).toBe(true)
+        expect(adv.data).toMatchObject({ type: "supplier.advance_paid", state: "pending", supplier_id: "sup_adv", amount: "10.000", paid_from: "cash" })
+        const billA: any = await A("finance.purchases.invoice", bill({ bill_no: "ADV-B1", supplier_id: "sup_adv", date: "2026-12-06" }))
+        const alloc: any = await A("finance.purchases.advance_allocate", { date: "2026-12-06", advance_event_id: adv.data.event_id, purchase_event_id: billA.data.event_id, amount: "4.000" })
+        expect(alloc.ok).toBe(true)
+        expect(alloc.data).toMatchObject({ type: "supplier.advance_allocated", state: "pending", amount: "4.000" })
+        expect([...alloc.data.waits_for].sort()).toEqual([adv.data.event_id, billA.data.event_id].sort())
+        const withAdv: any = await A("finance.purchases.invoice", bill({ bill_no: "ADV-B2", supplier_id: "sup_adv", date: "2026-12-07", advances: [{ advance_event_id: adv.data.event_id, amount: "1.500" }] }))
+        expect(withAdv.ok).toBe(true)
+        expect(withAdv.data.waits_for).toEqual([adv.data.event_id])
+        expect((await rows({ event_id: withAdv.data.event_id }))[0].payload.advances).toEqual([{ advance_event_id: adv.data.event_id, amount: 1.5 }])
+
+        // A bill of another supplier, a bill id used as an advance, another business's advance and a failed advance are refused; nothing is enqueued.
+        const other: any = await A("finance.purchases.invoice", bill({ bill_no: "ADV-B3", supplier_id: "sup_else", date: "2026-12-06" }))
+        const before = (await rows()).length
+        expect(((await A("finance.purchases.advance_allocate", { date: "2026-12-06", advance_event_id: adv.data.event_id, purchase_event_id: other.data.event_id, amount: "1" })) as any).error).toMatchObject({ details: { reason: "advance_supplier_mismatch" } })
+        expect(((await A("finance.purchases.advance_allocate", { date: "2026-12-06", advance_event_id: billA.data.event_id, purchase_event_id: billA.data.event_id, amount: "1" })) as any).error).toMatchObject({ details: { reason: "advance_not_found" } })
+        const foreign: any = await run(ownerB(), "finance.purchases.advance", { date: "2026-12-05", supplier_id: "sup_adv", amount: "2.000" }, { tenant: "pur-b" })
+        expect(((await A("finance.purchases.advance_allocate", { date: "2026-12-06", advance_event_id: foreign.data.event_id, purchase_event_id: billA.data.event_id, amount: "1" })) as any).error).toMatchObject({ details: { reason: "advance_not_found" } })
+        await erp().updateErpOutboxEvents({ id: (await rows({ event_id: adv.data.event_id }))[0].id, status: "failed_permanent", last_error_reason: "http_422" })
+        expect(((await A("finance.purchases.advance_allocate", { date: "2026-12-06", advance_event_id: adv.data.event_id, purchase_event_id: billA.data.event_id, amount: "1" })) as any).error).toMatchObject({ details: { reason: "advance_failed" } })
+        expect(await rows()).toHaveLength(before + 1) // only the other business's advance
+        // Viewers are refused; a business without an active ERP binding gets 409 erp_not_active.
+        const input = { date: "2026-12-05", supplier_id: "sup_adv", amount: "1.000" }
+        expect(((await run(viewer(), "finance.purchases.advance", input, { tenant: "pur-a" })) as any).error.code).toMatch(/forbidden/)
+        expect(((await run(ownerReal(), "finance.purchases.advance", input, { tenant: "pur-real" })) as any).error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active" } })
+      })
+
       it("clearable items: dead letters are listed as not clearable, filters, paging, viewers and a business without ERP", async () => {
         const base = [["pay_it_clr_p1:captured", "2026-12-01"], ["pay_it_clr_p2:captured", "2026-12-02"], ["pay_it_clr_p3:captured", "2026-12-03"]]
         for (const [id, date] of base) await seed(t.A.tenant.id, "payment.captured", id, { order_id: "order_it_1", date, amount: 1, provider: "tap" })
