@@ -1,7 +1,10 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
-import { issueSession } from "../../src/lib/foulad/app-auth"
+import { startActAs } from "../../src/lib/foulad/act-as"
+import { withRequestContext } from "../../src/lib/foulad/authz"
+import { appActor, issueSession, refreshSession, detectReuse } from "../../src/lib/foulad/app-auth"
+import { endActAsGrantsForSessions } from "../../src/lib/foulad/act-as-end"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
@@ -239,7 +242,9 @@ medusaIntegrationTestRunner({
       describe("sign-out, recent sign-in, downloads", () => {
         const reasonOf = (r: any) => r.data?.error?.details?.reason ?? r.data?.details?.reason
         // Grants are created directly: POST /admin/act-as is rate limited per IP (20 a minute) and this spec has to stay under it.
-        const mk = async (userId: string, tenantId: string) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).createActAsGrants({ user_id: userId, tenant_id: tenantId, reason: "Edit the website for the owner", role: "manager", expires_at: new Date(Date.now() + 30 * 60_000) }))
+        const sidOf = (token: string) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sid as string
+        // A grant is bound to the session it started from: default is the administrator's own test session.
+        const mk = async (userId: string, tenantId: string, sessionId: string | null = userId === ctx.adminId ? sidOf(ctx.tok_admin) : userId === ctx.admin2Id ? sidOf(ctx.tok_admin2) : null) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).createActAsGrants({ user_id: userId, tenant_id: tenantId, session_id: sessionId, reason: "Edit the website for the owner", role: "manager", expires_at: new Date(Date.now() + 30 * 60_000) }))
         const grantRow = async (id: string) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listActAsGrants({ id }))[0]
 
         it("signing out ends the administrator's grants: a new sign-in cannot pick the grant up again", async () => {
@@ -287,6 +292,148 @@ medusaIntegrationTestRunner({
           expect(r.status).toBe(403)
           expect(reasonOf(r)).toBe("recent_auth_required")
           expect(await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listActAsGrants({ user_id: ctx.adminId })).toHaveLength(0)
+        })
+
+        const endRows = async (gid: string) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "platform.act_as.end" })).filter((x: any) => x.result_summary?.grant_id === gid)
+
+        it("a grant is bound to its session: another live session of the same administrator, or a grant with no session on record, is act_as_invalid", async () => {
+          const g = await mk(ctx.adminId, ctx.a.id)
+          const t2 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const other = await category(t2, ctx.a.id, { [ACT]: g.id })
+          expect(other.status).toBe(403)
+          expect(reasonOf(other)).toBe("act_as_invalid")
+          expect((await category(ctx.tok_admin, ctx.a.id, { [ACT]: g.id })).status).toBe(200)
+          const legacy = await mk(ctx.adminId, ctx.a.id, null)
+          expect(reasonOf(await category(ctx.tok_admin, ctx.a.id, { [ACT]: legacy.id }))).toBe("act_as_invalid")
+        })
+
+        it("refresh-token reuse ends the grants of that session; the same grant is refused from a second live session", async () => {
+          const s1 = await issueSession(getContainer(), ctx.adminId, "email")
+          const s2 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const g = await mk(ctx.adminId, ctx.a.id, sidOf(s1.access_token))
+          expect((await category(s1.access_token, ctx.a.id, { [ACT]: g.id })).status).toBe(200)
+          await refreshSession(getContainer(), s1.refresh_token)
+          expect(await detectReuse(getContainer(), s1.refresh_token)).toBe(true)
+          expect(await grantRow(g.id)).toMatchObject({ end_reason: "session_revoked", ended_by: ctx.adminId })
+          expect(reasonOf(await category(s2, ctx.a.id, { [ACT]: g.id }))).toBe("act_as_ended")
+          expect(await endRows(g.id)).toHaveLength(1)
+        })
+
+        it("revoking a non-current own session, and sign-out everywhere keeping the current one, end the grants of the revoked sessions", async () => {
+          const s1 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const s2 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const g1 = await mk(ctx.adminId, ctx.a.id, sidOf(s1))
+          expect((await api.delete(`/sedra/app/me/sessions/${sidOf(s1)}`, H(s2))).status).toBe(200)
+          expect(await grantRow(g1.id)).toMatchObject({ end_reason: "session_revoked" })
+          expect(reasonOf(await category(s2, ctx.a.id, { [ACT]: g1.id }))).toBe("act_as_ended")
+
+          const s3 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const g3 = await mk(ctx.adminId, ctx.a.id, sidOf(s3))
+          expect((await api.post("/sedra/app/me/sessions/revoke-all", {}, H(s2))).status).toBe(200) // keeps s2
+          expect(await grantRow(g3.id)).toMatchObject({ end_reason: "session_revoked" })
+          expect(reasonOf(await category(s2, ctx.a.id, { [ACT]: g3.id }))).toBe("act_as_ended")
+        })
+
+        it("ending is idempotent and audited once, also when two paths race", async () => {
+          const g = await mk(ctx.adminId, ctx.a.id)
+          const sid = sidOf(ctx.tok_admin)
+          const results = await Promise.all([endActAsGrantsForSessions(getContainer(), [sid], ctx.adminId), endActAsGrantsForSessions(getContainer(), [sid], ctx.adminId)])
+          expect(results.reduce((a, b) => a + b, 0)).toBe(1)
+          expect(await endActAsGrantsForSessions(getContainer(), [sid], ctx.adminId)).toBe(0)
+          expect(await endRows(g.id)).toHaveLength(1)
+          // The administrator's own end of an already ended grant changes and audits nothing.
+          const again = await api.post(`/sedra/app/admin/act-as/${g.id}/end`, {}, H(ctx.tok_admin))
+          expect(again.status).toBe(200)
+          expect(again.data.ended).toBe(false)
+          expect(await endRows(g.id)).toHaveLength(1)
+        })
+
+        it("starting from another session ends the grant bound to the old one and starts a fresh grant here", async () => {
+          const s1 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const s2 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          // Called directly: POST /admin/act-as is rate limited per IP and this spec stays under it.
+          const begin = async (tok: string) => startActAs(getContainer(), withRequestContext((await appActor(getContainer(), `Bearer ${tok}`)).actor, {}, {}, { platform: true }), { tenant_id: ctx.a.id, reason: "Edit the website for the owner", session_id: sidOf(tok) })
+          const g1 = await begin(s1)
+          expect((await begin(s1)).already).toBe(true)
+          const g2 = await begin(s2)
+          expect(g2.already).toBe(false)
+          expect(g2.grant.id).not.toBe(g1.grant.id)
+          expect(await grantRow(g1.grant.id)).toMatchObject({ end_reason: "ended" })
+          expect((await category(s2, ctx.a.id, { [ACT]: g2.grant.id })).status).toBe(200)
+          expect(reasonOf(await category(s1, ctx.a.id, { [ACT]: g2.grant.id }))).toBe("act_as_invalid")
+        })
+
+        it("the administrator's session revoke surfaces a failure to end grants (503, audited, grant left open) and a retry finishes it", async () => {
+          const gov: any = getContainer().resolve(AGENT_GOVERNANCE_MODULE)
+          const g = await mk(ctx.adminId, ctx.a.id)
+          const real = gov.createAuditLogs.bind(gov)
+          let failed = false
+          const spy = jest.spyOn(gov, "createAuditLogs").mockImplementation(async (row: any) => {
+            if (!failed && row?.capability === "platform.act_as.end") { failed = true; throw Object.assign(new Error("audit store down"), { code: "XX000" }) }
+            return real(row)
+          })
+          const r = await api.post(`/sedra/app/admin/users/${ctx.adminId}/sessions/revoke`, {}, H(ctx.tok_admin2))
+          spy.mockRestore()
+          expect(r.status).toBe(503)
+          expect(reasonOf(r)).toBe("session_cleanup_incomplete")
+          expect(JSON.stringify(r.data)).not.toContain("audit store down")
+          expect((await grantRow(g.id)).ended_at).toBeNull() // reopened: not ended without its audit row
+          const retry = await api.post(`/sedra/app/admin/users/${ctx.adminId}/sessions/revoke`, {}, H(ctx.tok_admin2))
+          expect(retry.status).toBe(200)
+          expect(retry.data.act_as_grants_ended).toBe(1)
+          expect(await grantRow(g.id)).toMatchObject({ end_reason: "sessions_revoked", ended_by: ctx.admin2Id })
+          expect(await endRows(g.id)).toHaveLength(1)
+        })
+
+        describe("financial downloads and exports are refused while acting (owner decision 2026-12-22)", () => {
+          const denied = async (r: any, kind?: string) => {
+            expect(r.status).toBe(403)
+            expect(reasonOf(r)).toBe("act_as_financial_download")
+            if (kind) {
+              const rows = (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "act_as.download_denied", actor_id: ctx.adminId })).filter((x: any) => x.input_redacted?.kind === kind)
+              expect(rows.length).toBeGreaterThanOrEqual(1)
+              expect(rows[0]).toMatchObject({ tenant_id: ctx.a.id, channel: "act_as", action_class: "sensitive" })
+            }
+          }
+          const base = "/sedra/app/businesses/act-shop-a"
+
+          it("quotation PDF, invoice PDF, expense receipt and payment receipt: refused before anything is read or issued, audited, and the same grant still works for a non-financial read", async () => {
+            {
+              const g = await mk(ctx.adminId, ctx.a.id)
+              const h = H(ctx.tok_admin, { [ACT]: g.id })
+              await denied(await api.get(`${base}/finance/quotations/q_1/pdf?language=en`, h), "quotation_pdf")
+              await denied(await api.get(`${base}/finance/invoices/inv_1/document?language=ar`, h), "invoice_pdf")
+              await denied(await api.get(`${base}/finance/expenses/exp_1/attachment`, h), "expense_receipt")
+              await denied(await api.get(`${base}/payments/records/pay_1/attachment`, h), "payment_receipt")
+              // The ids do not exist: a route that had reached the ledger or the stores would answer 404/409, never this 403, so nothing was read or issued (the registry guard test also pins the check before the producer call).
+              // Positive control: the refusal is about the document, not the grant.
+              expect((await api.get(`${base}/website`, h)).status).toBe(200)
+            }
+          })
+
+          it("party-level and ledger reports are refused on the route and the capability; aggregate reports are not; machine-readable exports through invoke too", async () => {
+            const g = await mk(ctx.adminId, ctx.a.id)
+            const h = H(ctx.tok_admin, { [ACT]: g.id })
+            for (const rep of ["general_ledger", "customer_statement", "supplier_statement", "receivables", "payables", "bank_reconciliation"]) await denied(await api.get(`${base}/finance/reports/${rep}?period=this_month`, h))
+            const agg = await api.get(`${base}/finance/reports/profit_and_loss?period=this_month`, h)
+            expect(reasonOf(agg)).not.toBe("act_as_financial_download")
+            for (const [cap, input] of [["finance.quotations.pdf", { id: "q_1" }], ["finance.invoices.document_link", { id: "inv_1" }], ["finance.erp_report", { report: "general_ledger" }], ["finance.bank.reconciliation_movements", {}]] as const) {
+              const r = await api.post("/sedra/app/invoke/" + cap, { tenant: ctx.a.id, input }, h)
+              expect([cap, r.status, reasonOf(r)]).toEqual([cap, 403, "act_as_financial_download"])
+            }
+            // The denied capability attempts are audited by the pipeline with the grant.
+            const rows = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "finance.quotations.pdf", actor_id: ctx.adminId, status: "denied" })
+            expect(rows).toHaveLength(1)
+            expect(rows[0].result_summary?.act_as_grant ?? rows[0].channel).toBeTruthy()
+          })
+
+          it("the business's own owner and manager keep their access (the download key is manager by default)", async () => {
+            for (const tok of [ctx.tok_owner, ctx.tok_manager]) {
+              const r = await api.get(`${base}/finance/expenses/exp_1/attachment`, H(tok))
+              expect(reasonOf(r)).not.toBe("act_as_financial_download")
+              expect(reasonOf(r)).not.toBe("missing_permission")
+            }
+          })
         })
 
         it("a payment receipt cannot be downloaded while acting (payment keys are restricted)", async () => {

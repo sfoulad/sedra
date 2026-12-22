@@ -44,7 +44,13 @@ export async function endOpenActAsGrants(c: any, where: Where, endedBy: string, 
     return rows
   } catch (e: any) {
     try { c.resolve("logger")?.warn?.(`[sedra] ending act-as grants failed: ${sanitizedReason(e)}`) } catch { /* no logger */ }
-    if (opts.strict) throw e
+    if (opts.strict) {
+      // Strict callers retry: a grant must not stay ended without its audit row, so reopen what this call ended.
+      if (rows.length) {
+        try { await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update "foulad_act_as_grant" set "ended_at" = null, "ended_by" = null, "end_reason" = null where "id" in (${rows.map(() => "?").join(",")})`, rows.map((r) => r.id)) } catch { /* the retry still finds it ended and the log above names the failure */ }
+      }
+      throw e
+    }
     return rows
   }
 }

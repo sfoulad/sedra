@@ -58,10 +58,10 @@ export async function applyActAs(container: C, actor: Actor, headers: Record<str
   const [grant] = await container.resolve(AGENT_GOVERNANCE_MODULE).listActAsGrants({ id: grantId.trim().slice(0, 100) }, { take: 1 })
   // Unknown and someone else's grants answer the same (no oracle).
   if (!grant || grant.user_id !== actor.id) throw reject("act_as_invalid", "Unknown act-as grant")
-  if (!grant.session_id || !sessionId || grant.session_id !== sessionId) throw reject("act_as_invalid", "This act-as session belongs to another sign-in")
   const state = grantState(grant)
   if (state === "ended") throw reject("act_as_ended", "This act-as session was ended")
   if (state === "expired") throw reject("act_as_expired", "This act-as session expired")
+  if (!grant.session_id || !sessionId || grant.session_id !== sessionId) throw reject("act_as_invalid", "This act-as session belongs to another sign-in")
   const existing = actor.memberships?.[grant.tenant_id]
   const role: Role = existing && ROLE_RANK[existing] >= ROLE_RANK[ACT_AS_ROLE] ? existing : ACT_AS_ROLE
   // Only this business is opened; nothing else changes. Business level access: no vendor scope.

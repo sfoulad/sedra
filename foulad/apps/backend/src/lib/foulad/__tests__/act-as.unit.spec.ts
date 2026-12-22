@@ -36,6 +36,16 @@ describe("act as business", () => {
     expect(acting.platformAdmin).toBe(false)
   })
 
+  it("a grant is bound to the session it started from: another session, no session, or no session on record is act_as_invalid", async () => {
+    const h = { "x-sedra-act-as": "aag_1" }
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h, "aps_other"))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h, null))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ session_id: null })), admin(), h, SID))).toBe("act_as_invalid")
+    // State is reported first for the person's own grant.
+    expect(await reasonOf(applyActAs(containerWith(grant({ ended_at: new Date() })), admin(), h, "aps_other"))).toBe("act_as_ended")
+  })
+
   it("keeps a higher existing role", async () => {
     const acting = await applyActAs(containerWith(grant()), admin({ memberships: { ten_a: "owner" } }), { "x-sedra-act-as": "aag_1" }, SID)
     expect(acting.memberships.ten_a).toBe("owner")
