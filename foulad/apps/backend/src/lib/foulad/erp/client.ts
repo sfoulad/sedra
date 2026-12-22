@@ -254,7 +254,8 @@ export function classifyResponse(status: number, body: any, retryAfterMs?: numbe
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
-  const code = status === 422 && m?.error === "rejected" && typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
+  // The machine `code` is kept whatever the `error` word is (ERP answers refund_enrichment_incomplete, reversal_invalid, reversal_not_authorized as error "invalid").
+  const code = typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
   return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
 
