@@ -6,6 +6,7 @@ import { featureEnabled } from "../feature-flags"
 import { ERP_NOT_READY, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
+import { HELD_CANCEL_AMOUNT, cancelAmountViolation } from "./cancel-correction"
 import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
 
@@ -145,8 +146,6 @@ export type EnqueueInput = {
   meta?: Record<string, unknown> | null
   /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
   heldRow?: string
-  /** Record the fact as `skipped` with this reason, the exact ERP event kept in `meta.held_event` for release once ERP confirms its wire fields (amount-aware cancellation). */
-  skipHold?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -181,14 +180,13 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
-  if (input.skipHold && input.event) return skipHeld(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
   const late = input.event ? await filedPeriodOf(c, input.tenantId, input.type, input.event) : null
   if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
-  const violation = input.event ? erpContractViolation(input.event) : null
+  const violation = input.event ? (input.hold === HELD_CANCEL_AMOUNT ? heldCancelAmountViolation(input.event) : erpContractViolation(input.event)) : null
   const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.heldRow ? null : input.failure ?? "unbuildable"
   const failed = !!failure
   const held = !failed && input.heldRow ? safeReason(input.heldRow) : null
@@ -237,24 +235,17 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
   return { status: "created", row }
 }
 
-/** Held, not failed: status `skipped`, the hold reason, the exact ERP event kept in meta for release once ERP confirms its fields. */
-async function skipHeld(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
-  let row: any
-  try {
-    row = await svc(c).createErpOutboxEvents({
-      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
-      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.skipHold },
-      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.skipHold, depends_on: input.dependsOn ?? [],
-      meta: { held: input.skipHold, held_event: input.event },
-    })
-  } catch (e) {
-    const again = await findByEventId(c, input.eventId)
-    if (again) return { status: "exists", row: again }
-    throw e
-  }
-  await auditSkipped(c, row)
-  return { status: "created", row }
+/**
+ * The amount-aware cancellation held for the unconfirmed wire (cancel-correction.ts) is validated as it WILL be once ERP confirms
+ * credit_amount + tax_lines: the proposed rules for those fields, and the plain order.cancelled rules for everything else. The real
+ * mirror (erpContractViolation) still rejects the two fields while CANCEL_AMOUNT_WIRE_CONFIRMED is false, so the held row can neither
+ * be delivered nor released before confirmation. Any other event under this reason is validated as usual.
+ */
+export function heldCancelAmountViolation(ev: Record<string, unknown>): string | null {
+  if (ev.type !== "order.cancelled") return erpContractViolation(ev)
+  const { credit_amount, tax_lines, ...plain } = ev
+  if (credit_amount === undefined || tax_lines === undefined) return "credit_amount: held amount cancellation carries credit_amount and tax_lines"
+  return cancelAmountViolation(ev) ?? erpContractViolation(plain)
 }
 
 /** Event types that carry a posting date and so can fall inside a filed period (the dateless master and period events cannot). */

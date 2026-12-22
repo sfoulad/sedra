@@ -11,7 +11,7 @@
  *
  * The catalogue below is the ceiling. It lists only holds whose row carries the exact ERP event in `payload` (nothing here ever
  * writes a payload). Not listed, hence never releasable: wire_unconfirmed, erp_no_event_for_movement (no ERP event exists),
- * erp_amount_cancel_unconfirmed (its row keeps a stub payload and the event in meta), invoice_amended, invoice_unverified,
+ * invoice_amended, invoice_unverified,
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
 export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
@@ -24,6 +24,9 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
   // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key.
+  // Amount-aware cancellation (#389, cancel-correction.ts): the row is `held` with the exact order.cancelled (credit_amount + tax_lines) in its payload.
+  // Released only after the ERP confirms those fields (the release module refuses while CANCEL_AMOUNT_WIRE_CONFIRMED is false).
+  erp_amount_cancel_unconfirmed: ["order.cancelled"],
   erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]

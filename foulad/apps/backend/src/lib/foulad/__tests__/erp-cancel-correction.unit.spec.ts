@@ -1,6 +1,7 @@
 import { buildCancelledEvent, erpContractViolation } from "../erp/events"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation, remainingCancelCorrection } from "../erp/cancel-correction"
 import { refundTaxLines } from "../erp/external-refund-event"
+import { heldCancelAmountViolation } from "../erp/outbox"
 
 const D = "SEDRA-DELIVERY"
 // SYNTHETIC order (no provider data): widget 2 x net 5 + 10%, gadget 1 x net 5 + 10%, delivery net 1 + 10%: invoice 17.600 BHD.
@@ -94,5 +95,16 @@ describe("amount-aware cancellation (synthetic)", () => {
     expect(cancelAmountViolation({ ...ev, credit_amount: "13.201" })).toMatch(/sum to credit_amount/)
     expect(cancelAmountViolation({ ...ev, tax_lines: undefined })).toMatch(/come together/)
     expect(cancelAmountViolation({ ...ev, credit_amount: "0.000" })).toMatch(/positive/)
+  })
+
+  it("the held row is validated as it will be once confirmed (proposed rules + plain cancel rules), while the real mirror still refuses it", () => {
+    const c = run({ standaloneTaxLines: [refund("4.400")] }) as any
+    const ev = (buildCancelledEvent({ id: "order_01ABC", currency_code: "bhd" }, {}, c) as any).event
+    expect(heldCancelAmountViolation(ev)).toBeNull()
+    expect(erpContractViolation(ev)).toMatch(/credit_amount: unknown field/)   // so it can be neither delivered nor released before confirmation
+    expect(heldCancelAmountViolation({ ...ev, credit_amount: "13.201" })).toMatch(/sum to credit_amount/)
+    expect(heldCancelAmountViolation({ ...ev, tax_lines: undefined })).toMatch(/credit_amount/)
+    expect(heldCancelAmountViolation({ ...ev, date: "not-a-date" })).toMatch(/date/)
+    expect(heldCancelAmountViolation({ ...ev, lines: [] })).toMatch(/lines: unknown field/)
   })
 })

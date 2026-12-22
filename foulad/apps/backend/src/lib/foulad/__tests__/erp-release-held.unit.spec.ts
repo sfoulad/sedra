@@ -191,7 +191,7 @@ describe("B2 releasable false and no guessing", () => {
     expect(snapshot(w)).toBe(before)
   })
 
-  it("skipped rows (pre_ledger, reconciliation_required, closed_period, amount-cancel holds with meta.held_event) are never selected nor released", async () => {
+  it("skipped rows (pre_ledger, reconciliation_required, closed_period, legacy #389 amount-cancel stubs) are never selected nor released", async () => {
     const stub = (reason: string, meta: any) => ({ event_id: "inv_ord_syn_9:cancelled", tenant_id: T1, type: "order.cancelled", status: "skipped", last_error_reason: reason, payload: { event_id: "inv_ord_syn_9:cancelled", skipped: reason }, meta })
     for (const row of [stub("pre_ledger", { pre_ledger: true }), stub("reconciliation_required", {}), stub("closed_period", {}), stub(BOOKING, { held: BOOKING, held_event: { ...fx["order.cancelled"], event_id: "inv_ord_syn_9:cancelled" } })]) {
       const w = world([row])
@@ -202,6 +202,24 @@ describe("B2 releasable false and no guessing", () => {
       await refused(releaseHeldEvents(w.c, base({ eventIds: [row.event_id], digest: d.digest })), "release_set_changed")
       expect(w.rows[0].status).toBe("skipped")
     }
+  })
+})
+
+describe("amount-aware cancellation hold (erp_amount_cancel_unconfirmed)", () => {
+  const AMT = "erp_amount_cancel_unconfirmed"
+  const ev = { type: "order.cancelled", event_id: "ord_order_syn_9:cancelled", order_id: "order_syn_9", date: "2026-12-05", credit_amount: "13.200", tax_lines: [{ sku: "SYN-WIDGET", rate: "10.00", taxable_amount: "8.000", tax_amount: "0.800" }, { sku: "SYN-GADGET", rate: "10.00", taxable_amount: "4.000", tax_amount: "0.400" }] }
+  const row = () => ({ event_id: ev.event_id, tenant_id: T1, type: "order.cancelled", source_id: "order_syn_9", status: "held", last_error_reason: AMT, payload: ev, depends_on: ["ord_order_syn_9:invoiced"], meta: null })
+  it("stays held while the wire is unconfirmed: the real mirror rejects the fields, so release is refused even when allowlisted", async () => {
+    const w = world([row()])
+    const before = snapshot(w)
+    const d = await discover(w, { reasons: [AMT], env: envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${AMT}:order.cancelled` }) })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked).toEqual([{ event_id: ev.event_id, reason: AMT, detail: "cancel_amount_wire_unconfirmed" }])
+    expect(snapshot(w)).toBe(before)
+  })
+  it("is refused when the allowlist does not name the pair", async () => {
+    const w = world([row()])
+    await refused(discover(w, { reasons: [AMT], env: envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: undefined as any }) }), "release_allowlist_empty")
   })
 })
 
