@@ -42,9 +42,14 @@ export async function refundContextOf(c: any, tenantId: string, orderId: string,
         and (jsonb_exists(o.payload, 'invoice_ref') or jsonb_exists(o.payload, 'held'))`, [tenantId, orderId, excludeEventId])
   const priors: PriorCredit[] = []
   let priorUnsplit = false
+  let amountOnlyFils = 0
   for (const { payload } of refunds.rows) {
     if (!Array.isArray(payload?.tax_lines)) { priorUnsplit = true; continue }
-    if (payload.tax_lines.length === 0) { priorUnsplit = true; continue }   // an empty split credited nothing it can name
+    if (payload.tax_lines.length === 0) {   // an explicit empty split (invoice without tax data): only the amount is known
+      const a = exactFils(payload.amount)
+      if (a === null || a <= 0) priorUnsplit = true; else amountOnlyFils += a
+      continue
+    }
     for (const l of payload.tax_lines) {
       const net = exactFils(l?.taxable_amount), tax = exactFils(l?.tax_amount)
       if (net === null || tax === null || typeof l?.sku !== "string" || typeof l?.rate !== "string") { priorUnsplit = true; continue }
@@ -54,7 +59,7 @@ export async function refundContextOf(c: any, tenantId: string, orderId: string,
   const others = await pg(c).raw(
     `select type, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and event_id <> ? and type in ('order.returned', 'order.cancelled') and status not in ('failed_permanent', 'skipped')`, [tenantId, orderId, excludeEventId])
   return {
-    priors, priorUnsplit,
+    priors, priorUnsplit, amountOnlyFils,
     returns: others.rows.filter((r: any) => r.type === "order.returned").map((r: any) => (r.payload?.lines ?? []).map((l: any) => ({ sku: String(l.sku), qty: Number(l.qty) }))),
     cancelled: others.rows.some((r: any) => r.type === "order.cancelled"),
   }

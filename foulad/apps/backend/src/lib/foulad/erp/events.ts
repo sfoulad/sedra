@@ -425,6 +425,9 @@ export function buildRefundedEvent(refund: { id: string; amount: unknown; create
   if (fils === null) return { ok: false, reason: "invalid_amount" }
   // An order placed before the books started has no invoice in the ledger: the ERP posts the money against opening balances and reads no tax figure, so none is sent (never guessed).
   if (src.basis.preLedger) { const pre = { invoice_ref: invoicedEventId(orderId), tax_lines: [] as RefundTaxLine[] }; return { ok: true, event: opts.external ? { ...base, ...pre, external_refund: opts.external.info } : { ...base, ...pre }, core: undefined } }
+  // A confirmed external refund after a return or cancellation is paid by the ERP against the credit note that already exists (it reads no tax figure from the refund,
+  // only invoice_ref); Core states no tax split it cannot place, and the ERP credit-note balance is the cap. The money side cap on the posted invoice still holds.
+  if (opts.external && (src.basis.credits.cancelled || src.basis.credits.returns.length > 0)) return { ok: true, event: { ...base, invoice_ref: invoicedEventId(orderId), tax_lines: [] as RefundTaxLine[], external_refund: opts.external.info }, core: undefined }
   const basis = invoiceBasis(src.basis.invoice, src.basis.live)
   if (!basis.ok) return { ok: false, reason: basis.reason, detail: basis.detail }
   const split = refundSplit(basis, src.basis.credits, fils)

@@ -9,6 +9,7 @@ import { OFFLINE_PROVIDER_ID, recordRefund, reversePayment } from "../offline-pa
 import { bookingRefundKeys, orderRefundKey, refundOfKey, sumAmounts, withRefundLock } from "../refund-lock"
 import "../capabilities/orders"
 
+jest.mock("../erp/refund-ledger", () => ({ assertRefundWithinInvoice: jest.fn(async () => undefined) }))   // the money-side invoice cap has its own real-database test (erp-line-tax-class)
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => ["sc_1"], assertOrder: async () => ({}) }, assertScopedOrder: jest.fn(), vendorOrderShares: async () => null }))
 const ordersList = { rows: [] as any[] }
 jest.mock("@medusajs/medusa/core-flows", () => ({

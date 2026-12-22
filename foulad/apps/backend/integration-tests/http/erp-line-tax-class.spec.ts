@@ -274,6 +274,18 @@ medusaIntegrationTestRunner({
         expect(await refundOut(`refu_amend_${order2.id.slice(-6)}`)).toMatchObject({ status: "held", last_error_reason: "invoice_amended" })
       })
 
+      it("an invoice with no tax data: two refunds are built with an explicit empty tax_lines, the one above what remains is held", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await orderOf([{ title: "Untaxed item", quantity: 1, unit_price: 10 }], [])
+        await emitOrderInvoiced(c(), order.id, "req_untaxed", OFF)
+        const pay = await payment(order.id, 10)
+        const sfx = order.id.slice(-6)
+        for (const [i, amount] of [4, 6, 0.001].entries()) await refundRow(`refu_unt_${sfx}_${i}`, pay, amount)
+        await emitPaymentRefunded(c(), pay, null, STANDALONE_OFF)
+        for (const i of [0, 1]) { const r = await refundOut(`refu_unt_${sfx}_${i}`); expect(r.status).toBe("pending"); expect(r.payload.tax_lines).toEqual([]) }
+        expect(await refundOut(`refu_unt_${sfx}_2`)).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
+      })
+
       it("money side: a refund can never take the order's refunds above the invoice the ledger holds (reason refund_exceeds_invoice); nothing changes when ERP sync is off or no invoice is posted", async () => {
         await ensureReady(t.A.tenant.id)
         const order = await standardZeroOrder()

@@ -213,4 +213,28 @@ describe("standalone refund gate and holds (SYNTHETIC data)", () => {
     expect(a.event_id).toBe("ref_refund_7:refunded")
     expect(b.event_id).toBe(a.event_id)
   })
+
+  describe("untaxed invoice and external refunds after a return or cancellation", () => {
+    const untaxed = () => ({
+      id: "order_01UNT", currency_code: "bhd", created_at: "2026-12-06T09:00:00Z", total: 10,
+      items: [{ id: "i1", quantity: 1, variant_sku: "SYN-PLAIN", subtotal: 10, discount_subtotal: 0, tax_total: 0, tax_lines: [] }],
+      shipping_methods: [],
+    })
+    it("cumulative refunds of an invoice with no tax data are counted by amount: the second refund is built, the one over the cap is held", () => {
+      const o = untaxed()
+      expect((split("4.000", {}, o) as any)).toMatchObject({ ok: true, tax_lines: [] })
+      expect((split("6.000", { amountOnlyFils: 4000 }, o) as any)).toMatchObject({ ok: true, tax_lines: [] })
+      expect((split("6.001", { amountOnlyFils: 4000 }, o) as any)).toMatchObject({ ok: false, reason: "held_refund_exceeds_invoice" })
+      // beside tax data an amount-only earlier refund cannot be placed: a person decides
+      expect((split("1.000", { amountOnlyFils: 1000 }) as any)).toMatchObject({ ok: false, reason: "held_refund_basis_unresolved" })
+    })
+    it("a confirmed external refund after a cancellation or a return pays the credit note the ERP already holds: invoice_ref and an explicit empty tax_lines, never held", () => {
+      for (const credits of [{ cancelled: true }, { returns: [[{ sku: "SYN-WIDGET", qty: 1 }]] }]) {
+        const r = buildRefundedEvent({ id: "refund_9", amount: "17.600", created_at: "2026-12-06T09:00:00Z" }, "order_01ABC", "bhd", { external: { basis: bi(credits), info } }) as any
+        expect(r.ok).toBe(true)
+        expect(r.event).toMatchObject({ invoice_ref: "ord_order_01ABC:invoiced", tax_lines: [], external_refund: info })
+        expect(erpContractViolation(r.event)).toBeNull()
+      }
+    })
+  })
 })

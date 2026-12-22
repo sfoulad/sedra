@@ -45,6 +45,8 @@ export type RefundContext = {
   priorUnsplit: boolean
   returns: { sku: string; qty: number }[][]
   cancelled: boolean
+  /** Earlier refunds that carried an explicit empty `tax_lines` (an invoice with no tax data): only their amount is known. Counted against the cap of an untaxed invoice; unresolvable beside tax data. */
+  amountOnlyFils?: number
 }
 export const NO_CREDITS: RefundContext = { priors: [], priorUnsplit: false, returns: [], cancelled: false }
 
@@ -171,6 +173,12 @@ export function invoiceBasis(inv: RecordedInvoice | null | undefined, live?: Liv
 export function remainingParts(basis: Basis, ctx: RefundContext): number[] | Refusal {
   if (ctx.priorUnsplit) return refuse("held_refund_basis_unresolved", "an earlier refund of this order is held or has no recorded split")
   const rem = basis.groups.flatMap((g) => [g.net, g.tax])
+  if ((ctx.amountOnlyFils ?? 0) > 0) {
+    if (basis.taxData) return refuse("held_refund_basis_unresolved", "an earlier refund of this order carried no split and the invoice recorded tax data")
+    const take = apportion(rem, ctx.amountOnlyFils!, rem)
+    if (!take) return refuse("held_refund_exceeds_invoice", "earlier refunds already exceed the invoice")
+    take.forEach((t, k) => { rem[k] -= t })
+  }
   const indexOf = (sku: string, rate: string) => basis.groups.findIndex((g) => g.sku === sku && g.rate === rate)
   for (const p of ctx.priors) {
     const i = indexOf(p.sku, p.rate)
