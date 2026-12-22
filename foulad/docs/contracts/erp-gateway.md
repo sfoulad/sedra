@@ -75,7 +75,7 @@ not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test bus
 | `product.upserted` | `prd_<variant id>:v<n>` | one item per variant: sku, names, uom, `tax_class`, category, `is_stock_item` from `manage_inventory` |
 | `product.upserted` (delivery) | `prd_delivery:v<n>` | service item `SEDRA-DELIVERY` for shipping charges |
 | `customer.upserted` | `cus_<customer id>:v<n>` | name, type, VAT number, default billing address; never email or phone |
-| `order.invoiced` | `ord_<order id>:invoiced` | order placed or completed; lines at net unit price, rounding residue as a second line of the same sku, shipping as a delivery line; depends on customer and item events |
+| `order.invoiced` | `ord_<order id>:invoiced` | order placed or completed; lines at net unit price, rounding residue as a second line of the same sku, shipping as a delivery line; optional per-line `tax_class` and `rate` behind `SEDRA_ERP_LINE_TAX_CLASS` (see below); depends on customer and item events |
 | `payment.captured` | `pay_<payment id>:captured` (first capture), `pay_<payment id>:captured:<capture id>` (each later capture) | one event per capture of a payment of an order, each with its own amount (the event carries no payment id, so ERP posts every event id once; several per payment and order are normal); depends on the invoice; provider from the payment provider (cash, bank_transfer, other for offline) |
 | `deposit.received` | `pay_<payment id>:deposit` | captured payment collection of a booking (no invoice needed) |
 | `order.cancelled` | `ord_<order id>:cancelled` | `order.canceled`; credit note; depends on the invoice |
@@ -84,6 +84,32 @@ not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test bus
 | `payment.reversed` | `rev_<reversal record id>:reversed` (at most 90 characters) | one per reversal of an offline payment on an order (`payments.reverse`); see "payment.reversed" below; booking reversals are not ledger facts and send nothing |
 | `payout.settled` | `psp_<provider>_<ref>:settled` | builder ready; Core has no PSP settlement source yet, nothing is emitted |
 | `chargeback.opened` | `cb_<id>:opened` | builder ready; Core has no chargeback source yet, nothing is emitted |
+
+### `order.invoiced` per-line tax treatment (additive, OFF, held until ERP confirms)
+
+Behind `SEDRA_ERP_LINE_TAX_CLASS` (off; nothing changes while it is off, the invoice is byte-identical to before). Proposal v1 of
+contracts issue 39. Each `order.invoiced` line MAY carry two more optional fields, together or not at all:
+
+```json
+{ "sku": "SYN-WIDGET", "qty": 2, "price": 5, "tax_class": "standard", "rate": "10.00" }
+```
+
+- `tax_class`: `standard`, `zero` or `exempt`. `rate`: percent decimal string, 2 places (`/^\d+\.\d{2}$/`). `standard` needs a rate above
+  `0.00`; `zero` and `exempt` need `0.00` (Core's contract mirror refuses anything else before sending).
+- Source: the order's PERSISTED Medusa tax lines for that line (what the customer was actually charged), never current product data.
+  Total rate of the tax lines above 0 gives `standard` with that rate; tax lines present with every rate 0 give `exempt` when a tax
+  line's code, name or description says "exempt" (case-insensitive), otherwise `zero`. A line with NO persisted tax line (a business
+  that is not VAT registered, or a line Core added no tax to) carries neither field: Core never states a class it did not apply.
+- Both lines of a rounding-residue split of one sku carry the same class. The delivery line (`SEDRA-DELIVERY`) follows the shipping
+  tax lines; delivery methods taxed differently become one delivery line per treatment (the net still adds up).
+- ERP is asked to post a line with the given class regardless of the item master, to check the rate against its template (mismatch:
+  422 `tax_treatment_mismatch`, no invoice), and to credit each refunded line with the class of the ORIGINAL invoice line. The
+  `tax_lines[].rate` of a refund (below) always equals the `rate` the invoice line carried (`0.00` for zero and exempt).
+- `product.upserted` keeps `tax_class: "standard"`: Core has no product tax class yet (roadmap TXR-21), so the item master cannot say
+  more than the invoice line does. Until ERP confirms the fields, a zero-rated or exempt sale is only posted correctly if the item
+  master happens to hold that class.
+- Not sent to an ERP that has not confirmed the fields: keep the flag off. The flag loads the order's tax line code, description and
+  rate (items and shipping) only when on.
 
 ### `payment.refunded` for a refund recorded outside Sedra (additive)
 

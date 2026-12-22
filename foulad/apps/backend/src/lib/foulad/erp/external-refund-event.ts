@@ -42,10 +42,16 @@ const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value"
 
 export type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
+/** The summed percent rate (2 decimals) of a line's persisted Medusa tax lines; null when none carries a rate. Shared with the invoice line treatment (line-tax-treatment.ts). */
+export function persistedTaxRate(taxLines: any[] | undefined): string | null {
+  const fromLines = (taxLines ?? []).filter((t) => t && t.rate !== undefined && t.rate !== null)
+  return fromLines.length ? MathBN.add(0, ...fromLines.map((t) => t.rate)).toFixed(2) : null
+}
+
 /** The percent rate of a line: Medusa's own tax lines when loaded, otherwise tax over net (2 decimals). */
 function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
-  const fromLines = (taxLines ?? []).filter((t) => t && t.rate !== undefined && t.rate !== null)
-  if (fromLines.length) return MathBN.add(0, ...fromLines.map((t) => t.rate)).toFixed(2)
+  const persisted = persistedTaxRate(taxLines)
+  if (persisted !== null) return persisted
   if (MathBN.eq(net, 0) || MathBN.eq(tax, 0)) return "0.00"
   return MathBN.div(MathBN.mult(tax, 100), net).toFixed(2, 4)
 }

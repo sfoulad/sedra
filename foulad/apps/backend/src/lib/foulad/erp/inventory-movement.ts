@@ -4,6 +4,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { erpBusinessOf } from "./business"
 import { erpSyncEnabled, findByEventId } from "./outbox"
+import { HELD_NO_EVENT, heldInventoryRow } from "./inventory-wire"
 
 /**
  * Inventory movement ledger (docs/contracts/core-inventory-movement-and-accounting-setup.md, section A).
@@ -16,8 +17,8 @@ import { erpSyncEnabled, findByEventId } from "./outbox"
  * row (this never creates a ledger: lazy provisioning stays with the first financial fact). With the flag off every function here
  * returns before it resolves anything from the container, so existing stock behaviour is untouched.
  *
- * Delivery to ERP is NOT enabled. The ERP wire names are not confirmed (open questions Q1 and Q2 of the contract page), so each
- * movement gets an outbox row with status `held`, reason `wire_unconfirmed`, under the PROVISIONAL type names below. The delivery job
+ * Delivery to ERP is NOT enabled. A movement the ERP has an event for (inventory-wire.ts) is held with its exact ERP payload, reason `erp_not_deployed`;
+ * the rest (sale, return, unmapped cases) keep the PROVISIONAL names below, reason `erp_no_event_for_movement` (meta.releasable false: release logic must reject them). The delivery job
  * only picks `pending` rows, so nothing is sent. `order.invoiced` and its stock posting (`update_stock`) are not touched.
  *
  * Atomicity (deviation, stated): the stock itself is changed by Medusa workflows that commit on their own, so the movement is
@@ -31,7 +32,7 @@ export const inventoryEmitterEnabled = (env: NodeJS.ProcessEnv = process.env) =>
 
 /** PROVISIONAL ERP event names (ERP has not confirmed them). Nothing is sent under these names; change them in this one place. */
 export const PROVISIONAL_WIRE_TYPES = { sale: "order.fulfilled", other: "inventory.movement" } as const
-export const HELD_REASON = "wire_unconfirmed"
+export const HELD_REASON = HELD_NO_EVENT   // was "wire_unconfirmed": a movement with no ERP event is explicitly not releasable
 
 export const MOVEMENT_TYPES = ["sale", "return", "adjustment", "opening"] as const
 export type MovementType = (typeof MOVEMENT_TYPES)[number]
@@ -137,14 +138,18 @@ export async function recordMovement(c: any, input: MovementInput, env: NodeJS.P
 /** The held outbox row of a movement (status `held`: never delivered). Idempotent on the movement id. */
 export async function holdOutbox(c: any, biz: { erp_business_id: string }, m: any, prevMovementId: string | null) {
   if (await findByEventId(c, m.movement_id)) return null
-  const type = wireTypeOf(m.type)
+  // Confirmed ERP event type and exact payload where the ERP has one (inventory-wire.ts); else the provisional name and a placeholder.
+  // Either way the row stays `held`: the delivery job picks only `pending`, and the ERP says the events are not available to Core until it posts "deployed".
+  const w = heldInventoryRow(m)
+  const type = w.releasable ? w.type : wireTypeOf(m.type)
+  const reason = w.last_error_reason
   return svc(c).createErpOutboxEvents({
     event_id: m.movement_id, tenant_id: m.tenant_id, erp_business_id: biz.erp_business_id, type, source_id: String(m.source_ref).split(":")[0],
-    payload: { event_id: m.movement_id, type, source_id: m.source_ref, held: HELD_REASON },
+    payload: w.releasable ? w.payload : { event_id: m.movement_id, type, source_id: m.source_ref, held: reason },
     actor_type: m.actor_type ?? "system", actor_id: m.actor_id ?? null, correlation_id: null,
-    status: "held", attempts: 0, next_attempt_at: new Date(), last_error_reason: HELD_REASON,
+    status: "held", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason,
     depends_on: prevMovementId ? [prevMovementId] : [],
-    meta: { provisional_wire: true, inventory_movement: { movement_id: m.movement_id, type: m.type, seq: Number(m.seq), quantity: Number(m.quantity), stock_before: m.stock_before == null ? null : Number(m.stock_before), stock_after: m.stock_after == null ? null : Number(m.stock_after), reverses: m.reverses ?? null } },
+    meta: { provisional_wire: !w.releasable, releasable: w.releasable, ...(w.releasable ? {} : { unmapped: w.unmapped }), inventory_movement: { movement_id: m.movement_id, type: m.type, seq: Number(m.seq), quantity: Number(m.quantity), stock_before: m.stock_before == null ? null : Number(m.stock_before), stock_after: m.stock_after == null ? null : Number(m.stock_after), reverses: m.reverses ?? null } },
   })
 }
 

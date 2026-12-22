@@ -42,7 +42,7 @@ medusaIntegrationTestRunner({
       const owner = (tenantId: string) => ({ type: "user" as const, id: ctx.ownerId, scopes: "*" as const, platformAdmin: false, memberships: { [tenantId]: "owner" as const } })
       const call = (capability: string, input: any, extra: any = {}) => invoke(c(), owner(ctx.shop.id), { capability, tenant: ctx.shop.id, input, ...extra }, { channel: "app" }) as Promise<any>
       const moves = async (tenantId = ctx.shop.id) => (await pg().raw(`select * from foulad_erp_inventory_movement where tenant_id = ? and deleted_at is null order by inventory_item_id, location_id, seq`, [tenantId])).rows
-      const outbox = async () => (await pg().raw(`select * from foulad_erp_outbox where type in ('inventory.movement', 'order.fulfilled') and deleted_at is null order by created_at`)).rows
+      const outbox = async () => (await pg().raw(`select * from foulad_erp_outbox where type in ('inventory.movement', 'order.fulfilled', 'inventory.adjusted', 'inventory.counted', 'inventory.written_off', 'inventory.reversed') and deleted_at is null order by created_at`)).rows
       const level = async (item: string) => Number((await c().resolve(Modules.INVENTORY).listInventoryLevels({ inventory_item_id: item, location_id: ctx.loc }))[0]?.stocked_quantity)
       const flag = (on: boolean) => { if (on) process.env[INVENTORY_EMITTER_ENV] = "1"; else delete process.env[INVENTORY_EMITTER_ENV] }
       const base = (over: any = {}) => ({ tenantId: ctx.shop.id, movementId: `mv_test_${Math.random().toString(36).slice(2, 10)}`, type: "adjustment" as const, reason: "correction" as const, sourceRef: `adj:${Math.random().toString(36).slice(2, 10)}`, inventoryItemId: ctx.coffee.item, locationId: ctx.loc, quantity: 1, ...over })
@@ -127,7 +127,7 @@ medusaIntegrationTestRunner({
         expect(await level(ctx.coffee.item)).toBe(13)
         const ob = await outbox()
         expect(ob).toHaveLength(3)
-        expect(ob.every((r: any) => r.status === "held" && r.type === "inventory.movement" && r.last_error_reason === "wire_unconfirmed")).toBe(true)
+        expect(ob.every((r: any) => r.status === "held" && r.type === "inventory.adjusted" && r.last_error_reason === "erp_not_deployed" && r.payload.event_id === r.event_id && r.payload.sku)).toBe(true)
         expect(ob.map((r: any) => r.event_id).sort()).toEqual(m.map((r: any) => r.movement_id).sort())
         expect(ob.find((r: any) => r.event_id === coffee[1].movement_id).depends_on).toEqual([coffee[0].movement_id])
       })
