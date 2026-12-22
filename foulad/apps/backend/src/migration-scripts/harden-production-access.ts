@@ -2,6 +2,7 @@ import type { ExecArgs } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../modules/tenant"
 import { APP_ACCESS_MODULE } from "../modules/app-access"
+import { disablePushForSessions } from "../lib/foulad/push-devices"
 import { isProduction, isSeedEmail, isTestEmail } from "../lib/foulad/test-accounts"
 import { isTestBusiness } from "../lib/foulad/test-business"
 import { isPermanentQaBusiness } from "../lib/foulad/qa-scope"
@@ -61,6 +62,7 @@ export default async function hardenProductionAccess({ container }: ExecArgs) {
       await access.deleteAppIdentities(id.id)
       const sessions = await access.listAppSessions({ user_id: id.user_id, provider: "dev", revoked_at: null }, { take: 1000 })
       for (const s of sessions) await access.updateAppSessions({ id: s.id, revoked_at: new Date() })
+      await disablePushForSessions(container, sessions.map((s: any) => s.id))
       logger.info(`[sedra] hardening: removed developer sign-in from ${emailOf.get(id.user_id) ?? id.user_id} (${sessions.length} sessions revoked)`)
     }
 
