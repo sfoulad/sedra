@@ -6,6 +6,7 @@ import { FouladError } from "./errors"
 import { resolveTenant } from "./pipeline"
 import { isTestTenantId, seesTestBusinesses } from "./qa-visibility"
 import { notifyUsers } from "./push"
+import { endOpenActAsGrants } from "./act-as-end"
 export { tagActAs, isActingIn } from "./act-as-audit"
 
 /**
@@ -44,8 +45,10 @@ const reject = (reason: (typeof ACT_AS_REASONS)[number], message: string) => new
 /**
  * Applies the X-Sedra-Act-As header to a merchant-context actor. No header: the actor is returned unchanged. A header
  * that does not validate is refused (403 forbidden, details.reason act_as_*): it is never ignored silently.
+ * A grant is bound to the session it was started from: presented from any other session (or with no session known, or
+ * for a grant that has no session on record) it is act_as_invalid, so revoking that session also closes the grant.
  */
-export async function applyActAs(container: C, actor: Actor, headers: Record<string, any> = {}): Promise<Actor> {
+export async function applyActAs(container: C, actor: Actor, headers: Record<string, any> = {}, sessionId?: string | null): Promise<Actor> {
   if (!actAsEnabled()) return actor
   const raw = headers[ACT_AS_HEADER]
   const grantId = (Array.isArray(raw) ? raw[0] : raw)
@@ -55,6 +58,7 @@ export async function applyActAs(container: C, actor: Actor, headers: Record<str
   const [grant] = await container.resolve(AGENT_GOVERNANCE_MODULE).listActAsGrants({ id: grantId.trim().slice(0, 100) }, { take: 1 })
   // Unknown and someone else's grants answer the same (no oracle).
   if (!grant || grant.user_id !== actor.id) throw reject("act_as_invalid", "Unknown act-as grant")
+  if (!grant.session_id || !sessionId || grant.session_id !== sessionId) throw reject("act_as_invalid", "This act-as session belongs to another sign-in")
   const state = grantState(grant)
   if (state === "ended") throw reject("act_as_ended", "This act-as session was ended")
   if (state === "expired") throw reject("act_as_expired", "This act-as session expired")
@@ -83,8 +87,9 @@ async function governanceAudit(c: C, actor: Actor, tenantId: string, capability:
 }
 
 /** Starts (or returns the active) act-as grant of this administrator on one business. Platform context required. */
-export async function startActAs(c: C, actor: Actor, input: { tenant_id: string; reason: string }) {
+export async function startActAs(c: C, actor: Actor, input: { tenant_id: string; reason: string; session_id: string | null }) {
   requireEnabled()
+  if (!input.session_id) throw new FouladError("forbidden", "A signed-in session is required", { reason: "act_as_invalid" })
   if (actor.type !== "user" || actor.platformAdmin !== true || actor.context !== "platform") throw new FouladError("forbidden", "Platform administrators only")
   const t = await resolveTenant(c, input.tenant_id)
   if (!t) throw new FouladError("not_found", "Business not found")
@@ -96,8 +101,10 @@ export async function startActAs(c: C, actor: Actor, input: { tenant_id: string;
   const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
   const mine = await gov.listActAsGrants({ user_id: actor.id, tenant_id: t.id, ended_at: null }, { take: 20, order: { created_at: "DESC" } })
   const active = mine.find((g: any) => grantState(g) === "active")
-  if (active) return { grant: view(active, t.name), already: true }
-  const grant = await gov.createActAsGrants({ user_id: actor.id, tenant_id: t.id, reason: input.reason, role: ACT_AS_ROLE, expires_at: new Date(Date.now() + ACT_AS_TTL_MS) })
+  if (active && active.session_id === input.session_id) return { grant: view(active, t.name), already: true }
+  // An open grant bound to another session is ended (it could not be used from this one); a fresh grant starts here.
+  if (active) await endOpenActAsGrants(c, { ids: [active.id] }, actor.id, "ended")
+  const grant = await gov.createActAsGrants({ user_id: actor.id, tenant_id: t.id, session_id: input.session_id, reason: input.reason, role: ACT_AS_ROLE, expires_at: new Date(Date.now() + ACT_AS_TTL_MS) })
   await governanceAudit(c, actor, t.id, "platform.act_as.start", { grant_id: grant.id })
   // The business's owners are told (push title carries no reason text; the reason is visible in the sessions list).
   try {
@@ -136,13 +143,9 @@ export async function endActAs(c: C, actor: Actor, id: string) {
   const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
   const [g] = await gov.listActAsGrants({ id }, { take: 1 })
   if (!g || g.user_id !== actor.id) throw new FouladError("not_found", "Act-as grant not found")
-  let row = g
-  let ended = false
-  if (!g.ended_at && grantState(g) === "active") {
-    row = await gov.updateActAsGrants({ id: g.id, ended_at: new Date(), ended_by: actor.id, end_reason: "ended" })
-    ended = true
-    await governanceAudit(c, actor, g.tenant_id, "platform.act_as.end", { grant_id: g.id })
-  }
+  // One conditional update (ended_at is null): a repeat or a concurrent end changes and audits nothing.
+  const ended = (await endOpenActAsGrants(c, { ids: [g.id], userId: actor.id }, actor.id, "ended", { strict: true })).length > 0
+  const [row] = ended ? await gov.listActAsGrants({ id: g.id }, { take: 1 }) : [g]
   const names = await businessNames(c, [g.tenant_id])
   return { grant: { ...view(row, names.get(g.tenant_id) ?? null), state: grantState(row), ended_at: row.ended_at ?? null }, ended }
 }

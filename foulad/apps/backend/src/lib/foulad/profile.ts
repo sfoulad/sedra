@@ -1,5 +1,5 @@
 import { inboxVisibilityFilter } from "./notification-scope"
-import { endActAsGrantsForUser } from "./act-as-end"
+import { endActAsGrantsForSessions, endActAsGrantsForUser } from "./act-as-end"
 import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
@@ -264,7 +264,7 @@ export async function getSession(c: C, userId: string, current: string, id: stri
 /** Revoking a session also blocks its refresh token (refresh checks revoked_at). */
 export async function revokeOwnSession(c: C, actor: Actor, current: string, id: string) {
   const s = await getSession(c, actor.id, current, id)
-  if (s.status === "active") { await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() }); await disablePushForSessions(c, [id]); if (id === current) await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out") }
+  if (s.status === "active") { await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() }); await disablePushForSessions(c, [id]); if (id === current) await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out"); else await endActAsGrantsForSessions(c, [id], actor.id) }
   await audit(c, actor, null, "me.sessions.revoke", "write", { session_id: id }, { was_current: s.is_current })
   return { session_id: id, revoked: true, was_current: s.is_current }
 }
@@ -277,6 +277,7 @@ export async function revokeAllSessions(c: C, actor: Actor, current: string, kee
   // Every token of the person except the kept session's: includes tokens registered before they were bound to a session.
   await disablePushForUser(c, actor.id, keepCurrent ? [current] : [])
   if (!keepCurrent) await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out")
+  else await endActAsGrantsForSessions(c, active.map((s: any) => s.id), actor.id)
   await audit(c, actor, null, "me.sessions.revoke_all", "sensitive", { keep_current: keepCurrent }, { revoked: active.length })
   return { revoked: active.length, kept_current: keepCurrent }
 }
@@ -337,6 +338,7 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
   // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
   await disablePushForUser(c, actor.id)
+  await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out")
   for (let page = 0; page < 40; page++) {
     const devices = await access.listPushDevices({ user_id: actor.id }, { take: 500 }).catch(() => [])
     if (!devices.length) break

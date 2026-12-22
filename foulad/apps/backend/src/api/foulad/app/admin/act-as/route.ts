@@ -17,7 +17,7 @@ const Body = z.object({
  */
 export const POST = appRoute({ superAdmin: true, limit: 20, body: Body }, async (req, b, ctx) => {
   await requireRecentAuth(req.scope, ctx!.actor, ctx!.sessionId, b.reauth as any)
-  return startActAs(req.scope, ctx!.actor, { tenant_id: b.tenant_id, reason: b.reason })
+  return startActAs(req.scope, ctx!.actor, { tenant_id: b.tenant_id, reason: b.reason, session_id: ctx!.sessionId ?? null })
 })
 
 /** GET /sedra/app/admin/act-as — my active grants. */
