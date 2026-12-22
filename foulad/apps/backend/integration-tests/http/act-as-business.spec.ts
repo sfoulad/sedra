@@ -236,6 +236,70 @@ medusaIntegrationTestRunner({
         expect(await (c.resolve(APP_ACCESS_MODULE) as any).listAppNotifications({ user_id: ctx.managerId, type: "act_as" })).toHaveLength(0)
       })
 
+      describe("sign-out, recent sign-in, downloads", () => {
+        const reasonOf = (r: any) => r.data?.error?.details?.reason ?? r.data?.details?.reason
+        // Grants are created directly: POST /admin/act-as is rate limited per IP (20 a minute) and this spec has to stay under it.
+        const mk = async (userId: string, tenantId: string) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).createActAsGrants({ user_id: userId, tenant_id: tenantId, reason: "Edit the website for the owner", role: "manager", expires_at: new Date(Date.now() + 30 * 60_000) }))
+        const grantRow = async (id: string) => (await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listActAsGrants({ id }))[0]
+
+        it("signing out ends the administrator's grants: a new sign-in cannot pick the grant up again", async () => {
+          const g = await mk(ctx.adminId, ctx.a.id)
+          expect((await category(ctx.tok_admin, ctx.a.id, { [ACT]: g.id })).status).toBe(200)
+          expect((await api.post("/sedra/app/auth/logout", {}, H(ctx.tok_admin))).status).toBe(200)
+          expect(await grantRow(g.id)).toMatchObject({ ended_by: ctx.adminId, end_reason: "signed_out" })
+          const later = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const r = await category(later, ctx.a.id, { [ACT]: g.id })
+          expect(r.status).toBe(403)
+          expect(reasonOf(r)).toBe("act_as_ended")
+          const rows = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "platform.act_as.end", actor_id: ctx.adminId })
+          expect(rows.some((x: any) => x.result_summary?.end_reason === "signed_out" && x.result_summary?.grant_id === g.id)).toBe(true)
+        })
+
+        it("sign out everywhere ends grants unless the calling session is kept; an administrator's session revoke ends them too", async () => {
+          const g1 = await mk(ctx.adminId, ctx.a.id)
+          expect((await api.post("/sedra/app/me/sessions/revoke-all", {}, H(ctx.tok_admin))).status).toBe(200)
+          expect((await grantRow(g1.id)).ended_at).toBeNull()
+          expect((await api.post("/sedra/app/me/sessions/revoke-all", { keep_current: false }, H(ctx.tok_admin))).status).toBe(200)
+          expect(await grantRow(g1.id)).toMatchObject({ end_reason: "signed_out" })
+
+          const t2 = (await issueSession(getContainer(), ctx.adminId, "email")).access_token
+          const g2 = await mk(ctx.adminId, ctx.a.id)
+          expect((await api.post(`/sedra/app/admin/users/${ctx.adminId}/sessions/revoke`, {}, H(ctx.tok_admin2))).status).toBe(200)
+          expect(await grantRow(g2.id)).toMatchObject({ ended_by: ctx.admin2Id, end_reason: "sessions_revoked" })
+        })
+
+        it("a person who stops being a platform administrator loses the grant at once", async () => {
+          const g = await mk(ctx.adminId, ctx.a.id)
+          const tenants: any = getContainer().resolve(TENANT_MODULE)
+          const pa = await tenants.listPlatformAdmins({ user_id: ctx.adminId })
+          await tenants.deletePlatformAdmins(pa.map((x: any) => x.id))
+          const r = await category(ctx.tok_admin, ctx.a.id, { [ACT]: g.id })
+          expect(r.status).toBe(403)
+          expect(reasonOf(r)).toBe("act_as_not_platform_admin")
+        })
+
+        it("starting a grant needs a recent sign-in: an old session is refused until it proves itself", async () => {
+          const old = await issueSession(getContainer(), ctx.adminId, "email")
+          const sid = JSON.parse(Buffer.from(old.access_token.split(".")[1], "base64url").toString()).sid
+          const pg: any = getContainer().resolve("__pg_connection__")
+          await pg.raw("update foulad_app_session set created_at = now() - interval '3 hours' where id = ?", [sid])
+          const r = await start(old.access_token, ctx.a.id)
+          expect(r.status).toBe(403)
+          expect(reasonOf(r)).toBe("recent_auth_required")
+          expect(await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listActAsGrants({ user_id: ctx.adminId })).toHaveLength(0)
+        })
+
+        it("a payment receipt cannot be downloaded while acting (payment keys are restricted)", async () => {
+          const g = await mk(ctx.adminId, ctx.a.id)
+          const r = await api.get("/sedra/app/businesses/act-shop-a/payments/records/pay_x/attachment", H(ctx.tok_admin, { [ACT]: g.id }))
+          expect(r.status).toBe(403)
+          expect(reasonOf(r) ?? r.data?.error?.code ?? r.data?.code).toBeTruthy()
+          // The business's own manager is not the administrator: the restriction is the acting administrator's.
+          const m = await api.get("/sedra/app/businesses/act-shop-a/payments/records/pay_x/attachment", H(ctx.tok_manager))
+          expect(m.status).not.toBe(200)
+        })
+      })
+
       it("starting again returns the active grant", async () => {
         const first = await start(ctx.tok_admin, ctx.a.id)
         const again = await start(ctx.tok_admin, ctx.a.id, "A different reason")

@@ -39,6 +39,8 @@ the new reason is ignored). Audit row: capability `platform.act_as.start`, class
 `result_summary: { grant_id }`. The business's owners get a notification (`data.type: "act_as"`,
 `data.kind: "act_as.started"`, specialist `general`; the title carries no reason text, the reason is in the sessions list).
 
+Signing out ends the administrator's grants (additive, no field changes): `POST /sedra/app/auth/logout`, revoking the calling session, `POST /sedra/app/me/sessions/revoke-all` with `keep_current: false`, and an administrator revoking the person's sessions all set `ended_at` on every open grant of that person (`end_reason: "signed_out"` or `"sessions_revoked"`) and write a `platform.act_as.end` audit row. A later sign-in then gets `act_as_ended` for that grant and starts a new one.
+
 ### `GET /sedra/app/admin/act-as`
 
 `{ "grants": [ { "id", "tenant_id", "business_name", "role", "reason", "started_at", "expires_at" } ] }`: my active grants.
