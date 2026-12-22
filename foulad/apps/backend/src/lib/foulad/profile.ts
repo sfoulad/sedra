@@ -1,4 +1,5 @@
 import { inboxVisibilityFilter } from "./notification-scope"
+import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
@@ -262,7 +263,7 @@ export async function getSession(c: C, userId: string, current: string, id: stri
 /** Revoking a session also blocks its refresh token (refresh checks revoked_at). */
 export async function revokeOwnSession(c: C, actor: Actor, current: string, id: string) {
   const s = await getSession(c, actor.id, current, id)
-  if (s.status === "active") await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() })
+  if (s.status === "active") { await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() }); await disablePushForSessions(c, [id]) }
   await audit(c, actor, null, "me.sessions.revoke", "write", { session_id: id }, { was_current: s.is_current })
   return { session_id: id, revoked: true, was_current: s.is_current }
 }
@@ -272,6 +273,8 @@ export async function revokeAllSessions(c: C, actor: Actor, current: string, kee
   const access = c.resolve(APP_ACCESS_MODULE)
   const active = (await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })).filter(isReal).filter((s: any) => !keepCurrent || s.id !== current)
   if (active.length) await access.updateAppSessions(active.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
+  // Every token of the person except the kept session's: includes tokens registered before they were bound to a session.
+  await disablePushForUser(c, actor.id, keepCurrent ? [current] : [])
   await audit(c, actor, null, "me.sessions.revoke_all", "sensitive", { keep_current: keepCurrent }, { revoked: active.length })
   return { revoked: active.length, kept_current: keepCurrent }
 }
@@ -330,8 +333,14 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
   const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })
   if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
-  const devices = await access.listPushDevices({ user_id: actor.id }, { take: 100 }).catch(() => [])
-  if (devices.length) await access.deletePushDevices(devices.map((d: any) => d.id)).catch(() => undefined)
+  // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
+  await disablePushForUser(c, actor.id)
+  for (let page = 0; page < 40; page++) {
+    const devices = await access.listPushDevices({ user_id: actor.id }, { take: 500 }).catch(() => [])
+    if (!devices.length) break
+    const gone = await access.deletePushDevices(devices.map((d: any) => d.id)).then(() => true, () => false)
+    if (!gone) break
+  }
   await dropObject(u.avatar_url)
   await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { sedra_deleted_at: new Date().toISOString() } }] } as any })
   await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
