@@ -102,7 +102,7 @@ describe("opening set validation", () => {
       { kind: "inventory", reference: "stock", amount: "5.000" },
       { kind: "payable", reference: "p", amount: "15.000" },
     ]), "2026-12-11")
-    expect(r.lines.map((l) => [l.status, l.held_reason])).toEqual([["captured", null], ["held", "erp_requires_order_reference"], ["held", "erp_event_not_available"], ["held", "erp_event_not_available"]])
+    expect(r.lines.map((l) => [l.status, l.held_reason])).toEqual([["captured", null], ["held", "erp_requires_order_reference"], ["held", "erp_event_not_available"], ["held", "erp_requires_supplier_reference"]])
   })
   it("summarises stored rows", () => {
     const s = summariseOpening([{ kind: "bank", side: "debit", amount: "10.000", status: "held", held_reason: "erp_event_not_available" }, { kind: "payable", side: "credit", amount: "10.000", status: "held", held_reason: "erp_event_not_available" }])
@@ -126,7 +126,7 @@ describe("capture is idempotent and conflict-safe", () => {
     expect(dry).toMatchObject({ dry_run: true, would_create: 3, created: 0 })
     expect(f.lines).toHaveLength(0)
     const first = await captureOpeningBalances(f.container, T, set(BALANCED), actor, {}, ON)
-    expect(first).toMatchObject({ created: 3, existing: 0, held: 3 })
+    expect(first).toMatchObject({ created: 3, existing: 0, held: 2 })
     const again = await captureOpeningBalances(f.container, T, set(BALANCED), actor, {}, ON)
     expect(again).toMatchObject({ created: 0, existing: 3 })
     expect(f.lines).toHaveLength(3)
@@ -333,7 +333,7 @@ describe("migration workflow", () => {
   it("dry run first: no confirm writes nothing and returns counts and a digest; a wrong digest is refused; the right one applies once", async () => {
     const f = fake({ tenant: testBiz })
     const dry = await runAccountingSetupMigration(f.container, { tenantId: T, plan, actor }, ON)
-    expect(dry).toMatchObject({ dry_run: true, counts: { settings_changed: 1, lines_created: 3, lines_existing: 0, lines_held: 3, receivables_sent: 0 } })
+    expect(dry).toMatchObject({ dry_run: true, counts: { settings_changed: 1, lines_created: 3, lines_existing: 0, lines_held: 2, receivables_sent: 0 } })
     expect(f.lines).toHaveLength(0)
     await expect(runAccountingSetupMigration(f.container, { tenantId: T, plan, confirm: "0".repeat(32), actor }, ON)).rejects.toMatchObject({ details: { reason: "confirm_mismatch" } })
     await expect(runAccountingSetupMigration(f.container, { tenantId: T, plan: { ...plan, fiscal_year_start: "04-01" }, confirm: dry.plan_digest, actor }, ON)).rejects.toMatchObject({ details: { reason: "confirm_mismatch" } })
