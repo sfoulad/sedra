@@ -17,7 +17,7 @@ const d = (name, extra = {}) => ({
 const proposal = (n) => d(n, { requires_approval: true, approval_executes_as: "approver", permission: "banking.manage" })
 const read = (n) => d(n, { action: "read", scope: "reports:read", min_role: "manager", requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: true })
 
-const PROPOSALS = ["accounting.setup_configure", "accounting.opening_balances.capture", "finance.assets.acquire", "finance.bank_accounts.upsert", "finance.bank_statements.import", "finance.budgets.set", "finance.cost_centers.upsert", "finance.departments.upsert", "finance.opening_receivables.import", "finance.vat.close_period"]
+const PROPOSALS = ["accounting.setup_configure", "accounting.opening_balances.capture", "finance.assets.acquire", "finance.bank_accounts.upsert", "finance.bank_statements.import", "finance.budgets.set", "finance.cost_centers.upsert", "finance.departments.upsert", "finance.opening_receivables.import", "finance.vat.close_period", "finance.vat.record_payment"]
 const READS = ["accounting.opening_balances.list", "finance.invoices.list", "finance.invoices.get", "finance.invoices.document_link", "finance.quotations.list", "finance.quotations.get", "finance.quotations.pdf", "media.library.search", "media.library.get"]
 const DIRECT = ["finance.quotations.save", "finance.quotations.lost", "finance.quotations.convert"]
 

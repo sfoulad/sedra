@@ -1,0 +1,141 @@
+{
+  "exchange": "erp-exchange-line-tax",
+  "flag": "SEDRA_ERP_LINE_TAX_CLASS on",
+  "provenance": "Core builder functions fed with Medusa-computed totals; not a dump of a real outbox",
+  "events": {
+    "ord_order_synth_mixed_exclusive:invoiced": {
+      "scenario": "mixed_exclusive",
+      "expect_state": "applied",
+      "invoice_total_fils_expected_by_core": 17900,
+      "charged_fils": 17900,
+      "line_classes": [
+        "SYN-STD-1:standard:10.00",
+        "SYN-ZERO-1:zero:0.00",
+        "SYN-EXEMPT-1:exempt:0.00",
+        "SEDRA-DELIVERY:standard:10.00"
+      ]
+    },
+    "ord_order_synth_mixed_inclusive:invoiced": {
+      "scenario": "mixed_inclusive",
+      "expect_state": "applied",
+      "invoice_total_fils_expected_by_core": 33300,
+      "charged_fils": 33300,
+      "line_classes": [
+        "SYN-STD-2:standard:10.00",
+        "SYN-ZERO-2:zero:0.00",
+        "SYN-EXEMPT-2:exempt:0.00",
+        "SEDRA-DELIVERY:standard:10.00"
+      ]
+    },
+    "ord_order_synth_inclusive_zero_exempt:invoiced": {
+      "scenario": "inclusive_zero_exempt",
+      "expect_state": "applied",
+      "invoice_total_fils_expected_by_core": 12500,
+      "charged_fils": 12500,
+      "line_classes": [
+        "SYN-ZERO-3:zero:0.00",
+        "SYN-EXEMPT-3:exempt:0.00",
+        "SEDRA-DELIVERY:exempt:0.00"
+      ]
+    },
+    "ord_order_synth_inclusive_discount:invoiced": {
+      "scenario": "inclusive_discount",
+      "expect_state": "applied",
+      "invoice_total_fils_expected_by_core": 12800,
+      "charged_fils": 12800,
+      "line_classes": [
+        "SYN-STD-4:standard:10.00",
+        "SYN-STD-4:standard:10.00",
+        "SYN-ZERO-4:zero:0.00"
+      ]
+    },
+    "pay_pay_synth_01:captured": {
+      "expect_state": "applied",
+      "amount_fils": 17900
+    },
+    "pay_pay_synth_02:captured": {
+      "expect_state": "applied",
+      "amount_fils": 33300
+    },
+    "ref_ref_synth_01:refunded": {
+      "expect_state": "applied",
+      "amount_fils": 3000,
+      "tax_lines": [
+        {
+          "sku": "SYN-STD-1",
+          "rate": "10.00",
+          "taxable_amount": "1.340",
+          "tax_amount": "0.134"
+        },
+        {
+          "sku": "SYN-ZERO-1",
+          "rate": "0.00",
+          "taxable_amount": "0.838",
+          "tax_amount": "0.000"
+        },
+        {
+          "sku": "SYN-EXEMPT-1",
+          "rate": "0.00",
+          "taxable_amount": "0.503",
+          "tax_amount": "0.000"
+        },
+        {
+          "sku": "SEDRA-DELIVERY",
+          "rate": "10.00",
+          "taxable_amount": "0.168",
+          "tax_amount": "0.017"
+        }
+      ]
+    },
+    "ref_ref_synth_02:refunded": {
+      "expect_state": "applied",
+      "amount_fils": 33300,
+      "note": "all of the invoice (the smaller of Core's refundable basis and the charge); a refund above the ERP invoice total would be refund_exceeds_invoice",
+      "tax_lines": [
+        {
+          "sku": "SYN-STD-2",
+          "rate": "10.00",
+          "taxable_amount": "20.000",
+          "tax_amount": "2.000"
+        },
+        {
+          "sku": "SYN-ZERO-2",
+          "rate": "0.00",
+          "taxable_amount": "5.000",
+          "tax_amount": "0.000"
+        },
+        {
+          "sku": "SYN-EXEMPT-2",
+          "rate": "0.00",
+          "taxable_amount": "3.000",
+          "tax_amount": "0.000"
+        },
+        {
+          "sku": "SEDRA-DELIVERY",
+          "rate": "10.00",
+          "taxable_amount": "2.000",
+          "tax_amount": "0.200"
+        },
+        {
+          "sku": "SEDRA-DELIVERY",
+          "rate": "10.00",
+          "taxable_amount": "1.000",
+          "tax_amount": "0.100"
+        }
+      ]
+    },
+    "ord_order_synth_inclusive_zero_exempt:cancelled": {
+      "expect_state": "applied",
+      "note": "plain full cancellation of an unpaid invoice"
+    }
+  },
+  "held_by_core_never_sent": {
+    "held_mixed_delivery": "held_mixed_delivery_tax",
+    "held_total_drift": "held_total_drift"
+  },
+  "notes": [
+    "Per-invoice `invoice_total_fils_expected_by_core` is Core's model of the ERP total (net prices, VAT = 10.00 percent of the standard-rated nets, rounded half up once). The ERP result's grand total should equal it and equal `charged_fils`.",
+    "Core sends prices_include_tax false on these invoices: line prices are net of VAT. Core does not use the ERP gross-price mode; the invoices Core cannot make exact with net prices are held (held_total_drift).",
+    "Not covered: amount-aware cancellation (Core #389 unmerged), a business without VAT registration, 503 holds."
+  ]
+}
