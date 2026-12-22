@@ -70,6 +70,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
 | `SEDRA_ERP_EXPENSE_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract. |
 | `SEDRA_ERP_INVENTORY_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them. |
+| `SEDRA_ERP_LINE_TAX_CLASS` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Adds the original per-line tax_class and rate (from the order's persisted tax lines) to order.invoiced lines. Held until ERP confirms the two optional line fields; leave off until then. |
 | `SEDRA_ERP_MIGRATION_CONFIRMED` | Accounting (ERP) | activation | not ready (unset) | owner (Railway variable, redeploy) | Temporary fail-closed attestation of the ERP migration state; can never override an ERP answer. |
 | `SEDRA_ERP_REAL_MERCHANT_ACTIVATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Approval gate for new ledgers of real merchants. Needs the owner's approval of the ERP architecture; test businesses and existing ledgers are not affected. |
 | `SEDRA_ERP_VAT_PAYMENT_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands. |
@@ -1163,7 +1164,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-177 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+178 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1285,6 +1286,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_ERP_GATEWAY_URL` | Accounting (ERP) | config | gateway not configured | owner (Railway variable, redeploy) | ERP gateway base URL (https only). With the key id and signing secret it is the gateway configuration; unset means nothing is sent and outbox rows wait. |
 | `SEDRA_ERP_INVENTORY_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them. |
 | `SEDRA_ERP_KEY_ID` | Accounting (ERP) | credential | unset | owner (Railway variable, redeploy) | ERP gateway key id. |
+| `SEDRA_ERP_LINE_TAX_CLASS` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Adds the original per-line tax_class and rate (from the order's persisted tax lines) to order.invoiced lines. Held until ERP confirms the two optional line fields; leave off until then. |
 | `SEDRA_ERP_MAX_CONCURRENT` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: concurrent starts. |
 | `SEDRA_ERP_MAX_LEDGERS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: ledgers. |
 | `SEDRA_ERP_MIGRATION_CONFIRMED` | Accounting (ERP) | activation | not ready (unset) | owner (Railway variable, redeploy) | Temporary fail-closed attestation of the ERP migration state; can never override an ERP answer. |

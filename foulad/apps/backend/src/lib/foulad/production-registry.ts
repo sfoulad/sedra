@@ -13,6 +13,7 @@ import { erpAutoProvisionEnabled, erpSyncEnabled } from "./erp/outbox"
 import { expenseEmitterEnabled } from "./erp/expense-emit"
 import { vatPaymentEmitterEnabled } from "./erp/purchasing"
 import { inventoryEmitterEnabled } from "./erp/inventory-movement"
+import { lineTaxClassEnabled } from "./erp/line-tax-treatment"
 import { erpGatewayConfig } from "./erp/client"
 import { liveBusinessAllowed } from "./live-payments"
 import { customerAuthStatus } from "./customer-auth-status"
@@ -85,6 +86,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ERP_EXPENSE_EMITTER: () => onOff(expenseEmitterEnabled(PROD)),
   SEDRA_ERP_VAT_PAYMENT_EMITTER: () => onOff(vatPaymentEmitterEnabled(PROD)),
   SEDRA_ERP_INVENTORY_EMITTER: () => onOff(inventoryEmitterEnabled(PROD)),
+  SEDRA_ERP_LINE_TAX_CLASS: () => onOff(lineTaxClassEnabled(PROD)),
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
   SEDRA_TAX_REGISTRATION_HISTORY: () => onOff(taxHistoryEnabled(PROD)),
   SEDRA_ACT_AS_ENABLED: () => onOff(actAsEnabled(PROD)),
