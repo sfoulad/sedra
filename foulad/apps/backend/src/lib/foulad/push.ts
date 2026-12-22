@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { isTestTenantId, recipientsAllowedWithStats } from "./qa-visibility"
+import { pushDevicesFor } from "./push-devices"
 import { authorizedRecipients } from "./notification-scope"
 
 /**
@@ -14,6 +15,8 @@ import { authorizedRecipients } from "./notification-scope"
  */
 const ACCOUNT_LEVEL_TYPES = new Set(["account_security", "platform_alert", "qa_monitoring", "verification_review", "application", "helpdesk_admin"])
 let cached: { token: string; at: number } | null = null
+
+export { pushDevicesFor }
 
 /** Accepts the .p8 as full PEM, as PEM with literal "\\n", or as the bare base64 body (headers omitted). */
 export function apnsPrivateKey() {
@@ -92,7 +95,7 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
   // Push honours each person's notification preferences; the inbox entry below is always written.
   const pushIds: string[] = []
   for (const id of ids) if (await wantsPush(container, id, n.data.type ?? "general")) pushIds.push(id)
-  const devices = pushConfigured() && pushIds.length ? await access.listPushDevices({ user_id: pushIds, enabled: true }, { take: 500 }) : []
+  const devices = pushConfigured() && pushIds.length ? await pushDevicesFor(container, pushIds) : []
   const delivered = new Set<string>()
   const failed = new Set<string>()
   let sent = 0
