@@ -3,7 +3,7 @@
  *
  * SEDRA_ERP_RELEASE_HELD_ALLOWLIST maps each HOLD REASON to the explicit set of EVENT TYPES that may be released under it:
  *
- *   erp_not_deployed:inventory.adjusted|inventory.counted;erp_booking_unconfirmed:order.invoiced|payment.captured
+ *   erp_not_deployed:inventory.adjusted|inventory.counted;erp_procurement_unconfirmed:purchase_order.create|purchase_order.opened
  *
  * Reasons are separated by `;`, types by `|`. Unset, empty or malformed releases nothing. A reason named without types, a type that
  * is not in the code-side catalogue of that reason, an unknown reason and a wildcard are all dropped (never widened), so the
@@ -14,19 +14,16 @@
  * erp_amount_cancel_unconfirmed (its row keeps a stub payload and the event in meta), invoice_amended, invoice_unverified,
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
+import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
+
 export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
 
 /**
- * Own default-OFF gate of the booking rows (erp_booking_unconfirmed). The ERP has not confirmed the booking mapping, so naming the
- * reason in the allowlist is not enough: rowRefusal also needs this flag. Fail-closed: only 1/true/on/yes turn it on.
+ * Hold reasons that are never releasable by this module, whatever the env says. Pinned by a unit test.
+ * erp_booking_unconfirmed is here on purpose: booking rows stay held until booking readiness has its own independent default-OFF gate
+ * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it.
  */
-import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
-
-export const BOOKING_RELEASE_ENV = "SEDRA_ERP_BOOKING_RELEASE"
-export const bookingReleaseEnabled = (env: NodeJS.ProcessEnv = process.env) => ["1", "true", "on", "yes"].includes(String(env[BOOKING_RELEASE_ENV] ?? "").trim().toLowerCase())
-
-/** Hold reasons that are never releasable by this module, whatever the env says. Pinned by a unit test. */
-export const NEVER_RELEASABLE_REASONS = ["wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified"] as const
+export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified"] as const
 
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 
@@ -35,10 +32,8 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
-  // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key. Needs SEDRA_ERP_BOOKING_RELEASE as well.
   // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
   erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
-  erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]
 

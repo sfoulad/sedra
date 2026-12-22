@@ -8,7 +8,7 @@ import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
-import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, bookingReleaseEnabled, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
+import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
 /**
  * Release of held ERP outbox events (status `held` -> `pending`) once the ERP has confirmed the wire contract of the fact.
@@ -22,8 +22,7 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, bookingReleaseEnabled, 
  *  (b) the erp_sync gate is on and the business is eligible (no gate is ever changed here);
  *  (c) the emitter flag of the row's family is on: SEDRA_ERP_STANDALONE_REFUND for a standalone refund hold (payment.refunded under
  *      erp_not_deployed), SEDRA_ERP_INVENTORY_EMITTER for inventory rows. A flag that is off keeps its rows held;
- *      Booking rows (erp_booking_unconfirmed) also need their own default-OFF flag SEDRA_ERP_BOOKING_RELEASE (the ERP has not confirmed
- *      the booking mapping), checked in rowRefusal next to the allowlist;
+ *      Booking rows (erp_booking_unconfirmed) are not releasable at all: the reason is outside the catalogue until booking readiness has its own gate.
  *      Held purchase orders (erp_procurement_unconfirmed: the five purchase_order.* types and a supplier bill that names an order) need
  *      SEDRA_ERP_PROCUREMENT on as well, a meta.procurement marker, and every one of their dependencies to be released in the same call
  *      or already pending, sent or applied (a missing, dead-lettered or skipped dependency refuses the row), so the chain
@@ -132,9 +131,6 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     if (!procurementEnabled(env)) return { detail: "procurement_flag_off", kind: "releasable" }
     if (!row.meta?.procurement || typeof row.meta.procurement !== "object") return { detail: "not_a_procurement_row", kind: "releasable" }
     if (row.type === "purchase.invoiced" && !row.payload?.purchase_order_event_id) return { detail: "not_a_linked_bill", kind: "releasable" }
-  } else if (reason === "erp_booking_unconfirmed") {
-    if (!bookingReleaseEnabled(env)) return { detail: "booking_release_flag_off", kind: "releasable" }
-    if (!row.meta?.booking_lifecycle || typeof row.meta.booking_lifecycle !== "object") return { detail: "not_a_booking_row", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }
