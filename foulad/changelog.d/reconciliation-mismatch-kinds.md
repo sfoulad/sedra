@@ -1,0 +1,3 @@
+payments: reconciliation says why a gateway payment does not match
+
+- Core, merchant gateway reconciliation (`GET .../payments/reconciliation`, `finance.reconciliation`). Amounts now compare as exact decimals instead of floats, and each `mismatch` item gains additive `mismatch_kinds` and `next_steps` (provider reversal after capture, capture or refund the provider holds that Sedra does not, refund Sedra recorded that the provider does not report). Matched items and every existing field are unchanged. Read only: nothing is captured, refunded or reversed; a person takes the named step. No provider fee data is invented. Live payments and payouts stay off.

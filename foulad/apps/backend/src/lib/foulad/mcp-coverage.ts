@@ -47,7 +47,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET subscription": { capability: "subscription.get" }, "POST subscription/change": { capability: "subscription.change" }, "POST subscription/cancel": { capability: "subscription.cancel" },
   "POST subscription/qa/advance": { exempt: EX.qaClock },
   "POST subscription/qa/idempotency-probe": { exempt: EX.qaProbe },
-  "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" },
+  "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" }, "GET billing/invoices": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
   "PATCH customers/[id]": { capability: "customers.notes.update" }, "POST customers/[id]": { capability: "customers.notes.update" },
   "POST customers": { capability: "customers.business.create" }, "PUT customers/[id]/kind": { capability: "customers.kind.set" }, "POST customers/[id]/kind": { capability: "customers.kind.set" },

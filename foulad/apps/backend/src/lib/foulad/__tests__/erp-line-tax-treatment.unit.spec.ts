@@ -109,12 +109,47 @@ describe("order.invoiced lines carry the original tax treatment (flag on)", () =
     const o = order([{ ...item("i1", "DISC", 1, 10, 0.9, std), discount_subtotal: 1 }])
     expect(build(o).event.lines).toEqual([{ sku: "DISC", qty: 1, price: 9, list_price: 10, tax_class: "standard", rate: "10.00" }])
   })
-  it("delivery methods taxed differently become one line per treatment, the net still adds up", () => {
-    const r = build(order([item("i1", "A", 1, 5, 0.5, std)], [ship(1, 0.1, std), ship(2, 0, zero), ship(0.5, 0.05, std)]))
-    const del = r.event.lines.filter((l: any) => l.sku === DEL)
-    expect(del).toEqual([{ sku: DEL, qty: 1, price: 1.5, tax_class: "standard", rate: "10.00" }, { sku: DEL, qty: 1, price: 2, tax_class: "zero", rate: "0.00" }])
-    expect(r.core.shipping_total).toBe(3.5)
+  it("delivery methods sharing one treatment become ONE line with the summed shipping", () => {
+    const r = build(order([item("i1", "A", 1, 5, 0.5, std)], [ship(1, 0.1, std), ship(0.5, 0.05, std), ship(0, 0, zero)]))
+    expect(r.event.lines.filter((l: any) => l.sku === DEL)).toEqual([{ sku: DEL, qty: 1, price: 1.5, tax_class: "standard", rate: "10.00" }])
+    expect(r.core.shipping_total).toBe(1.5)
     expect(erpContractViolation(r.event)).toBeNull()
+  })
+  it("a free delivery method with another treatment does not split or hold the delivery", () => {
+    const r = build(order([item("i1", "A", 1, 5, 0.5, std)], [ship(1, 0.1, std), ship(0, 0, exempt), ship(0, 0)]))
+    expect(r.ok).toBe(true)
+    expect(r.event.lines.filter((l: any) => l.sku === DEL)).toEqual([{ sku: DEL, qty: 1, price: 1, tax_class: "standard", rate: "10.00" }])
+  })
+  it("delivery methods taxed differently are HELD (the ERP accepts one class per sku): no event, a clear reason, nothing invented", () => {
+    for (const methods of [[ship(1, 0.1, std), ship(2, 0, zero)], [ship(1, 0.1, std), ship(2, 0, exempt)], [ship(2, 0, zero), ship(1, 0, exempt)], [ship(1, 0.1, std), ship(2, 0)]]) {
+      const r = build(order([item("i1", "A", 1, 5, 0.5, std)], methods))
+      expect(r).toEqual({ ok: false, reason: "held_mixed_delivery_tax" })
+    }
+  })
+  it("flag off: mixed delivery stays one line, exactly as before", () => {
+    const r = build(order([item("i1", "A", 1, 5, 0.5, std)], [ship(1, 0.1, std), ship(2, 0, zero)]), false)
+    expect(r.event.lines.filter((l: any) => l.sku === DEL)).toEqual([{ sku: DEL, qty: 1, price: 3 }])
+  })
+  it("one item sku with different (or missing) treatments on two lines is held", () => {
+    const r = build(order([item("i1", "SAME", 1, 5, 0.5, std), item("i2", "SAME", 1, 5, 0, zero)]))
+    expect(r).toEqual({ ok: false, reason: "held_sku_tax_conflict" })
+    expect(build(order([item("i1", "SAME", 1, 5, 0.5, std), item("i2", "SAME", 1, 5, 0.5)]))).toEqual({ ok: false, reason: "held_sku_tax_conflict" })
+    expect(build(order([item("i1", "SAME", 1, 5, 0.5, std), item("i2", "SAME", 2, 5, 0.5, std)])).ok).toBe(true)
+  })
+  it("a standard rate the ERP does not accept is held, never sent and never rewritten", () => {
+    const five = [{ code: "BH-VAT5", description: "VAT 5", rate: 5 }]
+    expect(build(order([item("i1", "A", 1, 10, 0.5, five)]))).toEqual({ ok: false, reason: "held_unsupported_tax_rate" })
+    expect(build(order([item("i1", "A", 1, 10, 1, std)], [ship(1, 0.05, five)]))).toEqual({ ok: false, reason: "held_unsupported_tax_rate" })
+    // Two persisted lines that add up to the accepted rate are the accepted rate.
+    expect(build(order([item("i1", "A", 1, 10, 1, [{ rate: 5 }, { rate: 5 }])])).event.lines[0]).toMatchObject({ tax_class: "standard", rate: "10.00" })
+    // Flag off: nothing is judged (the invoice carries no rate at all).
+    expect(build(order([item("i1", "A", 1, 10, 0.5, five)]), false).ok).toBe(true)
+  })
+  it("prices_include_tax: false travels with the classes (lines are net) and never without them", () => {
+    expect(build(standardOnly()).event.prices_include_tax).toBe(false)
+    expect(build(unregistered()).event.prices_include_tax).toBeUndefined()
+    expect(build(standardOnly(), false).event.prices_include_tax).toBeUndefined()
+    expect(erpContractViolation({ ...build(standardOnly()).event, prices_include_tax: true })).toMatch(/prices_include_tax/)
   })
 })
 
@@ -138,7 +173,7 @@ describe("flag off: the wire output is byte-identical to today", () => {
 describe("Core's contract mirror for the two line fields", () => {
   const ev = (line: any) => ({ ...build(unregistered(), false).event, lines: [{ sku: "A", qty: 1, price: 5, ...line }] })
   it("accepts every consistent pair and a line with neither", () => {
-    for (const l of [{}, { tax_class: "standard", rate: "10.00" }, { tax_class: "standard", rate: "5.50" }, { tax_class: "zero", rate: "0.00" }, { tax_class: "exempt", rate: "0.00" }]) expect(erpContractViolation(ev(l))).toBeNull()
+    for (const l of [{}, { tax_class: "standard", rate: "10.00" }, { tax_class: "zero", rate: "0.00" }, { tax_class: "exempt", rate: "0.00" }]) expect(erpContractViolation(ev(l))).toBeNull()
   })
   it("rejects one field alone, a bad class, a bad rate format and an inconsistent pair", () => {
     expect(erpContractViolation(ev({ tax_class: "zero" }))).toMatch(/come together/)
@@ -148,6 +183,8 @@ describe("Core's contract mirror for the two line fields", () => {
     expect(erpContractViolation(ev({ tax_class: "standard", rate: "0.00" }))).toMatch(/inconsistent/)
     expect(erpContractViolation(ev({ tax_class: "zero", rate: "10.00" }))).toMatch(/inconsistent/)
     expect(erpContractViolation(ev({ tax_class: "exempt", rate: "0.01" }))).toMatch(/inconsistent/)
+    // The ERP accepts only 10.00 as the standard rate (tax_treatment_mismatch otherwise).
+    for (const rate of ["5.50", "10.01", "9.99", "15.00"]) expect(erpContractViolation(ev({ tax_class: "standard", rate }))).toMatch(/inconsistent/)
     expect(lineTaxViolation({ tax_class: "exempt", rate: "0.00" }, "l")).toBeNull()
   })
   it("other line-bearing events still refuse the new fields", () => {

@@ -192,6 +192,7 @@ envelope with `details.reason` ([API contracts](../api.md)). Every write needs a
 | GET | `/subscription` | owner or manager | capability `subscription.get` |
 | POST | `/subscription/change` | owner only | `{ plan_code, cycle: "monthly"\|"yearly", provider?, payer?: "card"\|"benefit", return_url? }`, capability `subscription.change` |
 | POST | `/subscription/cancel` | owner only | `{}`, capability `subscription.cancel` |
+| GET | `/billing/invoices` | owner or manager | invoice history, read only: `?limit` (1-100, default 50), `?cursor` (opaque, from `next_cursor`), `?status=open\|paid\|void`; newest first, drafts never listed. Returns `{ invoices, count, limit, next_cursor }`; each invoice has the same fields as `GET billing` `invoices` (exact decimal strings, no gateway credentials). `GET billing` keeps its 12 newest. AI reads it through `billing.get`'s route row (first page only; see docs/mcp-coverage.md) |
 | POST | `/sedra/billing/webhooks/tap` | public (hash verified) | described above |
 | POST | `/sedra/app/admin/billing/fees/import` | platform admin | described above |
 
