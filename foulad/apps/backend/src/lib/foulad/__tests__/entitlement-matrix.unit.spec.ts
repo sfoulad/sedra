@@ -211,14 +211,14 @@ describe("no path grants what the plan lacks", () => {
   it("existing obligations, settlements and corrections are NEVER plan-gated: supplier payment, return, refund, bank clearance, VAT period close, expense correction and deletion", () => {
     const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
     for (const name of [
-      "finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.bank.clear", "finance.vat.close_period", "finance.vat.record_payment",
+      "finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.purchases.advance", "finance.purchases.advance_allocate", "finance.bank.clear", "finance.vat.close_period", "finance.vat.record_payment",
       "finance.expenses.update", "finance.expenses.delete", "finance.payments.record", "finance.payments.refund_record", "finance.payments.reverse",
     ]) {
       const c: any = caps.get(name)
       if (!c) continue // a capability under another name in this build is covered by the sweep below
       expect([name, c.planFeature]).toEqual([name, undefined])
     }
-    for (const name of ["finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.bank.clear", "finance.vat.close_period", "finance.expenses.update", "finance.expenses.delete"]) expect(caps.has(name)).toBe(true)
+    for (const name of ["finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.purchases.advance", "finance.purchases.advance_allocate", "finance.bank.clear", "finance.vat.close_period", "finance.expenses.update", "finance.expenses.delete"]) expect(caps.has(name)).toBe(true)
   })
   it("every plan-gated capability is a merchant-initiated write that names an enforced catalogue feature (no invented gate)", () => {
     const enforced = new Set(entitlementCatalog().filter((d) => d.enforcement === "enforced").map((d) => d.key))

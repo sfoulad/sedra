@@ -2006,14 +2006,16 @@
             "purchase.refunded",
             "tax.registration_upserted",
             "payment.reversed",
-            "vat.payment_recorded",
-            "opening.payable",
-            "opening.balance",
             "inventory.adjusted",
             "inventory.counted",
             "inventory.transferred",
             "inventory.written_off",
-            "inventory.reversed"
+            "inventory.reversed",
+            "supplier.advance_paid",
+            "supplier.advance_allocated",
+            "vat.payment_recorded",
+            "opening.payable",
+            "opening.balance"
           ],
           "mappedType": "enum"
         },
