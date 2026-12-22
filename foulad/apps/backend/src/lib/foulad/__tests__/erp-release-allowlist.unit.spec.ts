@@ -1,4 +1,4 @@
-import { RELEASE_ALLOWLIST_ENV, RELEASE_CATALOGUE, parseReleaseAllowlist, releaseAllowlistActive } from "../erp/release-allowlist"
+import { NEVER_RELEASABLE_REASONS, RELEASE_ALLOWLIST_ENV, RELEASE_CATALOGUE, bookingReleaseEnabled, parseReleaseAllowlist, releaseAllowlistActive } from "../erp/release-allowlist"
 
 const parse = (v?: string) => parseReleaseAllowlist(v === undefined ? {} : { [RELEASE_ALLOWLIST_ENV]: v })
 
@@ -22,5 +22,17 @@ describe("release allowlist parsing (fail-closed)", () => {
   })
   it("ignores prototype keys", () => {
     expect(parse("__proto__:order.invoiced;constructor:x").allow).toEqual({})
+  })
+
+  it("reasons that are never releasable stay out of the catalogue and out of any parsed allowlist (erp_procurement_unconfirmed included)", () => {
+    for (const r of NEVER_RELEASABLE_REASONS) {
+      expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(r)
+      expect(parse(`${r}:order.invoiced|purchase_order.created`).allow).toEqual({})
+    }
+  })
+  it("the booking flag is fail-closed", () => {
+    expect(bookingReleaseEnabled({})).toBe(false)
+    expect(bookingReleaseEnabled({ SEDRA_ERP_BOOKING_RELEASE: "0" })).toBe(false)
+    expect(bookingReleaseEnabled({ SEDRA_ERP_BOOKING_RELEASE: "On" })).toBe(true)
   })
 })

@@ -15,7 +15,7 @@ const BOOKING = "erp_booking_unconfirmed"
 const NOT_DEPLOYED = "erp_not_deployed"
 const NO_EVENT = "erp_no_event_for_movement"
 const FULL_ALLOWLIST = `${NOT_DEPLOYED}:inventory.adjusted|inventory.counted|inventory.written_off|inventory.reversed|payment.refunded;${BOOKING}:deposit.received|order.invoiced|order.cancelled|payment.captured|payment.refunded|payment.reversed`
-const envOf = (o: Record<string, string> = {}): NodeJS.ProcessEnv => ({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: FULL_ALLOWLIST, SEDRA_ERP_INVENTORY_EMITTER: "1", SEDRA_ERP_STANDALONE_REFUND: "1", ...o })
+const envOf = (o: Record<string, string> = {}): NodeJS.ProcessEnv => ({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: FULL_ALLOWLIST, SEDRA_ERP_INVENTORY_EMITTER: "1", SEDRA_ERP_STANDALONE_REFUND: "1", SEDRA_ERP_BOOKING_RELEASE: "1", ...o })
 
 function world(initial: any[]) {
   const rows = initial.map((r, i) => ({ id: `erpo_${i}`, deleted_at: null, depends_on: [], meta: null, attempts: 3, created_at: new Date(2026, 11, 1, 0, i), ...r }))
@@ -26,10 +26,10 @@ function world(initial: any[]) {
     await Promise.resolve()
     sqls.push(sql)
     if (/for update/.test(sql)) return { rows: [] }
-    const [now, meta, id, tenant, reason, type, payload] = args
+    const [now, , meta, id, tenant, reason, type, payload] = args
     const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held" && x.last_error_reason === reason && x.type === type && JSON.stringify(x.payload) === payload)
     if (!r) return { rows: [] }
-    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })   // never payload
+    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: new Date(Math.max(+new Date(r.next_attempt_at ?? now), +now)), last_error_reason: null, meta: JSON.parse(meta) })   // never payload
     return { rows: [{ event_id: r.event_id }] }
   }
   const c: any = {
@@ -157,6 +157,23 @@ describe("B1 the shared erp_not_deployed reason: per-reason type sets and emitte
   it("a booking-reason row without booking lifecycle meta is refused", async () => {
     const w = world([bk(bkInvoice, { meta: {} })])
     expect((await discover(w)).blocked[0].detail).toBe("not_a_booking_row")
+  })
+})
+
+describe("booking rows need their own default-OFF flag (SEDRA_ERP_BOOKING_RELEASE) on top of the allowlist", () => {
+  it.each([[undefined], ["0"], ["off"], [""], ["maybe"]])("flag %j keeps booking rows held in the preview and the handler, while other reasons still release", async (v) => {
+    const env = envOf(); if (v === undefined) delete env.SEDRA_ERP_BOOKING_RELEASE; else env.SEDRA_ERP_BOOKING_RELEASE = v
+    const w = world(bkChain())
+    const d = await discover(w, { env, reasons: [BOOKING] })
+    expect(d.event_ids).toEqual([])
+    expect(d.blocked.every((b) => b.detail === "booking_release_flag_off")).toBe(true)
+    await refused(releaseHeldEvents(w.c, base({ env, reasons: [BOOKING], eventIds: [bkInvoice.event_id], digest: "0".repeat(64) })), "release_set_changed")
+    expect(w.rows.every((x) => x.status === "held")).toBe(true)
+  })
+  it("the release update keeps the later stored next_attempt_at", async () => {
+    const w = world([bk(bkInvoice)])
+    const sql = (await run(w), w.sqls.find((q) => /update foulad_erp_outbox/.test(q))!)
+    expect(sql).toMatch(/next_attempt_at = greatest\(coalesce\(next_attempt_at, \?::timestamptz\), \?::timestamptz\)/)
   })
 })
 

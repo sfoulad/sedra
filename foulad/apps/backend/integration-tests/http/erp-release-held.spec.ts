@@ -16,7 +16,7 @@ const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "../../src/lib/foulad
 const BOOKING = "erp_booking_unconfirmed"
 const NOT_DEPLOYED = "erp_not_deployed"
 const ALLOW = `${BOOKING}:order.invoiced|payment.captured;${NOT_DEPLOYED}:inventory.adjusted|payment.refunded`
-const ENV_KEYS = ["SEDRA_DISABLE_ERP_SYNC", "SEDRA_ERP_RELEASE_HELD_ALLOWLIST", "SEDRA_ERP_INVENTORY_EMITTER", "SEDRA_ERP_STANDALONE_REFUND"] as const
+const ENV_KEYS = ["SEDRA_DISABLE_ERP_SYNC", "SEDRA_ERP_RELEASE_HELD_ALLOWLIST", "SEDRA_ERP_INVENTORY_EMITTER", "SEDRA_ERP_STANDALONE_REFUND", "SEDRA_ERP_BOOKING_RELEASE"] as const
 
 /**
  * accounting.release_held at the persistence boundary: real Postgres, the real pipeline (preview, approval, execution), synthetic tenants
@@ -67,6 +67,7 @@ medusaIntegrationTestRunner({
         process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = ALLOW
         process.env.SEDRA_ERP_INVENTORY_EMITTER = "1"
         delete process.env.SEDRA_ERP_STANDALONE_REFUND
+        process.env.SEDRA_ERP_BOOKING_RELEASE = "1"
         const tenants: any = c().resolve(TENANT_MODULE)
         const mk = async (handle: string) => {
           const r = await provisionTenant(c(), { handle, name: handle })
@@ -130,6 +131,28 @@ medusaIntegrationTestRunner({
         expect(after).toHaveLength(before.length)                                       // no row created
         const released = after.find((r) => r.event_id === "pay_a1:captured")!
         expect(JSON.parse(released.meta_text).released).toMatchObject({ from: BOOKING, from_status: "held", by: platform.id, digest: d.data.preview.digest })
+      })
+
+      it("booking rows need SEDRA_ERP_BOOKING_RELEASE as well: with it off the allowlist alone releases none of them, in the preview and the handler", async () => {
+        delete process.env.SEDRA_ERP_BOOKING_RELEASE
+        const before = await state()
+        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
+        expect(d.data.preview.event_ids).toEqual(["mov_it_00000001"])
+        const bound = await call({ reasons: [BOOKING], event_ids: ["inv_a1:invoiced"], digest: "0".repeat(64) }, true)
+        expect(bound.ok).toBe(false)
+        expect(await state()).toEqual(before)
+      })
+
+      it("keeps the later stored next_attempt_at on release (a refund settle delay is never shortened) and never moves it backwards in time", async () => {
+        const later = new Date(Date.now() + 3_600_000)
+        await pg().raw("update foulad_erp_outbox set next_attempt_at = ? where event_id = ?", [later, "inv_a1:invoiced"])
+        await pg().raw("update foulad_erp_outbox set next_attempt_at = ? where event_id = ?", [new Date(Date.now() - 3_600_000), "pay_a1:captured"])
+        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
+        const p: any = await call({ reasons: [BOOKING, NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest })
+        await decideApproval(c(), owner(), p.approval_id, "approve")
+        const at = async (id: string) => new Date((await pg().raw("select next_attempt_at from foulad_erp_outbox where event_id = ?", [id])).rows[0].next_attempt_at).getTime()
+        expect(await at("inv_a1:invoiced")).toBe(later.getTime())
+        expect(await at("pay_a1:captured")).toBeGreaterThan(Date.now() - 600_000)   // an overdue row is due now, not an hour ago
       })
 
       it("refuses what is not allowlisted or not releasable even when its id is bound explicitly", async () => {

@@ -7,7 +7,7 @@ import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
-import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
+import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, bookingReleaseEnabled, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
 /**
  * Release of held ERP outbox events (status `held` -> `pending`) once the ERP has confirmed the wire contract of the fact.
@@ -21,6 +21,8 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, 
  *  (b) the erp_sync gate is on and the business is eligible (no gate is ever changed here);
  *  (c) the emitter flag of the row's family is on: SEDRA_ERP_STANDALONE_REFUND for a standalone refund hold (payment.refunded under
  *      erp_not_deployed), SEDRA_ERP_INVENTORY_EMITTER for inventory rows. A flag that is off keeps its rows held;
+ *      Booking rows (erp_booking_unconfirmed) also need their own default-OFF flag SEDRA_ERP_BOOKING_RELEASE (the ERP has not confirmed
+ *      the booking mapping), checked in rowRefusal next to the allowlist;
  *  (d) meta.releasable is not false (inventory rows need it to be true); there is no fallback to meta.held_reason and no rebuild;
  *  (e) the STORED payload still passes erpContractViolation and carries the row's event id and type;
  *  (f) none of its `depends_on` rows is still held (a dependency released in the same call counts as released), and an
@@ -122,6 +124,7 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
   } else if (reason === HELD_NOT_DEPLOYED && row.type === "payment.refunded") {
     if (!standaloneRefundEnabled(env)) return { detail: "standalone_refund_flag_off", kind: "releasable" }
   } else if (reason === "erp_booking_unconfirmed") {
+    if (!bookingReleaseEnabled(env)) return { detail: "booking_release_flag_off", kind: "releasable" }
     if (!row.meta?.booking_lifecycle || typeof row.meta.booking_lifecycle !== "object") return { detail: "not_a_booking_row", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
@@ -131,7 +134,11 @@ const byAge = (a: any, b: any) => (new Date(a.created_at).getTime() - new Date(b
 
 type Plan = { ordered: any[]; digest: string; blocked: ReleaseHeldResult["blocked"]; by_reason: ReleaseHeldResult["by_reason"] }
 
-/** Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler. */
+/**
+ * Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler.
+ * The bound rows are locked FOR UPDATE by the handler before this runs; dependency and original rows are read through the module
+ * service, outside that transaction, so they are only as fresh as the read. That is safe because a dependency can only move out of
+ * `held` by this same capability (approval-gated, one at a time) and the digest covers every released row. */
 async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv, limit: number): Promise<Plan> {
   const tenantId = input.tenantId
   const by_reason: Plan["by_reason"] = {}
@@ -269,9 +276,9 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
       const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
       // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
       const { rows: out } = await trx.raw(
-        `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
+        `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz), last_error_reason = null, meta = ?::jsonb, updated_at = now()
           where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-        [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+        [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
       if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
       done.push(row.event_id)
     }
