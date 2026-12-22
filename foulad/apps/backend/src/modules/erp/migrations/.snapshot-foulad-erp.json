@@ -1964,7 +1964,12 @@
             "inventory.written_off",
             "inventory.reversed",
             "supplier.advance_paid",
-            "supplier.advance_allocated"
+            "supplier.advance_allocated",
+            "purchase_order.create",
+            "purchase_order.opened",
+            "purchase_order.updated",
+            "purchase_order.cancelled",
+            "purchase_order.received"
           ],
           "mappedType": "enum"
         },

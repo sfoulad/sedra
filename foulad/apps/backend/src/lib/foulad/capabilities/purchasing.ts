@@ -23,7 +23,7 @@ defineCapability({
   planFeature: "purchasing", action: "write", scope: "orders:write", minRole: "viewer",
   permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
-  input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), bill_no: z.string().max(64), vat: z.boolean().optional(), lines: z.array(Line).max(200), advances: z.array(z.object({ advance_event_id: EventId, amount: Money }).strict()).min(1).max(20).optional() }).strict(),
+  input: z.object({ date: Dt, supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), bill_no: z.string().max(64), vat: z.boolean().optional(), purchase_order_event_id: EventId.optional(), lines: z.array(Line).max(200), advances: z.array(z.object({ advance_event_id: EventId, amount: Money }).strict()).min(1).max(20).optional() }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "purchase.invoiced", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "purchase.invoiced", i),
 })
@@ -103,6 +103,70 @@ defineCapability({
   input: z.object({ date: Dt, advance_event_id: EventId, purchase_event_id: EventId, amount: Money }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "supplier.advance_allocated", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "supplier.advance_allocated", i),
+})
+
+const PoId = EventId
+const POLine = z.object({ sku: z.string().max(64), qty: Money, price: Money }).strict()
+const HELD = " Held: until accounting confirms the procurement wire and the owner turns it on, the record is stored but not sent (state pending, retry_reason erp_procurement_unconfirmed)."
+
+defineCapability({
+  name: "finance.purchase_orders.create",
+  title: "Create a purchase order (draft)",
+  description: "Creates a DRAFT purchase order in the business's accounting ledger: order date (YYYY-MM-DD), optional required_by (not before the date), supplier_id (and optional supplier_name), and 1 to 200 distinct lines of { sku, qty, price } (decimal strings, BHD 3 decimals; every sku must already be an item). A draft posts nothing to the ledger. The returned event_id is the order's po_id for every later step (open, update, cancel, receive) and for supplier bills (purchase_order_event_id). Needs purchasing.manage; AI assistants only propose it. Beta." + HELD,
+  planFeature: "purchasing", action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ date: Dt, required_by: Dt.optional(), supplier_id: z.string().max(64), supplier_name: z.string().max(140).optional(), lines: z.array(POLine).min(1).max(200) }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "purchase_order.create", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "purchase_order.create", i),
+})
+
+defineCapability({
+  name: "finance.purchase_orders.update",
+  title: "Change a draft purchase order",
+  description: "Changes a DRAFT purchase order (po_id from finance.purchase_orders.create): any of date, required_by, supplier_id (with optional supplier_name) and lines (which replace all lines); at least one is required. Core numbers the update versions; accounting ignores a stale one and refuses a non-draft. Needs purchasing.manage; AI assistants only propose it. Beta." + HELD,
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ po_id: PoId, date: Dt.optional(), required_by: Dt.optional(), supplier_id: z.string().max(64).optional(), supplier_name: z.string().max(140).optional(), lines: z.array(POLine).min(1).max(200).optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "purchase_order.updated", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "purchase_order.updated", i),
+})
+
+defineCapability({
+  name: "finance.purchase_orders.open",
+  title: "Approve and open a purchase order",
+  description: "Submits a draft purchase order (the merchant approved it): it becomes open and can receive goods. Posts nothing to the ledger; the order becomes a commitment. Needs purchasing.manage; AI assistants only propose it. Beta." + HELD,
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ po_id: PoId }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "purchase_order.opened", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "purchase_order.opened", i),
+})
+
+defineCapability({
+  name: "finance.purchase_orders.cancel",
+  title: "Cancel a purchase order",
+  description: "Cancels a purchase order: a draft is deleted, an open order is cancelled. Accounting refuses it (the event shows failed) once a goods receipt or a supplier bill exists. Needs purchasing.manage; AI assistants only propose it. Beta." + HELD,
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ po_id: PoId }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "purchase_order.cancelled", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "purchase_order.cancelled", i),
+})
+
+defineCapability({
+  name: "finance.purchase_orders.receive",
+  title: "Record goods received on a purchase order",
+  description: "Records one delivery against an OPEN purchase order (409 purchase_order_not_open if Core has no open for it): po_id, received_at (YYYY-MM-DD or a full timestamp; one delivery has one date) and 1 to 200 distinct lines of { sku, quantity } (decimal strings, at most 3 decimals). Accounting makes one goods receipt; it refuses a quantity above what is still to receive. Partial deliveries are separate calls. Needs purchasing.manage; AI assistants only propose it. Beta." + HELD,
+  action: "write", scope: "orders:write", minRole: "viewer",
+  permission: "purchasing.manage",
+  tenantScoped: true, humanApproval: true,
+  input: z.object({ po_id: PoId, received_at: z.string().max(40), lines: z.array(z.object({ sku: z.string().max(64), quantity: Money }).strict()).min(1).max(200) }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "purchase_order.received", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "purchase_order.received", i),
 })
 
 defineCapability({

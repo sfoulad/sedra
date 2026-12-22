@@ -1,0 +1,5 @@
+erp: purchase orders and goods receipts, Core side (held, flag off)
+
+- Core: five purchasing capabilities over the ERP's procurement events: `finance.purchase_orders.create` (draft), `.update` (draft), `.open` (approve), `.cancel` and `.receive` (one delivery, partial allowed), with routes under `finance/purchase-orders` (also under `/foulad/app`), permission `purchasing.manage`, human approval for AI clients, idempotency keys and dry run. `finance.purchases.invoice` accepts an optional `purchase_order_event_id` (ERP's receipt-aware billing). Creating an order is plan-gated like a supplier bill; the other steps never are.
+- Core keeps no order, receipt or balance: it validates with a mirror of the ERP contract (422 before enqueue), chains each event to the order's earlier events, and shows the outbox state in `finance.purchases.status`.
+- Held: until the owner turns on `SEDRA_ERP_PROCUREMENT` (after ERP confirms the wire deployed on issue 39) every purchase-order row is stored with reason `erp_procurement_unconfirmed` and never sent; it shows as `pending`. Additive outbox type values (generated migration). Nothing changes for bills, payments or advances.
