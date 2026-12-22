@@ -1137,6 +1137,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "platform": {
           "name": "platform",
           "type": "text",
@@ -1298,6 +1314,15 @@
           "primary": false,
           "unique": false,
           "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_push_device_user_id\" ON \"foulad_push_device\" (\"user_id\") WHERE deleted_at IS NULL"
+        },
+        {
+          "keyName": "IDX_foulad_push_device_session_id",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_push_device_session_id\" ON \"foulad_push_device\" (\"session_id\") WHERE deleted_at IS NULL"
         },
         {
           "keyName": "IDX_foulad_push_device_token_unique",
