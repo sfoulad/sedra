@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { disablePushForSessions } from "../push-devices"
 import { keyLockdown } from "../shopper-phone/key-probe"
 import { parsePhoneNumberFromString } from "libphonenumber-js/max"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
@@ -208,6 +209,7 @@ export async function attachVerifiedPhone(c: C, userId: string, proof: PhoneProo
     const sessions = await access.listAppSessions({ user_id: userId, revoked_at: null }, { take: 200 })
     const others = sessions.filter((x: any) => x.id !== currentSessionId && !String(x.provider).startsWith("rotated:"))
     if (others.length) await access.updateAppSessions(others.map((x: any) => ({ id: x.id, revoked_at: new Date() })))
+    await disablePushForSessions(c, others.map((x: any) => x.id))
     await notifyUsers(c, [userId], {
       title: "Your mobile number was changed",
       body: `Your Sedra account now uses ${maskPhone(proof.phone_e164)}. If this was not you, contact Sedra support.`,
