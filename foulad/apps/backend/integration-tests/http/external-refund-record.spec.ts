@@ -8,7 +8,7 @@ import { invoke } from "../../src/lib/foulad/pipeline"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { emitOrderInvoiced, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { enqueueErpEvent } from "../../src/lib/foulad/erp/outbox"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 
@@ -108,6 +108,9 @@ medusaIntegrationTestRunner({
         // An ordinary refund of another payment (no return or cancellation: standalone) carries invoice_ref and tax_lines but never external_refund.
         const o2 = await order(t.A)
         await captured(o2.id, "pay_ext_6")
+        // The refund basis is the ORIGINAL invoice as recorded in its outbox row (owner decision 2026-12-22): both orders are invoiced first (no tax data: an explicit empty tax_lines).
+        await emitOrderInvoiced(c(), o.id, null, OFF)
+        await emitOrderInvoiced(c(), o2.id, null, OFF)
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refu_plain_6', 2, '{"value":"2","precision":20}'::jsonb, 'pay_ext_6', 'user_x', 'succeeded', now(), now())`)
         // Gate OFF (default): the standalone refund is HELD (inspectable, counted, never delivered); replay adds no row; no second credit note.
         expect((await emitPaymentRefunded(c(), "pay_ext_6", null, OFF)).map((x: any) => x.status)).toEqual(["created"])

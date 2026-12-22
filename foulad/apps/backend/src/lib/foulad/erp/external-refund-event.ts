@@ -27,8 +27,7 @@ export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
 export const STANDALONE_REFUND_ENV = "SEDRA_ERP_STANDALONE_REFUND"
 export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[STANDALONE_REFUND_ENV] ?? "").trim())
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
-export const HELD_INVOICE_AMENDED = "invoice_amended"
-export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
+export { HELD_INVOICE_AMENDED } from "./refund-basis"
 
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
 export type ExternalRefundInfo = { provider: string; provider_refund_reference: string; confirmed_at: string; confirmation_source: ConfirmationSource }
@@ -40,20 +39,12 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
+type Basis = { sku: string; net: string; tax: string; gross: string; qty: number }
 
 /** The summed percent rate (2 decimals) of a line's persisted Medusa tax lines; null when none carries a rate. Shared with the invoice line treatment (line-tax-treatment.ts). */
 export function persistedTaxRate(taxLines: any[] | undefined): string | null {
   const fromLines = (taxLines ?? []).filter((t) => t && t.rate !== undefined && t.rate !== null)
   return fromLines.length ? MathBN.add(0, ...fromLines.map((t) => t.rate)).toFixed(2) : null
-}
-
-/** The percent rate of a line: Medusa's own tax lines when loaded, otherwise tax over net (2 decimals). */
-function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
-  const persisted = persistedTaxRate(taxLines)
-  if (persisted !== null) return persisted
-  if (MathBN.eq(net, 0) || MathBN.eq(tax, 0)) return "0.00"
-  return MathBN.div(MathBN.mult(tax, 100), net).toFixed(2, 4)
 }
 
 /**
@@ -69,57 +60,16 @@ function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData:
     const net = subMoney(dec(i.subtotal), discount)
     const tax = dec(i.tax_total)
     if (MathBN.gt(tax, 0) || (i.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), rate: rateOf(i.tax_lines, net, tax), qty: Number(num(i.quantity)) })
+    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), qty: Number(num(i.quantity)) })
   }
   for (const m of order.shipping_methods ?? []) {
     const gross0 = m.subtotal !== undefined && m.subtotal !== null ? dec(m.subtotal) : dec(m.amount)
     const net = subMoney(gross0, dec(m.discount_subtotal))
     const tax = dec(m.tax_total)
     if (MathBN.gt(tax, 0) || (m.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax), qty: 1 })
+    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), qty: 1 })
   }
   return { lines: lines.filter((l) => compareMoney(l.gross, 0) > 0), hasTaxData }
-}
-
-/** The gross total of the invoice basis as the order stands now (the figure to compare with what the posted invoice was built from). */
-export function invoiceBasisTotal(order: any, deliverySku: string): string {
-  return sumMoney(basisOf(order, deliverySku).lines.map((l) => l.gross))
-}
-
-/**
- * Does the order still match the invoice that was posted for it? `postedTotal` is the posted invoice's expected total (Core's own
- * figure stored with the order.invoiced outbox row). An order amended after invoicing (items or prices changed) no longer matches,
- * and tax_lines computed from it would not reverse the posted invoice. null = the posted total is unknown (cannot be verified).
- */
-export function invoiceMatchesOrder(order: any, deliverySku: string, postedTotal: unknown): boolean | null {
-  if (postedTotal === undefined || postedTotal === null || postedTotal === "") return null
-  return compareMoney(invoiceBasisTotal(order, deliverySku), dec(postedTotal)) === 0
-}
-
-export type TaxLinesResult = { ok: true; tax_lines: RefundTaxLine[] } | { ok: false; reason: "invalid_amount" }
-
-/**
- * The refund's share of the invoice, per line. `refund` is the gross amount given back (decimal). Every line gets
- * round(line x refund / invoice total) for its net and its tax (half away from zero); the rounding difference (a few fils at
- * most) goes to the largest line's taxable amount, so taxable + tax of all lines always adds up to exactly the refund. A full
- * refund reproduces the invoice's own figures. A refund above the invoice total cannot be split and is refused.
- */
-export function refundTaxLines(order: any, refund: unknown, deliverySku: string, priorRefunded?: string): TaxLinesResult {
-  const r = dec(refund)
-  if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
-  const { lines, hasTaxData } = basisOf(order, deliverySku)
-  if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
-  const total = sumMoney(lines.map((l) => l.gross))
-  if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
-  const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
-  const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
-  const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))
-  if (!MathBN.eq(residue, 0)) {
-    const big = out.reduce((a, b) => (compareMoney(b.gross, a.gross) > 0 ? b : a))
-    big.taxable_amount = addMoney(big.taxable_amount, residue)
-    if (MathBN.lt(big.taxable_amount, 0)) return { ok: false, reason: "invalid_amount" }
-  }
-  return { ok: true, tax_lines: out.map(({ sku, rate, taxable_amount, tax_amount }) => ({ sku, rate, taxable_amount, tax_amount })) }
 }
 
 /** Core-side mirror of the contract for the three additive fields: the first violated rule as `field: reason`, or null. */
