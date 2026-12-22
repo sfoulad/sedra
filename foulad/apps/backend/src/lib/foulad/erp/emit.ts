@@ -9,7 +9,7 @@ import {
 import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
-import { LINE_TAX_ORDER_FIELDS_EXTRA, lineTaxClassEnabled } from "./line-tax-treatment"
+import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
@@ -129,8 +129,10 @@ export async function emitOrderInvoiced(c: any, orderId: string, correlationId: 
   if (built.ok && (await foreignProductsOf(c, g.tenantId, order)).length) {
     return enqueueBuilt(c, g, { ok: false, reason: "marketplace_unsupported" }, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env)
   }
+  // A tax-treatment hold (flag SEDRA_ERP_LINE_TAX_CLASS only) is a `held` row with its reason, never a dead letter: nothing is sent, a person decides.
+  const heldRow = !built.ok && isTaxHoldReason(built.reason) ? built.reason : undefined
   const dependsOn = built.ok ? await ensureOrderMaster(c, g.tenantId, order, env) : []
-  return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn })
+  return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn, ...(heldRow ? { heldRow } : {}) })
 }
 
 async function orderOfPayment(c: any, payment: any): Promise<string | null> {

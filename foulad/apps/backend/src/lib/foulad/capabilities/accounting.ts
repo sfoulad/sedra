@@ -2,6 +2,8 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
+import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
+import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -72,6 +74,32 @@ defineCapability({
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
   },
+})
+
+// Hold reasons the code can release at all (release-allowlist.ts RELEASE_CATALOGUE); which types each may release is the env allowlist's decision.
+const releaseHeldInput = z.object({
+  reasons: z.array(z.enum(RELEASE_REASONS)).min(1).max(RELEASE_REASONS.length),
+  types: z.array(z.string().regex(/^[a-z_]+\.[a-z_]+$/)).max(20).optional(),
+  limit: z.number().int().min(1).max(RELEASE_LIMIT_MAX).default(100),
+  /** The ordered event_ids and digest a dry run returned: binds the approval to exactly those events. Both or neither; a request without them is never executed. */
+  event_ids: z.array(z.string().trim().min(1).max(128)).min(1).max(RELEASE_LIMIT_MAX).optional(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict()
+const releaseArgs = (ctx: any, input: z.infer<typeof releaseHeldInput>) => ({ tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, eventIds: input.event_ids, digest: input.digest })
+
+defineCapability({
+  name: "accounting.release_held",
+  title: "Release held ERP events",
+  description: "Platform administrators only, and OFF unless the platform sets SEDRA_ERP_RELEASE_HELD_ALLOWLIST (reason to event types; unset releases nothing and every call, preview included, is refused). After the ERP has confirmed a wire contract, moves the business's held outbox events back to pending so they are delivered (the ledger never posts an event twice; stored events are never rewritten). Two steps: a dry run (or a request without event_ids) lists the exact event_ids in release order and a digest; the approved request must carry those event_ids and digest, and is refused if the set that would be released is no longer exactly that list. Only held rows whose reason AND type are on the allowlist, whose emitter flag is on (standalone refunds need SEDRA_ERP_STANDALONE_REFUND, inventory needs SEDRA_ERP_INVENTORY_EMITTER), that are not marked unreleasable, whose stored event passes the contract check and whose dependencies are not held are released. Always needs a person's approval in the Sedra app. Never runs on a schedule.",
+  action: "sensitive",
+  scope: "platform:write",
+  minRole: "owner",
+  tenantScoped: true,
+  platformOnly: true,
+  feature: "erp_sync",
+  input: releaseHeldInput,
+  preview: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), dryRun: true }),
+  handler: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), by: ctx.actor.id }),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
