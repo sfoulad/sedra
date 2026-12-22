@@ -1,0 +1,4 @@
+accounting: booking lifecycle aligned with ERP's accepted advances contract; settlement fee validation aligned with ERP (booking rows stay held and are never releasable, flags stay off)
+
+- Core: deposits carry `order_id` and, where the gateway names it, `provider` (`psp_fee` only when exposed); a completed booking's `order.invoiced` allocates deposits through explicit `advances` and depends on the deposit events; a refund of a deposit is `payment.refunded` with `advance_event_id`; a cancellation without an invoice sends no `order.cancelled`; deposit reversals are accepted without an invoice; dates are business-local accounting dates. Retained-fee invoices are not emitted (VAT compliance decision #338). `erp_booking_unconfirmed` and `erp_booking_unmapped` are never releasable.
+- `payout.settled` detail validation follows ERP's codes and order (`settlement_incomplete`, `settlement_fee_exceeds_gross`, `settlement_identity_mismatch`). Still held: no settlement source.
