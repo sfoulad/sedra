@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { FouladError } from "../errors"
+import { withOrderCreditLock } from "../order-credit-lock"
 import { erpEligible, erpSyncEnabled } from "./outbox"
 import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
@@ -260,21 +261,28 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const at = (input.now ?? new Date()).toISOString()
   // Execution: lock the bound rows, plan again under the lock, refuse on any difference, then the guarded updates (all or none).
   return pg(c).transaction(async (trx: any) => {
-    await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
-    const p = await planRelease(c, base, allow, env, limit)
-    verify(p)
-    const done: string[] = []
-    for (const row of p.ordered) {
-      const reason = holdReasonOf(row)!
-      const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
-      // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
-      const { rows: out } = await trx.raw(
-        `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-          where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-        [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
-      if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
-      done.push(row.event_id)
-    }
-    return { ...empty, by_reason: p.by_reason, released: done.length, event_ids: done, digest: p.digest, blocked: p.blocked }
+    // The credit lock of every order the bound rows belong to is taken FIRST (sorted, on this transaction), then the row locks, then the plan
+    // is made again: a credit of the same order (a refund, return or cancellation being enqueued) cannot interleave with the plan and the
+    // writes. Same order as the emitters (advisory lock, then rows). Rows without an order id (inventory, master data) take no order lock.
+    const { rows: owners } = await trx.raw(`select distinct payload->>'order_id' as order_id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null`, [input.tenantId, ...eventIds!])
+    const orderIds = owners.map((r: any) => r.order_id).filter((x: unknown): x is string => typeof x === "string" && !!x)
+    return withOrderCreditLock(trx, input.tenantId, orderIds, async () => {
+      await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
+      const p = await planRelease(c, base, allow, env, limit)
+      verify(p)
+      const done: string[] = []
+      for (const row of p.ordered) {
+        const reason = holdReasonOf(row)!
+        const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
+        // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
+        const { rows: out } = await trx.raw(
+          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
+            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
+          [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+        if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
+        done.push(row.event_id)
+      }
+      return { ...empty, by_reason: p.by_reason, released: done.length, event_ids: done, digest: p.digest, blocked: p.blocked }
+    })
   })
 }
