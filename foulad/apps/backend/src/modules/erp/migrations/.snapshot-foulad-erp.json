@@ -1672,6 +1672,54 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "supplier_id": {
+          "name": "supplier_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "supplier_name": {
+          "name": "supplier_name",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "due_date": {
+          "name": "due_date",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -1964,7 +2012,10 @@
             "inventory.written_off",
             "inventory.reversed",
             "supplier.advance_paid",
-            "supplier.advance_allocated"
+            "supplier.advance_allocated",
+            "vat.payment_recorded",
+            "opening.payable",
+            "opening.balance"
           ],
           "mappedType": "enum"
         },

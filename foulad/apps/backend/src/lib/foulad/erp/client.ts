@@ -193,6 +193,8 @@ export type ErpOutcome =
 export const EXPENSE_HOLD_CODES: ReadonlySet<string> = new Set([
   "period_closed", "duplicate_reference", "already_reversed", "not_an_expense", "supplier_missing", "supplier_duplicate", "invalid_expense_account", "invalid_funding_account", "tax_not_configured",
   "tax_registration_unknown",
+  // Opening balances and VAT settlement (erp-accounting-setup.md, erp-vat-payments): permanent refusals, held for a person, never retried.
+  "opening_date_mismatch", "opening_unbalanced", "unknown_bank_account", "opening_account_missing", "vat_period_not_filed", "vat_payment_date", "vat_not_registered", "funding_account_missing", "settlement_cancelled",
 ])
 const CODE_WORD = /^[a-z][a-z0-9_]{1,39}$/
 export const expenseHoldCodes = (env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> => {
@@ -252,7 +254,8 @@ export function classifyResponse(status: number, body: any, retryAfterMs?: numbe
   // The gateway answers a path outside its allowlist with {"error":"not found"}: that is a contract mismatch, permanent.
   // Any other 404 is Frappe's answer for a site that does not exist yet.
   if (status === 404 && !(body && body.error === "not found")) return { kind: "not_provisioned", reason: "erp_site_missing", status: 404 }
-  const code = status === 422 && m?.error === "rejected" && typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
+  // The machine `code` is kept whatever the `error` word is (ERP answers refund_enrichment_incomplete, reversal_invalid, reversal_not_authorized as error "invalid").
+  const code = typeof m?.code === "string" && CODE_WORD.test(m.code) ? m.code : null
   return { kind: "permanent", reason: `http_${status}${errWord(m) || excType(body)}`, status, ...(code ? { code } : {}) }
 }
 

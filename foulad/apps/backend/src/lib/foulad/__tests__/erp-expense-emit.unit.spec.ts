@@ -406,7 +406,8 @@ describe("ERP refusal codes and readiness", () => {
     expect(reject("some_new_code")).toMatchObject({ kind: "permanent", reason: "http_422:rejected", code: "some_new_code" })
     expect(permanentReason(reject("some_new_code") as any)).toBe("http_422:rejected:some_new_code")
     expect(reject("Free text, with <tags>")).not.toHaveProperty("code")
-    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).not.toHaveProperty("code")
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "x_code" })).toMatchObject({ kind: "permanent", reason: "http_422:invalid", code: "x_code" })
+    expect(classifyResponse(422, { ok: false, error: "invalid", code: "Free text, with <tags>" })).not.toHaveProperty("code")
   })
   it("503 migration_not_ready is retryable as erp_not_ready for every event type; a plain 503 stays http_503; a 422 with that code is a permanent rejection", () => {
     for (const t of ["expense.recorded", "order.invoiced", "payment.captured", "supplier.upserted"]) {
@@ -442,6 +443,7 @@ describe("ERP refusal codes and readiness", () => {
   it("maps raw reasons to the closed merchant vocabulary and never exposes raw text", () => {
     const m = (r: unknown, env: any = {}) => syncReasonOf(r, env)
     expect(m("http_422:rejected:tax_registration_unknown")).toBe("tax_registration_unknown") // the code ERP confirmed
+    for (const c of ["opening_date_mismatch", "opening_unbalanced", "unknown_bank_account", "opening_account_missing", "vat_period_not_filed", "vat_payment_date", "vat_not_registered", "funding_account_missing", "settlement_cancelled"]) expect(m(`http_422:rejected:${c}`)).toBe(c)
     expect(m("http_422:rejected:some_new_code")).toBe("rejected_other")
     expect(m("http_422:rejected:some_new_code", { SEDRA_ERP_EXPENSE_HOLD_CODES: "some_new_code, Bad Code" })).toBe("some_new_code")
     expect(m("http_422:ValidationError")).toBe("rejected_other"); expect(m("http_422:rejected")).toBe("rejected_other"); expect(m("http_422:invalid")).toBe("rejected_other"); expect(m("http_403")).toBe("rejected_other")

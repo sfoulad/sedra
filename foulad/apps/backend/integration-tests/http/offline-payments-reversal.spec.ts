@@ -52,7 +52,7 @@ medusaIntegrationTestRunner({
       const records = async (order: string) => (await run(ownerA(), A.tenant.id, "payments.records.list", { order_id: order })).data.records as any[]
       const outbox = (filter: any) => erp().listErpOutboxEvents({ tenant_id: A.tenant.id, ...filter }, { take: 100 }) as Promise<any[]>
       const reversedRows = (order: string) => pg().raw(`select event_id, payload, status, depends_on from foulad_erp_outbox where type = 'payment.reversed' and payload->>'order_id' = ? and deleted_at is null`, [order]).then((r: any) => r.rows)
-      const refundedRows = (order: string) => pg().raw(`select event_id, status from foulad_erp_outbox where type = 'payment.refunded' and payload->>'order_id' = ? and deleted_at is null`, [order]).then((r: any) => r.rows)
+      const refundedRows = (order: string) => pg().raw(`select event_id, status, last_error_reason from foulad_erp_outbox where type = 'payment.refunded' and payload->>'order_id' = ? and deleted_at is null`, [order]).then((r: any) => r.rows)
       const reason = (r: any) => r.error?.details?.reason
 
       beforeAll(async () => {
@@ -248,12 +248,23 @@ medusaIntegrationTestRunner({
         const ref = await run(ownerA(), A.tenant.id, "payments.refund_record", { order_id: order2, amount: 2, method: "cash_at_pickup", note: "Customer returned an item" })
         expect(ref.ok).toBe(true)
         await sleep(1500)
+        // The standalone path is gated OFF by default (ERP main still requires external_refund): the row is held, never pending.
         await emitPaymentRefunded(c(), ref.data.record.medusa.payment_id, null)
+        expect((await refundedRows(order2)).map((r: any) => [r.status, r.last_error_reason])).toEqual([["held", "erp_not_deployed"]])
+        const ON = { ...process.env, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
+        await emitPaymentRefunded(c(), ref.data.record.medusa.payment_id, null, ON)
         const refunded = await refundedRows(order2)
         expect(refunded).toHaveLength(1)
         const { rows: medusaRefund } = await pg().raw(`select id from refund where payment_id = ? and deleted_at is null`, [ref.data.record.medusa.payment_id])
         expect(medusaRefund).toHaveLength(1)
         expect(refunded[0].event_id).toBe(`ref_${medusaRefund[0].id}:refunded`)
+        // A standalone offline refund (no return, cancellation or reversal) carries the pair ERP needs for the credit note: invoice_ref and
+        // exact tax_lines (explicit [] here: the order has no tax data), and no external_refund. Replay keeps the one stored row.
+        const [stored] = await outbox({ event_id: refunded[0].event_id })
+        expect(Object.keys(stored.payload).sort()).toEqual(["amount", "date", "event_id", "invoice_ref", "order_id", "tax_lines", "type"])
+        expect(stored.payload).toMatchObject({ invoice_ref: `ord_${order2}:invoiced`, tax_lines: [], amount: 2 })
+        await emitPaymentRefunded(c(), ref.data.record.medusa.payment_id, null, ON)
+        expect(await refundedRows(order2)).toHaveLength(1)
         expect(await reversedRows(order2)).toHaveLength(0)
       })
 
