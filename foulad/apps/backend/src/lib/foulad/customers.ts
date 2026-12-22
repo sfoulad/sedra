@@ -183,7 +183,7 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   }
 }
 
-async function assertRelated(c: C, tenantId: string, customerId: string) {
+export async function assertRelated(c: C, tenantId: string, customerId: string) {
   if (!(await TenantScope.hasCustomer(c, tenantId, customerId))) throw new FouladError("not_found", "Customer not found")
 }
 
@@ -220,7 +220,8 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
 }
 
 /** Reason codes for withdrawing consent or blocking a customer (audited; never shown to the customer). */
-export const CUSTOMER_CHANGE_REASONS = ["customer_request", "abuse", "fraud_risk", "chargeback_risk", "staff_error", "other"] as const
+export { CUSTOMER_CHANGE_REASONS }
+import { CUSTOMER_CHANGE_REASONS } from "./customer-change-reasons"
 
 export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked"; reason?: string }) {
   // Marketing consent is given by the customer (account preferences). Staff can only record a withdrawal, with a reason.
@@ -229,6 +230,8 @@ export async function updateRelationship(c: C, actor: Actor, tenantId: string, c
   await assertRelated(c, tenantId, customerId)
   const svc = c.resolve(TENANT_MODULE)
   const [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  // An erased customer's record stays erased: a block or unblock must not bring it back to active.
+  if (rel?.status === "erased" && p.status) throw new FouladError("conflict", "This customer asked for their data to be erased; the record cannot be changed", { reason: "customer_erased" })
   const patch: any = {
     ...(p.notes !== undefined ? { notes: p.notes } : {}),
     ...(p.status ? { status: p.status } : {}),
@@ -237,7 +240,7 @@ export async function updateRelationship(c: C, actor: Actor, tenantId: string, c
     updated_by: `${actor.type}:${actor.id}`,
   }
   const row = rel ? await svc.updateCustomerRelationships({ id: rel.id, ...patch }) : await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId, ...patch })
-  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p), reason: p.reason ?? null }, { relationship_id: row.id })
+  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p), reason: p.reason ?? null, ...(p.status ? { status: p.status } : {}), ...(p.marketing_consent === false ? { consent_withdrawn: true } : {}) }, { relationship_id: row.id })
   return businessCustomer(c, actor, tenantId, customerId)
 }
 
@@ -415,4 +418,46 @@ export async function reconcileCustomers(c: C, actor: Actor, dryRun = true) {
   }
   await audit(c, actor, null, "admin.customers.reconcile", dryRun ? "read" : "write", { dry_run: dryRun }, report)
   return report
+}
+
+/**
+ * The history of changes a business made to one customer's record (relationship, classification, contact), from the audit log, newest
+ * first, with the current consent and block state. Field names and reason codes only: never note text or contact values.
+ * Merchant-private and tenant-scoped in the query; a customer unrelated to the business is 404. People appear by id, assistants as "assistant".
+ */
+const HISTORY_CAPS: Record<string, { type: "relationship" | "classification" | "contact"; label: { en: string; ar: string } }> = {
+  "customers.relationship.update": { type: "relationship", label: { en: "Notes, consent or block status changed", ar: "تغيير الملاحظات أو الموافقة أو حالة الحظر" } },
+  "customers.kind.set": { type: "classification", label: { en: "Customer type or company details changed", ar: "تغيير نوع العميل أو بيانات الشركة" } },
+  "customers.contact.update": { type: "contact", label: { en: "Contact details corrected", ar: "تصحيح بيانات التواصل" } },
+}
+export async function customerHistory(c: C, actor: Actor, tenantId: string, customerId: string, o: { limit: number; before?: string }) {
+  await assertRelated(c, tenantId, customerId)
+  const before = o.before ? new Date(o.before) : null
+  if (before && Number.isNaN(before.getTime())) throw new FouladError("invalid_input", "before must be a date-time", { reason: "invalid_cursor" })
+  const { rows } = await pg(c).raw(
+    `select id, created_at, capability, actor_type, actor_id, input_redacted from foulad_audit_log
+      where tenant_id = ? and capability = any(?) and status = 'success' and input_redacted->>'customer_id' = ? and deleted_at is null ${before ? "and created_at < ?" : ""}
+      order by created_at desc limit ?`,
+    [tenantId, Object.keys(HISTORY_CAPS), customerId, ...(before ? [before.toISOString()] : []), o.limit + 1])
+  const page = rows.slice(0, o.limit)
+  const [rel] = await c.resolve(TENANT_MODULE).listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  const [act] = await activityByBusiness(c, customerId, tenantId)
+  return {
+    customer_id: customerId,
+    current: {
+      status: rel?.status ?? "active", marketing_consent: rel?.marketing_consent ?? false, consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,
+      first_activity_at: act?.first_activity_at ?? null, last_activity_at: act?.last_activity_at ?? null,
+    },
+    events: page.map((r: any) => {
+      const i = r.input_redacted ?? {}
+      const blocked = i.status === "blocked" ? "blocked" : i.status === "active" ? "unblocked" : null
+      return {
+        id: r.id, at: r.created_at, type: HISTORY_CAPS[r.capability].type, label: HISTORY_CAPS[r.capability].label,
+        fields: Array.isArray(i.fields) ? i.fields : Array.isArray(i.profile_fields) ? i.profile_fields : [],
+        ...(i.reason ? { reason: i.reason } : {}), ...(blocked ? { status_change: blocked } : {}), ...(i.consent_withdrawn ? { consent_withdrawn: true } : {}),
+        by: r.actor_type === "user" ? { type: "person", id: r.actor_id } : { type: "assistant" },
+      }
+    }),
+    next_cursor: rows.length > o.limit ? new Date(page[page.length - 1].created_at).toISOString() : null,
+  }
 }

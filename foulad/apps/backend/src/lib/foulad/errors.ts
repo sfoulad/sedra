@@ -133,6 +133,10 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   plan_not_available: { en: "This package is not available", ar: "هذه الباقة غير متاحة" },
   nothing_to_cancel: { en: "There is no paid subscription or trial to cancel", ar: "لا يوجد اشتراك مدفوع أو فترة تجريبية لإلغائها" },
   email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },
+  // Customer relationship controls (docs/contracts/customer-relationship-controls.md).
+  consent_customer_only: { en: "Marketing consent can only be given by the customer. You can record a withdrawal", ar: "موافقة التسويق يمنحها العميل فقط. يمكنك تسجيل سحبها" },
+  reason_required: { en: "Choose a reason to block a customer or withdraw consent", ar: "اختر سببًا لحظر العميل أو سحب الموافقة" },
+  customer_erased: { en: "This customer asked for their data to be erased, so the record cannot be changed", ar: "طلب هذا العميل حذف بياناته، لذلك لا يمكن تعديل السجل" },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */
