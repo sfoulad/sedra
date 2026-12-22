@@ -17,7 +17,7 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "supplier.advance_paid", "supplier.advance_allocated", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set", "vat.payment_recorded"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
@@ -26,6 +26,8 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "supplier.upserted": { prefix: "sup", suffix: "upserted" },
   "purchase.returned": { prefix: "pret", suffix: "returned" },
   "purchase.refunded": { prefix: "pref", suffix: "refunded" },
+  "supplier.advance_paid": { prefix: "sadv", suffix: "paid" },
+  "supplier.advance_allocated": { prefix: "sadva", suffix: "allocated" },
   "bank.cleared": { prefix: "bnk", suffix: "cleared" },
   "department.upserted": { prefix: "dept", suffix: "upserted" },
   "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
@@ -34,13 +36,18 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "cost_center.upserted": { prefix: "cc", suffix: "upserted" },
   "asset.acquired": { prefix: "asset", suffix: "acquired" },
   "budget.set": { prefix: "bud", suffix: "set" },
+  "vat.payment_recorded": { prefix: "vatp", suffix: "recorded" },
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
 export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
 
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
-export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[] }
+export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[]; advances?: { advance_event_id: string; amount: string | number }[] }
+/** advances: supplier advances (finance.purchases.advance) applied to the bill once ERP posts it; 1 to 20, each advance once. */
+export type AdvanceUse = { advance_event_id: string; amount: string | number }
+export type AdvanceInput = { date: string; supplier_id: string; supplier_name?: string; amount: string | number; paid_from?: "bank" | "cash"; reference?: string }
+export type AllocationInput = { date: string; advance_event_id: string; purchase_event_id: string; amount: string | number }
 export type PaymentInput = { date: string; purchase_event_id: string; amount: string | number; paid_from?: "bank" | "cash" }
 /** A field left out keeps what accounting already holds; null clears it. */
 export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string | null; vat_number?: string | null; commercial_registration?: string | null; email?: string | null; phone?: string | null; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } | null }
@@ -82,6 +89,18 @@ export function decimalOfOrZero(v: unknown, field: string): number {
 
 const realDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
 
+/**
+ * VAT settlement emission (vat.payment_recorded, finance.vat.record_payment) is a VAT behaviour for real merchants and stays OFF until the
+ * owner enables it: fail closed, default off, only 1/true/on/yes turns it on. It gates BOTH the preview and the handler and the emit
+ * branch itself, so nothing is enqueued and nothing is previewed while it is unset. It does not replace the ERP gates (erp_sync, an
+ * active binding), which still apply on top.
+ */
+export const VAT_PAYMENT_EMITTER_ENV = "SEDRA_ERP_VAT_PAYMENT_EMITTER"
+export const vatPaymentEmitterEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[VAT_PAYMENT_EMITTER_ENV] ?? "").trim())
+export function requireVatPaymentEmitter(kind: string, env: NodeJS.ProcessEnv = process.env) {
+  if (kind === "vat.payment_recorded" && !vatPaymentEmitterEnabled(env)) throw new FouladError("conflict", "Recording VAT payments is not enabled", { reason: "vat_payment_disabled" })
+}
+
 /** 409 erp_not_active unless the business has an active ERP binding (flag on, test business, plan or existing ledger). */
 export async function requireActiveErp(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env) {
   const gate = await erpEligible(c, tenantId, env)
@@ -100,6 +119,7 @@ export function buildInvoiceEvent(eventId: string, i: InvoiceInput) {
   return check({
     type: "purchase.invoiced", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
     bill_no: i.bill_no, lines, vat: i.vat ?? true,
+    ...(i.advances !== undefined ? { advances: (Array.isArray(i.advances) ? i.advances : []).map((a, n) => ({ advance_event_id: String(a?.advance_event_id ?? ""), amount: decimalOf(a?.amount, `advances[${n}].amount`) })) } : {}),
   })
 }
 
@@ -126,6 +146,17 @@ export function buildRefundEvent(eventId: string, i: RefundInput) {
   return check({ type: "purchase.refunded", event_id: eventId, date: i.date, purchase_return_event_id: i.purchase_return_event_id, amount: decimalOf(i.amount, "amount"), paid_to: i.paid_to ?? "bank" })
 }
 
+export function buildAdvanceEvent(eventId: string, i: AdvanceInput) {
+  return check({
+    type: "supplier.advance_paid", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
+    amount: decimalOf(i.amount, "amount"), paid_from: i.paid_from ?? "bank", ...(i.reference ? { reference: i.reference } : {}),
+  })
+}
+
+export function buildAllocationEvent(eventId: string, i: AllocationInput) {
+  return check({ type: "supplier.advance_allocated", event_id: eventId, date: i.date, advance_event_id: i.advance_event_id, purchase_event_id: i.purchase_event_id, amount: decimalOf(i.amount, "amount") })
+}
+
 export function buildClearEvent(eventId: string, i: ClearInput) {
   return check({ type: "bank.cleared", event_id: eventId, date: i.date, items: i.items })
 }
@@ -135,6 +166,8 @@ export type BankAccountInput = { code: string; account_name: string; bank_name: 
 export type StatementLineInput = { date: string; description?: string; reference?: string; deposit?: string | number; withdrawal?: string | number }
 export type StatementInput = { bank_account_code: string; lines: StatementLineInput[] }
 export type VatCloseInput = { period_start: string; period_end: string; return_reference: string }
+/** A payment of a filed VAT return to the tax authority (`pay`) or a refund received from it (`refund`); the period and reference name the return filed with vat.period_closed. */
+export type VatPaymentInput = { date: string; direction: "pay" | "refund"; amount: string | number; period_start: string; period_end: string; return_reference: string; paid_from?: "bank" | "cash"; reference?: string }
 
 export type CostCenterInput = { code: string; name_en: string; parent_code?: string }
 export type AssetInput = { date: string; name: string; category: string; cost: string | number; salvage_value?: string | number; useful_life_months: number; paid_from?: "bank" | "cash"; cost_center?: string }
@@ -174,6 +207,16 @@ export function buildVatCloseEvent(eventId: string, i: VatCloseInput) {
   return check({ type: "vat.period_closed", event_id: eventId, period_start: i.period_start, period_end: i.period_end, return_reference: i.return_reference }, false)
 }
 
+/** The payment is dated after the end of the period it settles (ERP: 422 vat_payment_date); the return is the one filed with vat.period_closed. */
+export function buildVatPaymentEvent(eventId: string, i: VatPaymentInput) {
+  if (!realDate(i.period_start) || !realDate(i.period_end)) throw unprocessable("period: start and end ISO dates")
+  if (realDate(i.date) && realDate(i.period_end) && i.date <= i.period_end) throw new FouladError("unprocessable", "A VAT payment is dated after the end of the period it settles", { reason: "vat_payment_date" })
+  return check({
+    type: "vat.payment_recorded", event_id: eventId, date: i.date, direction: i.direction, amount: decimalOf(i.amount, "amount"), period_start: i.period_start, period_end: i.period_end,
+    return_reference: i.return_reference, paid_from: i.paid_from ?? "bank", ...optional({ reference: i.reference }),
+  })
+}
+
 const svc = (c: any) => c.resolve(ERP_MODULE)
 
 /** JSON with sorted object keys, so equal requests hash equal whatever the key order. */
@@ -188,7 +231,8 @@ function keyOf(ctx: Ctx) {
 /** The bill a payment is for must be this business's own purchase.invoiced event and not a dead letter. */
 async function billOf(c: any, tenantId: string, eventId: unknown) {
   const row = typeof eventId === "string" ? await findByEventId(c, eventId) : null
-  if (!row || row.tenant_id !== tenantId || row.type !== "purchase.invoiced") throw new FouladError("not_found", "No supplier bill with this event id in this business", { reason: "bill_not_found" })
+  // An opening payable (opening.payable, captured with the opening balances) is paid like any supplier bill: ERP takes its event id as purchase_event_id.
+  if (!row || row.tenant_id !== tenantId || (row.type !== "purchase.invoiced" && row.type !== "opening.payable")) throw new FouladError("not_found", "No supplier bill with this event id in this business", { reason: "bill_not_found" })
   if (row.status === "failed_permanent") throw new FouladError("conflict", "That supplier bill was refused by accounting; fix and re-record it first", { reason: "bill_failed" })
   return row
 }
@@ -209,6 +253,10 @@ async function ownEvent(c: any, tenantId: string, eventId: unknown, type: string
   if (row.status === "failed_permanent") throw new FouladError("conflict", `That ${what} was refused by accounting; fix and re-record it first`, { reason: failed })
   return row
 }
+
+const advanceMismatch = (advance: string, bill: string) => new FouladError("conflict", "That advance was paid to a different supplier than the bill", { reason: "advance_supplier_mismatch", advance_event_id: advance, purchase_event_id: bill })
+/** An advance is applied to a bill of the same supplier (ERP refuses advance_supplier_mismatch); checked from the two source events when both carry their supplier. */
+const sameSupplier = (advance: any, bill: any) => advance.payload?.supplier_id && bill.payload?.supplier_id && advance.payload.supplier_id !== bill.payload.supplier_id
 
 /** Every item must be this business's own payment or journal event (never another business's id). */
 async function checkClearable(c: any, tenantId: string, items: unknown, exceptEventId: string) {
@@ -272,10 +320,35 @@ export async function closedPeriodOverlapping(c: any, tenantId: string, start: s
   return (rows[0] as { event_id: string; period_start: string; period_end: string } | undefined) ?? null
 }
 
+/** The live (not failed) vat.period_closed of this business for exactly these dates and this return reference, or null. */
+export async function filedReturnEvent(c: any, tenantId: string, start: string, end: string, reference: string) {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select event_id from foulad_erp_outbox where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'period_start' = ? and payload->>'period_end' = ? and payload->>'return_reference' = ? order by created_at asc limit 1`, [tenantId, start, end, reference])
+  return (rows[0]?.event_id as string | undefined) ?? null
+}
+
 type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
-  if (kind === "purchase.invoiced") return { type: kind, event: buildInvoiceEvent(eventId, input), dependsOn: [] }
+  if (kind === "purchase.invoiced") {
+    const ev: any = buildInvoiceEvent(eventId, input)
+    const dep: string[] = []
+    for (const a of ev.advances ?? []) {
+      const adv = await ownEvent(ctx.container, ctx.tenantId!, a.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
+      if (adv.payload?.supplier_id && adv.payload.supplier_id !== ev.supplier_id) throw advanceMismatch(adv.event_id, eventId)
+      dep.push(adv.event_id)
+    }
+    return { type: kind, event: ev, dependsOn: dep }
+  }
+  if (kind === "supplier.advance_paid") return { type: kind, event: buildAdvanceEvent(eventId, input), dependsOn: [] }
+  if (kind === "supplier.advance_allocated") {
+    const ev = buildAllocationEvent(eventId, input)
+    const adv = await ownEvent(ctx.container, ctx.tenantId!, input.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
+    const bill = await ownEvent(ctx.container, ctx.tenantId!, input.purchase_event_id, "purchase.invoiced", "bill_not_found", "bill_failed", "supplier bill")
+    if (sameSupplier(adv, bill)) throw advanceMismatch(adv.event_id, bill.event_id)
+    return { type: kind, event: ev, dependsOn: [adv.event_id, bill.event_id] }
+  }
   if (kind === "purchase.paid") {
     const ev = buildPaymentEvent(eventId, input)
     const bill = await billOf(ctx.container, ctx.tenantId!, input.purchase_event_id)
@@ -316,6 +389,12 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
     }
     return { type: kind, event: ev, dependsOn: dep }
   }
+  if (kind === "vat.payment_recorded") {
+    const ev = buildVatPaymentEvent(eventId, input)
+    const filed = await filedReturnEvent(ctx.container, ctx.tenantId!, String(ev.period_start), String(ev.period_end), String(ev.return_reference))
+    if (!filed) throw new FouladError("unprocessable", "No VAT return filed for exactly this period and reference: close the period first (finance.vat.close_period)", { reason: "vat_period_not_filed" })
+    return { type: kind, event: ev, dependsOn: [filed] }
+  }
   if (kind === "bank_account.upserted") return { type: kind, event: buildBankAccountEvent(eventId, input), dependsOn: [] }
   if (kind === "bank.statement_imported") {
     const ev = buildStatementEvent(eventId, input)
@@ -337,6 +416,7 @@ async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: s
 
 /** Side-effect-free: the validated event that would be enqueued (dry run and approval preview). */
 export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, input: any, env: NodeJS.ProcessEnv = process.env) {
+  requireVatPaymentEmitter(kind, env)
   await requireActiveErp(ctx.container, ctx.tenantId!, env)
   const previewId = eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview")
   const s = await shape(ctx, kind, input, previewId)
@@ -350,6 +430,7 @@ export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, inp
 /** Validates, then enqueues exactly one event. Nothing is enqueued when the business is not active or the input is refused. */
 export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, input: any, env: NodeJS.ProcessEnv = process.env) {
   const tenantId = ctx.tenantId!
+  requireVatPaymentEmitter(kind, env)
   await requireActiveErp(ctx.container, tenantId, env)
   const eventId = eventIdFor(kind, tenantId, ctx.actor, keyOf(ctx))
   // The event id comes from the idempotency key; the hash of the request lets a reused key with different content be told apart from a replay.
@@ -412,10 +493,12 @@ const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : typeof 
 
 function summaryOf(row: any) {
   const p = row.payload ?? {}
-  if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null }
+  if (row.type === "purchase.invoiced") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, bill_no: p.bill_no ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, vat: p.vat ?? null, ...(Array.isArray(p.advances) ? { advances: p.advances.length } : {}) }
   if (row.type === "supplier.upserted") return { supplier_id: p.supplier_id ?? null, version: p.version ?? null, name_en: p.name_en ?? null }
   if (row.type === "purchase.returned") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, reason: p.reason ?? null }
   if (row.type === "purchase.refunded") return { date: p.date ?? null, purchase_return_event_id: p.purchase_return_event_id ?? null, amount: moneyStr(p.amount), paid_to: p.paid_to ?? null }
+  if (row.type === "supplier.advance_paid") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
+  if (row.type === "supplier.advance_allocated") return { date: p.date ?? null, advance_event_id: p.advance_event_id ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount) }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
   if (row.type === "department.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
   if (row.type === "cost_center.upserted") return { code: p.code ?? null, name_en: p.name_en ?? null, parent_code: p.parent_code ?? null }
@@ -423,6 +506,7 @@ function summaryOf(row: any) {
   if (row.type === "budget.set") return { category: p.category ?? null, year: p.year ?? null, amount: moneyStr(p.amount), cost_center: p.cost_center ?? null }
   if (row.type === "bank_account.upserted") return { code: p.code ?? null, account_name: p.account_name ?? null, bank_name: p.bank_name ?? null, is_default: p.is_default ?? null }
   if (row.type === "bank.statement_imported") return { bank_account_code: p.bank_account_code ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
+  if (row.type === "vat.payment_recorded") return { date: p.date ?? null, direction: p.direction ?? null, amount: moneyStr(p.amount), period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null, paid_from: p.paid_from ?? null }
   if (row.type === "vat.period_closed") return { period_start: p.period_start ?? null, period_end: p.period_end ?? null, return_reference: p.return_reference ?? null }
   return { date: p.date ?? null, items: Array.isArray(p.items) ? p.items.length : 0 }
 }

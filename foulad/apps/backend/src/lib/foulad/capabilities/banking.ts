@@ -60,6 +60,16 @@ defineCapability({
 })
 
 defineCapability({
+  name: "finance.vat.record_payment",
+  title: "Record a VAT payment or refund",
+  description: "Records the money paid to the tax authority for a VAT return filed with finance.vat.close_period (direction pay), or received from it (direction refund): date (after period_end), amount (BHD, up to 3 decimals), period_start, period_end and the return_reference of that filing, optional paid_from (bank or cash, default bank) and a payment reference. The period and reference must match a filed return exactly, else 422 vat_period_not_filed. Accounting posts one journal against the VAT output account; if the business's VAT registration for the period is not recorded, accounting holds the posting (visible in accounting.sync_status) until the registration is recorded, it is never guessed. Sedra does not pay or submit anything: this only records a payment already made. Off unless the platform enables it (SEDRA_ERP_VAT_PAYMENT_EMITTER): refused with 409 vat_payment_disabled, in preview too. Needs an active accounting (ERP) connection (409 erp_not_active otherwise). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
+  action: "write", scope: "orders:write", minRole: "viewer", permission: "vat.manage", tenantScoped: true, humanApproval: true,
+  input: z.object({ date: Dt, direction: z.enum(["pay", "refund"]), amount: Money, period_start: Dt, period_end: Dt, return_reference: z.string().min(1).max(64), paid_from: z.enum(["bank", "cash"]).optional(), reference: z.string().min(1).max(140).optional() }).strict(),
+  preview: async (ctx, i) => previewPurchasing(ctx, "vat.payment_recorded", i),
+  handler: async (ctx, i) => recordPurchasing(ctx, "vat.payment_recorded", i),
+})
+
+defineCapability({
   name: "finance.opening_receivables.import",
   title: "Import opening receivables",
   description: "Sends the accounting ledger the amounts customers still owed on orders placed before the books started: for each such order, the order total less what was paid (net of refunds) before the books start; settled, cancelled and non-BHD orders send nothing. Later payments are allocated against it by accounting. dry_run=true lists exactly what would be sent (order, amount) and changes nothing. Optional order_ids narrows it; at most 200 orders a call (has_more tells you to call again). One event per order, so repeating is safe. Needs an active accounting (ERP) connection (409 erp_not_active) and started books (409 books_not_started). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",

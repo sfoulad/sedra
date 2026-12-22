@@ -143,6 +143,8 @@ export type EnqueueInput = {
   dependsOn?: string[]
   /** Core's own figures and bookkeeping (never sent). */
   meta?: Record<string, unknown> | null
+  /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
+  heldRow?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -151,6 +153,8 @@ export type EnqueueInput = {
   preLedger?: boolean
   /** With preLedger: the fact is a money movement inside the books period (reason reconciliation_required, not pre_ledger). */
   movement?: PreLedgerMovement
+  /** The event is complete and valid, but its wire shape is not confirmed by ERP: stored as `held` with this reason and never delivered (delivery picks `pending` only). */
+  hold?: string
 }
 
 /**
@@ -168,7 +172,11 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const gate = await erpEligible(c, input.tenantId, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   const existing = await findByEventId(c, input.eventId)
-  if (existing) return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
+  if (existing) {
+    // A fact held only because its wire shape was not deployed is released (same row, same event id) once it is built without a hold.
+    if (!input.heldRow && input.event && isReleasableHold(existing)) return releaseHeld(c, existing, input)
+    return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
+  }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
@@ -178,17 +186,18 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? erpContractViolation(input.event) : null
-  const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.failure ?? "unbuildable"
+  const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.heldRow ? null : input.failure ?? "unbuildable"
   const failed = !!failure
-  const payload = input.event ?? { source_id: input.sourceId }
+  const held = !failed && input.heldRow ? safeReason(input.heldRow) : null
+  const payload = input.event ?? (held ? { event_id: input.eventId, type: input.type, source_id: input.sourceId, held } : { source_id: input.sourceId })
   let row: any
   try {
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: failed ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
-      last_error_reason: failed ? safeReason(failure) : null,
-      depends_on: input.dependsOn ?? [], meta: input.meta ?? null,
+      status: failed ? "failed_permanent" : held || input.hold ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
+      last_error_reason: failed ? safeReason(failure) : held ?? (input.hold ? safeReason(input.hold) : null),
+      depends_on: input.dependsOn ?? [], meta: held ? { ...(input.meta ?? {}), held_reason: held } : input.meta ?? null,
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -321,6 +330,25 @@ export async function auditSkipped(c: any, row: any) {
 }
 
 /** A dead letter whose event Core could not build: the payload holds only the source id, no ERP event. */
+/** Held only because the ERP does not accept the wire shape yet (never a row held for a closed period, a registration or a mismatch). */
+export const RELEASABLE_HOLDS = ["erp_not_deployed"] as const
+export const isReleasableHold = (row: any) => row?.status === "held" && (RELEASABLE_HOLDS as readonly string[]).includes(row?.last_error_reason)
+
+/** Release a not-deployed hold in place: same row and event id, the event as now built, pending again (or a contract dead letter). Never touches a row that was sent. */
+async function releaseHeld(c: any, row: any, input: EnqueueInput): Promise<EnqueueResult> {
+  const ev = input.event as Record<string, unknown>
+  if (ev.event_id !== row.event_id || ev.type !== row.type) return { status: "exists", row }
+  const violation = erpContractViolation(ev)
+  const failure = violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null
+  await pg(c).raw(`update foulad_erp_outbox set payload = ?::jsonb where id = ? and deleted_at is null and status = 'held'`, [JSON.stringify(ev), row.id])
+  const { held_reason: _h, ...meta } = (row.meta ?? {}) as Record<string, unknown>
+  const updated = await svc(c).updateErpOutboxEvents({
+    id: row.id, depends_on: input.dependsOn ?? row.depends_on ?? [], meta: { ...meta, ...(input.meta ?? {}), released_from: row.last_error_reason },
+    status: failure ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(), last_error_reason: failure ? safeReason(failure) : null,
+  })
+  return { status: "created", row: { ...row, ...updated } }
+}
+
 export const isUnbuilt = (row: any) => row?.status === "failed_permanent" && !row?.payload?.event_id
 
 /**
@@ -461,7 +489,7 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   }
   // An event ERP refuses with a machine code (a filed period, a repeated supplier invoice, a voucher already reconciled...) is held with
   // that code as its reason (a person decides; never retried).
-  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status)
+  if (outcome.kind === "permanent") return deadLetter(c, row, permanentReason(outcome), outcome.status, outcome.code)
   // ERP not ready (the site's migration has not run), any event type: not exhausted by the attempt cap, but bounded in time. The first
   // "not ready" answer is stamped on the row; after the cap the row is held (reads erp_unavailable) for a person.
   if (outcome.reason === ERP_NOT_READY) {
@@ -570,8 +598,9 @@ async function reschedule(c: any, row: any, now: Date, attempts: number, reason:
   return result
 }
 
-async function deadLetter(c: any, row: any, reason: string, status: number | null): Promise<RowResult> {
-  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status })
+async function deadLetter(c: any, row: any, reason: string, status: number | null, code?: string): Promise<RowResult> {
+  // ERP's machine code (when it sent one) is on the reason (`http_422:<error>:<code>`) and in meta.erp_code for a person or a report to read.
+  const updated = await svc(c).updateErpOutboxEvents({ id: row.id, status: "failed_permanent", last_error_reason: safeReason(reason), last_http_status: status, ...(code ? { meta: { ...(row.meta ?? {}), erp_code: code } } : {}) })
   await auditDeadLetter(c, { ...row, ...updated, last_error_reason: safeReason(reason) })
   return "dead_lettered"
 }

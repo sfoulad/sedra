@@ -7,7 +7,7 @@ import { model } from "@medusajs/framework/utils"
  * key with another amount is a conflict. `amount` is an exact BHD decimal string with 3 decimals.
  *
  * `status`: captured (kept in Core), held (the deployed ERP contract has no event for it, `held_reason` says why) or sent
- * (an opening.receivable event was enqueued). Lines are never edited or deleted by the capture path.
+ * (an opening.receivable, opening.payable or opening.balance event was enqueued). Lines are never edited or deleted by the capture path.
  */
 export const ErpOpeningBalance = model
   .define("foulad_erp_opening_balance", {
@@ -20,6 +20,10 @@ export const ErpOpeningBalance = model
     as_of: model.text(),
     amount: model.text(),
     order_id: model.text().nullable(),
+    /** Payables only: the ERP supplier id, its name and the bill due date (opening.payable). */
+    supplier_id: model.text().nullable(),
+    supplier_name: model.text().nullable(),
+    due_date: model.text().nullable(),
     status: model.enum(["captured", "held", "sent"]).default("captured"),
     held_reason: model.text().nullable(),
     event_id: model.text().nullable(),

@@ -393,6 +393,15 @@ describe("Retry-After on classified answers", () => {
     expect(classifyResponse(404, { error: "not found" }, 5000).kind).toBe("permanent")
     expect(classifyResponse(403, { message: { error: "business binding mismatch" } }, 5000)).toEqual({ kind: "permanent", reason: "http_403:business_binding_mismatch", status: 403 })
     expect(classifyResponse(422, { message: { error: "rejected", code: "period_closed" } }, 5000)).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code: "period_closed" })
+    // Refund and reversal codes of sedra-erp#116: permanent, the code word kept, never retried.
+    for (const code of ["refund_enrichment_incomplete", "refund_enrichment_invalid", "refund_invoice_mismatch", "refund_exceeds_invoice", "reversal_receipt_not_found", "reversal_exceeds_receipt"]) {
+      expect(classifyResponse(422, { message: { error: "rejected", code } })).toEqual({ kind: "permanent", reason: "http_422:rejected", status: 422, code })
+    }
+    // The code is kept whatever the error word is: ERP answers these as error "invalid".
+    for (const code of ["refund_enrichment_incomplete", "reversal_invalid", "reversal_not_authorized"]) {
+      expect(classifyResponse(422, { message: { error: "invalid", code } })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422, code })
+    }
+    expect(classifyResponse(422, { message: { error: "invalid" } })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422 })
   })
   it("provisioning: carried on capacity and on 429 and 5xx retryable answers only", () => {
     expect(classifyProvision(429, { error: "slow down" }, 600_000)).toEqual({ kind: "capacity", reason: "rate_limited", status: 429, retry_after_ms: 600_000 })

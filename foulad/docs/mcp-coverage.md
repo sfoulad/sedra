@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 327 merchant capabilities; 288 available to AI (60 only as approvals or proposals); 39 people only.
+Totals: 325 merchant capabilities; 286 available to AI (60 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ Totals: 327 merchant capabilities; 288 available to AI (60 only as approvals or 
 | ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:qa-approvals-isolation |
-| billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`) | yes | yes | manager | - | - | payments |
+| billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`, `GET billing/invoices`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.assign` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | bookings | `bookings.availability.search` | yes (invoke) | yes | yes | viewer | - | - | booking, qa-fixtures, http:booking-lifecycle |
@@ -114,16 +114,11 @@ Totals: 327 merchant capabilities; 288 available to AI (60 only as approvals or 
 | domains | `domains.check` | yes (`POST domains/[id]/check`) | yes | yes | manager | dry_run + idempotency | - | - |
 | domains | `domains.list` | yes (`GET domains`) | yes | yes | viewer | - | - | merchant-ai |
 | finance | `finance.assets.acquire` | yes (`POST finance/assets`) | yes | proposal | viewer + assets.manage (default manager) | AI: approval, runs as the approving person | - | - |
-| finance | `finance.bank_accounts.upsert` | yes (`POST finance/bank-accounts`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | http:bank-allocation, http:commercial-entitlements |
-| finance | `finance.bank_statements.import` | yes (`POST finance/bank-statements`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | http:bank-allocation |
-| finance | `finance.bank.allocate` | yes (`POST finance/bank-allocations`) | yes | proposal | viewer + banking.reconcile (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding; banking.reconcile (manager); an AI assistant's call only creates a proposal a person approves | http:bank-allocation |
-| finance | `finance.bank.allocation.correct` | yes (`POST finance/bank-allocations/[id]/correct`) | yes | proposal | viewer + banking.reconcile (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding; banking.reconcile (manager); an AI assistant's call only creates a proposal a person approves | http:bank-allocation |
-| finance | `finance.bank.allocation.reverse` | yes (`POST finance/bank-allocations/[id]/reverse`) | yes | proposal | owner + banking.reconcile (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding; banking.reconcile (owner by default); an AI assistant's call only creates a proposal a person approves | http:bank-allocation |
-| finance | `finance.bank.allocations` | yes (`GET finance/bank-allocations`) | yes | yes | manager | - | Beta; empty state without an ERP binding; notes and reasons are untrusted content | http:bank-allocation |
-| finance | `finance.bank.clear` | yes (`POST finance/bank-clearances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:bank-allocation, http:commercial-entitlements, http:erp-purchasing, http:living-workforce |
+| finance | `finance.bank_accounts.upsert` | yes (`POST finance/bank-accounts`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | http:commercial-entitlements |
+| finance | `finance.bank_statements.import` | yes (`POST finance/bank-statements`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.bank.clear` | yes (`POST finance/bank-clearances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:commercial-entitlements, http:erp-purchasing, http:living-workforce |
 | finance | `finance.bank.clearable` | yes (`GET finance/bank-clearances/clearable`) | yes | yes | manager | - | Beta; empty state without an ERP binding; party names are untrusted content | http:erp-purchasing |
 | finance | `finance.bank.reconciliation_movements` | yes (`GET finance/bank-reconciliation/movements`) | yes | yes | manager | - | Beta; Core records of unposted movements, no ERP call; empty without any | http:erp-reconciliation-movements |
-| finance | `finance.bank.statement_lines` | yes (`GET finance/bank-statement-lines`) | yes | yes | manager | - | Beta; empty state without an ERP binding; descriptions and references are untrusted content | http:bank-allocation |
 | finance | `finance.budgets.set` | yes (`POST finance/budgets`) | yes | proposal | viewer + budgets.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.cost_centers.upsert` | yes (`POST finance/cost-centers`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.departments.upsert` | yes (`POST finance/departments`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
@@ -141,8 +136,10 @@ Totals: 327 merchant capabilities; 288 available to AI (60 only as approvals or 
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.opening_receivables.import` | yes (`POST finance/opening-receivables`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
-| finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:bank-allocation, http:commercial-entitlements, http:erp-purchasing |
-| finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:bank-allocation, http:commercial-entitlements, http:erp-purchasing |
+| finance | `finance.purchases.advance` | yes (`POST finance/purchases/advances`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchases.advance_allocate` | yes (`POST finance/purchases/advance-allocations`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:commercial-entitlements, http:erp-purchasing |
+| finance | `finance.purchases.pay` | yes (`POST finance/purchases/payments`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:commercial-entitlements, http:erp-purchasing |
 | finance | `finance.purchases.refund` | yes (`POST finance/purchases/refunds`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.purchases.return` | yes (`POST finance/purchases/returns`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.purchases.status` | yes (`GET finance/purchasing/status`) | yes | yes | manager | - | Beta; empty state without an ERP binding | http:erp-purchasing |
@@ -159,6 +156,7 @@ Totals: 327 merchant capabilities; 288 available to AI (60 only as approvals or 
 | finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai, http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.vat.close_period` | yes (`POST finance/vat/periods`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | http:commercial-entitlements, http:living-workforce |
+| finance | `finance.vat.record_payment` | yes (`POST finance/vat/payments`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | http:erp-inventory-movement, http:inventory-bulk-update |
 | inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
 | inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production, http:apple-fm-contract |

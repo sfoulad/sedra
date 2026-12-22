@@ -4,6 +4,7 @@ import { BILLING_MODULE } from "../../modules/billing"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { fmtMoney } from "./booking/engine"
+import { limitOf, nextOffsetCursor, offsetFrom } from "./paging"
 
 /**
  * Sedra PLATFORM billing: what a business owes Sedra for its plan. Strictly separate from merchant
@@ -77,6 +78,28 @@ export async function billingOverview(c: C, tenantId: string) {
     plan: plan ? { code: plan.code, version: plan.version, name: plan.name, description: plan.description, price: priceOf(plan, a.cycle, a.currency_code), cycle: a.cycle, currency_code: a.currency_code } : null,
     invoices: invoices.map(invoiceView),
   }
+}
+
+/** Statuses a business may filter its invoice history by; drafts are never shown to the business. */
+export const BUSINESS_INVOICE_STATUSES = ["open", "paid", "void"] as const
+
+/**
+ * This business's Sedra subscription invoice history (read only), newest first, paged with an opaque offset cursor.
+ * Same view as the overview's `invoices` (invoiceView): exact decimal strings, no credentials. Tenant scoped by the
+ * filter itself; drafts are excluded. Optional `status` (open | paid | void).
+ */
+export async function listBusinessInvoices(c: C, tenantId: string, q: { limit?: unknown; cursor?: unknown; status?: unknown }) {
+  const status = q.status === undefined || q.status === "" ? undefined : String(q.status)
+  if (status !== undefined && !(BUSINESS_INVOICE_STATUSES as readonly string[]).includes(status)) {
+    throw new FouladError("invalid_input", `status must be one of ${BUSINESS_INVOICE_STATUSES.join(", ")}`)
+  }
+  const limit = limitOf(q, 50)
+  const offset = offsetFrom(q)
+  const [rows, count] = await svc(c).listAndCountBillingInvoices(
+    { tenant_id: tenantId, status: status ?? { $ne: "draft" } },
+    { take: limit, skip: offset, order: { created_at: "DESC", id: "DESC" } },
+  )
+  return { invoices: rows.map(invoiceView), count, limit, next_cursor: nextOffsetCursor(offset, rows.length, count) }
 }
 
 export async function getInvoice(c: C, tenantId: string | null, id: string) {
