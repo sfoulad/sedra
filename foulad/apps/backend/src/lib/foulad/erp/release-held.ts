@@ -8,6 +8,7 @@ import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
+import { isCreditBearing, lockOrdersInTrx } from "./credit-state"
 import { revalidateForRelease, type RevalidateVerdict } from "./release-revalidate"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
@@ -301,6 +302,10 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const at = (input.now ?? new Date()).toISOString()
   // Execution: lock the bound rows, plan again under the lock, refuse on any difference, then the guarded updates (all or none).
   return pg(c).transaction(async (trx: any) => {
+    // Lock order: (1) the order credit lock of every order touched by a credit-bearing row of the set (sorted, see credit-state.ts), then (2) the row locks.
+    // An emitter creating a new credit for one of these orders waits here (or this waits for it), so the credit reads below see every committed credit.
+    const { rows: touched } = await trx.raw(`select type, payload->>'order_id' as order_id, jsonb_exists(payload, 'invoice_ref') as has_invoice_ref from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null`, [input.tenantId, ...eventIds!])
+    await lockOrdersInTrx(trx, input.tenantId, touched.filter((r: any) => isCreditBearing(r.type, { order_id: r.order_id, ...(r.has_invoice_ref ? { invoice_ref: true } : {}) })).map((r: any) => r.order_id))
     await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
     const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads run in this transaction, under the row locks
     verify(p)

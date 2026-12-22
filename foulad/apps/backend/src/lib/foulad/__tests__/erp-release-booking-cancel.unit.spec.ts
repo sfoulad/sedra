@@ -65,6 +65,8 @@ function makeWorld() {
   const raw = async (sql: string, a: any[] = []) => {
     await Promise.resolve()
     sqls.push(sql)
+    if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }   // the per-order credit lock (credit-state.ts)
+    if (sql.includes("jsonb_exists(payload, 'invoice_ref') as has_invoice_ref")) return { rows: rows.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => ({ type: r.type, order_id: r.payload?.order_id ?? null, has_invoice_ref: r.payload?.invoice_ref !== undefined })) }
     if (/for update/.test(sql)) return { rows: [] }
     if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {   // the guard of releaseHeldEvents' single statement
       const [now, meta, id, tenant_id, reason, type, payload] = a

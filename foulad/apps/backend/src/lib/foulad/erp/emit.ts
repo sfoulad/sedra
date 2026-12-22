@@ -8,7 +8,7 @@ import {
 } from "./events"
 import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
-import { priorCredits } from "./credit-state"
+import { priorCredits, withOrderCreditLock } from "./credit-state"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
@@ -261,11 +261,15 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
   // Earlier standalone refunds / returns: the cancellation credits only the remainder (money only; stock is the return's own path).
-  const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
-  if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" }   // already fully credited: nothing left to credit
-  const partial = correction.kind === "partial" ? correction : undefined
-  const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
-  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
+  // The read of the stored credits, the decision and the insert are atomic under the order's credit lock (credit-state.ts); a pre-ledger order credits nothing.
+  const decide = async (): Promise<EnqueueResult> => {
+    const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
+    if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" }   // already fully credited: nothing left to credit
+    const partial = correction.kind === "partial" ? correction : undefined
+    const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
+    return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
+  }
+  return pre ? decide() : withOrderCreditLock(c, g.tenantId, order.id, decide)
 }
 
 /** order.returned: the received lines of one return as a credit note after the invoice. */
@@ -280,8 +284,13 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
   // A return after standalone refunds that already credited the invoice must not credit it again: held here, never sent.
-  if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" }
-  return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
+  // Check and insert are atomic under the order's credit lock (credit-state.ts); a pre-ledger order credits nothing.
+  const pre = placedBeforeBooks(biz, order.created_at)
+  const decide = async (): Promise<EnqueueResult> => {
+    if (built.ok && !pre && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" }
+    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre })
+  }
+  return pre ? decide() : withOrderCreditLock(c, g.tenantId, order.id, decide)
 }
 
 /**
@@ -321,13 +330,15 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
   // Standalone = no return, cancellation or reversal credit note exists for the order (then ERP has nothing to pay and needs invoice_ref + tax_lines).
   let standalone: boolean | null = null
   for (const r of rows) {
+    // Reads of stored credits, the decision and the insert of one refund run under the order's credit lock (credit-state.ts); a pre-ledger order credits nothing.
+    const one = async (): Promise<void> => {
     // A refund recorded outside Sedra (payments.refund_record_external) is sent only once confirmed, and carries what ERP needs to
     // issue the credit note (invoice_ref, tax_lines, external_refund). Not confirmed yet (or no ledger row): nothing is enqueued;
     // the catch-up sweep retries. Every other refund is built exactly as before.
     const ext = await externalRefundOfMedusaRefund(c, g.tenantId, paymentId, r)
     if (ext && !(ext.found && ext.confirmed)) {
       out.push({ status: "skipped", reason: ext.found ? "external_refund_pending_reconciliation" : "external_refund_record_missing" })
-      continue
+      return
     }
     if (!ext && !pre && standalone === null) standalone = await isStandaloneRefund(c, g.tenantId, orderId)
     const isStandalone = !ext && !pre && !!standalone
@@ -352,16 +363,18 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
     // A refund held while it was standalone stays as it is once a cancellation or return credit exists (it is no longer standalone, so it is not released as one).
     if (!ext && !isStandalone && !hold) {
       const prior = await findByEventId(c, refundedEventId(r.id))
-      if (prior && isReleasableHold(prior)) { out.push({ status: "exists", row: prior }); continue }
+      if (prior && isReleasableHold(prior)) { out.push({ status: "exists", row: prior }); return }
     }
     // Money paid back after the books started for an order placed before: the ledger has no invoice for it. ERP posts it as a
     // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
     // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).
     if (pre && inBooks(biz, r.created_at)) {
       out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env))
-      continue
+      return
     }
     out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre, ...(hold ? { heldRow: hold, heldKeepEvent: hold === HELD_NOT_DEPLOYED } : {}) }))
+    }
+    if (pre) await one(); else await withOrderCreditLock(c, g.tenantId, orderId, one)
   }
   return out
 }

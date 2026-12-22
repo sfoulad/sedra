@@ -156,6 +156,8 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
     const handle = (inTrx: boolean) => async (sql: string, a: any[]) => {
       await Promise.resolve()
       seen.push({ sql, trx: inTrx })
+      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }
+      if (sql.includes("jsonb_exists(payload, 'invoice_ref') as has_invoice_ref")) return { rows: all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => ({ type: r.type, order_id: r.payload?.order_id ?? null, has_invoice_ref: r.payload?.invoice_ref !== undefined })) }
       if (/for update/.test(sql)) return { rows: [] }
       if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {
         const [now, meta, id, tenant, reason, type, payload] = a
@@ -199,6 +201,11 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
     expect(credit.every((x) => x.trx)).toBe(true)                                  // the credit read is under the row locks
     expect(w.seen.filter((x) => x.sql.includes("select status from foulad_erp_outbox")).every((x) => x.trx)).toBe(true)
     expect(w.seen.findIndex((x) => /for update/.test(x.sql))).toBeLessThan(w.seen.findIndex((x) => x.sql.includes("payload->>'order_id' = ?")))
+    // Lock order: the order credit lock comes BEFORE the outbox row locks, and the credit read comes after both, all in the transaction.
+    const lockAt = w.seen.findIndex((x) => x.sql.includes("pg_advisory_xact_lock"))
+    expect(lockAt).toBeGreaterThanOrEqual(0)
+    expect(w.seen[lockAt].trx).toBe(true)
+    expect(lockAt).toBeLessThan(w.seen.findIndex((x) => /for update/.test(x.sql)))
     expect(mockPeriod.mock.calls.at(-1)![4]).toBeDefined()                         // the period read got the transaction too
     expect(w.all.find((r) => r.event_id === "ref_syn_1")).toMatchObject({ status: "pending", last_error_reason: null, payload: refund("ref_syn_1", 5) })
   })
