@@ -415,6 +415,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/api-clients/:id/revoke` POST
 - `/foulad/app/businesses/:tenant/api-clients/requests` GET
 - `/foulad/app/businesses/:tenant/billing` GET
+- `/foulad/app/businesses/:tenant/billing/invoices` GET
 - `/foulad/app/businesses/:tenant/billing/invoices/:id` GET
 - `/foulad/app/businesses/:tenant/calendar/events` POST
 - `/foulad/app/businesses/:tenant/calendar/events/:id` DELETE
@@ -838,6 +839,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/api-clients/:id/revoke` 
 - `/sedra/app/businesses/:tenant/api-clients/requests` 
 - `/sedra/app/businesses/:tenant/billing` 
+- `/sedra/app/businesses/:tenant/billing/invoices` 
 - `/sedra/app/businesses/:tenant/billing/invoices/:id` 
 - `/sedra/app/businesses/:tenant/calendar/events` 
 - `/sedra/app/businesses/:tenant/calendar/events/:id` 
