@@ -4,6 +4,7 @@ import { issueSession } from "../../src/lib/foulad/app-auth"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { pushDevicesFor } from "../../src/lib/foulad/push"
+import disableLegacyPushDevicesScript from "../../src/migration-scripts/disable-legacy-push-devices"
 
 jest.setTimeout(240 * 1000)
 
@@ -94,6 +95,67 @@ medusaIntegrationTestRunner({
         expect(await eligible(u)).toEqual([])
         expect(await enabled(a.token)).toBe(false)
         expect(await enabled(b.token)).toBe(false)
+      })
+
+      const legacy = async (userId: string, token: string) => {
+        await (getContainer().resolve(APP_ACCESS_MODULE) as any).createPushDevices({ token, platform: "ios", user_id: userId, session_id: null, environment: "sandbox", enabled: true })
+        return token
+      }
+
+      it("legacy rows with no session link are never a push target (fail closed) and are disabled by the send guard", async () => {
+        const u = await user("push-g@merchant.test")
+        const old = await legacy(u, tok(200))
+        const a = await device(u)
+        expect(await enabled(old)).toBe(true)
+        expect(await eligible(u)).toEqual([a.token])
+        expect(await enabled(old)).toBe(false)
+      })
+
+      it("the one-off script disables every enabled legacy row, leaves session-bound rows, is idempotent, and a re-register re-binds a legacy token", async () => {
+        const u = await user("push-h@merchant.test")
+        const u2 = await user("push-h2@merchant.test")
+        const l1 = await legacy(u, tok(201))
+        const l2 = await legacy(u2, tok(202))
+        const a = await device(u)
+        await disableLegacyPushDevicesScript({ container: getContainer() } as any)
+        expect(await enabled(l1)).toBe(false)
+        expect(await enabled(l2)).toBe(false)
+        expect(await enabled(a.token)).toBe(true)
+        await disableLegacyPushDevicesScript({ container: getContainer() } as any)
+        expect(await enabled(a.token)).toBe(true)
+        // The app re-registers on its next launch with a live session: the legacy token is bound and eligible again.
+        const s2: any = await issueSession(getContainer(), u2, "email")
+        expect((await api.post("/sedra/app/push/register", { token: l2, environment: "sandbox" }, H(s2.access_token))).status).toBe(200)
+        expect(await enabled(l2)).toBe(true)
+        expect(await eligible(u2)).toEqual([l2])
+      })
+
+      it("revoke-all with keep_current disables legacy rows too and keeps only the calling session's token", async () => {
+        const u = await user("push-i@merchant.test")
+        const old = await legacy(u, tok(203))
+        const keep = await device(u)
+        expect((await api.post("/sedra/app/me/sessions/revoke-all", { keep_current: true }, H(keep.access))).status).toBe(200)
+        expect(await enabled(old)).toBe(false)
+        expect(await enabled(keep.token)).toBe(true)
+        expect(await eligible(u)).toEqual([keep.token])
+      })
+
+      it("the administrator's revoke surfaces a push unregister failure (audited, retryable); sessions are revoked and the retry finishes the tokens", async () => {
+        const u = await user("push-j@merchant.test")
+        const admin = await user("push-admin2@sedra.test")
+        await (getContainer().resolve(TENANT_MODULE) as any).createPlatformAdmins([{ user_id: admin }])
+        const a = await device(u)
+        const adminTok = (await issueSession(getContainer(), admin, "email")).access_token
+        const access: any = getContainer().resolve(APP_ACCESS_MODULE)
+        const spy = jest.spyOn(access, "updatePushDevices").mockRejectedValueOnce(Object.assign(new Error(`update failed for token ${a.token}`), { code: "XX000" }))
+        const r = await api.post(`/sedra/app/admin/users/${u}/sessions/revoke`, {}, H(adminTok))
+        spy.mockRestore()
+        expect(r.status).toBeGreaterThanOrEqual(500)
+        expect(JSON.stringify(r.data)).not.toContain(a.token)
+        expect(await enabled(a.token)).toBe(true)
+        const r2 = await api.post(`/sedra/app/admin/users/${u}/sessions/revoke`, {}, H(adminTok))
+        expect(r2.status).toBe(200)
+        expect(await enabled(a.token)).toBe(false)
       })
 
       it("a token registered again by a new session on the same phone follows the new session and the new user", async () => {

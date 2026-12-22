@@ -10,9 +10,15 @@ export const POST = appRoute({ superAdmin: true, limit: 20 }, async (req, _b, ct
   const live = await access.listAppSessions({ user_id: req.params.id, revoked_at: null }, { take: 500 })
   const now = new Date()
   if (live.length) await access.updateAppSessions(live.map((x: any) => ({ id: x.id, revoked_at: now })))
-  await disablePushForUser(req.scope, req.params.id)
-  await endActAsGrantsForUser(req.scope, req.params.id, ctx!.actor.id, "sessions_revoked")
-  const result = { user_id: req.params.id, revoked: live.length }
-  await audit(req.scope, ctx!.actor, null, "admin.sessions.revoke", "sensitive", { user_id: req.params.id }, result)
+  // Account recovery must not silently leave a device receiving pushes or an Act as Business grant open: a failure is
+  // audited and surfaced so the administrator retries (sessions are already revoked; the retry only finishes the rest).
+  let failed: unknown = null
+  let pushDisabled = 0
+  let grantsEnded = 0
+  try { pushDisabled = await disablePushForUser(req.scope, req.params.id, [], { strict: true }) } catch (e) { failed = e }
+  try { grantsEnded = await endActAsGrantsForUser(req.scope, req.params.id, ctx!.actor.id, "sessions_revoked", { strict: true }) } catch (e) { failed = failed ?? e }
+  const result = { user_id: req.params.id, revoked: live.length, push_unregistered: pushDisabled }
+  await audit(req.scope, ctx!.actor, null, "admin.sessions.revoke", "sensitive", { user_id: req.params.id }, failed ? { ...result, grants_ended: grantsEnded, cleanup_failed: true } : result)
+  if (failed) throw failed
   return result
 })

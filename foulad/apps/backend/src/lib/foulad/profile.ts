@@ -335,8 +335,14 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
   const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })
   if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
-  const devices = await access.listPushDevices({ user_id: actor.id }, { take: 100 }).catch(() => [])
-  if (devices.length) await access.deletePushDevices(devices.map((d: any) => d.id)).catch(() => undefined)
+  // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
+  await disablePushForUser(c, actor.id)
+  for (let page = 0; page < 40; page++) {
+    const devices = await access.listPushDevices({ user_id: actor.id }, { take: 500 }).catch(() => [])
+    if (!devices.length) break
+    const gone = await access.deletePushDevices(devices.map((d: any) => d.id)).then(() => true, () => false)
+    if (!gone) break
+  }
   await dropObject(u.avatar_url)
   await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { sedra_deleted_at: new Date().toISOString() } }] } as any })
   await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
