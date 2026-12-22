@@ -1,6 +1,6 @@
 import { FouladError } from "../errors"
 import { failureOf } from "../approval-failure"
-import { MAX_REVISIONS, reviseProposal, revisableOriginal, revisionView } from "../approval-revisions"
+import { MAX_REVISIONS, changesRequestedIds, reviseProposal, revisableOriginal, revisionView } from "../approval-revisions"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
@@ -128,8 +128,13 @@ defineCapability({
     // A test business's approvals are listed only to QA credentials (qa-visibility.ts); others get an empty list.
     if (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) return []
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
-    const rows = await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.id ? { id: input.id } : {}), ...(input.status ? { status: input.status } : {}), ...(input.outcome ? { status: "rejected" } : {}) }, { take: input.outcome ? 200 : input.limit, order: { created_at: "DESC" } })
-    return rows.filter((r: any) => !input.outcome || revisionView(r).outcome === input.outcome).slice(0, input.limit).map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, execution: r.result?.execution ?? null, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}), ...revisionView(r) }))
+    // The outcome filter selects in SQL (every request sent back, not the newest 200 rejected rows), then loads those rows.
+    const sentBack = input.outcome ? await changesRequestedIds(ctx.container, ctx.tenantId!, { vendorId: ctx.vendorId, id: input.id, limit: input.limit }) : null
+    if (sentBack && !sentBack.length) return []
+    const rows = sentBack
+      ? await gov.listApprovalRequests({ id: sentBack }, { take: input.limit, order: { created_at: "DESC" } })
+      : await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.id ? { id: input.id } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
+    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, execution: r.result?.execution ?? null, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}), ...revisionView(r) }))
   },
 })
 
@@ -137,7 +142,7 @@ defineCapability({
   name: "approvals.revise",
   vendorAware: true,
   title: "Revise a proposal after changes were requested",
-  description: `Answers a request for changes: a person sent your proposal back with the changes wanted (see approvals.list, outcome changes_requested). Send the approval id and the complete corrected input for the same capability. It is proposed anew and a person must approve it again; nothing runs now. The original stays as it was, linked to the revision. One revision per request, within 24 hours, at most ${MAX_REVISIONS} rounds. Only the assistant that made the original proposal can revise it. Returns the new approval id (status pending_approval). Supports dry_run.`,
+  description: `Answers a request for changes: a person sent your proposal back with the changes wanted (see approvals.list, outcome changes_requested). Send the approval id and the complete corrected input for the same capability. It is proposed anew and a person must approve it again; nothing runs now. If the corrected input would no longer need a person's approval (a capability where only some inputs, such as a price change, need it), it is refused with reason revision_not_gated and nothing runs or is proposed. A repeat of the same revision returns the existing one (replayed). Your credential needs the scope of the original capability. The original stays as it was, linked to the revision. One revision per request, within 24 hours, at most ${MAX_REVISIONS} rounds. Only the assistant that made the original proposal can revise it. Returns the new approval id (status pending_approval). Supports dry_run.`,
   action: "write",
   scope: "operations:read",
   minRole: "viewer",

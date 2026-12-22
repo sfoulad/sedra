@@ -17,7 +17,7 @@ import { stableHash } from "./keys"
 import { policyGate } from "./business-policy-gate"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
-import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested } from "./approval-revisions"
+import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
 
 export type InvokeRequest = {
   capability: string
@@ -76,7 +76,7 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string } } = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
@@ -254,6 +254,11 @@ export async function invoke(
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
     const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    // A revision (approvals.revise) answers a proposal a person sent back: it must again be a proposal that waits for a person. If
+    // the revised input would not need approval (part-gated capability whose gate is now false), refuse instead of running it.
+    if (opts.mustPropose && !(cap.action === "sensitive" || asProposal || partGated)) {
+      return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
+    }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
@@ -262,7 +267,11 @@ export async function invoke(
         capability: cap.name,
         input: input as any,
         // Policy warnings are shown to the approver next to the preview (people and approved runs are warned, not refused).
-        preview: redactDeep(gate?.warnings.length ? { ...(preview ?? {}), policy_warnings: gate.warnings } : preview),
+        // A revision records its link in the same create, so the chain can never lose it between two writes.
+        preview: redactDeep((() => {
+          const p = gate?.warnings.length ? { ...(preview ?? {}), policy_warnings: gate.warnings } : preview
+          return opts.mustPropose ? { ...(p ?? {}), revision_of: opts.mustPropose.revisionOf, revision: opts.mustPropose.round } : p
+        })()),
         reason: req.reason ?? null,
         // Confined requesters stay confined when the approved action runs (see decideApproval).
         requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type === "user" && actor.actingAs ? "user.act_as" : actor.type,
@@ -371,7 +380,7 @@ export async function decideApproval(
       return replayDecision(container, latest ?? apr, approver, decision)
     }
     await resolved()
-    await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision: "request_changes" } })
+    await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision: "request_changes", outcome: CHANGES_REQUESTED, comment_excerpt: redactDeep(changes.slice(0, 120)), comment_sha256: crypto.createHash("sha256").update(changes).digest("hex") } })
     return { id: apr.id, status: "rejected", outcome: CHANGES_REQUESTED, requested_changes: changes }
   }
   // Single conditional update: of two simultaneous decisions exactly one wins the claim; the loser gets a conflict
@@ -633,4 +642,30 @@ export async function rebuildRequester(container: Container, apr: any, approver:
     }
   }
   return requester
+}
+
+/**
+ * Requests for changes that nobody revised within the window (sweep). The proposal was never refused while it waited, so its reject
+ * hook (a side effect such as a pending marketplace application) runs now, as the person who sent it back, and the row ends
+ * `revision_state: "lapsed"`. A failed hook is retried by the next sweep. A revision that took the slot first is never overtaken.
+ */
+export async function sweepLapsedRevisions(container: Container) {
+  const claimed = await claimLapsedRevisions(container)
+  let lapsed = 0
+  for (const r of claimed) {
+    try {
+      const onReject = getCapability(r.capability)?.onReject
+      if (onReject) {
+        const approver = await actorFromUser(container, r.decided_by as string)
+        await onReject(container, approver, r.input, r.requested_changes ? r.requested_changes.slice(0, 500) : null)
+      }
+      await finishLapsed(container, r.id, true, !!onReject)
+      await resolveNotificationActions(container, [`approval:${r.id}`])
+      lapsed++
+    } catch (e) {
+      container.resolve("logger")?.error?.(`[foulad] lapsed revision ${r.id}: ${(e as Error).message}`)
+      await finishLapsed(container, r.id, false, false)
+    }
+  }
+  return { lapsed_revisions: lapsed }
 }
