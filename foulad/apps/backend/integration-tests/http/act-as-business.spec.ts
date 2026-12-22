@@ -417,7 +417,7 @@ medusaIntegrationTestRunner({
             for (const rep of ["general_ledger", "customer_statement", "supplier_statement", "receivables", "payables", "bank_reconciliation"]) await denied(await api.get(`${base}/finance/reports/${rep}?period=this_month`, h))
             const agg = await api.get(`${base}/finance/reports/profit_and_loss?period=this_month`, h)
             expect(reasonOf(agg)).not.toBe("act_as_financial_download")
-            for (const [cap, input] of [["finance.quotations.pdf", { id: "q_1" }], ["finance.invoices.document_link", { id: "inv_1" }], ["finance.erp_report", { report: "general_ledger" }], ["finance.bank.reconciliation_movements", {}]] as const) {
+            for (const [cap, input] of [["finance.quotations.pdf", { id: "q_1" }], ["finance.invoices.document_link", { id: "inv_1" }], ["finance.erp_report", { report: "general_ledger" }], ["finance.bank.reconciliation_movements", {}], ["finance.installments.outstanding", {}]] as const) {
               const r = await api.post("/sedra/app/invoke/" + cap, { tenant: ctx.a.id, input }, h)
               expect([cap, r.status, reasonOf(r)]).toEqual([cap, 403, "act_as_financial_download"])
             }
