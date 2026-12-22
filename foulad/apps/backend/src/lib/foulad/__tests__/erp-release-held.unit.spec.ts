@@ -2,7 +2,8 @@
 jest.mock("../../../modules/erp", () => ({ ERP_MODULE: "erp" }))
 const mockSync = jest.fn()
 const mockEligible = jest.fn()
-jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a) }))
+const mockPeriod = jest.fn()
+jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a), filedPeriodOf: (...a: any[]) => mockPeriod(...a) }))
 import fs from "node:fs"
 import path from "node:path"
 import { holdReasonOf, releaseHeldEvents } from "../erp/release-held"
@@ -14,14 +15,18 @@ const NEW_WIRE = "erp_amount_cancel_unconfirmed"
 function world(initial: any[], ledger: any[] = []) {
   const rows = initial.map((r, i) => ({ id: `erpo_${i}`, deleted_at: null, depends_on: [], meta: null, attempts: 3, created_at: new Date(2026, 11, 1, 0, i), ...r }))
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
+  // Read layer used by release-time revalidation (live reads): the order of every credit event, and the invoice row of its order (absent rows count as posted).
+  const syntheticOrder = { id: "ord_syn_9", currency_code: "bhd", items: [{ id: "i1", quantity: 1, variant_sku: "SYN-WIDGET", subtotal: 10, discount_subtotal: 0, tax_total: 1, tax_lines: [{ rate: 10 }] }], shipping_methods: [] }
   const c: any = {
-    resolve: (k: string) => k === "erp"
+    resolve: (k: string) => k === "query" ? { graph: async () => ({ data: [syntheticOrder] }) } : k === "erp"
       ? {
         listErpOutboxEvents: async (f: any, o: any) => (await Promise.resolve(), rows).filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(0, o?.take ?? 1000),
         updateErpOutboxEvents: async (u: any[]) => { for (const x of u) Object.assign(rows.find((r) => r.id === x.id)!, x) },
       }
       : { raw: async (sql: string, args: any[]) => {
         await Promise.resolve()
+        if (/select status from foulad_erp_outbox where tenant_id = \? and event_id = \?/.test(sql)) return { rows: [{ status: rows.find((x) => x.tenant_id === args[0] && x.event_id === args[1])?.status ?? "applied" }] }
+        if (/payload->>'order_id' = \?/.test(sql)) return { rows: [] }
         if (/foulad_erp_inventory_movement/.test(sql)) return { rows: ledger.filter((m) => m.movement_id === args[0] && m.tenant_id === args[1]).slice(0, 1) }
         const [now, payload, meta, id, tenant, fromStatus, reason] = args
         const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === fromStatus && x.last_error_reason === reason)
@@ -36,7 +41,7 @@ const held = (event_id: string, payload: any, extra: any = {}) => ({ event_id, t
 const cust = { ...fx["customer.upserted"] }
 const cap = { ...fx["payment.captured"] }
 
-beforeEach(() => { mockSync.mockReset().mockReturnValue(true); mockEligible.mockReset().mockResolvedValue({ ok: true }) })
+beforeEach(() => { mockPeriod.mockReset().mockResolvedValue(null); mockSync.mockReset().mockReturnValue(true); mockEligible.mockReset().mockResolvedValue({ ok: true }) })
 
 describe("releaseHeldEvents (synthetic)", () => {
   it("has no default allowlist: an empty or missing reasons list is refused", async () => {

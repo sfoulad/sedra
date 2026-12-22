@@ -86,7 +86,7 @@ const releaseHeldInput = z.object({
 defineCapability({
   name: "accounting.release_held",
   title: "Release held ERP events",
-  description: "Platform administrators only. After the ERP has confirmed a wire contract, moves the business's held outbox events of the named hold reasons back to pending so they are delivered (the ledger never posts an event twice). `reasons` is required and has no default. A row is released only when erp_sync is on, its stored event still passes the contract check (otherwise it stays held with the reason recorded) and none of its dependencies is still held. Always needs a person's approval in the Sedra app; the dry run returns counts per reason and changes nothing. Never runs on a schedule.",
+  description: "Platform administrators only. After the ERP has confirmed a wire contract, moves the business's held outbox events of the named hold reasons back to pending so they are delivered (the ledger never posts an event twice). `reasons` is required and has no default. A row is released only when erp_sync is on, its stored event still passes the contract check (otherwise it stays held with the reason recorded) none of its dependencies is still held, and its amount and date are revalidated against the invoice's current outstanding credit and the filed VAT periods (a stored amount that is no longer valid stays held with a clear reason, blocked_revalidation, and the event is never modified). Always needs a person's approval in the Sedra app; the dry run returns counts per reason and changes nothing. Never runs on a schedule.",
   action: "sensitive",
   scope: "platform:write",
   minRole: "owner",

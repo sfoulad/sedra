@@ -6,6 +6,7 @@ import {
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
 import { creditWithinInvoice } from "./external-refund-event"
+import { priorCredits } from "./credit-state"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, lineTaxClassEnabled } from "./line-tax-treatment"
@@ -206,21 +207,6 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
   }
   const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
-}
-
-/**
- * Standalone refunds already credited to the order's invoice, and the earlier returns, from Core's own outbox (never failed or skipped rows).
- * Used to hold a return or cancellation that would credit the invoice a second time (see creditWithinInvoice).
- */
-async function priorCredits(c: any, tenantId: string, orderId: string, excludeEventId: string) {
-  const { rows } = await pg(c).raw(
-    `select type, event_id, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and event_id <> ?
-        and (type = 'order.returned' or (type = 'payment.refunded' and jsonb_exists(payload, 'invoice_ref')) or (type = 'order.cancelled' and jsonb_exists(payload, 'credit_amount')))`, [tenantId, orderId, excludeEventId])
-  return {
-    // A cancellation with credit_amount is a money-only credit like a standalone refund.
-    standalone: rows.filter((r: any) => r.type === "payment.refunded" || r.type === "order.cancelled"),
-    returns: rows.filter((r: any) => r.type === "order.returned").map((r: any) => (r.payload.lines ?? []) as { sku: string; qty: number }[]),
-  }
 }
 
 async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string): Promise<boolean> {

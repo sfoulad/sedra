@@ -68,6 +68,7 @@ function makeWorld() {
         return { rows: rows.filter((r) => r.tenant_id === t && r.payload?.order_id === orderId && !["failed_permanent", "skipped"].includes(r.status) && r.event_id !== exclude
           && (r.type === "order.returned" || (r.type === "payment.refunded" && r.payload.invoice_ref !== undefined) || (r.type === "order.cancelled" && r.payload.credit_amount !== undefined))).map((r) => ({ type: r.type, event_id: r.event_id, payload: r.payload })) }
       }
+      if (sql.includes("select status from foulad_erp_outbox where tenant_id = ? and event_id = ?")) { const r = rows.find((x) => x.tenant_id === a[0] && x.event_id === a[1]); return { rows: r ? [{ status: r.status }] : [] } }   // revalidation: the order's invoice row
       if (sql.includes("vat.period_closed")) return { rows: [] }
       if (sql.includes("from foulad_booking b")) return { rows: [booking()] }
       if (sql.includes("from foulad_payment_record r")) return { rows: records() }

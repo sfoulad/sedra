@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { erpEligible, erpSyncEnabled } from "./outbox"
 import { erpContractViolation } from "./events"
+import { revalidateForRelease, type RevalidateExtra } from "./release-revalidate"
 import { HELD_NOT_DEPLOYED, HELD_NO_EVENT, rebuildHeldInventoryPatch } from "./inventory-wire"
 
 /**
@@ -13,7 +14,13 @@ import { HELD_NOT_DEPLOYED, HELD_NO_EVENT, rebuildHeldInventoryPatch } from "./i
  *  (a) the erp_sync gate is on and the business is eligible (no gate is ever changed here);
  *  (b) the caller named the row's hold reason in `reasons` (an explicit allowlist, never a default; an empty list is refused);
  *  (c) the STORED payload still passes erpContractViolation (a row that fails stays held, with `meta.release_blocked` recording why);
- *  (d) none of its `depends_on` rows is still held (a dependency released in the same call counts as released).
+ *  (d) none of its `depends_on` rows is still held (a dependency released in the same call counts as released);
+ *  (e) REVALIDATION AT RELEASE (release-revalidate.ts): a financial event is re-checked against the CURRENT outstanding credit of its invoice
+ *      and the CURRENT filed VAT periods, with live database reads (never the stored amount as truth). A stored amount that is no longer
+ *      valid keeps the row blocked with a clear reason (`closed_period`, `credit_exceeds_outstanding`, `amount_changed`, `invoice_missing`,
+ *      `order_not_found`), counted as blocked_revalidation. The stored payload, held_event, depends_on and event_id are NEVER modified: a
+ *      blocked row changes only meta.release_blocked (reason, stored vs outstanding amounts). Credits released earlier in the same call
+ *      count as prior credits, so two held credits that together exceed the invoice release only the first.
  * Inventory rows (movement events, #384) carry extra rules, applied only here:
  *  - releasable only when last_error_reason is `erp_not_deployed` AND meta.releasable is true (and the payload passes the contract mirror);
  *  - `erp_no_event_for_movement` rows are never released (recorded as release_blocked, counted as blocked_not_releasable);
@@ -51,7 +58,7 @@ export type ReleaseHeldInput = {
   env?: NodeJS.ProcessEnv
   now?: Date
 }
-export type ReasonCounts = { held: number; released: number; blocked_contract: number; blocked_dependency: number; blocked_tenant: number; blocked_not_releasable: number }
+export type ReasonCounts = { held: number; released: number; blocked_contract: number; blocked_dependency: number; blocked_tenant: number; blocked_not_releasable: number; blocked_revalidation: number }
 export type ReleaseHeldResult = {
   skipped?: string
   dry_run: boolean
@@ -85,7 +92,7 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const rows: any[] = (await svc(c).listErpOutboxEvents(
     { status: ["held", "skipped"], last_error_reason: reasons, ...(input.tenantId ? { tenant_id: input.tenantId } : {}), ...(input.types?.length ? { type: input.types } : {}) },
     { take: limit, order: { created_at: "ASC" } })).filter(isHoldRow)
-  const counts = (r: string) => (empty.by_reason[r] ??= { held: 0, released: 0, blocked_contract: 0, blocked_dependency: 0, blocked_tenant: 0, blocked_not_releasable: 0 })
+  const counts = (r: string) => (empty.by_reason[r] ??= { held: 0, released: 0, blocked_contract: 0, blocked_dependency: 0, blocked_tenant: 0, blocked_not_releasable: 0, blocked_revalidation: 0 })
   for (const r of reasons) counts(r)
   const blocked = (row: any, reason: string, detail: string) => { if (empty.blocked.length < 50) empty.blocked.push({ event_id: row.event_id, reason, detail }) }
 
@@ -106,8 +113,11 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const ofRow = (row: any): string => origReason.get(row.id) ?? holdReasonOf(row)!
   const at = (input.now ?? new Date()).toISOString()
   const blockedMeta = new Map<string, any>()
-  const noteBlock = (row: any, detail: string) => {
-    if (row.meta?.release_blocked?.detail !== detail) blockedMeta.set(row.id, { id: row.id, meta: { ...(row.meta ?? {}), release_blocked: { detail, at } } })
+  const noteBlock = (row: any, detail: string, extra: Record<string, unknown> = {}) => {
+    const next = { detail, ...extra }
+    const prev = row.meta?.release_blocked
+    const same = prev && Object.entries(next).every(([k, v]) => JSON.stringify(prev[k]) === JSON.stringify(v))
+    if (!same) blockedMeta.set(row.id, { id: row.id, meta: { ...(row.meta ?? {}), release_blocked: { ...next, at } } })
   }
 
   // (b2) inventory rows: releasable flag, no-event rows, explicit rebuild of rows held before #384.
@@ -182,19 +192,33 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
     return st === "ok" || (st === "held" && releasingNow.has(o) && releasingNow.get(o).tenant_id === row.tenant_id)
   }
   const releasing = new Map<string, any>()
+  const revalidated = new Set<string>()   // rows blocked by revalidation (counted once, never re-tried in this call)
+  const credited: RevalidateExtra[] = []  // credits that will be released earlier in this call: they count as prior credits for later rows
   let progress = true
   while (progress) {
     progress = false
     for (const row of passing) {
-      if (releasing.has(row.event_id)) continue
+      if (releasing.has(row.event_id) || revalidated.has(row.event_id)) continue
       const stuck = depsOf(row).some((d) => heldDeps.get(row.tenant_id)?.has(d) && !releasing.has(d))
       if (stuck || !originalOk(row, releasing)) continue
+      // (e) revalidate against the current state just before the row would move (live reads; nothing is written for the row here).
+      const ev = heldEventOf(row)
+      const block = await revalidateForRelease(c, row.tenant_id, ev, credited)
+      if (block) {
+        revalidated.add(row.event_id)
+        counts(ofRow(row)).blocked_revalidation++
+        blocked(row, ofRow(row), `revalidate:${block.detail}`)
+        noteBlock(row, block.detail, { reason: block.reason, ...(block.stored !== undefined ? { stored: block.stored, outstanding: block.outstanding } : {}), ...(block.period ? { period: block.period } : {}) })
+        progress = true   // a dependent may now be stuck behind it
+        continue
+      }
       releasing.set(row.event_id, row)
+      credited.push({ tenant_id: row.tenant_id, type: ev.type, event_id: ev.event_id, payload: ev })
       progress = true
     }
   }
   for (const row of passing) {
-    if (releasing.has(row.event_id)) continue
+    if (releasing.has(row.event_id) || revalidated.has(row.event_id)) continue
     const reason = ofRow(row)
     counts(reason).blocked_dependency++
     if (originalOf(row) && !originalOk(row, releasing)) { blocked(row, reason, "original_not_released"); noteBlock(row, "original_not_released") }

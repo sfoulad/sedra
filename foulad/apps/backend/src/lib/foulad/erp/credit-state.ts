@@ -1,0 +1,18 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+
+/**
+ * Standalone refunds already credited to the order's invoice, and the earlier returns, from Core's own outbox (never failed or skipped rows).
+ * Used to hold a return or cancellation that would credit the invoice a second time (see creditWithinInvoice), and again at release time
+ * (release-revalidate.ts). Tenant-scoped; a leaf module so the release path does not load the emitters.
+ */
+export async function priorCredits(c: any, tenantId: string, orderId: string, excludeEventId: string) {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select type, event_id, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and event_id <> ?
+        and (type = 'order.returned' or (type = 'payment.refunded' and jsonb_exists(payload, 'invoice_ref')) or (type = 'order.cancelled' and jsonb_exists(payload, 'credit_amount')))`, [tenantId, orderId, excludeEventId])
+  return {
+    // A cancellation with credit_amount is a money-only credit like a standalone refund.
+    standalone: rows.filter((r: any) => r.type === "payment.refunded" || r.type === "order.cancelled"),
+    returns: rows.filter((r: any) => r.type === "order.returned").map((r: any) => (r.payload.lines ?? []) as { sku: string; qty: number }[]),
+    returnRows: rows.filter((r: any) => r.type === "order.returned") as { type: string; event_id: string; payload: any }[],
+  }
+}
