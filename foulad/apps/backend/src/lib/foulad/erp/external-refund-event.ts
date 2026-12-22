@@ -18,6 +18,18 @@ export const EXTERNAL_REFUND_PROVIDERS = ["benefit", "tap", "credimax"] as const
 export const CONFIRMATION_SOURCES = ["provider_verified", "person_confirmed"] as const
 export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
 
+/**
+ * Fail-closed gate of the STANDALONE refund path (invoice_ref + tax_lines without external_refund). ERP main still requires all three
+ * of invoice_ref, tax_lines and external_refund on payment.refunded, so the pair-only shape is rejected until the ERP change is merged
+ * and deployed. OFF unless explicitly set; while off a standalone refund is recorded as a `held` outbox row (reason erp_not_deployed),
+ * never delivered. Refunds recorded outside Sedra (all three fields) are not affected.
+ */
+export const STANDALONE_REFUND_ENV = "SEDRA_ERP_STANDALONE_REFUND"
+export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[STANDALONE_REFUND_ENV] ?? "").trim())
+export const HELD_NOT_DEPLOYED = "erp_not_deployed"
+export const HELD_INVOICE_AMENDED = "invoice_amended"
+export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
+
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
 export type ExternalRefundInfo = { provider: string; provider_refund_reference: string; confirmed_at: string; confirmation_source: ConfirmationSource }
 export type ExternalRefundEnrichment = { invoice_ref: string; tax_lines: RefundTaxLine[]; external_refund: ExternalRefundInfo }
@@ -28,7 +40,7 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string }
+type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
 /** The summed percent rate (2 decimals) of a line's persisted Medusa tax lines; null when none carries a rate. Shared with the invoice line treatment (line-tax-treatment.ts). */
 export function persistedTaxRate(taxLines: any[] | undefined): string | null {
@@ -57,16 +69,31 @@ function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData:
     const net = subMoney(dec(i.subtotal), discount)
     const tax = dec(i.tax_total)
     if (MathBN.gt(tax, 0) || (i.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), rate: rateOf(i.tax_lines, net, tax) })
+    lines.push({ sku: String(i.variant_sku || i.variant_id || i.id), net, tax, gross: addMoney(net, tax), rate: rateOf(i.tax_lines, net, tax), qty: Number(num(i.quantity)) })
   }
   for (const m of order.shipping_methods ?? []) {
     const gross0 = m.subtotal !== undefined && m.subtotal !== null ? dec(m.subtotal) : dec(m.amount)
     const net = subMoney(gross0, dec(m.discount_subtotal))
     const tax = dec(m.tax_total)
     if (MathBN.gt(tax, 0) || (m.tax_lines ?? []).length) hasTaxData = true
-    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax) })
+    lines.push({ sku: deliverySku, net, tax, gross: addMoney(net, tax), rate: rateOf(m.tax_lines, net, tax), qty: 1 })
   }
   return { lines: lines.filter((l) => compareMoney(l.gross, 0) > 0), hasTaxData }
+}
+
+/** The gross total of the invoice basis as the order stands now (the figure to compare with what the posted invoice was built from). */
+export function invoiceBasisTotal(order: any, deliverySku: string): string {
+  return sumMoney(basisOf(order, deliverySku).lines.map((l) => l.gross))
+}
+
+/**
+ * Does the order still match the invoice that was posted for it? `postedTotal` is the posted invoice's expected total (Core's own
+ * figure stored with the order.invoiced outbox row). An order amended after invoicing (items or prices changed) no longer matches,
+ * and tax_lines computed from it would not reverse the posted invoice. null = the posted total is unknown (cannot be verified).
+ */
+export function invoiceMatchesOrder(order: any, deliverySku: string, postedTotal: unknown): boolean | null {
+  if (postedTotal === undefined || postedTotal === null || postedTotal === "") return null
+  return compareMoney(invoiceBasisTotal(order, deliverySku), dec(postedTotal)) === 0
 }
 
 export type TaxLinesResult = { ok: true; tax_lines: RefundTaxLine[] } | { ok: false; reason: "invalid_amount" }
@@ -77,13 +104,13 @@ export type TaxLinesResult = { ok: true; tax_lines: RefundTaxLine[] } | { ok: fa
  * most) goes to the largest line's taxable amount, so taxable + tax of all lines always adds up to exactly the refund. A full
  * refund reproduces the invoice's own figures. A refund above the invoice total cannot be split and is refused.
  */
-export function refundTaxLines(order: any, refund: unknown, deliverySku: string): TaxLinesResult {
+export function refundTaxLines(order: any, refund: unknown, deliverySku: string, priorRefunded?: string): TaxLinesResult {
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
   if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
-  if (compareMoney(r, total) > 0) return { ok: false, reason: "invalid_amount" }
+  if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))
@@ -99,7 +126,8 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string)
 export function externalRefundViolation(ev: any): string | null {
   const has = ["invoice_ref", "tax_lines", "external_refund"].filter((k) => ev[k] !== undefined)
   if (!has.length) return null
-  if (has.length !== 3) return "external_refund: invoice_ref, tax_lines and external_refund come together"
+  // invoice_ref and tax_lines always come together; external_refund is optional (a standalone offline or gateway refund omits it) but never alone.
+  if (ev.invoice_ref === undefined || ev.tax_lines === undefined) return "external_refund: invoice_ref and tax_lines come together, with or without external_refund"
   if (typeof ev.invoice_ref !== "string" || !/^[A-Za-z0-9_.:-]{8,96}$/.test(ev.invoice_ref)) return "invoice_ref: invalid"
   if (!Array.isArray(ev.tax_lines) || ev.tax_lines.length > 400) return "tax_lines: array expected"
   for (const [i, l] of ev.tax_lines.entries()) {
@@ -110,10 +138,35 @@ export function externalRefundViolation(ev: any): string | null {
     if (typeof l.tax_amount !== "string" || !DEC3_RE.test(l.tax_amount)) return `tax_lines[${i}].tax_amount: decimal string expected`
   }
   const x = ev.external_refund
+  if (x === undefined) return null
   if (!x || typeof x !== "object" || Object.keys(x).sort().join() !== "confirmation_source,confirmed_at,provider,provider_refund_reference") return "external_refund: provider, provider_refund_reference, confirmed_at, confirmation_source"
   if (!(EXTERNAL_REFUND_PROVIDERS as readonly string[]).includes(x.provider)) return "external_refund.provider: invalid"
   if (typeof x.provider_refund_reference !== "string" || !SHORT_RE.test(x.provider_refund_reference)) return "external_refund.provider_refund_reference: invalid"
   if (typeof x.confirmed_at !== "string" || Number.isNaN(Date.parse(x.confirmed_at))) return "external_refund.confirmed_at: ISO timestamp expected"
   if (!(CONFIRMATION_SOURCES as readonly string[]).includes(x.confirmation_source)) return "external_refund.confirmation_source: invalid"
   return null
+}
+
+
+export type CreditLine = { sku: string; qty: number }
+/** The gross value of returned lines at the invoice's own prices (a line's gross x qty / ordered qty, rounded per sku; never above the line). Delivery is never returned by lines. */
+export function returnedValue(order: any, lines: CreditLine[], deliverySku: string): string {
+  const { lines: basis } = basisOf(order, deliverySku)
+  const bySku = new Map<string, { gross: string; qty: number }>()
+  for (const l of basis) if (l.sku !== deliverySku) { const p = bySku.get(l.sku); bySku.set(l.sku, { gross: addMoney(p?.gross ?? 0, l.gross), qty: (p?.qty ?? 0) + l.qty }) }
+  return sumMoney(lines.map((r) => { const b = bySku.get(r.sku); if (!b || !(b.qty > 0)) return "0.000"; const q = Math.min(r.qty, b.qty); return roundMoney(MathBN.div(MathBN.mult(b.gross, q), b.qty)) }))
+}
+
+/**
+ * Never credit an order's invoice twice: standalone refunds (money-only credit notes) + returns + a cancellation must stay within the invoice total.
+ * `thisReturn` is the return being sent (null for a cancellation, which credits everything still returnable). A violation is held in Core
+ * (never sent: ERP would answer a permanent 422 refund_exceeds_invoice).
+ */
+export function creditWithinInvoice(order: any, deliverySku: string, c: { standaloneRefunded: string; earlierReturns: CreditLine[][]; thisReturn: CreditLine[] | null }): { ok: boolean; invoiced: string; credited: string } {
+  const { lines } = basisOf(order, deliverySku)
+  const invoiced = sumMoney(lines.map((l) => l.gross))
+  const returned = sumMoney(c.earlierReturns.map((r) => returnedValue(order, r, deliverySku)))
+  const mine = c.thisReturn ? returnedValue(order, c.thisReturn, deliverySku) : subMoney(invoiced, returned)
+  const credited = addMoney(addMoney(c.standaloneRefunded, returned), mine)
+  return { ok: compareMoney(credited, invoiced) <= 0, invoiced, credited }
 }
