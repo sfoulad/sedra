@@ -521,6 +521,43 @@ export async function casDomain(c: C, d: { id: string; tenant_id: string; verifi
   return row ?? null
 }
 
+/**
+ * Releases a hostname that was created at Cloudflare for a row that was removed (or deleted) in the meantime.
+ * Skipped while any live row still points at the same Cloudflare hostname, so a concurrent claim of the same name by another
+ * business never loses its edge hostname or route. Failure is logged, never thrown.
+ */
+async function releaseOrphan(c: C, hostname: string, ref: string | null) {
+  try {
+    if (ref) {
+      const holders = await c.resolve(WEBSITE_MODULE).listDomains({ provider_ref: ref, status: { $ne: "removed" } }, { take: 1 })
+      if (holders.length) return
+    }
+    await deprovision(hostname, ref)
+  } catch (e: any) {
+    try { log(c)?.warn?.(`[sedra] orphaned custom hostname ${hostname} could not be released: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 120)}`) } catch {}
+  }
+}
+
+/**
+ * Finishes a domain replacement: releases the replaced domain (Cloudflare hostname and route, then the row) and only then
+ * clears dns_status.replaces on the live replacement. A failed release keeps the marker, so the next sync run retries it.
+ * Idempotent: a replaced domain that is already removed or gone just clears the marker.
+ */
+async function releaseReplaced(c: C, d: any) {
+  const replaces: string | undefined = d?.dns_status?.replaces
+  if (!replaces || d.status !== "active") return d
+  const svc = c.resolve(WEBSITE_MODULE)
+  const [old] = await svc.listDomains({ id: replaces, tenant_id: d.tenant_id }, { take: 1 })
+  if (old && old.status !== "removed" && old.id !== d.id) {
+    try { await removeDomain(c, d.tenant_id, old.id) } catch (e: any) {
+      try { log(c)?.warn?.(`[sedra] replaced domain ${old.id} could not be released yet, will retry: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 120)}`) } catch {}
+      return d
+    }
+  }
+  const { replaces: _done, ...rest } = d.dns_status
+  return (await casDomain(c, d, ["active"], { dns_status: rest })) ?? d
+}
+
 /** Reads (or creates) the Cloudflare hostname for a verified domain and updates status, certificate status and readable errors. Activates automatically when both are active. */
 export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
   const svc = c.resolve(WEBSITE_MODULE)
@@ -546,23 +583,23 @@ export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
     // The row changed hands or was removed while Cloudflare was called: nothing of this result applies to it.
     if (!updated) {
       const [now2] = await svc.listDomains({ id: d.id }, { take: 1 })
-      // Removed while Cloudflare was being called: the hostname created just now would be orphaned (and count against capacity), so it is released again.
-      if (!d.provider_ref && (!now2 || now2.status === "removed" || now2.tenant_id !== d.tenant_id)) await deprovision(d.hostname, h.provider_ref).catch(() => undefined)
+      // Release the hostname created just now only when this row is removed or gone (it would be orphaned and count against capacity).
+      // NEVER on a tenant change: provisionCustomHostname reuses a Cloudflare hostname by name, so after a takeover the
+      // hostname and route belong to the other business's claim.
+      if (!row.provider_ref && (!now2 || now2.status === "removed")) await releaseOrphan(c, d.hostname, h.provider_ref)
       return now2 ?? d
     }
     if (live && d.status !== "active") {
       // First live custom domain of a business becomes its primary (canonical) address; the sedra.one address stays as the default.
       const primary = await svc.listDomains({ tenant_id: d.tenant_id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
       // Replacement (addDomain with replaces_domain_id): once the new domain is live it becomes primary and the old one is released.
+      // The marker (dns_status.replaces) stays until the release succeeded; the sync job retries it.
       const replaces: string | undefined = row.dns_status?.replaces
       if (replaces) {
-        const [old] = await svc.listDomains({ id: replaces, tenant_id: d.tenant_id }, { take: 1 })
         const promoted = await svc.updateDomains({ id: d.id, is_primary: true })
-        if (old && old.status !== "removed") {
-          if (old.is_primary) await svc.updateDomains({ id: old.id, is_primary: false })
-          try { await removeDomain(c, d.tenant_id, old.id) } catch (e: any) { try { log(c)?.warn?.(`[sedra] replaced domain ${old.id} could not be released yet: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 120)}`) } catch {} }
-        }
-        return promoted
+        const [old] = await svc.listDomains({ id: replaces, tenant_id: d.tenant_id }, { take: 1 })
+        if (old && old.status !== "removed" && old.is_primary) await svc.updateDomains({ id: old.id, is_primary: false })
+        return releaseReplaced(c, promoted)
       }
       if (!primary.length) return svc.updateDomains({ id: d.id, is_primary: true })
     }
@@ -699,7 +736,7 @@ export async function checkDomain(c: C, tenantId: string, domainId: string) {
 export async function syncCustomDomains(c: C, max = 100) {
   const svc = c.resolve(WEBSITE_MODULE)
   const rows = await svc.listDomains({ kind: "custom", status: ["pending_verification", "verified", "provisioning"] }, { take: max, order: { last_checked_at: "ASC" } })
-  const out = { examined: 0, verified: 0, activated: 0, errors: 0, skipped_expired: 0 }
+  const out = { examined: 0, verified: 0, activated: 0, errors: 0, skipped_expired: 0, released: 0 }
   for (const row of rows) {
     out.examined++
     try {
@@ -719,6 +756,22 @@ export async function syncCustomDomains(c: C, max = 100) {
       out.errors++
       try { log(c)?.warn?.(`[sedra] custom domain check failed for ${row.id}: ${String(e?.message ?? e).slice(0, 160)}`) } catch {}
     }
+  }
+  // Replacements whose old domain could not be released yet (Cloudflare unavailable): retry, idempotent.
+  if (edgeConfigured()) {
+    try {
+      const live = await svc.listDomains({ kind: "custom", status: "active" }, { take: 1000 })
+      for (const d of live.filter((x: any) => x.dns_status?.replaces).slice(0, max)) {
+        try {
+          const after = await releaseReplaced(c, d)
+          if (after.dns_status?.replaces) out.errors++
+          else out.released++
+        } catch (e: any) {
+          out.errors++
+          try { log(c)?.warn?.(`[sedra] release of replaced domain failed for ${d.id}: ${String(e?.message ?? e).slice(0, 160)}`) } catch {}
+        }
+      }
+    } catch { out.errors++ }
   }
   return out
 }

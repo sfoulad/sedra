@@ -23,6 +23,8 @@ The job `sedra-custom-domain-sync` (every 10 minutes) and "check now" (`domains.
   this up for Website Studio: `none`, `setting_up`, `needs_attention`, `ready_not_serving` (domain live, website not served), `serving`.
 - Replacement: `domains.add` / `POST .../domains` accept `replaces_domain_id` (a custom domain of the same business). When the new domain
   becomes active it becomes primary and the old one is released (Cloudflare hostname and route deleted). Until then the old one keeps serving.
+  If the release fails (for example Cloudflare unavailable) the old domain stays and the replacement keeps `dns_status.replaces`; the sync job retries until it succeeds.
+- Orphan cleanup: a hostname created while its row was removed is released again only when the row is removed or gone, never when the claim was taken over by another business (the Cloudflare hostname is reused by name).
 - Removal: only the owner. The Cloudflare hostname and the route created by Core are deleted first; if the edge token is missing the domain
   is left as it is (`edge_not_configured`) so nothing is orphaned. Removing the primary promotes another live custom domain.
 
