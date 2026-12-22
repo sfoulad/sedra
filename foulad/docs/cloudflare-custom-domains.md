@@ -16,6 +16,16 @@ The free address `sedra.one/<address>` is always the default store address. A cu
 Step state in every response: `dns_required`, `verifying`, `ssl_pending`, `active`, `error`, with `step_message` and `errors` (en, ar).
 The job `sedra-custom-domain-sync` (every 10 minutes) and "check now" (`domains.check`, `POST .../domains/:id/check`) run the same code.
 
+## Serving, replacement and removal
+
+- `serving` (true/false) and `serving_blockers` (en, ar) on every domain view: a domain is serving only when it is `active` AND the website
+  is published and online (not taken offline), the business is active and not a test business. `website.status.custom_domains.state` rolls
+  this up for Website Studio: `none`, `setting_up`, `needs_attention`, `ready_not_serving` (domain live, website not served), `serving`.
+- Replacement: `domains.add` / `POST .../domains` accept `replaces_domain_id` (a custom domain of the same business). When the new domain
+  becomes active it becomes primary and the old one is released (Cloudflare hostname and route deleted). Until then the old one keeps serving.
+- Removal: only the owner. The Cloudflare hostname and the route created by Core are deleted first; if the edge token is missing the domain
+  is left as it is (`edge_not_configured`) so nothing is orphaned. Removing the primary promotes another live custom domain.
+
 ## Platform settings (one time; nothing per domain)
 
 Railway: `CLOUDFLARE_SAAS_API_TOKEN` (zone `sedra.one` only: SSL and Certificates Edit, Workers Routes Edit; no DNS Edit),

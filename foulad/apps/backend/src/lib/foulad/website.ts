@@ -7,7 +7,8 @@ import { FouladError } from "./errors"
 import { assertCapacity, deprovision, edgeConfigured, provisionCustomHostname, readCapacity, readCustomHostname, retryValidation, type EdgeHostname } from "./edge"
 import { HOST, PLATFORM_DOMAIN, SITES_TARGET, isApex, isPlatformHost, normalizeHostname, registrableDomain, wwwOf } from "./custom-domain-policy"
 import { buildInstructions, detectDnsProvider, type ProviderId } from "./domain-instructions"
-import { domainView, errorsFromEdge, type DomainError } from "./domain-status"
+import { domainView, errorsFromEdge, servingOf, type DomainError, type ServingContext } from "./domain-status"
+import { isTestBusiness } from "./test-business"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
@@ -543,10 +544,26 @@ export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
     const cf = { hostname_status: h.hostname_status, ssl_status: h.ssl_status, ownership_verification: h.ownership_verification, validation_records: h.validation_records, synced_at: now.toISOString() }
     const updated = await casDomain(c, row, ["verified", "provisioning"], { provider_ref: h.provider_ref, status: live ? "active" : "provisioning", ssl_status: h.ssl_status, last_checked_at: now, dns_status: { ...(row.dns_status ?? {}), cf, errors } })
     // The row changed hands or was removed while Cloudflare was called: nothing of this result applies to it.
-    if (!updated) return (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+    if (!updated) {
+      const [now2] = await svc.listDomains({ id: d.id }, { take: 1 })
+      // Removed while Cloudflare was being called: the hostname created just now would be orphaned (and count against capacity), so it is released again.
+      if (!d.provider_ref && (!now2 || now2.status === "removed" || now2.tenant_id !== d.tenant_id)) await deprovision(d.hostname, h.provider_ref).catch(() => undefined)
+      return now2 ?? d
+    }
     if (live && d.status !== "active") {
       // First live custom domain of a business becomes its primary (canonical) address; the sedra.one address stays as the default.
       const primary = await svc.listDomains({ tenant_id: d.tenant_id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
+      // Replacement (addDomain with replaces_domain_id): once the new domain is live it becomes primary and the old one is released.
+      const replaces: string | undefined = row.dns_status?.replaces
+      if (replaces) {
+        const [old] = await svc.listDomains({ id: replaces, tenant_id: d.tenant_id }, { take: 1 })
+        const promoted = await svc.updateDomains({ id: d.id, is_primary: true })
+        if (old && old.status !== "removed") {
+          if (old.is_primary) await svc.updateDomains({ id: old.id, is_primary: false })
+          try { await removeDomain(c, d.tenant_id, old.id) } catch (e: any) { try { log(c)?.warn?.(`[sedra] replaced domain ${old.id} could not be released yet: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 120)}`) } catch {} }
+        }
+        return promoted
+      }
       if (!primary.length) return svc.updateDomains({ id: d.id, is_primary: true })
     }
     return updated
@@ -605,7 +622,7 @@ async function verifyOwnership(c: C, d: any) {
   return updated ?? (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
 }
 
-export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opts: { connect_apex?: boolean } = {}) {
+export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opts: { connect_apex?: boolean; replaces_domain_id?: string } = {}) {
   const requested = normalizeHostname(hostnameRaw)
   if (!HOST.test(requested)) throw new FouladError("invalid_input", "Not a valid hostname")
   // Merchants get sedra.one/<address> for free and add a custom domain on top. No name.sedra.one subdomains any more, and no other platform host can be claimed.
@@ -615,11 +632,22 @@ export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opt
   const svc = c.resolve(WEBSITE_MODULE)
   const ent = await entitlementsOf(c, tenantId)
   if (ent.features.custom_domains !== true) throw new FouladError("forbidden", "Custom domains are not included in this business's plan", { feature: "custom_domains" })
+  let replaces: string | undefined
+  if (opts.replaces_domain_id) {
+    const [old] = await svc.listDomains({ id: opts.replaces_domain_id, tenant_id: tenantId }, { take: 1 })
+    if (!old || old.status === "removed" || old.kind !== "custom") throw new FouladError("not_found", "The domain to replace was not found", { reason: "replace_target_not_found" })
+    if (old.hostname === hostname) throw new FouladError("invalid_input", "A domain cannot replace itself", { reason: "replace_self" })
+    replaces = old.id
+  }
   const [existing] = await svc.listDomains({ hostname }, { take: 1 })
   const token = crypto.randomBytes(16).toString("hex")
   if (existing && existing.status !== "removed") {
     if (existing.tenant_id === tenantId) {
-      if (existing.status !== "failed") return withRequested(existing, requested, hostname)
+      if (existing.status !== "failed") {
+        // Asking again with a replacement records it on the waiting domain (never on one that is already live).
+        if (replaces && existing.status !== "active") { const u = await casDomain(c, existing, [existing.status], { dns_status: { ...(existing.dns_status ?? {}), replaces } }); if (u) return withRequested(u, requested, hostname) }
+        return withRequested(existing, requested, hostname)
+      }
     } else if (existing.status !== "pending_verification" && existing.status !== "failed") {
       // One business per hostname: a claim that proved ownership (and anything connected at the edge) is never taken over.
       throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
@@ -627,7 +655,7 @@ export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opt
   }
   // Only claims that did not pay for Cloudflare capacity yet need the check, and it must come before any new claim is stored.
   if (edgeConfigured()) assertCapacity(await readCapacity(await databaseHostnameCount(svc), log(c)))
-  const fields = { tenant_id: tenantId, kind: "custom" as const, status: "pending_verification", verification_token: token, is_primary: false, verified_at: null, ssl_status: null, provider_ref: null, dns_status: { armed_at: new Date().toISOString() } }
+  const fields = { tenant_id: tenantId, kind: "custom" as const, status: "pending_verification", verification_token: token, is_primary: false, verified_at: null, ssl_status: null, provider_ref: null, dns_status: { armed_at: new Date().toISOString(), ...(replaces ? { replaces } : {}) } }
   let row: any
   try {
     if (existing) {
@@ -698,7 +726,7 @@ export async function syncCustomDomains(c: C, max = 100) {
 export async function setPrimary(c: C, tenantId: string, domainId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
-  if (!d || !["verified", "active"].includes(d.status)) throw new FouladError("conflict", "Only verified domains can be primary")
+  if (!d || !["verified", "active"].includes(d.status) || (d.kind === "custom" && d.status !== "active")) throw new FouladError("conflict", "Only a domain that is live can be primary", { reason: "domain_not_active" })
   const cur = await svc.listDomains({ tenant_id: tenantId, is_primary: true }, { take: 10 })
   if (cur.length) await svc.updateDomains(cur.map((x: any) => ({ id: x.id, is_primary: false })))
   return svc.updateDomains({ id: d.id, is_primary: true })
@@ -710,9 +738,27 @@ export async function removeDomain(c: C, tenantId: string, domainId: string) {
   const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
   if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
   // Only custom domains own a Cloudflare hostname and route; legacy sedra.one rows are only marked removed.
+  // Fail closed: without the Cloudflare token the hostname cannot be released, and marking the row removed would leave it counting against capacity.
+  if (d.kind === "custom" && d.provider_ref && !edgeConfigured()) throw new FouladError("unavailable", "Sedra cannot release this domain at Cloudflare right now. Try again shortly.", { reason: "edge_not_configured" })
   if (edgeConfigured() && d.kind === "custom" && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
-  return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null, ssl_status: null, dns_status: null })
+  const removed = await svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null, ssl_status: null, dns_status: null })
+  // The canonical address never points at a removed domain: another live custom domain takes over (the sedra.one address is the fallback).
+  if (d.is_primary) {
+    const next = (await svc.listDomains({ tenant_id: tenantId, kind: "custom", status: "active" }, { take: 5 })).find((x: any) => x.id !== d.id)
+    if (next) await svc.updateDomains({ id: next.id, is_primary: true })
+  }
+  return removed
 }
+
+/** What decides whether a website is really served: published, not offline, active and not a test business. */
+export async function servingContext(c: C, tenantId: string): Promise<ServingContext> {
+  const site = await getSite(c, tenantId)
+  let t: any = null
+  try { t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId) } catch {}
+  return { published: !!site.published, offline: !!site.unpublished_at, business_active: !t || t.status === "active", test_business: !!t && isTestBusiness(t) }
+}
+/** Additive serving fields for one domain row (serving, serving_blockers). */
+export const servingFor = (d: any, ctx: ServingContext) => servingOf(d, ctx)
 
 /* ------------------------------------------------------------------ review: diff and discard */
 
