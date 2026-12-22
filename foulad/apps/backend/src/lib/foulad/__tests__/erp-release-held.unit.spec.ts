@@ -11,7 +11,7 @@ const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "erp-cont
 const T1 = "ten_synthetic_1", T2 = "ten_synthetic_2"
 const NEW_WIRE = "erp_amount_cancel_unconfirmed"
 
-function world(initial: any[]) {
+function world(initial: any[], ledger: any[] = []) {
   const rows = initial.map((r, i) => ({ id: `erpo_${i}`, deleted_at: null, depends_on: [], meta: null, attempts: 3, created_at: new Date(2026, 11, 1, 0, i), ...r }))
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
   const c: any = {
@@ -20,15 +20,17 @@ function world(initial: any[]) {
         listErpOutboxEvents: async (f: any, o: any) => (await Promise.resolve(), rows).filter((r) => match(r, f)).sort((a, b) => a.created_at - b.created_at).slice(0, o?.take ?? 1000),
         updateErpOutboxEvents: async (u: any[]) => { for (const x of u) Object.assign(rows.find((r) => r.id === x.id)!, x) },
       }
-      : { raw: async (_sql: string, [now, payload, meta, id, tenant, fromStatus, reason]: any[]) => {
+      : { raw: async (sql: string, args: any[]) => {
         await Promise.resolve()
+        if (/foulad_erp_inventory_movement/.test(sql)) return { rows: ledger.filter((m) => m.movement_id === args[0] && m.tenant_id === args[1]).slice(0, 1) }
+        const [now, payload, meta, id, tenant, fromStatus, reason] = args
         const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === fromStatus && x.last_error_reason === reason)
         if (!r) return { rows: [] }
         Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, payload: JSON.parse(payload), meta: JSON.parse(meta) })
         return { rows: [{ event_id: r.event_id }] }
       } },
   }
-  return { rows, c, by: (id: string) => rows.find((r) => r.event_id === id)! }
+  return { rows, c, ledger, by: (id: string) => rows.find((r) => r.event_id === id)! }
 }
 const held = (event_id: string, payload: any, extra: any = {}) => ({ event_id, tenant_id: T1, type: payload.type, payload, status: "held", last_error_reason: NEW_WIRE, ...extra })
 const cust = { ...fx["customer.upserted"] }
@@ -329,5 +331,131 @@ describe("tenant isolation, concurrency and duplicates - synthetic", () => {
     } }
     walk(root)
     expect(hits).toEqual(["lib/foulad/capabilities/accounting.ts"])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Inventory rows (#384 shapes, synthetic): releasable flag, no-event rows, explicit rebuild of pre-#384 rows, reversal after its original.
+// ---------------------------------------------------------------------------------------------------------------------------------
+import { heldInventoryRow } from "../erp/inventory-wire"
+const NOT_DEPLOYED = "erp_not_deployed"
+const NO_EVENT = "erp_no_event_for_movement"
+const mv = (id: string, o: any = {}) => ({ movement_id: id, tenant_id: T1, type: "adjustment", reason: "correction", source_ref: "adj_syn_1", sku: "SYN-WIDGET", quantity: 3, stock_after: 10, effective_at: new Date("2026-12-01T10:00:00Z"), reverses: null, ...o })
+const invRow = (m: any, o: any = {}) => {
+  const h = heldInventoryRow(m)
+  return { event_id: m.movement_id, tenant_id: m.tenant_id, type: h.type ?? "inventory.movement", status: "held", last_error_reason: h.last_error_reason,
+    payload: h.payload ?? { event_id: m.movement_id, type: "inventory.movement", source_id: m.source_ref, held: h.last_error_reason },
+    meta: { provisional_wire: !h.releasable, releasable: h.releasable, inventory_movement: { movement_id: m.movement_id } }, ...o }
+}
+const legacyRow = (m: any, o: any = {}) => ({ event_id: m.movement_id, tenant_id: m.tenant_id, type: "inventory.movement", status: "held", last_error_reason: "wire_unconfirmed",
+  payload: { event_id: m.movement_id, type: "inventory.movement", source_id: m.source_ref, held: "wire_unconfirmed" }, meta: { provisional_wire: true, inventory_movement: { movement_id: m.movement_id } }, ...o })
+const M1 = mv("mov_syn_00000001")
+const MREV = mv("mov_syn_00000002", { reverses: M1.movement_id, source_ref: "rev_syn_1", quantity: -3 })
+const MSALE = mv("mov_syn_00000003", { type: "sale", reason: "fulfilment" })
+
+describe("inventory rows (synthetic)", () => {
+  it("releases a releasable erp_not_deployed row (exact payload kept); dry run changes nothing", async () => {
+    const w = world([invRow(M1)])
+    const before = JSON.stringify(w.rows)
+    expect((await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED], dryRun: true })).event_ids).toEqual([M1.movement_id])
+    expect(JSON.stringify(w.rows)).toBe(before)
+    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
+    expect(r.event_ids).toEqual([M1.movement_id])
+    expect(w.rows[0]).toMatchObject({ status: "pending", last_error_reason: null })
+    expect(w.rows[0].payload).toMatchObject({ type: "inventory.adjusted", event_id: M1.movement_id, sku: "SYN-WIDGET" })
+  })
+
+  it("never releases erp_no_event_for_movement rows: dry run reports them blocked, a real run records release_blocked", async () => {
+    const w = world([invRow(MSALE)])
+    expect(w.rows[0].last_error_reason).toBe(NO_EVENT)
+    const dry = await releaseHeldEvents(w.c, { reasons: [NO_EVENT, NOT_DEPLOYED], dryRun: true })
+    expect(dry.released).toBe(0)
+    expect(dry.by_reason[NO_EVENT]).toMatchObject({ held: 1, released: 0, blocked_not_releasable: 1 })
+    expect(w.rows[0].meta.release_blocked).toBeUndefined()
+    const r = await releaseHeldEvents(w.c, { reasons: [NO_EVENT, NOT_DEPLOYED] })
+    expect(r.released).toBe(0)
+    expect(w.rows[0]).toMatchObject({ status: "held", last_error_reason: NO_EVENT })
+    expect(w.rows[0].meta.release_blocked.detail).toBe(NO_EVENT)
+  })
+
+  it("an erp_not_deployed row whose meta.releasable is not true is rebuilt from the ledger, never shipped as is", async () => {
+    const w = world([invRow(M1, { meta: { releasable: false, inventory_movement: {} } })])   // no ledger row: cannot be rebuilt
+    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
+    expect(r.released).toBe(0)
+    expect(w.rows[0].status).toBe("held")
+    expect(w.rows[0].meta.release_blocked.detail).toBe("ledger_movement_missing")
+  })
+
+  it("pre-#384 rows (wire_unconfirmed, stub payload) are rebuilt from the ledger inside the release, re-validated, then released", async () => {
+    const w = world([legacyRow(M1)], [M1])
+    const dry = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"], dryRun: true })
+    expect(dry.event_ids).toEqual([M1.movement_id])
+    expect(w.rows[0]).toMatchObject({ last_error_reason: "wire_unconfirmed", type: "inventory.movement" })   // dry run wrote nothing
+    const r = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"], by: "usr_platform" })
+    expect(r.event_ids).toEqual([M1.movement_id])
+    expect(r.by_reason.wire_unconfirmed).toMatchObject({ held: 1, released: 1 })
+    expect(w.rows[0]).toMatchObject({ status: "pending", type: "inventory.adjusted", last_error_reason: null })
+    expect(w.rows[0].payload).toMatchObject({ type: "inventory.adjusted", sku: "SYN-WIDGET", quantity: 3 })
+    expect(w.rows[0].meta).toMatchObject({ provisional_wire: false, releasable: true })
+  })
+
+  it("a legacy row whose movement the ERP has no event for is rebuilt to erp_no_event_for_movement and not released; a missing or foreign-tenant ledger row blocks", async () => {
+    const w = world([legacyRow(MSALE), legacyRow(M1), legacyRow(MREV, { tenant_id: T2 })], [MSALE, M1, MREV])
+    const r = await releaseHeldEvents(w.c, { reasons: ["wire_unconfirmed"] })
+    expect(r.event_ids).toEqual([M1.movement_id])
+    expect(w.by(MSALE.movement_id)).toMatchObject({ status: "held", last_error_reason: NO_EVENT })
+    expect(w.by(MSALE.movement_id).meta.release_blocked.detail).toBe(NO_EVENT)
+    expect(w.by(MREV.movement_id).status).toBe("held")   // ledger row belongs to tenant 1: never read for tenant 2
+    expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("ledger_movement_missing")
+  })
+
+  it("a reversal is released only after its original: held original released first in the same call, in order", async () => {
+    const w = world([invRow(MREV, { depends_on: [] }), invRow(M1)])
+    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
+    expect(r.event_ids).toEqual([M1.movement_id, MREV.movement_id])
+  })
+
+  it("a reversal stays held (original_not_released) when its original is missing, not releasable, not named, failed or in another tenant", async () => {
+    const cases: [string, any[]][] = [
+      ["missing", []],
+      ["no event", [invRow(M1, { last_error_reason: NO_EVENT, meta: { releasable: false, inventory_movement: {} } })]],
+      ["other tenant", [invRow({ ...M1, tenant_id: T2 }, { status: "applied", last_error_reason: null })]],
+      ["failed", [invRow(M1, { status: "failed", last_error_reason: "x" })]],
+    ]
+    for (const [, orig] of cases) {
+      const w = world([invRow(MREV), ...orig])
+      const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED], tenantId: T1 })
+      expect(r.event_ids).toEqual([])
+      expect(w.by(MREV.movement_id)).toMatchObject({ status: "held" })
+      expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("original_not_released")
+      expect(r.blocked.map((b) => b.detail)).toContain("original_not_released")
+    }
+  })
+
+  it("a reversal is released when its original is already pending or applied", async () => {
+    for (const st of ["pending", "applied"]) {
+      const w = world([invRow(MREV), invRow(M1, { status: st, last_error_reason: null })])
+      expect((await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })).event_ids).toEqual([MREV.movement_id])
+    }
+  })
+
+  it("a reversal whose original is held but whose reason was not named stays held", async () => {
+    const w = world([invRow(MREV), invRow(M1, { last_error_reason: "wire_unconfirmed" })], [M1])
+    const r = await releaseHeldEvents(w.c, { reasons: [NOT_DEPLOYED] })
+    expect(r.released).toBe(0)
+    expect(w.by(MREV.movement_id).meta.release_blocked.detail).toBe("original_not_released")
+  })
+
+  it("tenant isolation and concurrency for inventory rows: tenant 2 untouched, two simultaneous calls release once", async () => {
+    const other = mv("mov_syn_0000000b", { tenant_id: T2 })
+    const w = world([invRow(M1), invRow(MREV), invRow(other)])
+    const before2 = JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))
+    const input = { reasons: [NOT_DEPLOYED], tenantId: T1 }
+    const [a, b] = await Promise.all([releaseHeldEvents(w.c, input), releaseHeldEvents(w.c, input)])
+    const all = [...a.event_ids, ...b.event_ids]
+    expect(all.sort()).toEqual([M1.movement_id, MREV.movement_id].sort())
+    expect(JSON.stringify(w.rows.filter((r) => r.tenant_id === T2))).toBe(before2)
+    expect((await releaseHeldEvents(w.c, input)).released).toBe(0)
+    expect(w.rows).toHaveLength(3)
   })
 })

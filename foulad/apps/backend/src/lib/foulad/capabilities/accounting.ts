@@ -75,8 +75,8 @@ defineCapability({
   },
 })
 
-// Hold reasons the ERP side may confirm (lib/foulad/erp: inventory-movement.ts, and the held wires of the amount-aware cancellation, booking and settlement contracts).
-const HOLD_REASONS = ["wire_unconfirmed", "erp_not_deployed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed"] as const
+// Hold reasons the ERP side may confirm (erp_no_event_for_movement is listed only so a dry run reports those rows as blocked; they are never released) (lib/foulad/erp: inventory-movement.ts, and the held wires of the amount-aware cancellation, booking and settlement contracts).
+const HOLD_REASONS = ["wire_unconfirmed", "erp_not_deployed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed", "erp_no_event_for_movement"] as const
 const releaseHeldInput = z.object({
   reasons: z.array(z.enum(HOLD_REASONS)).min(1).max(HOLD_REASONS.length),
   types: z.array(z.string().regex(/^[a-z_]+\.[a-z_]+$/)).max(20).optional(),
