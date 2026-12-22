@@ -11,6 +11,8 @@ import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
 import { revalidateCreditNoteHolds } from "../../src/lib/foulad/erp/credit-note-hold"
 import { periodBlockedItems } from "../../src/lib/foulad/erp/period-blocked"
 import { correctionEventId, supersedeBlockedEvent } from "../../src/lib/foulad/erp/supersede"
+import { withCreditLock } from "../../src/lib/foulad/erp/credit-lock"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import type { ErpOutcome } from "../../src/lib/foulad/erp/client"
 
 jest.setTimeout(240 * 1000)
@@ -40,8 +42,12 @@ medusaIntegrationTestRunner({
         await setErpProvisioningState(c(), tenantId, "ready")
       }
       const invoice = (orderId: string) => ({ type: "order.invoiced", event_id: `ord_${orderId}:invoiced`, order_id: orderId, date: "2026-12-04", customer_id: "cus_test", customer_name: "Test Shopper", lines: [{ sku: "SYN-WIDGET", qty: 1, price: 4.995 }] })
-      const enq = (tenantId: string, type: string, event: any, sourceId: string, dependsOn: string[] = []) =>
-        enqueueErpEvent(c(), { tenantId, type: type as any, eventId: event.event_id, sourceId, event, actor: SYSTEM, dependsOn }, ON)
+      const enq = (tenantId: string, type: string, event: any, sourceId: string, dependsOn: string[] = [], meta?: any) =>
+        enqueueErpEvent(c(), { tenantId, type: type as any, eventId: event.event_id, sourceId, event, actor: SYSTEM, dependsOn, ...(meta ? { meta } : {}) }, ON)
+      /** The invoice row carries Core's expected total (the basis of every credit cap). */
+      const enqInvoice = (tenantId: string, orderId: string, total = 10) => enq(tenantId, "order.invoiced", invoice(orderId), orderId, [], { core: { expected_invoice_total: total } })
+      /** ERP's closed periods, as the closed_periods report would list them. */
+      const erpPeriods = (list: { from: string; to: string }[] | null) => async () => list
       const cancel = (orderId: string) => { const b: any = buildCancelledEvent({ id: orderId, currency_code: "bhd", canceled_at: new Date() }, {}); expect(b.ok).toBe(true); return b.event }
       const refund = (refundId: string, orderId: string, at: Date = new Date()) => { const b: any = buildRefundedEvent({ id: refundId, amount: 5, created_at: at }, orderId, "bhd", {}); expect(b.ok).toBe(true); return b.event }
       const refuse = (code: string): ErpOutcome => ({ kind: "permanent", reason: "http_422:rejected", status: 422, code })
@@ -202,7 +208,7 @@ medusaIntegrationTestRunner({
       /* ------------------------------------------------------------------ period_closed */
 
       const periodScenario = async (tenantId: string, orderId: string, refundId: string, withWindow = true) => {
-        await enq(tenantId, "order.invoiced", invoice(orderId), orderId)
+        await enqInvoice(tenantId, orderId)
         const rf = refund(refundId, orderId, new Date("2026-10-15T09:00:00Z"))
         const dep = await enq(tenantId, "payment.refunded", rf, refundId, [`ord_${orderId}:invoiced`])
         expect(dep.status).toBe("created")
@@ -247,13 +253,13 @@ medusaIntegrationTestRunner({
         const { rf, gw } = await periodScenario(t.A.tenant.id, "order_pc_3", "ref_pc_3")
         const orig = await byId(rf.event_id)
         const sum = md5(orig.payload)
-        const base = { tenantId: t.A.tenant.id, originalEventId: rf.event_id, reason: "Filed return reopened by the accountant", by: "user_accountant", env: ON }
+        const base = { tenantId: t.A.tenant.id, originalEventId: rf.event_id, reason: "Filed return reopened by the accountant", by: "user_accountant", env: ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]) }
         const newId = correctionEventId(rf.event_id, "2026-11-02")
         // Dependants that name the original wait for the correction.
         await enq(t.A.tenant.id, "payment.captured", { type: "payment.captured", event_id: "pay_pc_3_dep:captured", order_id: "order_pc_3", date: "2026-12-04", amount: 1, provider: "other" }, "pc_3_dep", [rf.event_id])
         // Refusals first: date unchanged, inside the filed period, another business, bad date.
-        expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, newDate: "2026-10-15" }))).toBe("supersede_date_unchanged")
-        expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, newDate: "2026-10-20" }))).toBe("correction_date_in_closed_period")
+        expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, newDate: "2026-10-15" }))).toBe("superseding_date_in_closed_period")
+        expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, newDate: "2026-10-20" }))).toBe("superseding_date_in_closed_period")
         expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, newDate: "2026-02-31" }))).toBe("supersede_date_invalid")
         expect(await reasonOf(supersedeBlockedEvent(c(), { ...base, tenantId: t.B.tenant.id, newDate: "2026-11-02" }))).toBe("supersede_original_not_found")
         expect((await byId(rf.event_id)).meta.superseded_by).toBeUndefined()
@@ -297,6 +303,143 @@ medusaIntegrationTestRunner({
         // Nor can an applied row's id (the invoice).
         expect((await enq(t.A.tenant.id, "order.invoiced", { ...invoice("order_pc_3"), customer_name: "Other" }, "order_pc_3")).status).toBe("refused")
         void gw
+      })
+
+
+      /* ------------------------------------------------------------------ supersede: closed-period controls, caps, duplicates, audit */
+
+      const sup = (rfId: string, over: any = {}) => ({ tenantId: t.A.tenant.id, originalEventId: rfId, newDate: "2026-11-02", reason: "Period reopened by the accountant", by: "user_accountant", env: ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]), ...over })
+      const audits = async (tenantId: string) => (await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: tenantId, capability: "accounting.supersede_blocked" }, { take: 50 }))
+
+      it("closed-period controls: the date is never adjusted and never lands in a closed or filed period, at dry run and at execute", async () => {
+        const { rf } = await periodScenario(t.A.tenant.id, "order_cp_1", "ref_cp_1")
+        const sum = md5((await byId(rf.event_id)).payload)
+        const code = async (over: any, dry = false) => reasonOf(supersedeBlockedEvent(c(), sup(rf.event_id, { ...over, dryRun: dry })))
+        // The blocked date itself, another date in the same closed window, a date in Core's filed period, a date in an ERP-closed period Core does not know.
+        for (const dry of [true, false]) {
+          expect(await code({ newDate: "2026-10-15" }, dry)).toBe("superseding_date_in_closed_period")
+          expect(await code({ newDate: "2026-10-31" }, dry)).toBe("superseding_date_in_closed_period")
+          expect(await code({ newDate: "2026-09-10", closedPeriods: erpPeriods([{ from: "2026-09-01", to: "2026-09-30" }]) }, dry)).toBe("superseding_date_in_closed_period")
+        }
+        // ERP's list cannot be read: fail closed.
+        expect(await code({ closedPeriods: erpPeriods(null) })).toBe("superseding_period_check_unavailable")
+        expect((await byId(rf.event_id)).meta.superseded_by).toBeUndefined()
+        // An open date is accepted exactly as given: the result and the stored event carry that date, never a shifted one.
+        const dry = await supersedeBlockedEvent(c(), sup(rf.event_id, { dryRun: true, newDate: "2026-11-05" }))
+        expect(dry.to_date).toBe("2026-11-05")
+        // A period filed between the dry run and the execute is caught at execute.
+        await enq(t.A.tenant.id, "vat.period_closed", { type: "vat.period_closed", event_id: "bnk_vat_cp1_nov:cleared", period_start: "2026-11-01", period_end: "2026-11-30", return_reference: "VAT-CP1-NOV" }, "vat_cp1_nov")
+        expect(await code({ newDate: "2026-11-05" })).toBe("superseding_date_in_closed_period")
+        expect((await byId(rf.event_id)).meta.superseded_by).toBeUndefined()
+        const ok = await supersedeBlockedEvent(c(), sup(rf.event_id, { newDate: "2026-12-05" }))
+        const fix = await byId(ok.new_event_id)
+        expect(fix.payload.date).toBe("2026-12-05")
+        expect(fix.status).toBe("pending")
+        expect(md5((await byId(rf.event_id)).payload)).toBe(sum)
+        // Nothing in the retry path moves a date either.
+        await retryFailedErpEvents(c(), t.A.tenant.id)
+        expect((await byId(rf.event_id)).payload.date).toBe("2026-10-15")
+      })
+
+      it("amount cap: the replacement cannot exceed what is still eligible on the order; the cap is re-read inside the lock (two corrections, a racing refund)", async () => {
+        // Invoice 7.000; two blocked refunds of 5.000 each: only one replacement fits.
+        await enqInvoice(t.A.tenant.id, "order_cap_1", 7)
+        const r1 = refund("ref_cap_1a", "order_cap_1", new Date("2026-10-15T09:00:00Z")), r2 = refund("ref_cap_1b", "order_cap_1", new Date("2026-10-16T09:00:00Z"))
+        await enq(t.A.tenant.id, "payment.refunded", r1, "ref_cap_1a", ["ord_order_cap_1:invoiced"])
+        await enq(t.A.tenant.id, "payment.refunded", r2, "ref_cap_1b", ["ord_order_cap_1:invoiced"])
+        await drain(fake((ev) => (ev.type === "payment.refunded" ? refuse("period_closed") : ok(ev))).send, 4)
+        expect((await byId(r1.event_id)).status).toBe("failed_permanent")
+        expect((await byId(r2.event_id)).status).toBe("failed_permanent")
+        const race = await Promise.allSettled([supersedeBlockedEvent(c(), sup(r1.event_id)), supersedeBlockedEvent(c(), sup(r2.event_id))])
+        expect(race.filter((x) => x.status === "fulfilled")).toHaveLength(1)
+        const loser: any = race.find((x) => x.status === "rejected")
+        expect(loser.reason?.details?.reason).toBe("superseding_amount_exceeds_remaining")
+        expect(loser.reason?.details).toMatchObject({ amount: "5.000", remaining_eligible: "2.000" })
+        expect((await rows({ tenant_id: t.A.tenant.id })).filter((r: any) => r.meta?.supersedes)).toHaveLength(1)
+
+        // A correction racing a refund: the refund path holds the order credit lock (the key PR #409 takes), writes its credit, and only then does the correction read its caps.
+        await enqInvoice(t.A.tenant.id, "order_cap_2", 7)
+        const b1 = refund("ref_cap_2a", "order_cap_2", new Date("2026-10-15T09:00:00Z"))
+        await enq(t.A.tenant.id, "payment.refunded", b1, "ref_cap_2a", ["ord_order_cap_2:invoiced"])
+        await drain(fake((ev) => (ev.type === "payment.refunded" ? refuse("period_closed") : ok(ev))).send, 4)
+        const preview = await supersedeBlockedEvent(c(), sup(b1.event_id, { dryRun: true }))
+        expect(preview.remaining_eligible).toBe("7.000")
+        let holding!: () => void
+        const held = new Promise<void>((res) => (holding = res))
+        const refundPath = withCreditLock(c(), t.A.tenant.id, "order_cap_2", async () => {
+          holding()
+          await new Promise((r) => setTimeout(r, 400))
+          await enq(t.A.tenant.id, "payment.refunded", refund("ref_cap_2b", "order_cap_2"), "ref_cap_2b", ["ord_order_cap_2:invoiced"])
+        })
+        await held
+        const correction = supersedeBlockedEvent(c(), sup(b1.event_id)).then(() => "ok", (e: any) => e?.details?.reason)
+        await refundPath
+        expect(await correction).toBe("superseding_amount_exceeds_remaining")
+        expect((await byId(b1.event_id)).meta.superseded_by).toBeUndefined()
+        // Without the other refund the same correction fits.
+        await enqInvoice(t.A.tenant.id, "order_cap_3", 7)
+        const b3 = refund("ref_cap_3a", "order_cap_3", new Date("2026-10-15T09:00:00Z"))
+        await enq(t.A.tenant.id, "payment.refunded", b3, "ref_cap_3a", ["ord_order_cap_3:invoiced"])
+        await drain(fake((ev) => (ev.type === "payment.refunded" ? refuse("period_closed") : ok(ev))).send, 4)
+        expect((await supersedeBlockedEvent(c(), sup(b3.event_id))).amount).toBe("5.000")
+      })
+
+      it("amount cap: unknown basis or an unsupported type is refused, never guessed", async () => {
+        // No invoice total on the invoice row.
+        await enq(t.A.tenant.id, "order.invoiced", invoice("order_cap_4"), "order_cap_4")
+        const r4 = refund("ref_cap_4a", "order_cap_4", new Date("2026-10-15T09:00:00Z"))
+        await enq(t.A.tenant.id, "payment.refunded", r4, "ref_cap_4a", ["ord_order_cap_4:invoiced"])
+        // A live (held) cancellation: its credit amount is not stored.
+        await enqInvoice(t.A.tenant.id, "order_cap_5", 20)
+        const r5 = refund("ref_cap_5a", "order_cap_5", new Date("2026-10-15T09:00:00Z"))
+        await enq(t.A.tenant.id, "payment.refunded", r5, "ref_cap_5a", ["ord_order_cap_5:invoiced"])
+        await enqueueErpEvent(c(), { tenantId: t.A.tenant.id, type: "order.cancelled", eventId: "ord_order_cap_5:cancelled", sourceId: "order_cap_5", event: cancel("order_cap_5"), actor: SYSTEM, dependsOn: ["ord_order_cap_5:invoiced"], hold: "erp_not_deployed" }, ON)
+        await drain(fake((ev) => (ev.type === "payment.refunded" ? refuse("period_closed") : ok(ev))).send, 3)
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(r4.event_id)))).toBe("superseding_amount_basis_unknown")
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(r5.event_id)))).toBe("superseding_amount_basis_unknown")
+        // order.cancelled is not a supersedable type.
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup("ord_order_cap_5:cancelled")))).toBe("supersede_type_not_supported")
+      })
+
+      it("duplicate prevention, tenant isolation and the audit relationship of a correction", async () => {
+        const { rf } = await periodScenario(t.A.tenant.id, "order_au_1", "ref_au_1")
+        const sum = md5((await byId(rf.event_id)).payload)
+        // Another business cannot see, supersede or preview the event; nothing is written for it.
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(rf.event_id, { tenantId: t.B.tenant.id })))).toBe("supersede_original_not_found")
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(rf.event_id, { tenantId: t.B.tenant.id, dryRun: true })))).toBe("supersede_original_not_found")
+        expect((await rows({ tenant_id: t.B.tenant.id })).filter((r: any) => r.meta?.supersedes)).toHaveLength(0)
+        // The same correction twice gives one replacement, one deterministic id.
+        const first = await supersedeBlockedEvent(c(), sup(rf.event_id))
+        const again = await supersedeBlockedEvent(c(), sup(rf.event_id))
+        expect(again).toMatchObject({ already: true, new_event_id: first.new_event_id })
+        expect(first.new_event_id).toBe(correctionEventId(rf.event_id, "2026-11-02"))
+        const reps = (await rows({ tenant_id: t.A.tenant.id })).filter((r: any) => r.meta?.supersedes === rf.event_id)
+        expect(reps).toHaveLength(1)
+        expect(reps[0].tenant_id).toBe(t.A.tenant.id)
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(rf.event_id, { newDate: "2026-12-01" })))).toBe("already_superseded")
+        // A replacement is not itself blocked, and an applied original cannot be superseded.
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(first.new_event_id, { newDate: "2026-12-03" })))).toBe("not_period_blocked")
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup("ord_order_au_1:invoiced")))).toBe("supersede_type_not_supported")
+        // Original untouched, pointer set once, replacement points back; the audit rows name each other and carry actor and reason only.
+        const o = await byId(rf.event_id)
+        expect(md5(o.payload)).toBe(sum)
+        expect(o.meta.superseded_by).toBe(first.new_event_id)
+        expect(reps[0].meta).toMatchObject({ supersedes: rf.event_id, corrects_event_id: rf.event_id, correction: { by: "user_accountant", reason: "Period reopened by the accountant" } })
+        const log: any[] = await audits(t.A.tenant.id)
+        const aOrig = log.find((l) => l.input_redacted?.role === "original" && l.input_redacted?.event_id === rf.event_id)
+        const aRep = log.find((l) => l.input_redacted?.role === "replacement" && l.input_redacted?.event_id === first.new_event_id)
+        expect(aOrig.input_redacted.superseded_by).toBe(first.new_event_id)
+        expect(aRep.input_redacted.supersedes).toBe(rf.event_id)
+        for (const a of [aOrig, aRep]) {
+          expect(a).toMatchObject({ actor_id: "user_accountant", tenant_id: t.A.tenant.id, status: "success" })
+          expect(a.input_redacted.reason).toBe("Period reopened by the accountant")
+          expect(JSON.stringify(a)).not.toMatch(/secret|token|password|signature/i)
+        }
+        expect(log.filter((l) => l.input_redacted?.event_id === first.new_event_id)).toHaveLength(1)
+        // An applied original is not blocked and cannot be superseded.
+        const gw = fake(ok)
+        await drain(gw.send, 3)
+        expect(await reasonOf(supersedeBlockedEvent(c(), sup(first.new_event_id, { newDate: "2026-12-03" })))).toBe("not_period_blocked")
       })
 
       it("a fact Core itself skipped for a filed period cannot be superseded until Core can rebuild it", async () => {
