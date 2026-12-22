@@ -552,7 +552,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -571,12 +571,15 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
   "profile.updated": ["type", "event_id", "profile"],
-  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat"],
+  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat", "advances"],
   "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
   // sedra-erp docs/core-contracts/erp-expenses.md (supplier.upserted) and erp-purchasing-banking.md (returns and refunds), on ERP main; available once ERP posts "deployed".
   "supplier.upserted": ["type", "event_id", "supplier_id", "version", "name_en", "name_ar", "vat_number", "commercial_registration", "billing_address", "email", "phone"],
   "purchase.returned": ["type", "event_id", "date", "purchase_event_id", "lines", "reason"],
   "purchase.refunded": ["type", "event_id", "date", "purchase_return_event_id", "amount", "paid_to"],
+  // erp-purchasing-banking.md supplier advances: a payment on account, then its allocation to a bill (or `advances` on purchase.invoiced).
+  "supplier.advance_paid": ["type", "event_id", "date", "supplier_id", "supplier_name", "amount", "paid_from", "purchase_order_event_id", "reference"],
+  "supplier.advance_allocated": ["type", "event_id", "date", "advance_event_id", "purchase_event_id", "amount"],
   "bank.cleared": ["type", "event_id", "date", "items"],
   "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
@@ -747,7 +750,23 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
       if (!SHORT_RE.test(String(ev.bill_no ?? ""))) return "bill_no: invalid"
       if (ev.vat !== undefined && typeof ev.vat !== "boolean") return "vat: boolean"
+      if (ev.advances !== undefined) {
+        const a = ev.advances
+        if (!Array.isArray(a) || a.length < 1 || a.length > 20) return "advances: 1 to 20 advances"
+        for (const x of a) if (!x || typeof x !== "object" || Object.keys(x).sort().join() !== "advance_event_id,amount" || typeof x.advance_event_id !== "string" || !ID_RE.test(x.advance_event_id) || !money(x.amount)) return "advances: advance_event_id and amount"
+        if (new Set(a.map((x: any) => x.advance_event_id)).size !== a.length) return "advances: duplicate advance"
+      }
       return skuLines(true)
+    case "supplier.advance_paid":
+      if (!SHORT_RE.test(String(ev.supplier_id ?? ""))) return "supplier_id: invalid"
+      if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (ev.purchase_order_event_id !== undefined && (typeof ev.purchase_order_event_id !== "string" || !ID_RE.test(ev.purchase_order_event_id))) return "purchase_order_event_id: invalid"
+      if (ev.reference != null && (typeof ev.reference !== "string" || ev.reference.length > 140 || /[\u0000-\u001f]/.test(ev.reference))) return "reference: invalid"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "supplier.advance_allocated":
+      for (const f of ["advance_event_id", "purchase_event_id"]) if (typeof ev[f] !== "string" || !ID_RE.test(ev[f])) return `${f}: invalid`
+      return money(ev.amount) ? null : "amount: invalid"
     case "purchase.paid":
       if (typeof ev.purchase_event_id !== "string" || !ID_RE.test(ev.purchase_event_id)) return "purchase_event_id: invalid"
       if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
