@@ -11,7 +11,7 @@ import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrec
 import { priorCredits } from "./credit-state"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
-import { LINE_TAX_ORDER_FIELDS_EXTRA, lineTaxClassEnabled } from "./line-tax-treatment"
+import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
@@ -66,12 +66,12 @@ async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate
 const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
 
 async function enqueueBuilt<T extends { event_id: string; type: string }>(
-  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; skipHold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
   const r = await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok && (!extra.heldRow || extra.heldKeepEvent) ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
-    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, skipHold: extra.skipHold, heldRow: extra.heldRow,
+    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
   }, env)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
@@ -131,8 +131,10 @@ export async function emitOrderInvoiced(c: any, orderId: string, correlationId: 
   if (built.ok && (await foreignProductsOf(c, g.tenantId, order)).length) {
     return enqueueBuilt(c, g, { ok: false, reason: "marketplace_unsupported" }, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env)
   }
+  // A tax-treatment hold (flag SEDRA_ERP_LINE_TAX_CLASS only) is a `held` row with its reason, never a dead letter: nothing is sent, a person decides.
+  const heldRow = !built.ok && isTaxHoldReason(built.reason) ? built.reason : undefined
   const dependsOn = built.ok ? await ensureOrderMaster(c, g.tenantId, order, env) : []
-  return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn })
+  return enqueueBuilt(c, g, built, "order.invoiced", order.id, actorFrom(order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn, ...(heldRow ? { heldRow } : {}) })
 }
 
 async function orderOfPayment(c: any, payment: any): Promise<string | null> {
@@ -210,7 +212,10 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 
-async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string): Promise<boolean> {
+export { priorCredits }
+
+/** Exported for the integration spec: would this return (null: the rest of the invoice) credit the invoice beyond its total given every stored credit, a held amount cancellation included? */
+export async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string): Promise<boolean> {
   const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, order.id, excludeEventId)
   const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
   const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
@@ -260,7 +265,7 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" }   // already fully credited: nothing left to credit
   const partial = correction.kind === "partial" ? correction : undefined
   const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
-  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, skipHold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
+  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
 }
 
 /** order.returned: the received lines of one return as a credit note after the invoice. */

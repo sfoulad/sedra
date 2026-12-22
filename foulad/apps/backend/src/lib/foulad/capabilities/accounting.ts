@@ -3,6 +3,7 @@ import { defineCapability } from "../registry"
 import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
+import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -75,18 +76,21 @@ defineCapability({
   },
 })
 
-// Hold reasons the ERP side may confirm (erp_no_event_for_movement is listed only so a dry run reports those rows as blocked; they are never released) (lib/foulad/erp: inventory-movement.ts, and the held wires of the amount-aware cancellation, booking and settlement contracts).
-const HOLD_REASONS = ["wire_unconfirmed", "erp_not_deployed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed", "erp_no_event_for_movement"] as const
+// Hold reasons the code can release at all (release-allowlist.ts RELEASE_CATALOGUE); which types each may release is the env allowlist's decision.
 const releaseHeldInput = z.object({
-  reasons: z.array(z.enum(HOLD_REASONS)).min(1).max(HOLD_REASONS.length),
+  reasons: z.array(z.enum(RELEASE_REASONS)).min(1).max(RELEASE_REASONS.length),
   types: z.array(z.string().regex(/^[a-z_]+\.[a-z_]+$/)).max(20).optional(),
   limit: z.number().int().min(1).max(RELEASE_LIMIT_MAX).default(100),
+  /** The ordered event_ids and digest a dry run returned: binds the approval to exactly those events. Both or neither; a request without them is never executed. */
+  event_ids: z.array(z.string().trim().min(1).max(128)).min(1).max(RELEASE_LIMIT_MAX).optional(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict()
+const releaseArgs = (ctx: any, input: z.infer<typeof releaseHeldInput>) => ({ tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, eventIds: input.event_ids, digest: input.digest })
 
 defineCapability({
   name: "accounting.release_held",
   title: "Release held ERP events",
-  description: "Platform administrators only. After the ERP has confirmed a wire contract, moves the business's held outbox events of the named hold reasons back to pending so they are delivered (the ledger never posts an event twice). `reasons` is required and has no default. A row is released only when erp_sync is on, its stored event still passes the contract check (otherwise it stays held with the reason recorded) none of its dependencies is still held, and its amount and date are revalidated against the invoice's current outstanding credit and the filed VAT periods (a stored amount that is no longer valid stays held with a clear reason, blocked_revalidation, and the event is never modified). Always needs a person's approval in the Sedra app; the dry run returns counts per reason and changes nothing. Never runs on a schedule.",
+  description: "Platform administrators only, and OFF unless the platform sets SEDRA_ERP_RELEASE_HELD_ALLOWLIST (reason to event types; unset releases nothing and every call, preview included, is refused). After the ERP has confirmed a wire contract, moves the business's held outbox events back to pending so they are delivered (the ledger never posts an event twice; stored events are never rewritten). Two steps: a dry run (or a request without event_ids) lists the exact event_ids in release order and a digest; the approved request must carry those event_ids and digest, and is refused if the set that would be released is no longer exactly that list. Only held rows whose reason AND type are on the allowlist, whose emitter flag is on (standalone refunds need SEDRA_ERP_STANDALONE_REFUND, inventory needs SEDRA_ERP_INVENTORY_EMITTER), that are not marked unreleasable, whose stored event passes the contract check and whose dependencies are not held are released. Every such row is then revalidated against live state in the same step (the order and invoice are live, a credit is still within the invoice's outstanding credit given credits recorded since, its date is not in a filed VAT period, a partial cancellation still equals the remaining correction); a row that fails stays held exactly as stored and is listed as blocked (credit_exceeds_outstanding, amount_changed, closed_period, invoice_missing, order_not_found), and the revalidation outcome is part of the digest. Always needs a person's approval in the Sedra app. Never runs on a schedule.",
   action: "sensitive",
   scope: "platform:write",
   minRole: "owner",
@@ -94,8 +98,8 @@ defineCapability({
   platformOnly: true,
   feature: "erp_sync",
   input: releaseHeldInput,
-  preview: async (ctx, input) => releaseHeldEvents(ctx.container, { tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, dryRun: true }),
-  handler: async (ctx, input) => releaseHeldEvents(ctx.container, { tenantId: ctx.tenantId!, reasons: input.reasons, types: input.types, limit: input.limit, by: ctx.actor.id }),
+  preview: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), dryRun: true }),
+  handler: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), by: ctx.actor.id }),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

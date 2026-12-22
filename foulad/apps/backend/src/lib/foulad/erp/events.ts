@@ -5,7 +5,7 @@ import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment,
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
-import { lineTaxTreatment, lineTaxViolation, type LineTaxTreatment } from "./line-tax-treatment"
+import { erpModelTotalFils, invoiceTaxHold, lineTaxTreatment, lineTaxViolation, type LineTaxTreatment, type TaxHoldReason } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
 /**
@@ -86,6 +86,8 @@ export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
   lines: AdapterLine[]
+  /** Only with SEDRA_ERP_LINE_TAX_CLASS: always `false`. Line prices are NET of VAT; the flag pins the ERP to exclusive pricing whatever the business preference says. */
+  prices_include_tax?: false
   /** 2 to 12 instalments adding up to the invoice total (ERP payment_plan); only when the order has instalment terms. */
   payment_plan?: PlanRow[]
 }
@@ -127,6 +129,8 @@ export type ErpProfile = {
 export type ProfileEvent = { type: "profile.updated"; event_id: string; profile: ErpProfile }
 
 export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input" | "marketplace_unsupported"
+  /** Tax-treatment holds (SEDRA_ERP_LINE_TAX_CLASS only, line-tax-treatment.ts): the invoice is kept as a `held` row with this reason, never dead-lettered, never sent. */
+  | TaxHoldReason
 export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
 
 export function roundMoney(v: unknown, currency: string): number {
@@ -193,7 +197,9 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   }
   let shippingNet = 0
   let shippingTax = 0
-  // Delivery net per tax treatment (one group, hence one line, unless the flag is on and the methods were taxed differently).
+  // Delivery net per tax treatment: one group and one line (the summed shipping), unless the flag is on and the methods were taxed differently.
+  // Several groups never reach the wire: the ERP posts all delivery under ONE sku with ONE class, so invoiceTaxHold holds that invoice.
+  let chargedRaw = items.reduce((s, i) => s + (num(i.subtotal) - (i.discount_subtotal !== undefined && i.discount_subtotal !== null ? num(i.discount_subtotal) : (i.adjustments ?? []).reduce((a: number, x: any) => a + num(x.amount), 0)) + num(i.tax_total)), 0)
   const deliveryGroups = new Map<string, { net: number; treatment: LineTaxTreatment | null }>()
   for (const m of order.shipping_methods ?? []) {
     const gross = m.subtotal !== undefined && m.subtotal !== null ? num(m.subtotal) : num(m.amount)
@@ -201,12 +207,19 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
     if (!Number.isFinite(net1) || net1 < 0) return { ok: false, reason: "invalid_amount" }
     shippingNet += net1
     shippingTax += num(m.tax_total)
+    chargedRaw += gross - num(m.discount_subtotal) + num(m.tax_total)
     const treatment = opts.lineTaxClass ? lineTaxTreatment(m.tax_lines) : null
     const key = treatment ? `${treatment.tax_class}|${treatment.rate}` : ""
     deliveryGroups.set(key, { net: (deliveryGroups.get(key)?.net ?? 0) + net1, treatment })
   }
   shippingNet = roundMoney(shippingNet, cur)
   if (shippingNet > 0) for (const g of deliveryGroups.values()) if (roundMoney(g.net, cur) > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: roundMoney(g.net, cur), ...(g.treatment ?? {}) })
+  if (opts.lineTaxClass) {
+    const hold = invoiceTaxHold(lines, DELIVERY_SKU)
+    if (hold) return { ok: false, reason: hold }
+    const model = erpModelTotalFils(lines)
+    if (model !== null && (model !== Math.round(roundMoney(chargedRaw, cur) * 1000))) return { ok: false, reason: "held_total_drift" }
+  }
   const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
   const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
   const shippingTaxR = roundMoney(shippingTax, cur)
@@ -224,6 +237,7 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
       ...(order.customer_id ? { customer_id: billToBusiness ? businessPartyId(String(order.customer_id)) : String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
       customer_name: order.customer_id ? (billToBusiness ? clean(order.metadata?.bill_to_name, 140) || name.slice(0, 140) || null : name.slice(0, 140) || null) : "Walk-in customer",
       lines,
+      ...(opts.lineTaxClass && lines.some((l) => l.tax_class) ? { prices_include_tax: false as const } : {}),
       ...(terms && expectedTotal > 0 ? { payment_plan: scheduleOf(terms, date, expectedTotal, cur) } : {}),
     },
     core: {
@@ -553,12 +567,12 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
 const ALLOWED: Record<ErpEventType, string[]> = {
-  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "payment_plan"],
+  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "prices_include_tax", "payment_plan"],
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
   // credit_amount + tax_lines (amount-aware cancel, cancel-correction.ts) are accepted by the mirror only once ERP confirms them; until then they are held, never sent.
@@ -587,6 +601,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
   "vat.period_closed": ["type", "event_id", "period_start", "period_end", "return_reference"],
   "opening.receivable": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  // sedra-erp docs/core-contracts/erp-accounting-setup.md (opening balances) and erp-tax-registration.md (VAT payments); validated by opening_rules.py and events.py.
+  "opening.payable": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "amount", "due_date"],
+  "opening.balance": ["type", "event_id", "date", "lines"],
+  "vat.payment_recorded": ["type", "event_id", "date", "direction", "amount", "period_start", "period_end", "return_reference", "paid_from", "reference"],
   "cost_center.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "asset.acquired": ["type", "event_id", "date", "name", "category", "cost", "salvage_value", "useful_life_months", "paid_from", "cost_center"],
   "budget.set": ["type", "event_id", "category", "year", "amount", "cost_center"],
@@ -709,7 +727,7 @@ export function erpContractViolation(ev: any): string | null {
     return null
   }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true, true) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.invoiced": return party() ?? skuLines(true, true) ?? (ev.prices_include_tax !== undefined && ev.prices_include_tax !== false ? "prices_include_tax: false or absent (line prices are net)" : null) ?? planViolation(ev.payment_plan, ev.date)
     case "order.returned": return skuLines(false)
     case "order.cancelled": return cancelAmountViolation(ev)
     case "payment.captured":
@@ -861,6 +879,39 @@ export function erpContractViolation(ev: any): string | null {
     case "vat.period_closed":
       if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
       return typeof ev.return_reference === "string" && SHORT_RE.test(ev.return_reference) ? null : "return_reference: invalid"
+    case "vat.payment_recorded":
+      if (!["pay", "refund"].includes(ev.direction)) return "direction: pay or refund"
+      if (ev.paid_from !== undefined && !["bank", "cash"].includes(ev.paid_from)) return "paid_from: bank or cash"
+      if (!money(ev.amount)) return "amount: invalid"
+      if (!dateOk(ev.period_start) || !dateOk(ev.period_end) || ev.period_end < ev.period_start) return "period: start and end ISO dates, end not before start"
+      if (typeof ev.return_reference !== "string" || !SHORT_RE.test(ev.return_reference)) return "return_reference: invalid"
+      return ev.reference === undefined || (typeof ev.reference === "string" && ev.reference.length >= 1 && ev.reference.length <= 140 && !/[\u0000-\u001f]/.test(ev.reference)) ? null : "reference: invalid"
+    case "opening.payable":
+      if (typeof ev.supplier_id !== "string" || !SHORT_RE.test(ev.supplier_id)) return "supplier_id: invalid"
+      if (ev.supplier_name !== undefined && (typeof ev.supplier_name !== "string" || ev.supplier_name.trim().length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
+      if (typeof ev.bill_no !== "string" || !SHORT_RE.test(ev.bill_no)) return "bill_no: invalid"
+      if (ev.due_date !== undefined && (!dateOk(ev.due_date) || ev.due_date < ev.date)) return "due_date: ISO date, not before the opening date"
+      return money(ev.amount) ? null : "amount: invalid"
+    case "opening.balance": {
+      if (!Array.isArray(ev.lines) || ev.lines.length < 2 || ev.lines.length > 50) return "lines: 2 to 50 lines"
+      let assets = 0, equity = 0
+      const seen = new Set<string>()
+      for (const [i, l] of ev.lines.entries()) {
+        const extra = Object.keys(l ?? {}).filter((k) => !["kind", "amount", "bank_account_code", "equity_account"].includes(k))
+        if (!l || extra.length || !["bank", "cash", "equity"].includes(l.kind)) return `lines[${i}]: invalid`
+        if (!money(l.amount)) return `lines[${i}].amount: invalid`
+        if (l.bank_account_code !== undefined && (l.kind !== "bank" || typeof l.bank_account_code !== "string" || !SHORT_RE.test(l.bank_account_code))) return `lines[${i}].bank_account_code: invalid`
+        if (l.equity_account !== undefined && (l.kind !== "equity" || !["opening_balance_equity", "capital", "retained_earnings"].includes(l.equity_account))) return `lines[${i}].equity_account: invalid`
+        const key = `${l.kind}:${l.bank_account_code ?? l.equity_account ?? ""}`
+        if (seen.has(key)) return `lines[${i}]: the same ${l.kind} line twice`
+        seen.add(key)
+        const thousandths = Math.round(l.amount * 1000)
+        if (l.kind === "equity") equity += thousandths
+        else assets += thousandths
+      }
+      if (!assets || !equity) return "lines: at least one bank or cash line and one equity line"
+      return assets === equity ? null : "lines: bank and cash must equal equity"
+    }
     case "profile.updated":
       return ev.profile && typeof ev.profile === "object" && Number.isInteger(ev.profile.version) ? null : "profile: invalid"
   }
