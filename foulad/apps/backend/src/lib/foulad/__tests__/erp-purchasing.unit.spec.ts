@@ -1,7 +1,7 @@
 import { erpContractViolation } from "../erp/events"
 import { getCapability } from "../registry"
 import "../capabilities/purchasing"
-import { duplicateBillOf, closedPeriodOverlapping, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf, listClearableItems, shapeClearable, encodeClearableCursor, decodeClearableCursor } from "../erp/purchasing"
+import { CLEARABLE_TYPES, duplicateBillOf, closedPeriodOverlapping, buildClearEvent, buildInvoiceEvent, buildPaymentEvent, decimalOf, eventIdFor, shapeRow, stateOf, listClearableItems, shapeClearable, encodeClearableCursor, decodeClearableCursor } from "../erp/purchasing"
 
 /** Purchasing and bank clearing events: the Core mirror of ERP's events.py rules (purchase.invoiced, purchase.paid, bank.cleared). */
 const bill = { date: "2026-12-05", supplier_id: "sup_1", supplier_name: "Gulf Supplies WLL", bill_no: "INV-77", lines: [{ sku: "SYN-WIDGET", qty: "2", price: "1.250" }] }
@@ -147,6 +147,11 @@ describe("finance.bank.clearable", () => {
     for (const bad of ["not-a-cursor", "", Buffer.from("{}").toString("base64url"), Buffer.from("x|y").toString("base64url")]) expect(() => decodeClearableCursor(bad)).toThrow()
   })
   const row = (over: any = {}) => ({ event_id: "pay_1:captured", type: "payment.captured", status: "pending", payload: { date: "2026-12-01", amount: 12.5, customer_name: "Aisha" }, cleared_by_event_id: null, cleared_on: null, ...over })
+  it("a payment.reversed journal is clearable and shows its exact decimal amount", () => {
+    expect(CLEARABLE_TYPES).toContain("payment.reversed")
+    expect(shapeClearable({ ...row(), event_id: "rev_payrec_1:reversed", type: "payment.reversed", payload: { amount: "5.000", date: "2026-12-02" } })).toMatchObject({ type: "payment.reversed", amount: "5.000", clearable: true })
+  })
+
   it("shapes an item: decimal string amount, BHD, party, state and the clearable flag", () => {
     expect(shapeClearable(row())).toEqual({ event_id: "pay_1:captured", type: "payment.captured", amount: "12.500", currency: "BHD", date: "2026-12-01", party: "Aisha", state: "pending", cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null })
     expect(shapeClearable(row({ payload: { date: "2026-12-01", amount: 1 } }))).toMatchObject({ party: null })

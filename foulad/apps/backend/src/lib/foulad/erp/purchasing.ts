@@ -39,7 +39,7 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
 }
 
 /** What a bank statement can clear: events whose ERP document is a Payment Entry or a Journal Entry (events.py _bank_docs). */
-export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
+export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
 
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
 export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[]; advances?: { advance_event_id: string; amount: string | number }[] }
@@ -241,7 +241,7 @@ async function checkClearable(c: any, tenantId: string, items: unknown, exceptEv
   const unknown = ids.filter((id) => !byId.has(id))
   if (unknown.length) throw new FouladError("unprocessable", "Some items are not payments or journals recorded for this business", { reason: "unknown_items", items: unknown.slice(0, 20) })
   const wrong = ids.filter((id) => !CLEARABLE_TYPES.includes(byId.get(id).type))
-  if (wrong.length) throw new FouladError("unprocessable", "Only payments, deposits, payouts, refunds, expenses and supplier payments can be cleared", { reason: "not_clearable", items: wrong.slice(0, 20) })
+  if (wrong.length) throw new FouladError("unprocessable", "Only payments, deposits, payouts, refunds, reversals, expenses and supplier payments can be cleared", { reason: "not_clearable", items: wrong.slice(0, 20) })
   const failed = ids.filter((id) => byId.get(id).status === "failed_permanent")
   if (failed.length) throw new FouladError("conflict", "Some items were refused by accounting (dead letter); fix or retry them before clearing", { reason: "item_failed", items: failed.slice(0, 20) })
   const cleared = await alreadyCleared(c, tenantId, ids, exceptEventId)
@@ -447,7 +447,7 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
 
 /* ------------------------------------------------------------------ status */
 
-const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : null)
+const moneyStr = (n: unknown) => (typeof n === "number" ? n.toFixed(3) : typeof n === "string" && /^\d{1,9}\.\d{3}$/.test(n) ? n : null)   // payment.reversed carries an exact decimal string
 
 function summaryOf(row: any) {
   const p = row.payload ?? {}

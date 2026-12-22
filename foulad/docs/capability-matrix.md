@@ -73,6 +73,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_ERP_LINE_TAX_CLASS` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Adds the original per-line tax_class and rate (from the order's persisted tax lines) to order.invoiced lines. Held until ERP confirms the two optional line fields; leave off until then. |
 | `SEDRA_ERP_MIGRATION_CONFIRMED` | Accounting (ERP) | activation | not ready (unset) | owner (Railway variable, redeploy) | Temporary fail-closed attestation of the ERP migration state; can never override an ERP answer. |
 | `SEDRA_ERP_REAL_MERCHANT_ACTIVATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Approval gate for new ledgers of real merchants. Needs the owner's approval of the ERP architecture; test businesses and existing ledgers are not affected. |
+| `SEDRA_ERP_STANDALONE_REFUND` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of standalone payment.refunded (invoice_ref + tax_lines without external_refund). Off: such refunds are held (erp_not_deployed), never sent. Turn on only after ERP has merged and deployed the pair-only change. |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |
 | `SEDRA_NATIVE_AI` | Workspace and AI | activation | off | owner (Railway variable, redeploy) | Deploy-level kill switch for native AI; nothing runs unless it is exactly enabled. Also needs the database switch, allow-list, office activation, verified credits and ANTHROPIC_API_KEY. |
 | `SEDRA_PAYOUTS_ENABLED` | Payments | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Vendor payout recording (must be exactly 1). Owner decision 2026-11-29: off. |
@@ -1165,7 +1166,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-177 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+178 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1293,6 +1294,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_ERP_MIGRATION_CONFIRMED` | Accounting (ERP) | activation | not ready (unset) | owner (Railway variable, redeploy) | Temporary fail-closed attestation of the ERP migration state; can never override an ERP answer. |
 | `SEDRA_ERP_REAL_MERCHANT_ACTIVATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Approval gate for new ledgers of real merchants. Needs the owner's approval of the ERP architecture; test businesses and existing ledgers are not affected. |
 | `SEDRA_ERP_SIGNING_SECRET` | Accounting (ERP) | credential | unset | owner (Railway variable, redeploy) | ERP gateway request signing secret. |
+| `SEDRA_ERP_STANDALONE_REFUND` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of standalone payment.refunded (invoice_ref + tax_lines without external_refund). Off: such refunds are held (erp_not_deployed), never sent. Turn on only after ERP has merged and deployed the pair-only change. |
 | `SEDRA_ERP_STARTS_PER_HOUR` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: starts per hour. |
 | `SEDRA_ERP_STARTS_PER_PASS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: starts per job pass. |
 | `SEDRA_GOOGLE_WEB_CLIENT_ID` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Google web client id accepted for app sign-in. |
