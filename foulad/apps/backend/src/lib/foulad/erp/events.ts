@@ -3,6 +3,7 @@ import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
+import { lineTaxTreatment, lineTaxViolation, type LineTaxTreatment } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
 
 /**
@@ -76,7 +77,9 @@ export type ErpPspProvider = (typeof ERP_PSP_PROVIDERS)[number]
 export type ErpProvider = ErpPspProvider | "cash" | "bank_transfer" | "other"
 
 /** `list_price` (optional): the net unit price before any discount, at least `price`. Sent only where a promotion or discount applied; absent means the discount is not recorded, never "no discount" (sedra-erp#58). */
-export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number }
+export type AdapterLine = { sku: string; qty: number; price: number; list_price?: number
+  /** Only with SEDRA_ERP_LINE_TAX_CLASS and only together: the original tax treatment of the line from its persisted tax lines (line-tax-treatment.ts). */
+  tax_class?: LineTaxTreatment["tax_class"]; rate?: string }
 export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
@@ -157,7 +160,7 @@ export const lineSku = (i: any) => String(i.variant_sku || i.variant_id || i.id)
  * the quantity does not give the line's net amount, the last unit carries the difference as a second line of the same
  * sku (a few fils at most), so the invoice net equals Core's. Delivery is a line of the service item DELIVERY_SKU.
  */
-export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatRegistered: boolean }): Built<InvoicedEvent, InvoicedCore> {
+export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatRegistered: boolean; lineTaxClass?: boolean }): Built<InvoicedEvent, InvoicedCore> {
   const cur = String(order.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
   const items: any[] = (order.items ?? []).filter((i: any) => num(i.quantity) > 0)
@@ -178,7 +181,8 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
     const sku = lineSku(i)
     const residue = roundMoney(lineNet - price * qty, cur)
     const list = itemDiscount > 0 ? roundMoney(num(i.subtotal) / qty, cur) : undefined
-    const withList = (p: number): AdapterLine => (list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p })
+    const treatment = opts.lineTaxClass ? lineTaxTreatment(i.tax_lines) : null
+    const withList = (p: number): AdapterLine => ({ ...(list !== undefined && Number.isFinite(list) && list >= p ? { sku, qty: 0, price: p, list_price: list } : { sku, qty: 0, price: p }), ...(treatment ?? {}) })
     if (residue !== 0 && Number.isInteger(qty) && qty >= 2 && price + residue >= 0) {
       lines.push({ ...withList(price), qty: qty - 1 }, { ...withList(roundMoney(price + residue, cur)), qty: 1 })
     } else {
@@ -187,15 +191,20 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
   }
   let shippingNet = 0
   let shippingTax = 0
+  // Delivery net per tax treatment (one group, hence one line, unless the flag is on and the methods were taxed differently).
+  const deliveryGroups = new Map<string, { net: number; treatment: LineTaxTreatment | null }>()
   for (const m of order.shipping_methods ?? []) {
     const gross = m.subtotal !== undefined && m.subtotal !== null ? num(m.subtotal) : num(m.amount)
     const net1 = roundMoney(gross - num(m.discount_subtotal), cur)
     if (!Number.isFinite(net1) || net1 < 0) return { ok: false, reason: "invalid_amount" }
     shippingNet += net1
     shippingTax += num(m.tax_total)
+    const treatment = opts.lineTaxClass ? lineTaxTreatment(m.tax_lines) : null
+    const key = treatment ? `${treatment.tax_class}|${treatment.rate}` : ""
+    deliveryGroups.set(key, { net: (deliveryGroups.get(key)?.net ?? 0) + net1, treatment })
   }
   shippingNet = roundMoney(shippingNet, cur)
-  if (shippingNet > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: shippingNet })
+  if (shippingNet > 0) for (const g of deliveryGroups.values()) if (roundMoney(g.net, cur) > 0) lines.push({ sku: DELIVERY_SKU, qty: 1, price: roundMoney(g.net, cur), ...(g.treatment ?? {}) })
   const name = [order.customer?.first_name, order.customer?.last_name].map((s: any) => String(s ?? "").trim()).filter(Boolean).join(" ")
   const itemTax = roundMoney(items.reduce((s, i) => s + num(i.tax_total), 0), cur)
   const shippingTaxR = roundMoney(shippingTax, cur)
@@ -656,15 +665,17 @@ export function erpContractViolation(ev: any): string | null {
     if (ev.customer_name != null && (typeof ev.customer_name !== "string" || ev.customer_name.length > 140)) return "customer_name: invalid"
     return null
   }
-  const skuLines = (withPrice: boolean) => {
+  const skuLines = (withPrice: boolean, taxFields = false) => {
     if (!Array.isArray(ev.lines) || ev.lines.length < 1 || ev.lines.length > 200) return "lines: 1 to 200 lines"
     const seen = new Set<string>()
     for (const [i, l] of ev.lines.entries()) {
-      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price"] : ["sku", "qty"]).includes(k))
+      const extra = Object.keys(l ?? {}).filter((k) => !(withPrice ? ["sku", "qty", "price", "list_price", ...(taxFields ? ["tax_class", "rate"] : [])] : ["sku", "qty"]).includes(k))
       if (!l || extra.length || typeof l.sku !== "string" || l.sku.length < 1 || l.sku.length > 64) return `lines[${i}]: invalid`
       if (!money(l.qty) || l.qty > 1e6) return `lines[${i}].qty: invalid`
       if (withPrice && !money(l.price, true)) return `lines[${i}].price: invalid`
       if (withPrice && l.list_price !== undefined && (!money(l.list_price, true) || l.list_price < l.price)) return `lines[${i}].list_price: invalid`
+      const tax = taxFields ? lineTaxViolation(l, `lines[${i}]`) : null
+      if (tax) return tax
       if (!withPrice) {
         if (seen.has(l.sku)) return "lines: duplicate sku"
         seen.add(l.sku)
@@ -685,7 +696,7 @@ export function erpContractViolation(ev: any): string | null {
     return null
   }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.invoiced": return party() ?? skuLines(true, true) ?? planViolation(ev.payment_plan, ev.date)
     case "order.returned": return skuLines(false)
     case "order.cancelled": return null
     case "payment.captured":
