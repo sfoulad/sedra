@@ -23,8 +23,8 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
-  // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key.
-  erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
+  // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key. No order.cancelled: ERP keeps it 422 for a never-invoiced booking.
+  erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "payment.captured", "payment.refunded", "payment.reversed"],
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]
 

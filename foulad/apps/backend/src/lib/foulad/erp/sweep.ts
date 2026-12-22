@@ -81,7 +81,8 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
       sql: `select b.id from foulad_booking b
              where b.tenant_id = ? and b.deleted_at is null and b.status in ('completed', 'cancelled', 'no_show') and b.updated_at >= ?
                and (b.status in ('completed', 'no_show') or b.paid_amount > 0) and b.price > 0
-               and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.source_id = b.id and x.type in ('order.invoiced', 'order.cancelled') and x.payload->>'event_id' is not null)
+               and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.source_id = b.id and x.type = 'order.invoiced' and x.payload->>'event_id' is not null)
+               and not (b.status = 'cancelled' and exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = b.tenant_id and x.meta->'booking_lifecycle'->>'booking' = b.id))
              order by b.updated_at desc limit ?`,
       args: [tenantId, since, limit],
     },
