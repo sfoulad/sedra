@@ -1,0 +1,4 @@
+auth: push tokens are unregistered when their session is revoked
+
+- Defect fix: a signed-out or revoked device kept its APNs token enabled and still received private merchant notifications. A push device is now bound to the session that registered it (`POST /sedra/app/push/register` records the calling session; additive nullable `session_id` column, no request or response change).
+- The token is unregistered on sign-out, revoking one session, revoke-all (every token except the kept session's), an administrator's session revoke (account recovery), a phone-number change and refresh-token reuse. At send time a token whose session is revoked or expired is refused and disabled, which also covers any later revoke path. Tokens registered before this change have no session link: they stay until the person signs out everywhere, the token is unregistered, or APNs rejects it; the app re-registers on next launch and binds it.

@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { disablePushForSessions } from "./push-devices"
 import jwt from "jsonwebtoken"
 import { Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow, updateUsersWorkflow } from "@medusajs/medusa/core-flows"
@@ -562,6 +563,7 @@ export async function detectReuse(container: Container, refresh: string) {
   if (old?.revoked_at && String(old.provider).startsWith("rotated:")) {
     const sid = String(old.provider).slice(8)
     await access.updateAppSessions({ id: sid, revoked_at: new Date() })
+    await disablePushForSessions(container, [sid])
     return true
   }
   return false
@@ -569,6 +571,7 @@ export async function detectReuse(container: Container, refresh: string) {
 
 export async function revokeSession(container: Container, sessionId: string) {
   await container.resolve(APP_ACCESS_MODULE).updateAppSessions({ id: sessionId, revoked_at: new Date() })
+  await disablePushForSessions(container, [sessionId])
 }
 
 /** Validates the Bearer access token and the live session; returns the full actor. */

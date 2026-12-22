@@ -1,4 +1,5 @@
 import { inboxVisibilityFilter } from "./notification-scope"
+import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
 import { Modules } from "@medusajs/framework/utils"
@@ -262,7 +263,7 @@ export async function getSession(c: C, userId: string, current: string, id: stri
 /** Revoking a session also blocks its refresh token (refresh checks revoked_at). */
 export async function revokeOwnSession(c: C, actor: Actor, current: string, id: string) {
   const s = await getSession(c, actor.id, current, id)
-  if (s.status === "active") await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() })
+  if (s.status === "active") { await c.resolve(APP_ACCESS_MODULE).updateAppSessions({ id, revoked_at: new Date() }); await disablePushForSessions(c, [id]) }
   await audit(c, actor, null, "me.sessions.revoke", "write", { session_id: id }, { was_current: s.is_current })
   return { session_id: id, revoked: true, was_current: s.is_current }
 }
@@ -272,6 +273,8 @@ export async function revokeAllSessions(c: C, actor: Actor, current: string, kee
   const access = c.resolve(APP_ACCESS_MODULE)
   const active = (await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })).filter(isReal).filter((s: any) => !keepCurrent || s.id !== current)
   if (active.length) await access.updateAppSessions(active.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
+  // Every token of the person except the kept session's: includes tokens registered before they were bound to a session.
+  await disablePushForUser(c, actor.id, keepCurrent ? [current] : [])
   await audit(c, actor, null, "me.sessions.revoke_all", "sensitive", { keep_current: keepCurrent }, { revoked: active.length })
   return { revoked: active.length, kept_current: keepCurrent }
 }
