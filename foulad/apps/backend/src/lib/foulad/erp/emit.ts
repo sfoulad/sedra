@@ -64,12 +64,12 @@ async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate
 const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
 
 async function enqueueBuilt<T extends { event_id: string; type: string }>(
-  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; skipHold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
   const r = await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok && (!extra.heldRow || extra.heldKeepEvent) ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
-    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
+    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, skipHold: extra.skipHold, heldRow: extra.heldRow,
   }, env)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
@@ -273,7 +273,7 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" }   // already fully credited: nothing left to credit
   const partial = correction.kind === "partial" ? correction : undefined
   const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
-  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
+  return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, skipHold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
 }
 
 /** order.returned: the received lines of one return as a credit note after the invoice. */
@@ -379,7 +379,7 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
  * receipt only: no credit note, no VAT change, the order value is unchanged (ERP is asked to reverse the receipt and make the
  * invoice outstanding again). It waits only for the receipt event it reverses (depends_on = [original_event_id]; the invoice precedes the receipt), never for a credit note.
  * Same gates as payment.refunded (SEDRA_ERP_SYNC and a test business); idempotent on the event id of the reversal record.
- * Reservations (bookings) have no invoice: their reversals are not ledger facts and are skipped.
+ * A reservation's reversal is planned with its booking lifecycle (booking-emit.ts), held until ERP confirms the mapping.
  */
 export async function emitPaymentReversed(c: any, reversalRecordId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
@@ -389,6 +389,8 @@ export async function emitPaymentReversed(c: any, reversalRecordId: string, corr
       where r.id = ? and r.kind = 'reversal' and r.deleted_at is null limit 1`, [reversalRecordId])
   const rec = rows[0]
   if (!rec) return { status: "skipped", reason: "not_a_reversal" }
+  // A booking reversal is a ledger fact too (held until ERP confirms the booking mapping): the booking lifecycle emitter plans it.
+  if (rec.target_type === "booking") return (await require("./booking-emit").emitBookingFinancials(c, rec.target_id, correlationId, env))[0] ?? { status: "skipped", reason: "no_order" }
   if (rec.target_type !== "order" || !rec.medusa_payment_id) return { status: "skipped", reason: "no_order" }
   const order = await orderOf(c, rec.target_id, ["id", "sales_channel_id", "created_at"])
   const g = await gateFor(c, order, env)

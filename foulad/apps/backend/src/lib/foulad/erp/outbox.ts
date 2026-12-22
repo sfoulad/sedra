@@ -146,7 +146,7 @@ export type EnqueueInput = {
   /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
   heldRow?: string
   /** Record the fact as `skipped` with this reason, the exact ERP event kept in `meta.held_event` for release once ERP confirms its wire fields (amount-aware cancellation). */
-  hold?: string
+  skipHold?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -155,6 +155,8 @@ export type EnqueueInput = {
   preLedger?: boolean
   /** With preLedger: the fact is a money movement inside the books period (reason reconciliation_required, not pre_ledger). */
   movement?: PreLedgerMovement
+  /** The event is complete and valid, but its wire shape is not confirmed by ERP: stored as `held` with this reason and never delivered (delivery picks `pending` only). */
+  hold?: string
 }
 
 /**
@@ -179,7 +181,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
-  if (input.hold && input.event) return skipHeld(c, input, biz)
+  if (input.skipHold && input.event) return skipHeld(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
@@ -196,8 +198,8 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: failed ? "failed_permanent" : held ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
-      last_error_reason: failed ? safeReason(failure) : held,
+      status: failed ? "failed_permanent" : held || input.hold ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
+      last_error_reason: failed ? safeReason(failure) : held ?? (input.hold ? safeReason(input.hold) : null),
       depends_on: input.dependsOn ?? [], meta: held ? { ...(input.meta ?? {}), held_reason: held } : input.meta ?? null,
     })
   } catch (e) {
@@ -241,10 +243,10 @@ async function skipHeld(c: any, input: EnqueueInput, biz: any): Promise<EnqueueR
   try {
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
-      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.hold },
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.skipHold },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.hold, depends_on: input.dependsOn ?? [],
-      meta: { held: input.hold, held_event: input.event },
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.skipHold, depends_on: input.dependsOn ?? [],
+      meta: { held: input.skipHold, held_event: input.event },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
