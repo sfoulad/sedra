@@ -336,6 +336,14 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
       await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
       const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads (revalidation, priorCredits) run in this transaction, inside the order lock and under the row locks
       verify(p)
+      // Re-check the decisive facts (order, invoice, outstanding credit, filed period) of every row immediately before the writes, on the same
+      // transaction and still under the order lock. Writers that take the lock are already serialised; this narrows the window for one that does
+      // not (Medusa's own admin routes): a changed verdict voids the release (nothing is written, nothing is modified).
+      for (const row of p.ordered) {
+        const was = p.revalidation.find((v) => v.event_id === row.event_id)
+        const now = await revalidateForRelease(c, input.tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id } })
+        if (!now.ok || now.detail !== was?.detail || now.stored !== was?.stored || now.outstanding !== was?.outstanding) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: now.detail })
+      }
       const done: string[] = []
       for (const row of p.ordered) {
         const reason = holdReasonOf(row)!
