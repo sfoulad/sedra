@@ -1941,6 +1941,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "supersedes": {
+          "name": "supersedes",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "erp_business_id": {
           "name": "erp_business_id",
           "type": "text",
@@ -2349,6 +2365,15 @@
           "primary": false,
           "unique": false,
           "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_erp_outbox_due\" ON \"foulad_erp_outbox\" (\"status\", \"next_attempt_at\") WHERE deleted_at IS NULL"
+        },
+        {
+          "keyName": "IDX_foulad_erp_outbox_supersedes_unique",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_erp_outbox_supersedes_unique\" ON \"foulad_erp_outbox\" (\"supersedes\") WHERE supersedes IS NOT NULL AND deleted_at IS NULL"
         },
         {
           "keyName": "foulad_erp_outbox_pkey",

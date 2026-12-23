@@ -5,7 +5,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { OFFLINE_PROVIDER_ID, recordRefund } from "../../src/lib/foulad/offline-payments"
 import { confirmExternalRefund, recordExternalRefund } from "../../src/lib/foulad/external-refunds"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { emitOrderCancelled, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { emitOrderCancelled, emitOrderInvoiced, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
 import { HELD_NOT_DEPLOYED } from "../../src/lib/foulad/erp/external-refund-event"
 import { ERP_MODULE } from "../../src/modules/erp"
@@ -162,6 +162,7 @@ medusaIntegrationTestRunner({
         const allow = { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD_NOT_DEPLOYED}:payment.refunded` } as NodeJS.ProcessEnv
         for (let k = 0; k < RUNS; k++) {
           const o = await setup(t.a, `w3_${k}`)
+          await emitOrderInvoiced(c(), o.id, null, ON)   // the release revalidates against the order's live invoice row (#394): without it the held refund would be blocked (invoice_missing)
           await refundRow(`refu_w3_${k}_1`, `pay_w3_${k}_1`, 6.6)
           await refundRow(`refu_w3_${k}_2`, `pay_w3_${k}_2`, 6.6)
           expect((await emitPaymentRefunded(c(), `pay_w3_${k}_1`, null, OFF)).map((x: any) => x.status)).toEqual(["created"])
