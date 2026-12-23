@@ -1,11 +1,13 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
-import { createOrderWorkflow, createShippingOptionsWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderWorkflow, createShippingOptionsWorkflow, createStockLocationsWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitOrderReturned } from "../../src/lib/foulad/erp/emit"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { setRootContainer } from "../../src/lib/foulad/root-container"
+import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
+import { compensateOrphanReturnShipping } from "../../src/lib/foulad/store-return-guard"
 
 jest.setTimeout(480 * 1000)
 
@@ -48,11 +50,11 @@ medusaIntegrationTestRunner({
       }
 
       /** A placed order of `customerId` in the business's sales channel with one line of 2 units that is delivered (so it is returnable). */
-      const order = async (tenant: any, customerId: string | null) => {
-        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "sr@example.com", ...(customerId ? { customer_id: customerId } : {}), items: [{ title: "Widget", quantity: 2, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
+      const order = async (tenant: any, customerId: string | null, qty = 2) => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "sr@example.com", ...(customerId ? { customer_id: customerId } : {}), items: [{ title: "Widget", quantity: qty, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
         const o: any = result
         const raw = (n: number) => JSON.stringify({ value: String(n), precision: 20 })
-        await pg().raw(`update order_item set fulfilled_quantity = 2, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = 2, raw_shipped_quantity = ?::jsonb, delivered_quantity = 2, raw_delivered_quantity = ?::jsonb where item_id = ?`, [raw(2), raw(2), raw(2), o.items[0].id])
+        await pg().raw(`update order_item set fulfilled_quantity = ?, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = ?, raw_shipped_quantity = ?::jsonb, delivered_quantity = ?, raw_delivered_quantity = ?::jsonb where item_id = ?`, [qty, raw(qty), qty, raw(qty), qty, raw(qty), o.items[0].id])
         return { id: o.id as string, item: o.items[0].id as string }
       }
       const retBody = (o: { id: string; item: string }, tenantKey: string, extra: any = {}) => ({ order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t[tenantKey].return_option_id }, ...extra })
@@ -65,6 +67,16 @@ medusaIntegrationTestRunner({
           received_qty: dec((await q(`select coalesce(sum(return_received_quantity), 0)::text as s from order_item where order_id = ?`, [orderId])).s),
           erp_returned: Number((await q(`select count(*)::int as n from foulad_erp_outbox where deleted_at is null and type = 'order.returned' and payload->>'order_id' = ?`, [orderId])).n),
           order_status: (await q(`select status from "order" where id = ?`, [orderId])).status as string,
+          // Everything else a return request writes: a refused request must leave ALL of it as it was (Guardian R3: it used to leave a charged shipping method).
+          total: String((await (c().resolve(ContainerRegistrationKeys.QUERY) as any).graph({ entity: "order", fields: ["id", "total"], filters: { id: orderId } })).data[0].total),
+          shipping_methods: Number((await q(`select count(distinct os.shipping_method_id)::int as n from order_shipping os join order_shipping_method sm on sm.id = os.shipping_method_id and sm.deleted_at is null where os.order_id = ? and os.deleted_at is null`, [orderId])).n),
+          order_changes: Number((await q(`select count(*)::int as n from order_change where order_id = ? and deleted_at is null`, [orderId])).n),
+          change_actions: Number((await q(`select count(*)::int as n from order_change_action where order_id = ? and deleted_at is null`, [orderId])).n),
+          requested_qty: dec((await q(`select coalesce(sum(return_requested_quantity), 0)::text as s from order_item where order_id = ?`, [orderId])).s),
+          order_items: Number((await q(`select count(distinct item_id)::int as n from order_item where order_id = ? and deleted_at is null`, [orderId])).n),
+          fulfillments: Number((await q(`select count(*)::int as n from fulfillment where deleted_at is null`, [])).n),
+          stock: JSON.stringify((await pg().raw(`select coalesce(sum(stocked_quantity), 0)::text as stocked, coalesce(sum(reserved_quantity), 0)::text as reserved from inventory_level`)).rows[0]),
+          outbox: Number((await q(`select count(*)::int as n from foulad_erp_outbox where deleted_at is null`, [])).n),
         }
       }
       const NOTHING = { returns: 0, received_returns: 0, received_qty: 0, erp_returned: 0 }
@@ -182,6 +194,202 @@ medusaIntegrationTestRunner({
           expect(await emitOrderReturned(c(), o.id, ret.id, null, ON)).toEqual({ status: "skipped", reason: "return_not_received" })
           expect(await emitOrderReturned(c(), o.id, ret.id, null, ON)).toEqual({ status: "skipped", reason: "return_not_received" })
           expect((await snapshot(o.id)).erp_returned).toBe(0)
+        })
+      })
+
+      describe("return shipping option, price, location, quantity and what a refused request leaves (Guardian R3 blockers 1-4)", () => {
+        const call = (o: { id: string; item: string }, body: any, who = cust.a1, tenantKey = "a") => api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t[tenantKey].return_option_id }, ...body }, store(t[tenantKey].publishable_key, who.token))
+        const refused = async (o: { id: string; item: string }, body: any, status: number, reason: string | undefined, extra: Record<string, unknown> = {}) => {
+          const before = await snapshot(o.id)
+          const r = await call(o, body)
+          expect([r.status, r.data?.error?.details?.reason]).toEqual([status, reason])
+          for (const [k, v] of Object.entries(extra)) expect((r.data?.error?.details as any)?.[k]).toEqual(v)
+          // The order, its total, its shipping methods, order changes, stock and the ERP outbox are exactly as before the refused request.
+          expect(await snapshot(o.id)).toEqual(before)
+          return r
+        }
+        /** A return option of a business with its own price (the provisioning creates delivery options only). */
+        const returnOption = async (key: "a" | "b", opts: { amount: number; enabled?: boolean; isReturn?: boolean; serviceZoneId?: string; code: string }) => {
+          const { rows: [so] } = await pg().raw(`select service_zone_id, shipping_profile_id from shipping_option where deleted_at is null and shipping_option_type_id in (select id from shipping_option_type where code like ?) limit 1`, [`store-ret-${key}-%`])
+          const { result } = await createShippingOptionsWorkflow(c()).run({
+            input: [{ name: opts.code, price_type: "flat", provider_id: "manual_manual", service_zone_id: opts.serviceZoneId ?? so.service_zone_id, shipping_profile_id: so.shipping_profile_id, type: { label: opts.code, description: opts.code, code: opts.code }, prices: [{ currency_code: "bhd", amount: opts.amount }, { region_id: t[key].region_id, amount: opts.amount }], rules: [{ attribute: "enabled_in_store", value: String(opts.enabled ?? true), operator: "eq" }, { attribute: "is_return", value: String(opts.isReturn ?? true), operator: "eq" }] }] as any,
+          })
+          return (result as any)[0].id as string
+        }
+
+        it("POSITIVE CONTROL: the owner's valid request with the business's own return option works, the order total moves by exactly that option's price, and the fulfillment sits at the business's own stock location", async () => {
+          const priced = await returnOption("a", { amount: 2.5, code: "store-ret-priced-a" })
+          for (const [optionId, price] of [[t.a.return_option_id, 1000], [priced, 2500]] as Array<[string, number]>) {
+            const o = await order(t.a, cust.a1.id)
+            const before = await snapshot(o.id)
+            const r = await call(o, { return_shipping: { option_id: optionId } })
+            expect([r.status, r.data?.message]).toEqual([200, undefined])
+            const after = await snapshot(o.id)
+            expect(dec(after.total) - dec(before.total)).toBe(price)
+            expect([after.returns, after.shipping_methods, after.order_changes, after.requested_qty]).toEqual([1, 1, 1, 1000])
+            const { rows: [m] } = await pg().raw(`select sm.shipping_option_id, sm.amount::text as amount from order_shipping os join order_shipping_method sm on sm.id = os.shipping_method_id where os.order_id = ? and os.deleted_at is null`, [o.id])
+            expect([m.shipping_option_id, dec(m.amount)]).toEqual([optionId, price])
+            const { rows: [f] } = await pg().raw(`select location_id from fulfillment where deleted_at is null order by created_at desc limit 1`)
+            expect(f.location_id).toBe(t.a.stock_location_id)
+          }
+        })
+
+        it("blocker 1: another business's return option (and location) is refused identically to a missing option, whoever owns the order, and nothing changes", async () => {
+          const o = await order(t.a, cust.a1.id)
+          const foreign = await refused(o, { return_shipping: { option_id: t.b.return_option_id } }, 400, "return_shipping_option_unavailable")
+          const missing = await refused(o, { return_shipping: { option_id: "so_does_not_exist" } }, 400, "return_shipping_option_unavailable")
+          expect(foreign.data).toEqual(missing.data) // an id of another business cannot be told from a missing one
+          expect(JSON.stringify(foreign.data)).not.toContain(t.b.return_option_id)
+          // The reverse: business B's customer with B's key cannot use A's option either.
+          const ob = await order(t.b, cust.b1.id)
+          const before = await snapshot(ob.id)
+          const r = await api.post("/store/returns", { order_id: ob.id, items: [{ id: ob.item, quantity: 1 }], return_shipping: { option_id: t.a.return_option_id } }, store(t.b.publishable_key, cust.b1.token))
+          expect([r.status, r.data?.error?.details?.reason]).toEqual([400, "return_shipping_option_unavailable"])
+          expect(await snapshot(ob.id)).toEqual(before)
+        })
+
+        it("blocker 1: a delivery option, a disabled return option and a return option on a stock location of the business that is NOT linked to the order's channel are refused the same way", async () => {
+          const o = await order(t.a, cust.a1.id)
+          const { rows: [deliv] } = await pg().raw(`select so.id from shipping_option so join shipping_option_type sot on sot.id = so.shipping_option_type_id where so.deleted_at is null and sot.code = 'store-ret-a-standard' limit 1`)
+          await refused(o, { return_shipping: { option_id: deliv.id } }, 400, "return_shipping_option_unavailable")
+          const disabled = await returnOption("a", { amount: 1, enabled: false, code: "store-ret-disabled-a" })
+          await refused(o, { return_shipping: { option_id: disabled } }, 400, "return_shipping_option_unavailable")
+          // A second stock location of business A (linked to A, not to the order's sales channel) with its own fulfillment set and a return option.
+          const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+          const { result: [loc2] } = await createStockLocationsWorkflow(c()).run({ input: { locations: [{ name: "A second warehouse", address: { city: "Manama", country_code: "BH", address_1: "" }, metadata: { foulad_tenant_id: t.a.tenant.id, kind: "warehouse" } }] } })
+          await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: loc2.id }, [Modules.FULFILLMENT]: { fulfillment_provider_id: "manual_manual" } })
+          const fset = await c().resolve(Modules.FULFILLMENT).createFulfillmentSets({ name: "A second set", type: "shipping", service_zones: [{ name: "A second zone", geo_zones: [{ country_code: "bh", type: "country" }] }] })
+          await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: loc2.id }, [Modules.FULFILLMENT]: { fulfillment_set_id: fset.id } })
+          await link.create({ foulad_tenant: { foulad_tenant_id: t.a.tenant.id }, [Modules.STOCK_LOCATION]: { stock_location_id: loc2.id } })
+          const otherChannel = await returnOption("a", { amount: 1, serviceZoneId: fset.service_zones[0].id, code: "store-ret-otherchannel-a" })
+          await refused(o, { return_shipping: { option_id: otherChannel } }, 400, "return_shipping_option_unavailable")
+          // Linking that location to the order's channel makes the same option usable: the channel link is the rule, not an accident of the fixture.
+          await link.create({ [Modules.SALES_CHANNEL]: { sales_channel_id: t.a.sales_channel_id }, [Modules.STOCK_LOCATION]: { stock_location_id: loc2.id } })
+          const ok = await call(o, { return_shipping: { option_id: otherChannel } })
+          expect(ok.status).toBe(200)
+        })
+
+        it("blocker 1 (tenant check on its own): a stock location of ANOTHER business that was wrongly linked to this order's sales channel is still refused", async () => {
+          const o = await order(t.a, cust.a1.id)
+          const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+          const pair = { [Modules.SALES_CHANNEL]: { sales_channel_id: t.a.sales_channel_id }, [Modules.STOCK_LOCATION]: { stock_location_id: t.b.stock_location_id } }
+          await link.create(pair)
+          try {
+            await refused(o, { return_shipping: { option_id: t.b.return_option_id } }, 400, "return_shipping_option_unavailable")
+          } finally { await link.dismiss(pair) }
+        })
+
+        it("blocker 2: the customer cannot set return_shipping.price (not 5000, not 0 to waive the fee, not negative) and nothing changes", async () => {
+          const o = await order(t.a, cust.a1.id)
+          for (const price of [5000, 0, -5, 0.001]) await refused(o, { return_shipping: { option_id: t.a.return_option_id, price } }, 400, "return_field_not_allowed", { field: "return_shipping.price" })
+        })
+
+        it("blocker 1+2: a caller-set location_id (the business's own, another business's, anything) and every other money or location field is refused, nothing changes", async () => {
+          const o = await order(t.a, cust.a1.id)
+          await refused(o, { location_id: t.b.stock_location_id }, 400, "return_field_not_allowed", { field: "location_id" })
+          await refused(o, { location_id: t.a.stock_location_id }, 400, "return_field_not_allowed", { field: "location_id" })
+          // A field that is not in Medusa's schema at the top level is refused by Medusa's own strict body validator (400 invalid_data) before this guard.
+          for (const extra of [{ refund_amount: 9999 }, { created_by: "user_x" }, { additional_data: { x: 1 } }, { metadata: { a: 1 } }]) {
+            const before = await snapshot(o.id)
+            const r = await call(o, extra)
+            expect([JSON.stringify(extra), r.status, r.data?.type]).toEqual([JSON.stringify(extra), 400, "invalid_data"])
+            expect(await snapshot(o.id)).toEqual(before)
+          }
+          // Nested unknown fields are STRIPPED silently by Medusa's validator (return_shipping and items are not strict): this guard refuses them instead.
+          await refused(o, { return_shipping: { option_id: t.a.return_option_id, custom_amount: 0 } }, 400, "return_field_not_allowed", { field: "return_shipping.custom_amount" })
+          await refused(o, { return_shipping: { option_id: t.a.return_option_id, labels: [] } }, 400, "return_field_not_allowed", { field: "return_shipping.labels" })
+          await refused(o, { items: [{ id: o.item, quantity: 1, unit_price: 0 }] }, 400, "return_field_not_allowed", { field: "items[0].unit_price" })
+          await refused(o, { items: [{ id: o.item, quantity: 1, custom_price: 0 }] }, 400, "return_field_not_allowed", { field: "items[0].custom_price" })
+          // A null location is "none chosen": the request is valid and the business's own location is used.
+          expect((await call(o, { location_id: null })).status).toBe(200)
+        })
+
+        it("blocker 4: a quantity above what is returnable is refused 409 BEFORE any write: no shipping method, no total change, no order change (it used to leave a charged shipping method: 22 -> 23)", async () => {
+          const o = await order(t.a, cust.a1.id)
+          await refused(o, { items: [{ id: o.item, quantity: 3 }] }, 409, "return_quantity_exceeds_returnable", { requested: "3", returnable: "2" })
+          await refused(o, { items: [{ id: o.item, quantity: 1 }, { id: o.item, quantity: 2 }] }, 409, "return_quantity_exceeds_returnable") // duplicates are summed
+          await refused(o, { items: [{ id: "ordli_not_on_this_order", quantity: 1 }] }, 400, "return_item_not_in_order")
+          const ok = await call(o, { items: [{ id: o.item, quantity: 2 }] })
+          expect(ok.status).toBe(200)
+          // Everything is requested now: one more unit is refused and leaves the (already requested) order exactly as it was.
+          await refused(o, { items: [{ id: o.item, quantity: 1 }] }, 409, "return_quantity_exceeds_returnable", { returnable: "0" })
+        })
+
+        it("blocker 4: every refusal reason leaves the order, its total, shipping methods, changes, stock and the ERP outbox untouched (ownership, tenant, receive_now, option, price, location, quantity)", async () => {
+          const o = await order(t.a, cust.a1.id)
+          const before = await snapshot(o.id)
+          const attempts: Array<[string, () => Promise<any>]> = [
+            ["anonymous", () => api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t.a.return_option_id } }, store(t.a.publishable_key))],
+            ["another customer", () => call(o, {}, cust.a2)],
+            ["another business's key", () => call(o, {}, cust.a1, "b")],
+            ["receive_now", () => call(o, { receive_now: true })],
+            ["foreign option", () => call(o, { return_shipping: { option_id: t.b.return_option_id } })],
+            ["price", () => call(o, { return_shipping: { option_id: t.a.return_option_id, price: 5000 } })],
+            ["location", () => call(o, { location_id: t.b.stock_location_id })],
+            ["quantity", () => call(o, { items: [{ id: o.item, quantity: 99 }] })],
+            ["empty items", () => call(o, { items: [] })],
+            ["no shipping", () => api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: 1 }] }, store(t.a.publishable_key, cust.a1.token))],
+          ]
+          for (const [name, fire] of attempts) {
+            const r = await fire()
+            expect([name, r.status >= 400 && r.status < 500]).toEqual([name, true])
+            expect([name, await snapshot(o.id)]).toEqual([name, before])
+          }
+        })
+
+        it("blocker 3: 3 concurrent requests for the SAME single item are serialised: exactly one succeeds, the others are refused 409 with nothing written, the total moves once", async () => {
+          for (let k = 0; k < Number(process.env.SEDRA_CREDIT_RUNS ?? 3); k++) {
+            const o = await order(t.a, cust.a1.id, 1)
+            const before = await snapshot(o.id)
+            const results = await Promise.all([0, 1, 2].map(() => call(o, {})))
+            const ok = results.filter((r) => r.status === 200)
+            const refusedRes = results.filter((r) => r.status !== 200)
+            expect(ok).toHaveLength(1)
+            for (const r of refusedRes) expect([r.status, ["return_quantity_exceeds_returnable", "refund_in_progress"].includes(r.data?.error?.details?.reason)]).toEqual([409, true])
+            const after = await snapshot(o.id)
+            expect([after.returns, after.order_changes, after.shipping_methods, after.requested_qty, after.order_items]).toEqual([1, 1, 1, 1000, before.order_items])
+            expect(dec(after.total) - dec(before.total)).toBe(1000) // ONE return shipping charge, never three
+          }
+        })
+
+        it("the lock is taken AFTER the ownership check: with the order's key held, anonymous and foreign callers are answered at once (401/404), the owner waits", async () => {
+          const o = await order(t.a, cust.a1.id)
+          let release!: () => void
+          const gate = new Promise<void>((r) => { release = r })
+          let acquired = false
+          const held = withOrderCreditLock(c(), t.a.tenant.id, [o.id], async () => { acquired = true; await gate }, { waitMs: 20000 })
+          for (let i = 0; i < 100 && !acquired; i++) await new Promise((r) => setTimeout(r, 50))
+          expect(acquired).toBe(true)
+          try {
+            const PENDING = Symbol("pending")
+            const within = (p: Promise<any>, ms: number) => Promise.race([p, new Promise((r) => setTimeout(() => r(PENDING), ms))])
+            const anon: any = await within(api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t.a.return_option_id } }, store(t.a.publishable_key)), 2500)
+            const foreign: any = await within(call(o, {}, cust.a2), 2500)
+            expect([anon === PENDING ? "pending" : anon.status, foreign === PENDING ? "pending" : foreign.status]).toEqual([401, 404])
+            const before = await snapshot(o.id)
+            const owner = call(o, {})
+            expect(await within(owner, 1500)).toBe(PENDING)
+            expect(await snapshot(o.id)).toEqual(before) // waiting: nothing written
+            release()
+            await held
+            expect((await owner).status).toBe(200)
+          } finally { release(); await held.catch(() => {}) }
+        })
+
+        it("defence in depth: a return shipping method that Medusa inserted and left behind (no return) is removed, a real return's shipping method and the total of a valid return are not", async () => {
+          const o = await order(t.a, cust.a1.id)
+          expect((await call(o, { items: [{ id: o.item, quantity: 1 }] })).status).toBe(200)
+          const mid = await snapshot(o.id)
+          // Exactly what Medusa does on a refused request: createReturn inserts the shipping method, then fails on the quantity (Medusa's own rule).
+          const orderSvc: any = c().resolve(Modules.ORDER)
+          await expect(orderSvc.createReturn({ order_id: o.id, requested_at: new Date(), items: [{ id: o.item, quantity: 5 }], shipping_method: { name: "orphan", order_id: o.id, shipping_option_id: t.a.return_option_id, amount: 1, is_tax_inclusive: false, data: {}, tax_lines: [], adjustments: [] } })).rejects.toThrow()
+          const orphaned = await snapshot(o.id)
+          expect(orphaned.shipping_methods).toBe(mid.shipping_methods + 1) // the leak this guard prevents (and compensates if it ever happens)
+          expect(dec(orphaned.total)).toBe(dec(mid.total) + 1000)
+          const removed = await compensateOrphanReturnShipping(c(), o.id)
+          expect(removed).toHaveLength(1)
+          expect(await snapshot(o.id)).toEqual(mid)
+          expect(await compensateOrphanReturnShipping(c(), o.id)).toEqual([]) // idempotent, and the real return's method stays
         })
       })
 

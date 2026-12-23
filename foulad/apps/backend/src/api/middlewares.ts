@@ -26,7 +26,7 @@ import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
-import { storeReturnOwnerGuard, storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
+import { storeReturnInLockGuard, storeReturnOwnerGuard, storeReturnRefuseReceiveNow, storeReturnRequestShape } from "../lib/foulad/store-return-guard"
 import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
@@ -290,9 +290,11 @@ export default defineMiddlewares({
     // no write), then the caller must be a signed-in customer (a revoked token is refused) who owns the order, at this storefront's business. Receipt stays with the merchant (/admin/returns/:id/receive/confirm,
     // platform administrators only). Before the phone-session gate below, so that gate only ever sees the caller's own orders.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"]), storeCustomerTokenGuard, storeReturnOwnerGuard()] },
-    // The order lock of every plain return request (the #422 entry, kept): after the ownership check, so only the order's own customer can take it, and
-    // before Medusa's handler, so the whole request runs inside it.
-    { matcher: "/store/returns", methods: ["POST"], middlewares: [orderMutationLock(ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")!.target)] },
+    // The rest of a plain return request, after the ownership check (lib/foulad/store-return-guard.ts): (1) the caller's fields are checked (no
+    // price, no location, nothing outside Medusa's customer input: 400 return_field_not_allowed), (2) the order lock of EVERY plain request (the
+    // #422 entry, kept; only the order's own signed-in customer can take it), (3) inside the lock: the shipping option must be a return option of
+    // the order's business and every quantity must still be returnable (409), both before Medusa's handler writes anything.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestShape, orderMutationLock(ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")!.target), storeReturnInLockGuard()] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
