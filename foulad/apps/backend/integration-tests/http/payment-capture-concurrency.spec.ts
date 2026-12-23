@@ -466,7 +466,7 @@ medusaIntegrationTestRunner({
           const p = await authorized(t.a, o.id, "ret_1")
           const { default: handler } = { default: null as any }
           void handler
-          const mod = await import("../../src/api/foulad/payments/return/[session]/route")
+          const mod = await import("../../src/api/foulad/payments/return/[session]/route.js")
           const reqRes = () => {
             const res: any = { status: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis(), setHeader: jest.fn(), redirect: jest.fn() }
             return res
