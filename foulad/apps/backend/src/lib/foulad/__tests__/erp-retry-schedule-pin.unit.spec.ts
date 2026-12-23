@@ -40,6 +40,9 @@ describe("held-row release keeps the schedule (#397)", () => {
   it("release-held.ts sets attempts = 0 and next_attempt_at = greatest(coalesce(next_attempt_at, now), now)", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const src: string = require("node:fs").readFileSync(require("node:path").join(__dirname, "../erp/release-held.ts"), "utf8")
-    expect(src).toContain("attempts = 0, next_attempt_at = greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz)")
+    // #411 made the later-of expression a variable: every hold reason but credit_note_open keeps the greatest-of-stored-and-now rule; that one
+    // hold has its own deliberate re-check time (greatest of two supplied instants), which is still never earlier than now.
+    expect(src).toContain('"greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz)"')
+    expect(src).toContain("attempts = 0, next_attempt_at = ${laterOf}")
   })
 })

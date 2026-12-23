@@ -259,13 +259,6 @@ async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise
   return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
 }
 
-/** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */
-async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise<CancelCorrection> {
-  const { standalone, returns } = await priorCredits(c, tenantId, order.id, cancelledEventId(order.id))
-  const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
-  return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
-}
-
 /**
  * Everything the order's invoice was already credited by refunds that carry invoice_ref, across ALL payments of the order and every
  * stored row (pending, held, sent or applied; never a dead letter or a skipped row), except the event being built. This is the
