@@ -227,7 +227,7 @@ Totals: 325 merchant capabilities; 286 available to AI (60 only as approvals or 
 | operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core, http:approval-uncertain-visibility |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:business-activity, http:living-workforce, http:order-preparation |
-| orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey, http:business-activity, http:customer-requests |
+| orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey, http:business-activity, http:credit-lock-cross-path, http:customer-requests |
 | orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, qa-fixtures, refund-proposals, http:erp-inventory-movement |
 | orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts, http:customer-requests |
 | orders | `orders.customer_requests.get` | yes (invoke) | yes | yes | viewer | - | - | http:customer-requests |
@@ -241,7 +241,7 @@ Totals: 325 merchant capabilities; 286 available to AI (60 only as approvals or 
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:order-preparation |
 | orders | `orders.prepare` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:living-workforce, http:order-preparation |
 | orders | `orders.ready` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:living-workforce, http:order-preparation |
-| orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey, refund-proposals, http:act-as-business, http:grouped-notifications, http:living-workforce, http:notification-archive, http:offline-refund-concurrency, http:refund-concurrency, http:tenant-isolation-p0 |
+| orders | `orders.refund` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance, gateways, gateways-sandbox, purchase-journey, refund-proposals, http:act-as-business, http:credit-lock-cross-path, http:grouped-notifications, http:living-workforce, http:notification-archive, http:offline-refund-concurrency, http:refund-concurrency, http:tenant-isolation-p0 |
 | orders | `orders.shipment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:storefront-checkout-e2e |
 | participation | `participation.apply` | yes (`POST marketplace/participations`) | yes | no (exempt) | owner | dry_run + idempotency | Joining a marketplace is a commercial commitment made by the owner in the Sedra app. | - |
 | participation | `participation.leave` | yes (`POST marketplace/participations/[id]/withdraw`) | yes | no (exempt) | owner | dry_run + idempotency | Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app. | - |

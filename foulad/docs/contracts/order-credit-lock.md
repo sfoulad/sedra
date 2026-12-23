@@ -91,15 +91,23 @@ Event payload bytes, the release plan digest and its `event_ids` binding, `depen
 - Open finding, not changed here: an offline refund names its payment before the lock; a request whose payment no longer fits is refused
   `exceeds_refundable` even if another offline payment of the order still has room.
 
-## For PRs 389 and 394 (adopt once merged)
+## One canonical lock (unified with PRs 389 and 394)
 
-Wrap with `withOrderCreditLock(c, tenantId, orderId, fn)` (inside the lock, re-read the cap; do the write before returning):
+Owner directive 2026-12-23: `withOrderCreditLock` (key `sedra:order-credit:<tenant>:<order>`) is the ONLY order credit lock. PR 394 had
+introduced its own helpers in `erp/credit-state.ts` (`orderCreditLockKey` = `<tenant>:credit:<order>`, `lockOrdersInTrx`,
+`withOrderCreditLock`, `isCreditBearing`): a different key, which excluded nothing of the paths above and could deadlock against them. They are
+deleted; `credit-state.ts` keeps only the read `priorCredits`. Every path above, the amount-aware cancellation of PR 389 (`cancelCorrectionOf`
+and the cancellation enqueue) and PR 394's release revalidation (`revalidateForRelease`, `priorCredits`) run inside the one lock.
 
-- 389 (amount-aware cancellation, `cancel-correction.ts`): `cancelCorrectionOf` and the `enqueueBuilt` of `emitOrderCancelled` must sit in
-  the same locked block as `creditHeld` (the lock is already around the whole check-and-enqueue of `emitOrderCancelled` on this branch; keep
-  that block intact when rebasing). Any new writer of a held amount-aware cancellation row (`meta.held_event`) is a credit write.
-- 394 (release revalidation, `release-revalidate.ts`, `credit-state.ts`): `revalidateForRelease` runs inside the release transaction;
-  keep it inside `withOrderCreditLock(trx, ...)` in `releaseHeldEvents` (the order locks must be taken before the row `FOR UPDATE`), and run
-  its reads on that transaction. Any other caller of `priorCredits` that decides and then writes needs the lock around both.
-- Any new emitter or capability that credits an order (a standalone credit note, a return receipt writer, a chargeback credit) calls the
-  helper with the order's owning tenant id and puts its payment key in `extraKeys`.
+Acquisition order, everywhere: 1. the order credit lock(s) (order keys sorted, then extra keys), 2. outbox row locks (`FOR UPDATE`) and writes.
+`releaseHeldEvents` takes the order keys of every bound row's order on its transaction before its row locks, then plans again and revalidates on
+that transaction. No path takes outbox row locks first; the outbox claim (`FOR UPDATE SKIP LOCKED`) takes no order lock after it.
+
+Enforced by `integration-tests/http/credit-lock-cross-path.spec.ts` (real PostgreSQL): one barrier test per path (the test holds the lock with the
+literal key; the path must wait and then complete; the release must hold no row lock while it waits), a scope test (another order, or the same
+order id under another tenant, is never delayed) and a race loop of every path at once on one order (stored non-failed credits never exceed the
+invoice, no payment is refunded beyond its capture, the held event keeps its id and payload bytes, everything finishes within a bound). Each
+barrier fails if its call site is swapped for a pass-through.
+
+New credit paths: call `withOrderCreditLock(c, tenantId, orderId, fn, { extraKeys })` with the order's owning tenant, re-read the cap inside, write
+before returning. Never add a second key or take outbox row locks before the order lock.

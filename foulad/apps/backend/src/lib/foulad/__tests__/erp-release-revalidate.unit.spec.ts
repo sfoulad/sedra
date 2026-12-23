@@ -157,7 +157,9 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
       await Promise.resolve()
       seen.push({ sql, trx: inTrx })
       if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }
-      if (sql.includes("jsonb_exists(payload, 'invoice_ref') as has_invoice_ref")) return { rows: all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => ({ type: r.type, order_id: r.payload?.order_id ?? null, has_invoice_ref: r.payload?.invoice_ref !== undefined })) }
+      if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }   // order-credit-lock.ts on a transaction
+      if (sql.includes("set_config('lock_timeout'")) return { rows: [] }
+      if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(all.filter((r: any) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r: any) => r.payload?.order_id).filter(Boolean))].map((order_id) => ({ order_id })) }   // the orders of the bound rows (release-held.ts)
       if (/for update/.test(sql)) return { rows: [] }
       if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {
         const [now, meta, id, tenant, reason, type, payload] = a
