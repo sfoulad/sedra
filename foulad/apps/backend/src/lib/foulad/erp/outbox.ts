@@ -7,6 +7,7 @@ import { holdForCreditNote } from "./credit-note-hold"
 import { ERP_NOT_READY, classifyPermanentRefusal, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
+import { HELD_CANCEL_AMOUNT, cancelAmountViolation } from "./cancel-correction"
 import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
 
@@ -200,7 +201,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const late = input.event ? await filedPeriodOf(c, input.tenantId, input.type, input.event) : null
   if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
-  const violation = input.event ? erpContractViolation(input.event) : null
+  const violation = input.event ? (input.hold === HELD_CANCEL_AMOUNT ? heldCancelAmountViolation(input.event) : erpContractViolation(input.event)) : null
   const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.heldRow ? null : input.failure ?? "unbuildable"
   const failed = !!failure
   const held = !failed && input.heldRow ? safeReason(input.heldRow) : null
@@ -247,6 +248,19 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
   }
   await auditSkipped(c, row)
   return { status: "created", row }
+}
+
+/**
+ * The amount-aware cancellation held for the unconfirmed wire (cancel-correction.ts) is validated as it WILL be once ERP confirms
+ * credit_amount + tax_lines: the proposed rules for those fields, and the plain order.cancelled rules for everything else. The real
+ * mirror (erpContractViolation) still rejects the two fields while CANCEL_AMOUNT_WIRE_CONFIRMED is false, so the held row can neither
+ * be delivered nor released before confirmation. Any other event under this reason is validated as usual.
+ */
+export function heldCancelAmountViolation(ev: Record<string, unknown>): string | null {
+  if (ev.type !== "order.cancelled") return erpContractViolation(ev)
+  const { credit_amount, tax_lines, ...plain } = ev
+  if (credit_amount === undefined || tax_lines === undefined) return "credit_amount: held amount cancellation carries credit_amount and tax_lines"
+  return cancelAmountViolation(ev) ?? erpContractViolation(plain)
 }
 
 /** Event types that carry a posting date and so can fall inside a filed period (the dateless master and period events cannot). */
