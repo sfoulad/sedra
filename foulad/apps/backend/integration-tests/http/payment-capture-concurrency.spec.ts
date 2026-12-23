@@ -464,9 +464,7 @@ medusaIntegrationTestRunner({
         it("the redirect return only records what came back: it captures nothing, however often and however concurrently it arrives", async () => {
           const o = await order(t.a)
           const p = await authorized(t.a, o.id, "ret_1")
-          const { default: handler } = { default: null as any }
-          void handler
-          const mod = await import("../../src/api/foulad/payments/return/[session]/route.js")
+          const mod = require("../../src/api/foulad/payments/return/[session]/route")
           const reqRes = () => {
             const res: any = { status: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis(), setHeader: jest.fn(), redirect: jest.fn() }
             return res
