@@ -20,6 +20,7 @@ import type { Actor } from "./authz"
 import { hasTestIdentityFlag, markTestIdentity, TEST_IDENTITY_FLAG } from "./production-metrics"
 import { assertQaActorMayAct, isQaScopedBusiness, partitionInvitationsForQaIdentity } from "./qa-scope"
 import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
+import { isOnlyOwnerOfKind, withTenantOwnerLock } from "./tenant-owner-lock"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
 export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
@@ -381,13 +382,17 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
   }
   if (existing) {
-    const previousRole = existing.role
-    // Every other role change keeps one owner; an invitation must not demote the last one either.
-    if (previousRole === "owner" && inv.role !== "owner") {
-      const owners = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", role: "owner" }, { take: 2 })
-      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
-    }
-    await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+    // Under the per-business owner lock (tenant-owner-lock.ts) the seat is read again and the last-owner rule re-checked, so an
+    // acceptance racing an account deletion or another demotion can never leave the business or vendor without an owner.
+    const previousRole = await withTenantOwnerLock(container, [inv.tenant_id], async () => {
+      const [seat] = await tenants.listTenantMembers({ id: existing.id, tenant_id: inv.tenant_id, actor_type: "user" }, { take: 1 })
+      if (!seat) throw new FouladError("conflict", "Your access to this business changed. Ask for a new invitation.", { reason: "membership_changed" })
+      // Every other role change keeps one owner; an invitation must not demote the last one either (nor move it to a vendor seat).
+      const leavesKind = seat.role === "owner" && (inv.role !== "owner" || (inv.vendor_id ?? null) !== (seat.vendor_id ?? null))
+      if (leavesKind && await isOnlyOwnerOfKind(tenants, seat)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      await tenants.updateTenantMembers({ id: seat.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+      return seat.role as string
+    })
     // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
     if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)

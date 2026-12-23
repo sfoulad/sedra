@@ -1,3 +1,4 @@
+import { isOnlyOwnerOfKind, withTenantOwnerLock } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -25,26 +26,29 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   const t = await resolveTenant(req.scope, b.tenant)
   if (!t) throw new FouladError("not_found", "Business not found")
   const svc = s.resolve(TENANT_MODULE)
-  const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
-  const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 10 })
-  const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
-  if (losingOwner && owners.length <= 1) throw new FouladError("conflict", "A business must keep at least one owner")
-  if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
-  // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
-  if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
-  const previousRole = existing?.role ?? null
-  let result: any
-  if (b.remove) {
-    if (!existing) throw new FouladError("not_found", "Not a member")
-    await svc.deleteTenantMembers([existing.id])
-    result = { tenant_id: t.id, user_id: user.id, removed: true }
-  } else if (existing) {
-    await svc.updateTenantMembers({ id: existing.id, role: b.role })
-    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: existing.role }
-  } else {
-    await svc.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: b.role })
-    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
-  }
+  // The last-owner check and the change run under the per-business owner lock (tenant-owner-lock.ts); the seat is read inside it.
+  const { existing, previousRole, result } = await withTenantOwnerLock(req.scope, [t.id], async () => {
+    const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
+    const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
+    if (losingOwner && (await isOnlyOwnerOfKind(svc, existing))) throw new FouladError("conflict", "A business must keep at least one owner")
+    if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
+    // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
+    if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
+    const previousRole = existing?.role ?? null
+    let result: any
+    if (b.remove) {
+      if (!existing) throw new FouladError("not_found", "Not a member")
+      await svc.deleteTenantMembers([existing.id])
+      result = { tenant_id: t.id, user_id: user.id, removed: true }
+    } else if (existing) {
+      await svc.updateTenantMembers({ id: existing.id, role: b.role })
+      result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: existing.role }
+    } else {
+      await svc.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: b.role })
+      result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
+    }
+    return { existing, previousRole, result }
+  })
   if (existing && losesAuthorizerRight(previousRole, { removed: !!b.remove, role: b.role })) {
     // AI connections this person authorized for the business stop with their owner access.
     await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed", ctx!.actor)

@@ -363,15 +363,27 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
   const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
-  const mine = await withTenantOwnerLock(c, first.map((m: any) => m.tenant_id), async () => {
-    const now = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
-    const sole = await soleOwnerSeats(tenants, actor.id, now)
-    if (sole.tenantIds.length) throw soleOwnerError(sole)
-    // AI connections this person authorized stop with the account.
-    for (const m of now) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
-    if (now.length) await tenants.deleteTenantMembers(now.map((m: any) => m.id))
-    return now
-  })
+  // The lock keys are taken from the memberships read so far; the memberships are read AGAIN inside the lock. If one was added in
+  // between (its business is not locked), nothing is changed, the lock is released and the whole step repeats with the wider key set.
+  let locked: string[] = Array.from(new Set<string>(first.map((m: any) => m.tenant_id as string)))
+  let mine: any[] | null = null
+  for (let attempt = 0; attempt < 4 && !mine; attempt++) {
+    const keys: string[] = locked
+    const out: { widen?: string[]; done?: any[] } = await withTenantOwnerLock(c, keys, async () => {
+      const now = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+      const extra = now.map((m: any) => m.tenant_id as string).filter((t: string) => !keys.includes(t))
+      if (extra.length) return { widen: [...new Set<string>(extra)] as string[] }
+      const sole = await soleOwnerSeats(tenants, actor.id, now)
+      if (sole.tenantIds.length) throw soleOwnerError(sole)
+      // AI connections this person authorized stop with the account.
+      for (const m of now) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+      if (now.length) await tenants.deleteTenantMembers(now.map((m: any) => m.id))
+      return { done: now }
+    })
+    if (out.done) mine = out.done
+    else locked = [...locked, ...(out.widen ?? [])]
+  }
+  if (!mine) throw new FouladError("conflict", "Your memberships keep changing. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]

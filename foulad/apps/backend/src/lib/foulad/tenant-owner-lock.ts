@@ -31,3 +31,14 @@ export async function withTenantOwnerLock<T>(container: any, tenantIds: string[]
     throw e
   }
 }
+
+/**
+ * True when `member` is an owner seat and no OTHER user owner of the same kind exists in its business. Kinds: business owners have
+ * vendor_id null; the owners of one vendor share that vendor_id (a vendor seat never counts for the business, nor for another vendor).
+ * Call it INSIDE `withTenantOwnerLock` for the member's business, with `member` read inside the same lock.
+ */
+export async function isOnlyOwnerOfKind(tenants: any, member: { id: string; tenant_id: string; role: string; vendor_id?: string | null }): Promise<boolean> {
+  if (member.role !== "owner") return false
+  const owners = await tenants.listTenantMembers({ tenant_id: member.tenant_id, actor_type: "user", role: "owner" }, { take: 500 })
+  return !owners.some((o: any) => o.id !== member.id && (o.vendor_id ?? null) === (member.vendor_id ?? null))
+}
