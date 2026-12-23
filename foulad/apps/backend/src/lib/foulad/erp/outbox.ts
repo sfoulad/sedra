@@ -1,4 +1,4 @@
-import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
@@ -181,82 +181,40 @@ export const sameFinancialContent = (a: unknown, b: unknown): boolean => JSON.st
 /** Rows whose stored payload is the event as built and is, or may be, known to ERP or a person's decision: a different event under their id is refused. */
 const PAYLOAD_LOCKED = new Set(["applied", "sent", "failed_permanent", "held"])
 
-/**
- * `trx`: write the row on the caller's knex transaction (committed or rolled back with it) instead of through the module service. Used by the
- * correction of a blocked event (supersede.ts), whose claim, replacement and audit must be one atomic unit. Same eligibility, dedup, contract mirror
- * and filed-period rules; differences, so that the FACT's row is written only on the transaction (`ensureErpBusiness` still runs on the container; it only ensures the business row that already exists for this tenant): an existing row is only reported (never healed or
- * released), a pre-ledger fact is not supported, and a fact that would be stored as skipped (filed period) or as a contract dead letter is returned as
- * `skipped` with its reason and not stored.
- */
-export type EnqueueOptions = { trx?: any }
-
-/** The row as the module stores it, read on a transaction. */
-export async function findByEventIdOn(trx: any, eventId: string) {
-  const { rows } = await trx.raw(`select * from foulad_erp_outbox where event_id = ? and deleted_at is null limit 1`, [eventId])
-  return rows?.[0] ?? null
-}
-
-/** Same columns and defaults as the module's create; null when the event id is already taken (the unique index decides, nothing aborts the transaction). */
-async function insertRowOn(trx: any, v: Record<string, any>) {
-  const { rows } = await trx.raw(
-    `insert into foulad_erp_outbox (id, event_id, tenant_id, erp_business_id, type, source_id, payload, depends_on, meta, actor_type, actor_id, correlation_id, status, attempts, next_attempt_at, last_error_reason)
-     values (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
-     on conflict (event_id) where deleted_at is null do nothing returning *`,
-    [generateEntityId(undefined, "erpo"), v.event_id, v.tenant_id, v.erp_business_id, v.type, v.source_id, JSON.stringify(v.payload), JSON.stringify(v.depends_on ?? []), v.meta == null ? null : JSON.stringify(v.meta),
-      v.actor_type, v.actor_id, v.correlation_id, v.status, v.attempts, v.next_attempt_at, v.last_error_reason])
-  return rows?.[0] ?? null
-}
-
 /** Writes the outbox row for one financial fact. Idempotent on eventId. */
-export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.ProcessEnv = process.env, opts: EnqueueOptions = {}): Promise<EnqueueResult> {
-  const trx = opts.trx
+export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   const gate = await erpEligible(c, input.tenantId, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
-  const existing = trx ? await findByEventIdOn(trx, input.eventId) : await findByEventId(c, input.eventId)
+  const existing = await findByEventId(c, input.eventId)
   if (existing) {
     // A fact held only because its wire shape was not deployed is released (same row, same event id) once it is built without a hold.
     if (input.event && PAYLOAD_LOCKED.has(existing.status) && existing.payload?.event_id === input.eventId && !isReleasableHold(existing) && !sameFinancialContent(existing.payload, input.event))
       return { status: "refused", reason: "event_id_reused_with_different_payload", existing }
-    if (trx) return { status: "exists", row: existing }
     if (!input.heldRow && input.event && isReleasableHold(existing)) return releaseHeld(c, existing, input)
     return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
-  if (input.preLedger) {
-    if (trx) throw new Error("A pre-ledger fact cannot be enqueued on a transaction")
-    return skipPreLedger(c, input, biz)
-  }
+  if (input.preLedger) return skipPreLedger(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
   const late = input.event ? await filedPeriodOf(c, input.tenantId, input.type, input.event) : null
-  if (late) return trx ? { status: "skipped", reason: "closed_period" } : skipClosedPeriod(c, input, biz, late)
+  if (late) return skipClosedPeriod(c, input, biz, late)
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
   const violation = input.event ? (input.hold === HELD_CANCEL_AMOUNT ? heldCancelAmountViolation(input.event) : erpContractViolation(input.event)) : null
   const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.heldRow ? null : input.failure ?? "unbuildable"
-  if (trx && failure) return { status: "skipped", reason: failure }
   const failed = !!failure
   const held = !failed && input.heldRow ? safeReason(input.heldRow) : null
   const payload = input.event ?? (held ? { event_id: input.eventId, type: input.type, source_id: input.sourceId, held } : { source_id: input.sourceId })
-  const values = {
-    event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
-    actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-    status: failed ? "failed_permanent" : held || input.hold ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
-    last_error_reason: failed ? safeReason(failure) : held ?? (input.hold ? safeReason(input.hold) : null),
-    depends_on: input.dependsOn ?? [], meta: held ? { ...(input.meta ?? {}), held_reason: held } : input.meta ?? null,
-  }
-  if (trx) {
-    const made = await insertRowOn(trx, values)
-    if (made) return { status: "created", row: made }
-    // Lost the race for this event id to a committed row: same rules as a replay.
-    const again = await findByEventIdOn(trx, input.eventId)
-    if (!again) throw new Error("ERP outbox insert conflicted but the row cannot be read")
-    if (input.event && PAYLOAD_LOCKED.has(again.status) && !sameFinancialContent(again.payload, input.event)) return { status: "refused", reason: "event_id_reused_with_different_payload", existing: again }
-    return { status: "exists", row: again }
-  }
   let row: any
   try {
-    row = await svc(c).createErpOutboxEvents(values)
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: failed ? "failed_permanent" : held || input.hold ? "held" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
+      last_error_reason: failed ? safeReason(failure) : held ?? (input.hold ? safeReason(input.hold) : null),
+      depends_on: input.dependsOn ?? [], meta: held ? { ...(input.meta ?? {}), held_reason: held } : input.meta ?? null,
+    })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
     if (again) return { status: "exists", row: again }
@@ -309,10 +267,10 @@ export function heldCancelAmountViolation(ev: Record<string, unknown>): string |
 const NEVER_LATE = new Set(["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"])
 
 /** The live `vat.period_closed` period that contains the event's posting date, or null. Tenant-scoped. */
-export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>) {
+export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>, db?: any) {
   const date = typeof event.date === "string" ? event.date.slice(0, 10) : ""
   if (NEVER_LATE.has(type) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
-  const { rows } = await pg(c).raw(
+  const { rows } = await (db ?? pg(c)).raw(
     `select payload->>'period_start' as period_start, payload->>'period_end' as period_end from foulad_erp_outbox
       where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
         and payload->>'period_start' <= ? and payload->>'period_end' >= ? limit 1`, [tenantId, date, date])
@@ -345,9 +303,16 @@ export async function closedPeriodHeldCount(c: any, tenantId: string): Promise<n
   return rows[0]?.n ?? 0
 }
 
+/**
+ * SQL (on the outbox row aliased `alias`): no existing correction supersedes it. A claim (`meta.superseded_by`) alone is not enough: it must name a row
+ * that exists and will be sent (supersede.ts), so a stranded claim stays visible as uncorrected.
+ */
+export const notReallySupersededSql = (alias: string) =>
+  `not exists (select 1 from foulad_erp_outbox r where r.deleted_at is null and r.tenant_id = ${alias}.tenant_id and r.status <> 'skipped' and r.event_id = ${alias}.meta->>'superseded_by')`
+
 /** Dead letters ERP refused with `period_closed` that no correction has superseded yet. Tenant-scoped. */
 export async function erpRefusedPeriodClosedCount(c: any, tenantId: string): Promise<number> {
-  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'failed_permanent' and meta->>'erp_code' = 'period_closed' and (meta->>'superseded_by' is null or not exists (select 1 from foulad_erp_outbox r where r.event_id = foulad_erp_outbox.meta->>'superseded_by' and r.deleted_at is null and r.tenant_id = foulad_erp_outbox.tenant_id))`, [tenantId])
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox o where o.tenant_id = ? and o.deleted_at is null and o.status = 'failed_permanent' and o.meta->>'erp_code' = 'period_closed' and ${notReallySupersededSql("o")}`, [tenantId])
   return rows[0]?.n ?? 0
 }
 
@@ -725,7 +690,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     `select count(*)::int as n from foulad_erp_outbox o
       where o.tenant_id = ? and o.deleted_at is null and o.status = 'pending'
         and exists (select 1 from jsonb_array_elements_text(coalesce(o.depends_on, '[]'::jsonb)) d(event_id)
-                     join foulad_erp_outbox i on i.tenant_id = o.tenant_id and i.event_id = d.event_id and i.deleted_at is null and i.status = 'failed_permanent' and i.meta->>'superseded_by' is null)`, [tenantId])
+                     join foulad_erp_outbox i on i.tenant_id = o.tenant_id and i.event_id = d.event_id and i.deleted_at is null and i.status = 'failed_permanent' and ${notReallySupersededSql("i")})`, [tenantId])
   const { rows: held } = await pg(c).raw(
     `select count(*)::int as n, min(meta->'registration_hold'->>'since') as oldest
        from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status in ('pending','sent') and meta->'registration_hold' is not null and meta->'registration_hold'->>'resolved_at' is null`, [tenantId])
@@ -779,11 +744,27 @@ export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: 
       if (fresh.status === "pending") healed.push(r.event_id)
     } else stillUnbuildable.push(r.event_id)
   }
-  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date(), ...(r.meta?.erp_not_ready_since ? { meta: withoutNotReadySince(r.meta) } : {}) })))
+  const requeued = requeue.length ? await requeueDeadLetters(c, tenantId, requeue) : []
   return {
-    requeued: requeue.length + healed.length, event_ids: [...requeue.map((r: any) => r.event_id), ...healed],
+    requeued: requeued.length + healed.length, event_ids: [...requeued, ...healed],
     ...(stillUnbuildable.length ? { still_unbuildable: stillUnbuildable } : {}),
   }
+}
+
+/**
+ * One guarded statement: a row that a correction claimed after it was read (the claim commits under the row lock this update waits for), or that a
+ * correction row already names, is not requeued. Both would otherwise post beside the correction. Returns the event ids requeued, in the order given.
+ */
+async function requeueDeadLetters(c: any, tenantId: string, rows: any[]): Promise<string[]> {
+  const { rows: out } = await pg(c).raw(
+    `update foulad_erp_outbox o set status = 'pending', attempts = 0, next_attempt_at = ?, updated_at = now(),
+            meta = case when o.meta->>'erp_not_ready_since' is not null then jsonb_set(o.meta, '{erp_not_ready_since}', 'null'::jsonb) else o.meta end
+      where o.id in (${rows.map(() => "?").join(", ")}) and o.tenant_id = ? and o.deleted_at is null and o.status = 'failed_permanent' and o.meta->>'superseded_by' is null
+        and not exists (select 1 from foulad_erp_outbox r where r.deleted_at is null and r.tenant_id = o.tenant_id and r.status <> 'skipped' and (r.supersedes = o.event_id or r.meta->>'supersedes' = o.event_id))
+      returning o.event_id`,
+    [new Date(), ...rows.map((r) => r.id), tenantId])
+  const done = new Set(out.map((r: any) => r.event_id))
+  return rows.map((r) => r.event_id).filter((id) => done.has(id))
 }
 
 /** Preview for the approval: what retry_failed would requeue (no change). */

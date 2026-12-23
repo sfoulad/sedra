@@ -25,6 +25,7 @@ import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
+import { storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -271,6 +272,8 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // A public route never marks items as received (lib/foulad/store-return-guard.ts): receive_now is refused before any lookup or write.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
