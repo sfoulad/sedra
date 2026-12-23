@@ -159,6 +159,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_EMAIL_APP_DAILY_BUDGET: e("Email", "config", "Daily app email budget."),
   SEDRA_EMAIL_IP_DAILY_LIMIT: e("Email", "config", "Daily email sign-in code limit per IP."),
   SEDRA_EMAIL_BILLING_DAY: e("Email", "config", "Day of month the email budget period starts."),
+  APNS_TIMEOUT_MS: e("Push notifications", "config", "Upper bound in milliseconds for one APNs delivery (default 10000). Optional."),
   APNS_BUNDLE_ID: e("Push notifications", "credential", "APNs topic (iOS bundle id). Push is on when all four APNS_* variables are set."),
   APNS_KEY_ID: e("Push notifications", "credential", "APNs key id."),
   APNS_PRIVATE_KEY: e("Push notifications", "credential", "APNs auth key (.p8)."),

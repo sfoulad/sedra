@@ -14,7 +14,7 @@ function container(ownerCount: number) {
     },
     [APP_ACCESS_MODULE]: { updateInvitations: async () => ({}) },
     // The role change runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
-    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
+    [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
   }
   return { updates, c: { resolve: (k: string) => services[k] } as any }
 }

@@ -35,7 +35,7 @@ medusaIntegrationTestRunner({
         return { tid, co }
       }
       const callDelete = async (token: string) => {
-        const { actor, sessionId } = await appActor(c(), `Bearer ${token}`)
+        const { actor, sessionId } = await appActor(c(), `Bearer ${token}`, { allowDeleted: true })
         return deleteMyAccount(c(), actor as any, sessionId, "DELETE")
       }
       const outcome = (p: Promise<any>) => p.then(() => "ok", (e: any) => `${e.status ?? "err"}:${e.details?.reason ?? e.message}`)

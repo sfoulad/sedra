@@ -168,7 +168,7 @@ export function losesAuthorizerRight(previousRole: string | null | undefined, ne
  * A connection that serves only this business is revoked; one that also serves other businesses loses only this
  * business. Audited and the remaining owners are notified. Never throws into the caller's change.
  */
-export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange, actor?: Actor) {
+export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, userId: string, reason: AuthorizerChange, actor?: Actor, opts: { strict?: boolean } = {}) {
   const out: { revoked: string[]; detached: string[]; skipped?: string[] } = { revoked: [], detached: [] }
   try {
     const svc = c.resolve(TENANT_MODULE)
@@ -191,19 +191,26 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
         theirs = allowed
       }
     }
+    const plan: { cl: any; here: any[]; detach: boolean }[] = []
     for (const cl of theirs) {
       const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
       const here = seats.filter((m: any) => m.tenant_id === tenantId)
-      if (seats.length > here.length) {
-        if (here.length) await svc.deleteTenantMembers(here.map((m: any) => m.id))
-        out.detached.push(cl.id)
-      } else {
-        await svc.updateApiClients({ id: cl.id, status: "revoked" })
-        out.revoked.push(cl.id)
+      plan.push({ cl, here, detach: seats.length > here.length })
+      ;(seats.length > here.length ? out.detached : out.revoked).push(cl.id)
+    }
+    const apply = async () => {
+      for (const { cl, here, detach } of plan) {
+        if (detach) { if (here.length) await svc.deleteTenantMembers(here.map((m: any) => m.id)) }
+        else await svc.updateApiClients({ id: cl.id, status: "revoked" })
       }
     }
     if (!theirs.length) return out
-    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 }).catch(() => undefined)
+    const strict = opts.strict === true
+    // Strict (account deletion): the audit row and the owner notice are written BEFORE the revocation, so a retry after a failed
+    // revocation can never lose them (it may repeat them). The default order (revoke, then record) is unchanged.
+    if (!strict) await apply()
+    const writeAudit = c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 })
+    if (strict) await writeAudit; else await writeAudit.catch(() => undefined)
     const owners = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 20 })
     const { notifyUsers } = require("./push")
     await notifyUsers(c, owners.map((o: any) => o.actor_id).filter((id: string) => id !== userId), {
@@ -211,8 +218,10 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
       body: `${theirs.length} AI connection${theirs.length > 1 ? "s" : ""} authorized by a person who no longer ${reason === "owner_role_removed" ? "owns" : "belongs to"} this business ${theirs.length > 1 ? "were" : "was"} disconnected.`,
       data: { type: "ai_connection", tenant_id: tenantId, deep_link: `sedra://business/${tenantId}/ai`, route: "business.ai" },
     }).catch(() => undefined)
+    if (strict) await apply()
   } catch (e: any) {
-    // The membership change itself must not fail; the revocation failure is logged for operators.
+    // The membership change itself must not fail; the revocation failure is logged for operators (strict callers get the error).
+    if (opts.strict) throw e
     console.error(`[ai-connections] revoke on access change failed for tenant ${tenantId}: ${e?.message ?? e}`)
   }
   return out
@@ -222,4 +231,27 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
 export async function aiActivity(c: C, tenantId: string, limit = 50) {
   const rows = await c.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: tenantId, actor_type: "api_client" }, { take: Math.min(limit, 200), order: { created_at: "DESC" } })
   return rows.map((r: any) => ({ id: r.id, at: r.created_at, actor_id: r.actor_id, capability: r.capability, action_class: r.action_class, status: r.status, channel: r.channel, summary: r.result_summary ?? null }))
+}
+
+/**
+ * Account deletion: stops EVERY AI connection this person authorized or created, in any business, found from the connection records
+ * (not from the person's memberships, which are already gone on a retry). Strict: a failure throws, so the deletion answers a
+ * retryable error and the retry runs this again; the audit row and owner notice are written before each revocation.
+ */
+export async function revokeConnectionsOfDeletedUser(c: C, userId: string, actor?: Actor) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const svc = c.resolve(TENANT_MODULE)
+  const query = () => pg.raw(`select id from foulad_api_client where deleted_at is null and kind = 'ai_assistant' and status = 'active' and (created_by = ? or scopes->'connected'->>'authorized_by' = ?)`, [userId, userId]).then((r: any) => r.rows.map((x: any) => x.id as string))
+  const ids: string[] = await query()
+  const tenantIds = new Set<string>()
+  const seatless: string[] = []
+  for (const id of ids) {
+    const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: id })
+    if (!seats.length) seatless.push(id)
+    for (const m of seats) tenantIds.add(m.tenant_id)
+  }
+  for (const t of [...tenantIds].sort()) await revokeConnectionsAuthorizedBy(c, t, userId, "account_deleted", actor, { strict: true })
+  // A connection with no seat in any business is not reachable from a business: revoke it directly.
+  if (seatless.length) await svc.updateApiClients(seatless.map((id) => ({ id, status: "revoked" })))
+  return { connections: ids.length, businesses: tenantIds.size }
 }

@@ -1,3 +1,4 @@
+import { generateEntityId } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { redactDeep } from "./redact"
 import type { Actor } from "./authz"
@@ -22,4 +23,13 @@ export async function audit(container: any, actor: Actor, tenantId: string | nul
   } catch (e: any) {
     try { container.resolve("logger")?.error?.(`[sedra] admin audit write failed: ${e?.message ?? e}`) } catch { /* no logger */ }
   }
+}
+
+/** Writes the audit row inside the caller's SQL transaction (knex `trx`), so it commits or rolls back together with the change it records. A failure throws. */
+export async function auditInTransaction(trx: any, actor: Actor, tenantId: string | null, action: string, actionClass: "read" | "write" | "sensitive", input: unknown, result: unknown) {
+  const r: any = auditRow(actor, tenantId, action, actionClass, input, result)
+  await trx.raw(
+    `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, duration_ms, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, now(), now())`,
+    [generateEntityId(undefined, "aud"), r.actor_type, r.actor_id, r.tenant_id, r.capability, r.action_class, r.status, r.channel, JSON.stringify(r.input_redacted ?? null), JSON.stringify(r.result_summary ?? null), r.duration_ms]
+  )
 }

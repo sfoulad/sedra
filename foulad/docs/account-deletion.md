@@ -9,6 +9,7 @@
 | `platform_admin` | Platform administrator accounts are removed by another administrator. |
 | `sole_owner` | The person is the only owner of a business (`tenant_ids`) or the only owner of a marketplace vendor (`vendor_ids`, new, additive). Nothing is changed. |
 | `account_change_in_progress` (retryable) | The per-business lock was not obtained within 4 s (or the memberships kept changing); nothing was changed, retry. |
+| `ai_connection_revoke_failed` (retryable) | An AI connection the person authorized could not be disconnected; the deletion stops there, retry with the same session. |
 | `avatar_delete_failed` (retryable) | The public profile photo could not be deleted; the account is not anonymised yet, retry with the same session. |
 
 Owner counting: business owners are owner memberships with `vendor_id` null; the owners of a vendor are owner memberships with that `vendor_id`. A vendor seat never counts for the business and one vendor's owners never count for another vendor (same rule as `marketplace.members.set_role` last-owner). A person with several memberships is refused when ANY is the only seat of its kind, and then nothing is deleted.
@@ -16,7 +17,12 @@ Concurrency: the owner re-check and the removal of the memberships run under one
 
 ## Resumable
 
-Order: owner check and membership removal (locked) -> AI connections revoked -> secondary personal records erased -> public avatar object deleted (fails closed) -> user row anonymised -> push tokens, act-as grants -> Medusa and app sign-in identities -> sessions revoked LAST. Until the last step the caller's session still works, so any failure answers an error and the same session calls again; every step is idempotent and tested by failing each step once (`account-deletion-resume.spec.ts`). The deletion audit row is written once, at the end.
+Order: **deletion marker and audit row** (one SQL transaction, under the per-business lock plus the person's own account lock `sedra:account:<user id>`) and membership removal -> AI connections revoked (strict) -> secondary personal records erased -> public avatar object deleted (fails closed) -> user row anonymised -> push tokens, act-as grants -> Medusa and app sign-in identities -> sessions revoked LAST -> final sweep (memberships, user row).
+
+- **Marker first.** `sedra_deleted_at` in the user's metadata is written first, in the same transaction as the one `me.account.delete` audit row, so neither exists without the other and an audit failure leaves nothing started. Only the call that writes the marker writes the audit row; a repeat or a parallel call finds the marker and resumes the erasure (so the audit row exists exactly once; its counts are the memberships removed by that call, the full counts are in the response).
+- **A marked account is refused everywhere** (`401 account_deleted`): app requests (`appActor`), refresh, new sessions (`issueSession`), invitation acceptance and the administrator's membership route (both re-check the marker under the person's account lock). The only route that still accepts the session is the delete request itself. A request that was already past those checks when the marker was written is cleaned by the final sweep (memberships and user row are read again after the sessions end).
+- **Retries.** A retry (marker present) skips the refusals and the recent-sign-in proof, so a retry after the 10 minute window completes and revokes the session even when the sign-in methods are already gone. Until the last step the session still works for the delete request, so any failure answers an error and the same session calls again; the steps are written to be repeated safely and are tested by failing each one once (`account-deletion-resume.spec.ts`, `account-deletion-hardening.spec.ts`).
+- **AI connections** are found from the connection records (authorized by or created by the person, any business), not from the memberships, so a retry of an already deleted account still revokes them. A failure stops the deletion with a retryable `409 ai_connection_revoke_failed`; the audit row and the owners' notice are written before the revocation (a retry can repeat them, never lose them).
 
 ## Personal data inventory
 
@@ -63,5 +69,8 @@ After deletion every session is revoked: a second call, `GET /me` and refresh wi
 ## Known limits
 
 - A Medusa admin JWT issued before deletion keeps answering the shell's read allow-list (for example `GET /admin/users/me`, anonymised user) until it expires; every other admin route needs a platform administrator and answers 403, and re-login is refused. Shell data only.
-- AI connections are revoked after the lock and the commit (best effort, as for member removal): a process crash between the two leaves them to an owner to disconnect.
-- Two calls by the same person at once are both safe (every step is idempotent) and both answer 200; there is no per-user lock.
+- A request that passed the account check just before the marker was written can still write for a few milliseconds; the final sweep removes memberships and personal user fields it left, but it is a sweep, not a transaction with the request. Other records such a request wrote are not swept again (the person has no session left to repeat it).
+- Parallel calls by the same person: one writes the marker and the audit row, the others resume the erasure at the same time. They are tested (10 parallel calls: one audit row, a complete deletion); a repeated step that collides answers a retryable error and the same session calls again.
+- A retry needs a session that still works. If the last step (sessions) completed, the account is fully deleted and the retry answers 401.
+- Only the AI connections are revoked by this flow; integration and gateway credentials, the linked shopper account, `payment_record.recorded_by_name`, expense names and the booking staff roster are kept or unlinked as listed above and remain owner decisions. The retained names are business records, not erased personal data.
+- The idempotency record redaction (plain SQL) is not covered by the failure-injection list (knex `raw` is read-only for the spy); it is covered by its own test.

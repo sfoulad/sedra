@@ -1192,7 +1192,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-182 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+183 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1201,6 +1201,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `APNS_KEY_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs key id. |
 | `APNS_PRIVATE_KEY` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs auth key (.p8). |
 | `APNS_TEAM_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs team id. |
+| `APNS_TIMEOUT_MS` | Push notifications | config | unset | owner (Railway variable, redeploy) | Upper bound in milliseconds for one APNs delivery (default 10000). Optional. |
 | `APP_JWT_SECRET` | Platform | secret | unset | owner (Railway variable, redeploy) | App session token signing secret. |
 | `APPLE_AUDIENCES` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Apple sign-in audiences (bundle ids and services ids). |
 | `APPLE_TEAM_ID` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Apple developer team id. |

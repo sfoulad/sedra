@@ -160,7 +160,7 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
     ]
     const services: Record<string, any> = {
     // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
-    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
+    [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [TENANT_MODULE]: {
         listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
         listTenantMembers: async (f: any) => f.actor_id ? [{ id: `m_${f.actor_id}`, tenant_id: tenantId, actor_id: f.actor_id }] : f.actor_type === "api_client" ? clients.map((cl) => ({ id: `m_${cl.id}`, tenant_id: tenantId, actor_id: cl.id })) : [],
@@ -216,7 +216,7 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
     const inv = { id: "inv_1", tenant_id: tenantId, email: USERS.u_leaving, role: "manager", status: "pending", expires_at: new Date(Date.now() + 3600_000).toISOString() }
     const services: Record<string, any> = {
     // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
-    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
+    [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [APP_ACCESS_MODULE]: {
         listAppIdentities: async () => [{ id: "ident_1", user_id: "u_leaving" }],
         updateAppIdentities: async (u: any) => u,
@@ -292,7 +292,7 @@ describe("disconnecting one AI connection by a QA session (revokeConnection)", (
     const revoked: string[] = []
     const services: Record<string, any> = {
     // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
-    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
+    [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [TENANT_MODULE]: {
         listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
         listTenantMembers: async () => [{ id: `m_${cl.id}`, tenant_id: tenantId, actor_type: "api_client", actor_id: cl.id }],

@@ -1,0 +1,20 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { FouladError } from "./errors"
+
+/**
+ * The account-deletion marker is `sedra_deleted_at` in the user's metadata, written FIRST by deleteMyAccount (profile.ts), in the same
+ * transaction as the deletion audit row. From then on every way back into the account refuses: app requests (appActor), refresh,
+ * new sessions, invitation acceptance and administrator seating. Read with plain SQL (one indexed lookup), never through the
+ * module service, so a stale cache can never hide it.
+ */
+export async function isAccountDeleted(container: any, userId: string): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(`select 1 from "user" where id = ? and deleted_at is null and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at') limit 1`, [userId])
+  return rows.length > 0
+}
+
+export const accountDeletedError = () => new FouladError("unauthenticated", "This account has been deleted", { reason: "account_deleted" })
+
+export async function assertAccountActive(container: any, userId: string) {
+  if (await isAccountDeleted(container, userId)) throw accountDeletedError()
+}

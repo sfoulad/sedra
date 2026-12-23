@@ -23,6 +23,9 @@ medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME || undefined,
   env: {},
   testSuite: ({ api, getContainer }) => {
+    // The randomised loops below are probabilistic smoke tests: the race windows are tight, and with the lock removed from some paths
+    // (set_role, the invitation demotion) they still pass on most runs (review of #440, N6). They are NOT the guard for the lock. The guard
+    // is the deterministic group "every path takes the per-business lock", which holds the lock and asserts each writer waits for it.
     describe("account deletion vs owner demotion and removal", () => {
       const run = `${Date.now().toString(36)}${crypto.randomBytes(2).toString("hex")}`
       const N = Number(process.env.SEDRA_RACE_ITERATIONS || 10)
@@ -48,7 +51,7 @@ medusaIntegrationTestRunner({
       const status = async (p: Promise<any>) => p.then(() => "ok", (e: any) => `${e.status ?? "err"}:${e.details?.reason ?? e.message}`)
       const del = async (userId: string) => {
         const s: any = await issueSession(getContainer(), userId, "email", "iPhone")
-        const { actor, sessionId } = await appActor(getContainer(), `Bearer ${s.access_token}`)
+        const { actor, sessionId } = await appActor(getContainer(), `Bearer ${s.access_token}`, { allowDeleted: true })
         return deleteMyAccount(getContainer(), actor as any, sessionId, "DELETE")
       }
       const actorOf = (id: string, vendor?: string | null) => ({ type: "user" as const, id, scopes: "*" as const, platformAdmin: false, memberships: { [tid]: "owner" as const }, ...(vendor ? { vendorScopes: { [tid]: vendor } } : {}) })
@@ -180,7 +183,7 @@ medusaIntegrationTestRunner({
         const other = (await tenants().createTenants({ handle: `race2${run}${++seq}`, name: "Race Other" })).id as string
         await tenants().createTenantMembers({ tenant_id: other, actor_type: "user", actor_id: p.a, role: "owner" })
         const s: any = await issueSession(getContainer(), p.a, "email", "iPhone")
-        const { actor, sessionId } = await appActor(getContainer(), `Bearer ${s.access_token}`)
+        const { actor, sessionId } = await appActor(getContainer(), `Bearer ${s.access_token}`, { allowDeleted: true })
         const svc = tenants()
         const real = svc.listTenantMembers.bind(svc)
         let hidden = false

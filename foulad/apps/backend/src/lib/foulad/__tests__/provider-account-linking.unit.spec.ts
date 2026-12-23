@@ -41,6 +41,9 @@ import { POST as customerIdToken } from "../../../api/foulad/customer/auth/id-to
 import { POST as customerAddMethod } from "../../../api/foulad/customer/account/sign-in-methods/route"
 import { POST as unlinkRoute } from "../../../api/foulad/app/me/identities/[provider]/unlink/route"
 import { adminInviteEmailGuard } from "../admin-invite-guard"
+
+// These fixtures have no database: the deletion marker lookup (real SQL, covered by the real-PostgreSQL account-deletion specs) is stubbed to "not deleted".
+jest.mock("../account-deleted", () => ({ isAccountDeleted: async () => false, assertAccountActive: async () => undefined }))
 // Legacy (opt-out) path: sign-in-first is the code default now (owner 2026-12-05), so these tests pin SEDRA_CUSTOMER_AUTH_V2=0.
 process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
@@ -109,7 +112,7 @@ function world(opts: { users?: any[]; identities?: any[]; admins?: string[]; cus
   const container = {
     resolve: (k: string) => ({
       [APP_ACCESS_MODULE]: access, [TENANT_MODULE]: tenants, [Modules.USER]: userSvc, [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { auditLogs.push(r); return r }, listAuditLogs: async (f: any) => auditLogs.filter((a) => match(a, f)) },
-      [Modules.AUTH]: auth, [Modules.CUSTOMER]: customerSvc, [ContainerRegistrationKeys.CONFIG_MODULE]: config, [ContainerRegistrationKeys.PG_CONNECTION]: { raw },
+      [Modules.AUTH]: auth, [Modules.CUSTOMER]: customerSvc, [ContainerRegistrationKeys.CONFIG_MODULE]: config, [ContainerRegistrationKeys.PG_CONNECTION]: { raw, transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [Modules.ORDER]: { updateOrders }, logger: console,
     } as any)[k],
   }

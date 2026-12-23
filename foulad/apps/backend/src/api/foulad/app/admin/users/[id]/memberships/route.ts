@@ -1,4 +1,5 @@
 import { isOnlyOwnerOfKind, withTenantOwnerLock } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { assertAccountActive } from "../../../../../../../lib/foulad/account-deleted"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -28,6 +29,8 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   const svc = s.resolve(TENANT_MODULE)
   // The last-owner check and the change run under the per-business owner lock (tenant-owner-lock.ts); the seat is read inside it.
   const { existing, previousRole, result } = await withTenantOwnerLock(req.scope, [t.id], async () => {
+    // A person whose account is being deleted cannot be seated (the marker is checked under the person's account lock).
+    if (!b.remove) await assertAccountActive(req.scope, user.id)
     const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
     const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
     if (losingOwner && (await isOnlyOwnerOfKind(svc, existing))) throw new FouladError("conflict", "A business must keep at least one owner")
@@ -48,7 +51,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
       result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
     }
     return { existing, previousRole, result }
-  })
+  }, { userIds: [user.id] })
   if (existing && losesAuthorizerRight(previousRole, { removed: !!b.remove, role: b.role })) {
     // AI connections this person authorized for the business stop with their owner access.
     await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed", ctx!.actor)

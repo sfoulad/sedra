@@ -10,11 +10,12 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { ONBOARDING_MODULE } from "../../modules/onboarding"
 import { HELPDESK_MODULE } from "../../modules/helpdesk"
 import { WEBSITE_MODULE } from "../../modules/website"
+import { isAccountDeleted } from "./account-deleted"
 import { withTenantOwnerLock } from "./tenant-owner-lock"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
 import { ingestImage } from "./media-library"
-import { audit } from "./admin-audit"
+import { audit, auditInTransaction } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
 import { emailProven, restrictedTestCredential } from "./app-auth"
@@ -362,15 +363,21 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
   const tenants = c.resolve(TENANT_MODULE)
-  const first = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
-  // Early answer (before any proof is asked for); the check under the lock below is the authoritative one.
-  const early = await soleOwnerSeats(tenants, actor.id, first)
-  if (early.tenantIds.length) throw soleOwnerError(early)
-  await requireRecentAuth(c, actor, sessionId, reauth)
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const access = c.resolve(APP_ACCESS_MODULE)
-  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
+  // A retry of a deletion that already started (the marker below exists) skips the refusals and the recent-sign-in proof: they were
+  // answered by the first call, and the ways to sign in may already be gone, so a retry after 10 minutes must still complete.
+  const resuming = await isAccountDeleted(c, actor.id)
+  const first = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  if (!resuming) {
+    // Early answer (before any proof is asked for); the check under the lock below is the authoritative one.
+    const early = await soleOwnerSeats(tenants, actor.id, first)
+    if (early.tenantIds.length) throw soleOwnerError(early)
+    await requireRecentAuth(c, actor, sessionId, reauth)
+  }
   // The lock keys are taken from the memberships read so far; the memberships are read AGAIN inside the lock. If one was added in
   // between (its business is not locked), nothing is changed, the lock is released and the whole step repeats with the wider key set.
+  // The person's own account lock is part of the same acquisition: it serialises the marker with every writer that would seat or sign in the person.
   let locked: string[] = Array.from(new Set<string>(first.map((m: any) => m.tenant_id as string)))
   let mine: any[] | null = null
   for (let attempt = 0; attempt < 4 && !mine; attempt++) {
@@ -379,36 +386,47 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
       const now = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
       const extra = now.map((m: any) => m.tenant_id as string).filter((t: string) => !keys.includes(t))
       if (extra.length) return { widen: [...new Set<string>(extra)] as string[] }
-      const sole = await soleOwnerSeats(tenants, actor.id, now)
-      if (sole.tenantIds.length) throw soleOwnerError(sole)
-      // Only the owner re-check and the membership removal run under the lock: no notification or other network call (a hung push
-      // would hold the lock, a connection and a holder slot shared with the refund lock).
+      // Marker FIRST (same SQL transaction as the audit row, so neither can exist without the other): from here on the account is
+      // refused everywhere (account-deleted.ts). Only the call that writes the marker writes the audit row; a repeat or a parallel
+      // call finds the marker and only resumes the erasure.
+      if (!(await isAccountDeleted(c, actor.id))) {
+        const sole = await soleOwnerSeats(tenants, actor.id, now)
+        if (sole.tenantIds.length) throw soleOwnerError(sole)
+        await pg.transaction(async (trx: any) => {
+          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text), updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), actor.id])
+          if (!upd.rows.length) throw new FouladError("not_found", "Account not found")
+          await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: now.length })
+        })
+      }
+      // Only the owner re-check, the marker and the membership removal run under the lock: no notification or other network call (a hung
+      // push would hold the lock, a connection and a holder slot shared with the refund lock).
       if (now.length) await tenants.deleteTenantMembers(now.map((m: any) => m.id))
       return { done: now }
-    })
+    }, { userIds: [actor.id] })
     if (out.done) mine = out.done
     else locked = [...locked, ...(out.widen ?? [])]
   }
   if (!mine) throw new FouladError("conflict", "Your memberships keep changing. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
+  // Read AFTER the marker: metadata is read fresh, so a key written before the marker is cleaned too.
+  const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
   // Resumable order: everything that needs the person's own data (identities, email, avatar) runs while the session still works, and
   // the steps that end the person's ability to sign in (identities, sessions) run LAST. A failure in any earlier step answers an
-  // error and the same session can simply call again: every step is idempotent and the work already done is not repeated.
-  // AI connections this person authorized stop with the account (best effort, after the lock; notifies the remaining owners).
-  const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
-  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+  // error and the same session can simply call again (the marker lets it skip the recent-sign-in proof); the steps are written to
+  // be repeated safely.
+  // AI connections this person authorized or created stop with the account, found from the connection records (not from the
+  // memberships, which a retry no longer has). Strict: a failure stops the deletion with a retryable error and the retry runs it again.
+  const { revokeConnectionsOfDeletedUser } = require("./ai-connections")
+  try {
+    await revokeConnectionsOfDeletedUser(c, actor.id, actor)
+  } catch (e: any) {
+    throw new FouladError("conflict", "Your AI connections could not be disconnected yet. Try again", { reason: "ai_connection_revoke_failed", retryable: true })
+  }
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
   const removed = await erasePersonalRecords(c, actor.id, emails)
   // The avatar object lives in public storage: a failed delete stops the deletion here (retry), it is never swallowed.
   await dropObjectStrict(u.avatar_url)
-  // The user row keeps its id (audit history) but no personal field: pseudonymous email, no names, no avatar, metadata only from the allow-list.
-  const metadata: Record<string, any> = { sedra_deleted_at: new Date().toISOString() }
-  // Medusa MERGES metadata into the stored object (utils mergeMetadata): a key is removed only by sending the empty string.
-  for (const k of Object.keys(u.metadata ?? {})) if (!KEEP_USER_METADATA.has(k)) metadata[k] = ""
-  if (!u.metadata?.sedra_deleted_at) metadata.sedra_deleted_at = new Date().toISOString()
-  else delete metadata.sedra_deleted_at
-  const pseudonym = String(u.email).endsWith("@users.sedra.invalid") ? u.email : `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`
-  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: pseudonym, first_name: null, last_name: null, avatar_url: null, metadata }] } as any })
+  await scrubUserRow(c, actor.id)
   // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
   await disablePushForUser(c, actor.id)
   await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out")
@@ -419,7 +437,6 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     if (!gone) break
   }
   // Last: the ways to sign in. Medusa's own sign-in identities of this user (admin email and password) carry the email as provider identity.
-  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const { rows: authRows } = await pg.raw(`select id from auth_identity where deleted_at is null and app_metadata->>'user_id' = ?`, [actor.id])
   if (authRows.length) await c.resolve(Modules.AUTH).deleteAuthIdentities(authRows.map((r: any) => r.id))
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
@@ -427,8 +444,27 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   const sessions = await allRows((f, o) => access.listAppSessions(f, o), { user_id: actor.id })
   const open = sessions.filter((s: any) => !s.revoked_at)
   if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, device_name: null, ...(s.revoked_at ? {} : { revoked_at: new Date() }) })))
-  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: open.length, ...removed })
+  // Final sweep, after the sessions ended: a request that was already past the marker check when the marker was written cannot leave a seat or personal field behind.
+  const late = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  if (late.length) await tenants.deleteTenantMembers(late.map((m: any) => m.id))
+  await scrubUserRow(c, actor.id)
   return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: open.length }
+}
+
+/**
+ * The user row keeps its id (audit history) but no personal field: pseudonymous email, no names, no avatar, metadata only from the
+ * allow-list (the marker is kept). Reads the row fresh and writes only when something personal is left, so it can run again as a sweep.
+ */
+async function scrubUserRow(c: C, userId: string) {
+  const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  if (!u) return
+  const metadata: Record<string, any> = {}
+  // Medusa MERGES metadata into the stored object (utils mergeMetadata): a key is removed only by sending the empty string.
+  for (const [k, v] of Object.entries(u.metadata ?? {})) if (!KEEP_USER_METADATA.has(k) && v !== "") metadata[k] = ""
+  const pseudonymous = String(u.email).endsWith("@users.sedra.invalid")
+  if (pseudonymous && !u.first_name && !u.last_name && !u.avatar_url && !Object.keys(metadata).length) return
+  const pseudonym = pseudonymous ? u.email : `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: userId, email: pseudonym, first_name: null, last_name: null, avatar_url: null, metadata }] } as any })
 }
 
 /**

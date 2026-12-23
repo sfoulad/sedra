@@ -63,7 +63,7 @@ medusaIntegrationTestRunner({
       // ... and straight through the same function the route calls (actor resolved from the token like the route does).
       const del = async (token: string) => {
         try {
-          const { actor, sessionId } = await appActor(getContainer(), `Bearer ${token}`)
+          const { actor, sessionId } = await appActor(getContainer(), `Bearer ${token}`, { allowDeleted: true })
           return { status: 200, reason: undefined as string | undefined, data: { data: await deleteMyAccount(getContainer(), actor as any, sessionId, "DELETE") } as any }
         } catch (e: any) {
           return { status: e.status as number, reason: e.details?.reason as string | undefined, data: { error: { details: e.details } } as any }

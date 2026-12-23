@@ -17,8 +17,12 @@ import { withRefundLock } from "./refund-lock"
  */
 export const tenantOwnersKey = (tenantId: string) => `sedra:tenant-owners:${tenantId}`
 
-export async function withTenantOwnerLock<T>(container: any, tenantIds: string[], fn: () => Promise<T>): Promise<T> {
-  const keys = [...new Set(tenantIds.filter(Boolean))].sort().map(tenantOwnersKey)
+/** Per-person lock: serialises account deletion with every writer that would seat or sign in that person (account-deleted.ts). */
+export const accountKey = (userId: string) => `sedra:account:${userId}`
+
+/** `opts.userIds` adds per-person account locks to the SAME single sorted acquisition (no second lock call, so no ordering deadlock). */
+export async function withTenantOwnerLock<T>(container: any, tenantIds: string[], fn: () => Promise<T>, opts: { userIds?: string[] } = {}): Promise<T> {
+  const keys = [...new Set([...tenantIds.filter(Boolean).map(tenantOwnersKey), ...(opts.userIds ?? []).filter(Boolean).map(accountKey)])].sort()
   if (!keys.length) return fn()
   let started = false
   try {
