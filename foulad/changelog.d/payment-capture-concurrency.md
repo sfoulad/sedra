@@ -1,0 +1,3 @@
+payments: a payment is captured once, however many requests, entry points and retries reach it
+
+- Core: every capture (offline record, device dispense, booking deposit, Medusa admin capture, payment webhook) goes through one guard under the canonical order and per-payment locks. A durable `foulad_payment_capture_attempt` row is written before the provider is asked; an unclear outcome is `uncertain` and is reconciled by a read-only provider inquiry (never a blind retry) before any further capture. A 10-minute sweep reconciles captures left open by a crash, with an audit entry for any a person must review. Event ids, payload shapes and flags are unchanged. Live gateways are never contacted. Contract: docs/payments.md, docs/contracts/order-credit-lock.md.

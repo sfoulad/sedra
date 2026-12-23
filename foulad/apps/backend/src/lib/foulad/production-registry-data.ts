@@ -260,6 +260,7 @@ export const JOB_GATES: Record<string, string> = {
   "sedra-expire-pending-ai-connections": "Always runs.",
   "sedra-living-office": "Kill switch SEDRA_DISABLE_LIVING_OFFICE; per-business activation.",
   "sedra-living-workforce": "Kill switch SEDRA_DISABLE_LIVING_WORKFORCE; each skill runs only after a manager enables it.",
+  "sedra-payment-capture-reconcile": "Always runs; reconciles only captures left open after a failure, never contacts a live gateway, never retries blindly.",
   "sedra-qa-isolation-monitor": "Always runs.",
   "sedra-verification-expiry": "Always runs.",
   "sedra-website-scheduled-publish": "Always runs; per-business scheduled publishes.",

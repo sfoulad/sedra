@@ -25,8 +25,8 @@ instance shares the database), released at commit or rollback (a crashed holder 
 dedicated connection and one holder slot per call, a 4 s bounded wait that ends in the retryable 409 `refund_in_progress` (nothing was
 changed), at most `DB_POOL_MAX - 3` holders per process. The tenant id is in the key and the key is built in one function.
 
-Lock order (fixed, so there is no deadlock): the order keys sorted by string, then the extra keys (`sedra:refund:<payment id>`, booking keys)
-in the order given, all in ONE call on one connection. Reservation refunds (booking keys only) never take an order key. A call made while
+Lock order (fixed, so there is no deadlock): the order keys sorted by string, then the extra keys (`sedra:refund:<payment id>`, booking keys,
+then the payment capture key `sedra:payment-capture:<tenant id>:<payment id>`) in the order given, all in ONE call on one connection. Reservation refunds (booking keys only) never take an order key. A call made while
 the same async chain already holds a key joins it (no second connection waiting for the first). With a knex transaction as first argument
 the keys are taken on that transaction (used by the release of held events).
 
@@ -103,3 +103,24 @@ Wrap with `withOrderCreditLock(c, tenantId, orderId, fn)` (inside the lock, re-r
   its reads on that transaction. Any other caller of `priorCredits` that decides and then writes needs the lock around both.
 - Any new emitter or capability that credits an order (a standalone credit note, a return receipt writer, a chargeback credit) calls the
   helper with the order's owning tenant id and puts its payment key in `extraKeys`.
+
+## Payment capture lock and the full lock order (2026-12-23)
+
+Every capture of a payment (docs/payments.md, "Capture") runs inside `sedra:payment-capture:<tenant id>:<payment id>` (`withPaymentCaptureLock`
+in `payment-capture-guard.ts`, built on `withOrderCreditLock` with the capture key as an extra key). The whole order of acquisition, for every
+Sedra path, is:
+
+1. order credit keys of the order(s), sorted by string (`sedra:order-credit:<tenant>:<order>`);
+2. booking and per-payment refund keys, in the order given (`sedra:refund:booking:<booking>`, `sedra:refund:<payment>`);
+3. the payment capture key;
+4. (no advisory lock) ERP outbox row writes: the subscribers run after the capture committed, and `enqueueErpEvent` relies on the unique
+   `event_id`.
+
+Rules that keep it cycle-free: a call takes all keys it needs in one call, in this order; nothing takes a key of an earlier step while it holds a
+later one (the capture guard never takes an order key inside the capture key; the entry points that know the order take the order key FIRST:
+`recordPayment` for an order, `confirmDispensed`, `confirmHold` takes the booking keys first); a nested call joins the keys its async chain
+already holds. A capture and a refund of one payment use different keys (`capture` vs `refund`) and never hold both, so they do not exclude
+each other; both take the order key first when they know the order, so a capture, a refund, a return, a cancellation and a held-event release of
+one order are serialised by the order key. The wait is bounded (4 s, retryable 409 `refund_in_progress`, nothing changed) and holders are limited to
+`DB_POOL_MAX - 3` per process, so a wait never starves the workflows it waits for. Proof: `integration-tests/http/payment-capture-concurrency.spec.ts`
+("lock order") runs captures beside refunds, a cancellation event and further records on one order in both orders and asserts no Postgres deadlock.

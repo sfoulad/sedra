@@ -156,6 +156,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | `sedra-expire-pending-ai-connections` | `*/5 * * * *` | Always runs. |
 | `sedra-living-office` | `*/5 * * * *` | Kill switch SEDRA_DISABLE_LIVING_OFFICE; per-business activation. |
 | `sedra-living-workforce` | `*/5 * * * *` | Kill switch SEDRA_DISABLE_LIVING_WORKFORCE; each skill runs only after a manager enables it. |
+| `sedra-payment-capture-reconcile` | `*/10 * * * *` | Always runs; reconciles only captures left open after a failure, never contacts a live gateway, never retries blindly. |
 | `sedra-qa-isolation-monitor` | `17 2 * * *` | Always runs. |
 | `sedra-verification-expiry` | `0 3 * * *` | Always runs. |
 | `sedra-website-scheduled-publish` | `* * * * *` | Always runs; per-business scheduled publishes. |
