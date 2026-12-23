@@ -9,7 +9,8 @@ import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, 
 import { findOrderIds } from "../order-queries"
 import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
-import { getSite, publicSite } from "../website"
+import { getSite, publicSite, servingContext } from "../website"
+import { domainSummary } from "../domain-status"
 import { availabilityView } from "../website-availability"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
@@ -118,7 +119,18 @@ export async function websiteStatus(c: any, tenantId: string) {
     url: await websiteUrl(c, tenantId).catch(() => null), mode: pub?.mode ?? null,
     // Additive (website.unpublish): live | unpublished (taken offline; the version is kept) | never_published.
     ...availabilityView(site),
+    // Additive: custom domain status for Website Studio. serving means the website is really served through the domain
+    // (a verified domain on an unpublished or offline website is ready_not_serving). Never throws: a failed read is null.
+    custom_domains: await customDomainStatus(c, tenantId, site),
   }
+}
+
+async function customDomainStatus(c: any, tenantId: string, site: any) {
+  try {
+    const rows = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, kind: "custom", status: { $ne: "removed" } }, { take: 50 })
+    const ctx = await servingContext(c, tenantId)
+    return domainSummary(rows, { ...ctx, published: !!site.published, offline: !!site.unpublished_at })
+  } catch { return null }
 }
 
 defineCapability({
