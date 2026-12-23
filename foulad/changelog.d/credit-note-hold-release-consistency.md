@@ -1,0 +1,3 @@
+erp: credit-note hold release guard in the writing statement, bounded share-lock wait
+
+- Follow-up to #434 (all activation flags stay off, release still behind the allowlist, the previewed digest and approval): the guarded UPDATE that releases an `erp_credit_note_open` hold now carries the assessment as a database predicate, so a related refund inserted by a writer that holds no lock after the final re-check voids the release (`release_set_changed`) instead of being missed; the FOR SHARE read of the related refunds waits at most the order-lock wait and answers the retryable `refund_in_progress` on a timeout or deadlock. No contract, event id, payload or schema change.
