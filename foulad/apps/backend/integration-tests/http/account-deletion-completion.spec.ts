@@ -8,7 +8,6 @@ import { createUserSeat } from "../../src/lib/foulad/tenant-owner-lock"
 import { adminActor } from "../../src/api/admin/foulad/_helpers"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { TENANT_MODULE } from "../../src/modules/tenant"
-import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { mkUser, row, seedPerson } from "./fixtures/deletion-seed"
 
 jest.setTimeout(900 * 1000)
@@ -26,6 +25,10 @@ medusaIntegrationTestRunner({
     describe("account deletion completion (M1 to M3, L1 to L3)", () => {
       const run = `${Date.now().toString(36)}${crypto.randomBytes(2).toString("hex")}`
       let seq = 0
+      // The job is OFF unless opted in (owner decision on #440): this suite opts in and restores the variable.
+      const prevJobEnv = process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED
+      beforeAll(() => { process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED = "1" })
+      afterAll(() => { if (prevJobEnv === undefined) delete process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED; else process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED = prevJobEnv })
       const c = () => getContainer() as any
       const tenants = () => c().resolve(TENANT_MODULE) as any
       const outcome = (p: Promise<any>) => p.then(() => "ok", (e: any) => `${e.status ?? "err"}:${e.details?.reason ?? e.message}`)
@@ -111,7 +114,8 @@ medusaIntegrationTestRunner({
           await tenants().createPlatformAdmins({ user_id: admin })
           const token = ((await issueSession(c(), admin, "email", "iPhone")) as any).access_token
           const r = await api.post(`/sedra/app/admin/users/${w.p.u}/memberships`, { tenant: w.handle, role: "manager" }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
-          expect(r.status).toBe(401)
+          // 409, not 401: the administrator's own session is fine, the target person's account is gone.
+          expect(r.status).toBe(409)
           expect(JSON.stringify(r.data)).toContain("account_deleted")
           expect(await seatsOf(w.p.u)).toHaveLength(0)
         })
@@ -147,9 +151,10 @@ medusaIntegrationTestRunner({
           await crashAfterMarker(a)
           await crashAfterMarker(b)
           const first = await completeAccountDeletions(c(), { graceMs: 0, limit: 1 })
-          expect(first.found).toBe(1)
+          expect(first.due).toBeGreaterThanOrEqual(2)
+          expect(first.completed + first.failed).toBe(1)
           const second = await completeAccountDeletions(c(), { graceMs: 0, limit: 5 })
-          expect(second.found).toBeGreaterThanOrEqual(1)
+          expect(second.completed).toBeGreaterThanOrEqual(1)
           expect((await completeAccountDeletions(c(), { graceMs: 0 })).found).toBe(0)
         })
       })
@@ -168,19 +173,22 @@ medusaIntegrationTestRunner({
         it("the audit row is written before the connection is revoked, once per deletion, and the owner notice is sent after", async () => {
           const w = await world()
           const ai = await mkAi(w.tid, w.p.u)
-          const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+          // At every revocation attempt, record whether the audit row already exists (the row is written by SQL in its own transaction).
           const order: string[] = []
-          const realAudit = gov.createAuditLogs.bind(gov)
           const realUpdate = tenants().updateApiClients.bind(tenants())
-          const a = jest.spyOn(gov, "createAuditLogs").mockImplementation(async (...x: any[]) => { if (JSON.stringify(x[0]).includes("revoke_on_access_change")) order.push("audit"); return realAudit(...x) })
           let failOnce = true
-          const u = jest.spyOn(tenants(), "updateApiClients").mockImplementation(async (...x: any[]) => { order.push("revoke"); if (failOnce) { failOnce = false; throw new Error("injected failure") } return realUpdate(...x) })
+          const u = jest.spyOn(tenants(), "updateApiClients").mockImplementation(async (...x: any[]) => {
+            const have = (await row(c(), `select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ?`, [w.tid])).length
+            order.push(have ? "revoke-after-audit" : "revoke-before-audit")
+            if (failOnce) { failOnce = false; throw new Error("injected failure") }
+            return realUpdate(...x)
+          })
           try {
             expect(await outcome(callDelete(w.p.session.access))).toBe("409:ai_connection_revoke_failed")
             expect(await outcome(callDelete(w.p.session.access))).toBe("ok")
-          } finally { a.mockRestore(); u.mockRestore() }
-          expect(order[0]).toBe("audit")
-          expect(order.indexOf("revoke")).toBeGreaterThan(order.indexOf("audit"))
+          } finally { u.mockRestore() }
+          expect(order.length).toBeGreaterThanOrEqual(2)
+          expect(order.every((x) => x === "revoke-after-audit")).toBe(true)
           expect(await status(ai)).toBe("revoked")
           expect(await row(c(), `select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ?`, [w.tid])).toHaveLength(1)
           await new Promise((r) => setTimeout(r, 500))

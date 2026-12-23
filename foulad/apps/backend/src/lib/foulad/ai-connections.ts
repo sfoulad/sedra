@@ -1,7 +1,7 @@
 import crypto from "crypto"
 import { assertNotPermanentQa, isPermanentQaBusiness, PERMANENT_QA_REASON } from "./onboarding/qa-permanent"
 import { qaSessionMayRevoke } from "./onboarding/qa-suite-identity"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
@@ -211,14 +211,22 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     // plan (a retry of the same plan does not write it again), and the owner notice is sent AFTER the revocation without waiting for
     // it: a slow push can never delay the revocation or the deletion. The default order (revoke, then record) is unchanged.
     if (!strict) await apply()
-    const seen = strict ? (await pg.raw(`select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ? and input_redacted->>'user_id' = ? and result_summary = ?::jsonb limit 1`, [tenantId, userId, JSON.stringify(out)])).rows.length > 0 : false
-    if (!seen) {
-      const writeAudit = c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 })
-      if (strict) await writeAudit; else await writeAudit.catch(() => undefined)
-    }
+    // One writer per (business, person, plan): the check and the insert run in one transaction under an advisory lock, so two finishers
+    // racing on the same connections write one audit row and send one notice. Each claim is an audit row (the notice claim records that the notice was sent).
+    const claim = async (capability: string, summary: any) => pg.transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:ai-revoke:${capability}:${tenantId}:${userId}`])
+      const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = ? and tenant_id = ? and input_redacted->>'user_id' = ? and result_summary = ?::jsonb limit 1`, [capability, tenantId, userId, JSON.stringify(summary)])).rows.length > 0
+      if (seen) return false
+      await trx.raw(
+        `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, duration_ms, created_at, updated_at) values (?, 'system', 'sedra', ?, ?, 'sensitive', 'success', 'system', ?::jsonb, ?::jsonb, 0, now(), now())`,
+        [generateEntityId(undefined, "aud"), tenantId, capability, JSON.stringify({ user_id: userId, reason }), JSON.stringify(summary)])
+      return true
+    })
+    if (strict) await claim("ai.connections.revoke_on_access_change", out)
+    else await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 }).catch(() => undefined)
     if (strict) await apply()
-    {
-      // Sent once per successful revocation (the connections are no longer active afterwards, so a retry finds nothing to notify about).
+    // Sent once per plan, after the revocation, without waiting for the push (strict); the default path keeps its order and waits.
+    if (!strict || await claim("ai.connections.revoke_notice", out).catch(() => false)) {
       const owners = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 20 })
       const { notifyUsers } = require("./push")
       const notice = notifyUsers(c, owners.map((o: any) => o.actor_id).filter((id: string) => id !== userId), {

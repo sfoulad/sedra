@@ -1,0 +1,74 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { MAX_ATTEMPTS } from "./complete-account-deletions"
+
+/**
+ * READ-ONLY inspection of account deletions (src/scripts/account-deletion-inspect.ts). Everything runs in one transaction that the
+ * database itself makes read-only (`set transaction read only`): no write is possible, none is attempted, no provider is called.
+ * The result holds aggregate counts and opaque ids only (user ids), never an email, name, phone or any message text.
+ */
+export type AccountDeletionReport = {
+  marked: number
+  malformed_markers: number
+  older_than_grace: number
+  eligible_now: number
+  backed_off: number
+  attempts_exhausted: number
+  unfinished: { total: number; memberships_left: number; sessions_live: number; ai_connections_live: number; sign_in_methods_left: number; push_tokens_left: number; personal_fields_left: number }
+  skipped_by_sole_owner_guard: number
+  opaque_ids: { malformed: string[]; sole_owner: string[]; exhausted: string[] }
+  grace_ms: number
+  job_enabled: boolean
+}
+
+const MARKED = `jsonb_exists(coalesce(u.metadata, '{}'::jsonb), 'sedra_deleted_at')`
+
+export async function inspectAccountDeletions(container: any, opts: { graceMs?: number; now?: Date; jobEnabled?: boolean } = {}): Promise<AccountDeletionReport> {
+  const graceMs = opts.graceMs ?? 10 * 60_000
+  const now = (opts.now ?? new Date()).getTime()
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const rows: any[] = await pg.transaction(async (trx: any) => {
+    await trx.raw("set transaction read only")
+    return (await trx.raw(`select u.id, u.metadata->>'sedra_deleted_at' as marked_at, u.metadata->'sedra_deletion_job' as job,
+        exists (select 1 from foulad_tenant_member m where m.actor_type = 'user' and m.actor_id = u.id and m.deleted_at is null) as memberships_left,
+        exists (select 1 from foulad_app_session s where s.user_id = u.id and s.revoked_at is null and s.deleted_at is null) as sessions_live,
+        (coalesce(u.metadata->>'sedra_deleted_qa', 'false') <> 'true' and exists (select 1 from foulad_api_client a where a.deleted_at is null and a.kind = 'ai_assistant' and a.status = 'active' and (a.created_by = u.id or a.scopes->'connected'->>'authorized_by' = u.id))) as ai_live,
+        exists (select 1 from foulad_app_identity i where i.user_id = u.id and i.deleted_at is null) as identities_left,
+        exists (select 1 from foulad_push_device d where d.user_id = u.id and d.deleted_at is null) as push_left,
+        (u.email not like '%@users.sedra.invalid' or u.first_name is not null or u.last_name is not null or u.avatar_url is not null
+          or exists (select 1 from jsonb_object_keys(coalesce(u.metadata, '{}'::jsonb)) k where k not in ('sedra_deleted_at', 'sedra_deleted_qa', 'sedra_qa_identity', 'sedra_deletion_job'))) as personal_left,
+        exists (select 1 from foulad_tenant_member m where m.actor_type = 'user' and m.actor_id = u.id and m.role = 'owner' and m.deleted_at is null
+          and not exists (select 1 from foulad_tenant_member o join "user" ou on ou.id = o.actor_id
+            where o.tenant_id = m.tenant_id and o.actor_type = 'user' and o.role = 'owner' and o.id <> m.id and o.deleted_at is null
+              and coalesce(o.vendor_id, '') = coalesce(m.vendor_id, '') and not jsonb_exists(coalesce(ou.metadata, '{}'::jsonb), 'sedra_deleted_at'))) as sole_owner
+      from "user" u where u.deleted_at is null and ${MARKED} order by u.id`)).rows
+  })
+  const r: AccountDeletionReport = {
+    marked: rows.length, malformed_markers: 0, older_than_grace: 0, eligible_now: 0, backed_off: 0, attempts_exhausted: 0,
+    unfinished: { total: 0, memberships_left: 0, sessions_live: 0, ai_connections_live: 0, sign_in_methods_left: 0, push_tokens_left: 0, personal_fields_left: 0 },
+    skipped_by_sole_owner_guard: 0, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
+  }
+  const cap = (list: string[], id: string) => { if (list.length < 100) list.push(id) }
+  for (const x of rows) {
+    const unfinished = x.memberships_left || x.sessions_live || x.ai_live || x.identities_left || x.push_left || x.personal_left
+    if (unfinished) r.unfinished.total++
+    if (x.memberships_left) r.unfinished.memberships_left++
+    if (x.sessions_live) r.unfinished.sessions_live++
+    if (x.ai_live) r.unfinished.ai_connections_live++
+    if (x.identities_left) r.unfinished.sign_in_methods_left++
+    if (x.push_left) r.unfinished.push_tokens_left++
+    if (x.personal_left) r.unfinished.personal_fields_left++
+    const marked = Date.parse(String(x.marked_at))
+    if (!Number.isFinite(marked)) { r.malformed_markers++; cap(r.opaque_ids.malformed, x.id); continue }
+    if (!unfinished) continue
+    if (x.sole_owner && x.memberships_left) { r.skipped_by_sole_owner_guard++; cap(r.opaque_ids.sole_owner, x.id) }
+    if (now - marked < graceMs) continue
+    r.older_than_grace++
+    const attempts = Number(x.job?.attempts ?? 0)
+    const next = Date.parse(String(x.job?.next_at ?? ""))
+    if (attempts >= MAX_ATTEMPTS) { r.attempts_exhausted++; cap(r.opaque_ids.exhausted, x.id); continue }
+    if (Number.isFinite(next) && next > now) { r.backed_off++; continue }
+    if (x.sole_owner && x.memberships_left) continue
+    r.eligible_now++
+  }
+  return r
+}

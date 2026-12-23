@@ -1,5 +1,5 @@
 import { isOnlyOwnerOfKind, withTenantOwnerLock } from "../../../../../../../lib/foulad/tenant-owner-lock"
-import { assertAccountActive } from "../../../../../../../lib/foulad/account-deleted"
+import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -30,7 +30,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   // The last-owner check and the change run under the per-business owner lock (tenant-owner-lock.ts); the seat is read inside it.
   const { existing, previousRole, result } = await withTenantOwnerLock(req.scope, [t.id], async () => {
     // A person whose account is being deleted cannot be seated (the marker is checked under the person's account lock).
-    if (!b.remove) await assertAccountActive(req.scope, user.id)
+    if (!b.remove && (await isAccountDeleted(req.scope, user.id))) throw new FouladError("conflict", "This person's account has been deleted", { reason: "account_deleted" })
     const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
     const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
     if (losingOwner && (await isOnlyOwnerOfKind(svc, existing, req.scope))) throw new FouladError("conflict", "A business must keep at least one owner")

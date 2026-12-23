@@ -1,4 +1,5 @@
 import { createUserSeat } from "../tenant-owner-lock"
+import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
 import { userEmailProven } from "../app-auth"
 import { z } from "zod"
@@ -300,6 +301,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
 
   const el = await eligibility(c, actor, { retryOf: app.id })
   if (!el.eligible) throw new FouladError("forbidden", "You cannot create a business yet", { reason: el.reasons[0], reasons: el.reasons, eligibility: el })
+  // Refused BEFORE anything is created: a business must never be left without an owner because the account was deleted meanwhile.
+  await assertAccountActive(c, actor.id)
   const policy = await getPolicy(c)
   const d: DraftDataT = app.data ?? {}
   const missing = [!d.business?.name && "business.name", !d.business?.country && "business.country", !d.business?.activities?.length && "business.activities", !d.personal?.first_name && "personal.first_name"].filter(Boolean)

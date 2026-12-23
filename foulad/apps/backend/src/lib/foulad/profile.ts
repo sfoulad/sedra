@@ -322,7 +322,7 @@ export async function exportMyData(c: C, actor: Actor) {
 }
 
 /** Owner seats of `mine` that are the only seat of their kind: business owners (vendor_id null) and, per vendor, that vendor's owners. */
-async function soleOwnerSeats(c: C, tenants: any, userId: string, mine: any[]) {
+export async function soleOwnerSeats(c: C, tenants: any, userId: string, mine: any[]) {
   const tenantIds: string[] = []
   const vendorIds: string[] = []
   for (const m of mine.filter((x: any) => x.role === "owner")) {
@@ -351,7 +351,7 @@ async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
 }
 
 /** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
-const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_qa_identity"])
+const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job"])
 
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
@@ -396,7 +396,7 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
         const sole = await soleOwnerSeats(c, tenants, actor.id, now)
         if (sole.tenantIds.length) throw soleOwnerError(sole)
         await pg.transaction(async (trx: any) => {
-          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text), updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), actor.id])
+          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), !!actor.qaSession, actor.id])
           if (!upd.rows.length) throw new FouladError("not_found", "Account not found")
           await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: now.length })
           // The seats go in the SAME transaction as the marker: a crash can never leave a marked person still counted as an owner.
@@ -468,6 +468,8 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   await erasePersonalRecords(c, userId, emails)
   await dropPushDevices(c, userId)
   await scrubUserRow(c, userId)
+  // Finished: the job's back-off note (non-personal) goes with it.
+  await pg.raw(`update "user" set metadata = metadata - 'sedra_deletion_job' where id = ? and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deletion_job')`, [userId])
   return { sign_in_methods_removed: ids.length, sessions_revoked: open.length }
 }
 

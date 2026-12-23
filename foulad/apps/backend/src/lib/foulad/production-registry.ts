@@ -6,6 +6,7 @@ import { FEATURE_FLAGS, featureEnabled, featureEnv, type FeatureFlag } from "./f
 import { customerAuthV2Mode } from "./customer-auth-v2"
 import { platformDefaultRequiresSignIn, GUEST_CHECKOUT_PROHIBITED } from "./checkout-policy"
 import { actAsEnabled } from "./act-as"
+import { accountDeletionJobEnabled } from "./complete-account-deletions"
 import { accountingSetupWritesEnabled } from "./accounting-setup"
 import { taxHistoryEnabled } from "./tax-history"
 import { contactOtpEnabled } from "./business-contact-otp"
@@ -98,6 +99,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
   SEDRA_TAX_REGISTRATION_HISTORY: () => onOff(taxHistoryEnabled(PROD)),
   SEDRA_ACT_AS_ENABLED: () => onOff(actAsEnabled(PROD)),
+  SEDRA_ACCOUNT_DELETION_JOB_ENABLED: () => onOff(accountDeletionJobEnabled(PROD)),
   SEDRA_CUSTOMER_AUTH_V2: () => `mode ${customerAuthV2Mode(PROD)}`,
   SEDRA_SIGN_IN_REQUIRED_DEFAULT: () => `legacy platform default requires sign-in: ${onOff(platformDefaultRequiresSignIn(PROD))}`,
   SEDRA_BUSINESS_EMAIL_OTP: () => onOff(contactOtpEnabled("email", PROD)),

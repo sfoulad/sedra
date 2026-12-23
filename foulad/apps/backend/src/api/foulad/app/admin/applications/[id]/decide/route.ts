@@ -1,3 +1,4 @@
+import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
 import { createUserSeat } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
@@ -39,6 +40,8 @@ export const POST = appRoute(
     let result: any = null
     if (b.decision === "approve") {
       const tenants = c.resolve(TENANT_MODULE)
+      // Before the business or vendor is created: an applicant whose account was deleted gets nothing, and nothing is left ownerless (the admin gets a 409, not a 401).
+      if (await isAccountDeleted(c, a.applicant_user_id)) throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
       // QA scope (qa-scope.ts), re-checked at decision time: a test identity never becomes an owner of a real business.
       // A vendor seat only in a QA marketplace; an own store only as a QA test business (test_business + qa_created).
       if (await isTestIdentityUser(c, a.applicant_user_id)) {
