@@ -97,9 +97,12 @@ medusaIntegrationTestRunner({
 
       /** A placed order of 2 delivered units of one line (so a plain public return request is valid), and everything a return request writes to it. */
       let returnOptionId = ""
-      const storeHeaders = (tenant: any) => ({ headers: { "x-publishable-api-key": tenant.publishable_key }, validateStatus: () => true }) as any
+      // The order's own signed-in customer: a public return request needs none here, but a stacked change that authenticates the route (store-return-security) does,
+      // and the same requests must lock either way.
+      let shopper = { id: "", token: "" }
+      const storeHeaders = (tenant: any) => ({ headers: { "x-publishable-api-key": tenant.publishable_key, ...(shopper.token ? { authorization: `Bearer ${shopper.token}` } : {}) }, validateStatus: () => true }) as any
       const returnable = async (tenant: any) => {
-        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "om@example.com", items: [{ title: "Widget", quantity: 2, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "om@example.com", customer_id: shopper.id, items: [{ title: "Widget", quantity: 2, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
         const o: any = result
         const raw = JSON.stringify({ value: "2", precision: 20 })
         await pg().raw(`update order_item set fulfilled_quantity = 2, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = 2, raw_shipped_quantity = ?::jsonb, delivered_quantity = 2, raw_delivered_quantity = ?::jsonb where item_id = ?`, [raw, raw, raw, o.items[0].id])
@@ -131,6 +134,9 @@ medusaIntegrationTestRunner({
           input: [{ name: "Return", price_type: "flat", provider_id: "manual_manual", service_zone_id: so.service_zone_id, shipping_profile_id: so.shipping_profile_id, type: { label: "Return", description: "Return", code: "order-mut-a-return" }, prices: [{ currency_code: "bhd", amount: 1 }, { region_id: t.a.region_id, amount: 1 }], rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "true", operator: "eq" }] }] as any,
         })
         returnOptionId = (opts as any)[0].id
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: `om-shopper-${Date.now()}@example.com`, first_name: "om", has_account: true }])
+        const [ai] = await c().resolve(Modules.AUTH).createAuthIdentities([{ provider_identities: [{ provider: "sedra_email", entity_id: cu.email, user_metadata: { email: cu.email, email_verified: true } }], app_metadata: { customer_id: cu.id } }] as any)
+        shopper = { id: cu.id, token: generateJwtToken({ actor_id: cu.id, actor_type: "customer", auth_identity_id: ai.id, app_metadata: { customer_id: cu.id } }, { secret: ((c().resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig.http.jwtSecret as string), expiresIn: "2h" } as any) }
         const [u] = await c().resolve(Modules.USER).createUsers([{ email: `om-admin-${Date.now()}@example.com` }])
         await (c().resolve(TENANT_MODULE) as any).createPlatformAdmins({ user_id: u.id })
         const { http } = (c().resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig
