@@ -153,7 +153,7 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("lock order: order credit lock, then the bound rows by id, then the related refund rows by id FOR SHARE, then the assessment on the SAME transaction, then the guarded write", async () => {
+      it("lock order: order credit lock, then the bound rows FOR UPDATE, then the assessment on the SAME transaction reading the related refunds FOR SHARE (again before the write), then the guarded write", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "skipped" }])
         const p = await preview(s.tenant)
         const b = barrier()
@@ -163,12 +163,14 @@ medusaIntegrationTestRunner({
         expect((await run).released).toBe(1)
         const seen = b.log.filter((x) => x.via === "trx").map((x) => x.sql.replace(/\s+/g, " ").trim())
         const idx = (re: RegExp) => seen.findIndex((x) => re.test(x))
-        const iAdvisory = idx(/pg_advisory_xact_lock/), iBound = idx(/event_id in .* order by id for update/), iShare = idx(/type = 'payment.refunded'.* order by id for share/), iAssess = idx(/select event_id, status from foulad_erp_outbox/), iWrite = idx(/^update foulad_erp_outbox set status = 'pending'/)
-        expect([iAdvisory, iBound, iShare, iAssess, iWrite].every((i) => i >= 0)).toBe(true)
+        const assess = /select event_id, status from foulad_erp_outbox.* for share$/
+        const iAdvisory = idx(/pg_advisory_xact_lock/), iBound = idx(/event_id in .* order by id for update/), iAssess = idx(assess), iWrite = idx(/^update foulad_erp_outbox set status = 'pending'/)
+        expect([iAdvisory, iBound, iAssess, iWrite].every((i) => i >= 0)).toBe(true)
         expect(iAdvisory).toBeLessThan(iBound)
-        expect(iBound).toBeLessThan(iShare)
-        expect(iShare).toBeLessThan(iAssess)
+        expect(iBound).toBeLessThan(iAssess)
         expect(iAssess).toBeLessThan(iWrite)
+        expect(seen.filter((x) => assess.test(x)).length).toBeGreaterThanOrEqual(2)   // judged again immediately before the writes
+        expect(seen.findIndex((x, i) => i > iAssess && assess.test(x))).toBeLessThan(iWrite)
         // The assessment never ran on the shared pool connection in the handler.
         expect(b.log.filter((x) => x.via === "pool" && /select event_id, status from foulad_erp_outbox/.test(x.sql))).toEqual([])
         expect(await violations()).toEqual([])
@@ -262,7 +264,8 @@ medusaIntegrationTestRunner({
         await isLocked
         const t0 = Date.now()
         let reason: any
-        try { reason = await reasonOf(runRelease(c(), s.tenant, p.event_ids, p.digest)) } finally { hold(); await writer }
+        const run = reasonOf(runRelease(c(), s.tenant, p.event_ids, p.digest))
+        try { reason = await Promise.race([run, sleep(9000).then(() => "still_waiting_unbounded")]) } finally { hold(); await writer; await run }
         expect(reason).toBe("refund_in_progress")
         expect(Date.now() - t0).toBeLessThan(15000)
         expect((await row(s.cn.event_id)).status).toBe("held")

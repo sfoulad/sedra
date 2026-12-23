@@ -78,24 +78,21 @@ One lock order, one lock type. The release of an `erp_credit_note_open` hold (`r
 
 1. the order credit lock(s) of the bound rows' orders (sorted; the only advisory lock);
 2. the bound rows `FOR UPDATE`, by id;
-3. the related `payment.refunded` rows of those orders (same tenant) `FOR SHARE`, by id, in one statement (`lockRelatedRefunds`, `credit-note-hold.ts`;
-   bounded by `lock_timeout`, a timeout or a deadlock is the retryable `refund_in_progress`).
+3. the related `payment.refunded` rows of the order, read by the assessment `FOR SHARE` (`relatedRefunds` with `trx`, `credit-note-hold.ts`), bounded by
+   `lock_timeout`: a timeout or a deadlock is the retryable `refund_in_progress`, nothing written.
 
-The assessment (`assessCreditNoteHold`) then runs on that transaction, never on the pool, and the guarded UPDATE that moves the hold to `pending`
-repeats it in the statement (`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold
-opened). Guarantees and limits:
+The assessment is judged again immediately before the writes, and the guarded UPDATE that moves the hold to `pending` repeats it in the statement
+(`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold opened). Guarantees and limits:
 
-- A writer that moves an existing related refund without the order lock (delivery worker, sweep, `retry_failed`, a dead letter) waits at step 3
-  until the release commits and is serialised after it; the release decided on the state before it.
-- A related refund INSERTED by a writer that holds no lock cannot be waited for. An insert committed before the guarded UPDATE's snapshot voids the
-  release (`release_set_changed`, nothing released, all or none). One committed between that UPDATE and the COMMIT is serialised after the release
-  (the refund is newer than the decision); the paths that enqueue refunds (`emitPaymentRefunded`) take the order lock and cannot interleave at all.
-- A writer holding a related row while asking for the order lock (the inverse of this order; no production path does it) forms a real cycle:
-  Postgres aborts one side (`40P01`), the release maps its own abort and a `lock_timeout` to the retryable `refund_in_progress`; nothing is written.
-- The sweep revalidation (`revalidateCreditNoteHolds`) still reads on the pool and only writes display meta; the release never trusts it.
-- Dependency, original and procurement-dependency reads of the plan stay on the pool. A dependency can still move between that read and the commit
-  (for example dead-letter), so those reads are not a lock-protected decision; the consequence is bounded because delivery itself waits for every
-  dependency to be `applied` (`claimDue`), so a row released on a stale dependency read is simply not sent until the dependency applies.
+- A writer that moves an existing related refund without the order lock (delivery worker, retry, reconciliation requeue `applied -> pending`) waits at step 3
+  until the release commits and is serialised after it.
+- A related refund INSERTED by a writer that holds no lock cannot be waited for. One committed before the guarded UPDATE's snapshot voids the release
+  (`release_set_changed`, all or none). One committed between that UPDATE and the COMMIT is serialised after the release (it is newer than the decision).
+  `emitPaymentRefunded` takes the order lock and cannot interleave at all.
+- A writer holding a related row while asking for the order lock (the inverse of this order; no production path does it) forms a real cycle: Postgres aborts
+  one side (`40P01`); the release maps its own abort to `refund_in_progress`.
+- Dependency, original and procurement-dependency reads of the plan stay on the pool and are not a lock-protected decision; the consequence is bounded
+  because delivery waits for every dependency to be `applied` (`claimDue`).
 
 ## What did not change
 
