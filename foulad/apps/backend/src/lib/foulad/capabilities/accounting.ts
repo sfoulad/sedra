@@ -10,6 +10,7 @@ import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
+import { resolveRoundingDiscrepancy, ROUNDING_CAPABILITY } from "../erp/rounding-resolution"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -161,4 +162,29 @@ defineCapability({
     await assertFeature(ctx.container, ctx.tenantId!, "banking", "This report is not included in this business's plan")
     return { status: "beta", source: "core", ...(await reconciliationMovements(ctx.container, ctx.tenantId!, input)) }
   },
+})
+
+const roundingArgs = (ctx: any, i: { event_id: string; reason: string; dry_run?: boolean }, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, eventId: i.event_id, reason: i.reason, by: ctx.actor.id ?? "", role: (ctx.actor.memberships?.[ctx.tenantId!] as string | undefined) ?? (ctx.actor.platformAdmin ? "platform_admin" : undefined),
+  dryRun, correlationId: ctx.requestId ?? null,
+})
+defineCapability({
+  name: ROUNDING_CAPABILITY,
+  title: "Resolve a one-fil accounting discrepancy",
+  description: "Acknowledges and closes a difference of exactly 0.001 (one fil) between Sedra's figure and the ledger's figure for one accounting document (event_id of an applied invoice, payment receipt or refund), with a reason. A person only, never AI or integrations. Nothing is changed or sent: the invoice, the original event and its id and every stored amount stay exactly as they were, no event goes to the ledger and no entry is posted; the resolution is a separate record on the document (who, role, reason, before and after figures, time) plus an audit entry, and the document then reads resolved_rounding in accounting.sync_status (reconcile.resolved_rounding and reconcile_discrepancies) instead of an open discrepancy. One resolution per document; repeating it with the same reason returns the same result. Use dry_run to see the figures first. Refused: nothing_to_resolve (no difference), discrepancy_exceeds_one_fil (any other difference, including 0.002), already_resolved, document_dead_lettered, document_not_applied, no_ledger_figure, rounding_period_closed (the document's date is in a filed or closed period; the date is never changed) and rounding_period_check_unavailable.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "vat.manage",
+  tenantScoped: true,
+  humanOnly: true,
+  mcpExempt: "Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them.",
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    reason: z.string().trim().min(3).max(300),
+    dry_run: z.boolean().optional(),
+  }).strict(),
+  preview: async (ctx, i) => resolveRoundingDiscrepancy(ctx.container, roundingArgs(ctx, i, true)),
+  handler: async (ctx, i) => resolveRoundingDiscrepancy(ctx.container, roundingArgs(ctx, i, !!i.dry_run)),
 })

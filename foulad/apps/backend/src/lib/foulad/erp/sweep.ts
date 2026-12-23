@@ -194,6 +194,18 @@ export function compareWithErp(row: any, found: { doctype: string; docstatus: nu
 }
 
 /**
+ * Writes ONLY `meta.reconcile` (a targeted jsonb_set, never the whole meta read earlier: ERP is called between the read and the write, so a
+ * `meta.rounding_resolution` made in between would be lost) and never on a row that has a rounding resolution. Returns whether the row was written.
+ */
+async function setReconcileMeta(c: any, e: any, reconcile: Record<string, unknown>, opts: { requeue?: Date } = {}): Promise<boolean> {
+  const r = await pg(c).raw(
+    `update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{reconcile}', ?::jsonb, true)${opts.requeue ? ", status = 'pending', attempts = 0, next_attempt_at = ?" : ""}, updated_at = now()
+      where id = ? and deleted_at is null and meta->'rounding_resolution' is null returning id`,
+    opts.requeue ? [JSON.stringify(reconcile), opts.requeue, e.id] : [JSON.stringify(reconcile), e.id])
+  return !!r.rows?.length
+}
+
+/**
  * Asks ERP about this business's applied rows that were not yet reconciled (or were not matched) and records the result in
  * the row's meta. `reconcile` is injected so tests never call a gateway.
  */
@@ -211,7 +223,7 @@ export async function reconcileBusiness(c: any, tenantId: string, opts: { env?: 
   const { rows } = await pg(c).raw(
     `select id from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and status = 'applied' and type = any(?) and applied_at <= ? and applied_at >= ?
-        and coalesce(meta->'reconcile'->>'status', '') <> 'matched'
+        and coalesce(meta->'reconcile'->>'status', '') <> 'matched' and meta->'rounding_resolution' is null
       order by applied_at asc limit ?`,
     [tenantId, RECONCILED_TYPES, new Date(now.getTime() - (opts.minAgeMs ?? 120_000)), new Date(now.getTime() - 30 * 86_400_000), opts.limit ?? 500])
   if (!rows.length) return out
@@ -225,18 +237,17 @@ export async function reconcileBusiness(c: any, tenantId: string, opts: { env?: 
     if (!found) {
       const requeues = Number(prev.requeues ?? 0)
       if (requeues >= RECONCILE_MAX_REQUEUES) {
-        await svc(c).updateErpOutboxEvents({ id: e.id, meta: { ...(e.meta ?? {}), reconcile: { status: "erp_missing", at: now.toISOString(), requeues } } })
+        await setReconcileMeta(c, e, { status: "erp_missing", at: now.toISOString(), requeues })
         await auditDeadLetter(c, { ...e, last_error_reason: "reconcile_erp_missing" })
         out.unknown += 1
         continue
       }
       // ERP has no document for an event Core marked applied: send it again (ERP is idempotent on the event id).
-      await svc(c).updateErpOutboxEvents({ id: e.id, status: "pending", attempts: 0, next_attempt_at: now, meta: { ...(e.meta ?? {}), reconcile: { status: "erp_missing", at: now.toISOString(), requeues: requeues + 1 } } })
-      out.requeued += 1
+      if (await setReconcileMeta(c, e, { status: "erp_missing", at: now.toISOString(), requeues: requeues + 1 }, { requeue: now })) out.requeued += 1
       continue
     }
     const cmp = compareWithErp(e, found)
-    await svc(c).updateErpOutboxEvents({ id: e.id, meta: { ...(e.meta ?? {}), reconcile: { ...cmp, at: now.toISOString(), requeues: Number(prev.requeues ?? 0) } } })
+    await setReconcileMeta(c, e, { ...cmp, at: now.toISOString(), requeues: Number(prev.requeues ?? 0) })
     if (cmp.status === "matched") out.matched += 1
     else {
       out.mismatch += 1

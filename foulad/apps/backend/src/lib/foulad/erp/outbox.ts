@@ -640,9 +640,10 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     `select count(*)::int as n, min(meta->'registration_hold'->>'since') as oldest
        from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status in ('pending','sent') and meta->'registration_hold' is not null and meta->'registration_hold'->>'resolved_at' is null`, [tenantId])
   const { rows: rec } = await pg(c).raw(
-    `select meta->'reconcile'->>'status' as st, count(*)::int as n from foulad_erp_outbox
+    // A one-fil discrepancy a person resolved (rounding-resolution.ts) counts as resolved_rounding, not as an open mismatch.
+    `select case when meta->'rounding_resolution' is not null then 'resolved_rounding' else meta->'reconcile'->>'status' end as st, count(*)::int as n from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and meta->'reconcile' is not null group by 1`, [tenantId])
-  const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0 }
+  const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0 }
   for (const r of rec) reconcile[r.st] = r.n
   const [last] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, last_error_reason: { $ne: null } }, { take: 1, order: { updated_at: "DESC" } })
   return {
@@ -657,6 +658,8 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
     outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
     reconcile,
+    // One-fil items (open, hidden by the invoice tolerance, or resolved_rounding), additive; see lib/foulad/erp/rounding-resolution.ts.
+    reconcile_discrepancies: await require("./rounding-resolution").roundingDiscrepancyItems(c, tenantId),
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
   }

@@ -8,12 +8,13 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 331 merchant capabilities; 292 available to AI (65 only as approvals or proposals); 39 people only.
+Totals: 332 merchant capabilities; 292 available to AI (65 only as approvals or proposals); 40 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | accounting | `accounting.opening_balances.capture` | yes (`POST accounting/setup/opening-balances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES) | http:accounting-setup |
 | accounting | `accounting.opening_balances.list` | yes (`GET accounting/setup/opening-balances`) | yes | yes | manager | - | Release flag erp_sync; opening balances are business data (references are untrusted content) | http:accounting-setup |
+| accounting | `accounting.resolve_rounding` | yes (invoke) | yes | no (exempt) | manager + vat.manage (default manager) | dry_run + idempotency | Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them. | http:accounting-rounding-resolution |
 | accounting | `accounting.retry_failed` | yes (invoke) | yes | approval | manager | AI: approval | - | http:erp-auto-provisioning, http:living-workforce |
 | accounting | `accounting.setup_configure` | yes (`POST accounting/setup/settings`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES) | http:accounting-setup |
 | accounting | `accounting.setup_status` | yes (`GET accounting/setup`) | yes | yes | manager | - | - | http:accounting-setup, http:commercial-entitlements |
