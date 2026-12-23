@@ -95,9 +95,10 @@ Event payload bytes, the release plan digest and its `event_ids` binding, `depen
 
 Owner directive 2026-12-23: `withOrderCreditLock` (key `sedra:order-credit:<tenant>:<order>`) is the ONLY order credit lock. PR 394 had
 introduced its own helpers in `erp/credit-state.ts` (`orderCreditLockKey` = `<tenant>:credit:<order>`, `lockOrdersInTrx`,
-`withOrderCreditLock`, `isCreditBearing`): a different key, which excluded nothing of the paths above and could deadlock against them. They are
-deleted; `credit-state.ts` keeps only the read `priorCredits`. Every path above, the amount-aware cancellation of PR 389 (`cancelCorrectionOf`
-and the cancellation enqueue) and PR 394's release revalidation (`revalidateForRelease`, `priorCredits`) run inside the one lock.
+`withOrderCreditLock`, `isCreditBearing`): a different key, which excluded nothing of the paths above and could deadlock against them. PMO
+removed them in #394 (`credit-state.ts` keeps only the read `priorCredits`) and adopted the canonical lock in #389 and #394. Every path above,
+the amount-aware cancellation of #389 (`cancelCorrectionOf` and the cancellation enqueue) and #394's release revalidation
+(`revalidateForRelease`, `priorCredits`) run inside the one lock.
 
 Acquisition order, everywhere: 1. the order credit lock(s) (order keys sorted, then extra keys), 2. outbox row locks (`FOR UPDATE`) and writes.
 `releaseHeldEvents` takes the order keys of every bound row's order on its transaction before its row locks, then plans again and revalidates on

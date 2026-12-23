@@ -516,7 +516,7 @@ describe("erp_booking_unconfirmed is never releasable (until the booking mapping
 
   it("holds that are never releasable stay out of the catalogue together: booking, procurement, no-event-for-movement, skipped stubs", async () => {
     const { RELEASE_CATALOGUE } = require("../erp/release-allowlist")
-    const never = [BOOKING, "erp_procurement_unconfirmed", NO_EVENT, "pre_ledger", "reconciliation_required", "closed_period", "wire_unconfirmed"]   // erp_amount_cancel_unconfirmed (#389) is in the catalogue: releasable only after the ERP confirms the wire (its own tests)
+    const never = [BOOKING, "erp_procurement_unconfirmed", NO_EVENT, "pre_ledger", "reconciliation_required", "closed_period", "wire_unconfirmed", "erp_amount_cancel_unconfirmed"]
     for (const reason of never) {
       // #389: the amount-aware cancellation reason IS in the catalogue, for order.cancelled only (and refused while its wire is unconfirmed); any other type under it is dropped.
       if (reason !== "erp_amount_cancel_unconfirmed") expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(reason)

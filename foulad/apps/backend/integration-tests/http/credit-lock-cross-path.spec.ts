@@ -9,6 +9,8 @@ import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentRe
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
 import { HELD_NOT_DEPLOYED } from "../../src/lib/foulad/erp/external-refund-event"
 import { setRootContainer } from "../../src/lib/foulad/root-container"
+import { DEVICE_MODULE } from "../../src/modules/device"
+import { reportDispenseFailure } from "../../src/lib/foulad/devices"
 import { getCapability } from "../../src/lib/foulad/registry"
 import "../../src/lib/foulad/capabilities"
 
@@ -18,7 +20,7 @@ jest.setTimeout(900 * 1000)
  * ONE cross-path spec for the ONE per-order financial lock (order-credit-lock.ts, key `sedra:order-credit:<tenant>:<order>`), on real PostgreSQL
  * and SYNTHETIC businesses and orders only (no provider is contacted, nothing is delivered). Every path that credits an order is raced against
  * every other on the SAME order and tenant: gateway refund (orders.refund), offline refund, external refund record and confirmation, offline
- * payment reversal, order cancellation (orders.cancel and the order.cancelled emitter), the return emitter, the payment.refunded emitter and
+ * payment reversal, order cancellation (orders.cancel, the vending dispense-failure cancel and the order.cancelled emitter), the return emitter, the payment.refunded emitter and
  * the release of held ERP events.
  *
  * The spec does NOT import the lock: the test holds it with the literal key in plain SQL, so it also pins the key and fails if any path uses
@@ -180,6 +182,12 @@ medusaIntegrationTestRunner({
           const o = await invoiced(t.a)
           return { order: o, run: () => (getCapability("orders.cancel") as any).handler(ctx(t.a), { order_id: o.id, reason: "customer asked" }) }
         } },
+        { name: "vending dispense-failure cancel (reportDispenseFailure)", prep: async (tag) => {
+          const o = await invoiced(t.a)
+          const device = { id: `dev_${tag}`, tenant_id: t.a.tenant.id }
+          const vend = await c().resolve(DEVICE_MODULE).createVendTransactions({ device_id: device.id, tenant_id: t.a.tenant.id, order_id: o.id, status: "paid", items: [], currency_code: "bhd" })
+          return { order: o, run: () => reportDispenseFailure(c(), device, vend.id, "jam") }
+        } },
         { name: "order.cancelled emitter", prep: async () => {
           const o = await invoiced(t.a)
           return { order: o, run: () => emitOrderCancelled(c(), o.id, null, ON) }
@@ -265,6 +273,8 @@ medusaIntegrationTestRunner({
             const heldBefore = (await rows(t.a, o.id)).find((r) => r.event_id === heldEventId)
             const pendingExt: any = await recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}-pre`, amount: 1, currency_code: "bhd", confirmation_note: "seen in the provider portal" })
             const retId = await receivedReturn(o)
+            const device = { id: `dev_${tag}`, tenant_id: t.a.tenant.id }
+            const vend = await c().resolve(DEVICE_MODULE).createVendTransactions({ device_id: device.id, tenant_id: t.a.tenant.id, order_id: o.id, status: "paid", items: [], currency_code: "bhd" })
             const input = { ...releaseInput, tenantId: t.a.tenant.id, env: allow2 }
             const preview = await releaseHeldEvents(c(), { ...input, dryRun: true })
             const started = Date.now()
@@ -276,6 +286,7 @@ medusaIntegrationTestRunner({
               ["external record 1", () => recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}-a`, amount: 7, currency_code: "bhd", confirmation_note: "seen in the provider portal" })],
               ["external record 2", () => recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}-b`, amount: 7, currency_code: "bhd", confirmation_note: "seen in the provider portal" })],
               ["external confirm", () => confirmExternalRefund(ctx(t.a, CONFIRMER), pendingExt.record.id, "checked in the portal")],
+              ["dispense-failure cancel", () => reportDispenseFailure(c(), device, vend.id, "jam")],
               ["orders.cancel", () => (getCapability("orders.cancel") as any).handler(ctx(t.a), { order_id: o.id, reason: "customer asked" })],
               ["order.cancelled emitter 1", () => emitOrderCancelled(c(), o.id, null, ON)],
               ["order.cancelled emitter 2", () => emitOrderCancelled(c(), o.id, null, ON)],
