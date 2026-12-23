@@ -235,7 +235,7 @@ medusaIntegrationTestRunner({
 
       describe("scope: another order, the same order id of another tenant, never delays a path", () => {
         it("a lock on one order delays no path of another order of the same tenant, nor the same order id under another tenant's key", async () => {
-          const prepared = []
+          const prepared: any[] = []
           for (const p of paths) prepared.push({ p, ...(await p.prep(`s${++n}`)) })
           const foreign = await invoiced(t.a)
           const lockOther = await holdLock(t.a.tenant.id, foreign.id)                 // another order, same tenant
