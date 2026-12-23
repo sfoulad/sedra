@@ -95,7 +95,7 @@ export async function plainRefundExceedsInvoice(c: any, tenantId: string, orderI
        join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id and opc.deleted_at is null
        left join foulad_erp_outbox o on o.deleted_at is null and o.tenant_id = ? and o.type = 'payment.refunded' and o.source_id = r.id
       where opc.order_id = ? and r.id <> ? and r.deleted_at is null and r.status <> 'failed' and ${notAReversalRefund("r")}
-        and not (o.status = 'held' and o.last_error_reason = 'held_refund_exceeds_invoice')
+        and not coalesce(o.status = 'held' and o.last_error_reason = 'held_refund_exceeds_invoice', false)
         and ((r.created_at, r.id) < (select r2.created_at, r2.id from refund r2 where r2.id = ?) or (o.id is not null and o.status not in ('failed_permanent', 'skipped')))`, [tenantId, orderId, refund.id, refund.id])
   const already = exactFils(trimZeros(String(rows[0]?.total ?? "0")))
   if (already === null) return true

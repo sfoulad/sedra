@@ -311,7 +311,7 @@ refund cannot be created. Refunds recorded outside Sedra (all three fields) are 
 A PLAIN refund (it pays the credit note of a return, a cancellation or an amount-aware cancellation, so it has no `invoice_ref` and no `tax_lines`) keeps
 its five fields while the money paid back on the order, in creation order (`created_at`, then id) and across every payment, stays within the original
 invoice (`plainRefundExceedsInvoice`). The refund that would take the total above the invoice is held with `held_refund_exceeds_invoice`, exactly as a standalone
-refund above what remains is: never sent, never dead-lettered, never released automatically. What counts against a refund is every other refund of the order created before it and every refund that already has a live outbox row; a refund held for exceeding the invoice credits nothing and counts for nobody.
+refund above what remains is: never sent, never dead-lettered, never released automatically. What counts against a refund is every other refund of the order created before it (even one with no outbox row yet, so the refund created first is the one that stands whichever is emitted first) and every refund that already has a live outbox row; a refund held for exceeding the invoice credits nothing and counts for nobody. The ERP adapter refuses a refund above the credit note balance (`post_refund`: "refund exceeds the credit note balance"); Core no longer enqueues such a refund, it holds it for a person.
 
 ### payment.reversed (additive, same gates as `payment.refunded`)
 
