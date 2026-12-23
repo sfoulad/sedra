@@ -203,6 +203,13 @@ medusaIntegrationTestRunner({
           expect(stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })   // above the invoice: held for a person, never credited (refund-basis.ts)
           const second = stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)
           if (second.status !== "failed_permanent") expect(second.payload.invoice_ref).toBeUndefined()
+          // The sum of ALL live credits never passes the invoice: the stored credit of a standalone refund, an amount-aware cancellation's credit_amount (or a full cancellation's invoice) AND every plain refund
+          // (the money paid back against a credit note). A plain refund is never more than the amount-aware credit note it pays (6.600 against a 4.400 credit note is the case this guards).
+          const plainTotal = stored.filter((r) => r.type === "payment.refunded" && live(r) && !r.payload?.invoice_ref && r.payload?.amount !== undefined).reduce((sum, r) => sum + dec(r.payload.amount), 0)
+          const amountCredit = stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount !== undefined).reduce((sum, r) => sum + dec(r.payload.credit_amount), 0)
+          if (amountCredit > 0) expect(plainTotal).toBeLessThanOrEqual(amountCredit)
+          expect(credited(stored, INVOICE) + plainTotal).toBeLessThanOrEqual(INVOICE)
+          expect(stored.filter((r) => r.type === "payment.refunded" && live(r) && r.status !== "held").reduce((sum, r) => sum + dec(r.payload.amount), 0)).toBeLessThanOrEqual(INVOICE)
         }
       })
 
