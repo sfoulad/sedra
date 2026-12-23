@@ -12,7 +12,8 @@ import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
-import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
+import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
+import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { withOrderCreditLock } from "../order-credit-lock"
 import { recordedInvoiceOf, withinRecordedInvoice } from "./credit-cap"
@@ -70,10 +71,10 @@ async function enqueueBuilt<T extends { event_id: string; type: string }>(
   c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
-  const r = await enqueueErpEvent(c, {
+  const r = settleDeterministic(c, await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok && (!extra.heldRow || extra.heldKeepEvent) ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
     meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
-  }, env)
+  }, env), `emit ${type}`)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
 }
@@ -249,6 +250,13 @@ async function fitsRecordedInvoice(c: any, tenantId: string, orderId: string, ex
     `select 1 from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'order.cancelled' and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and not jsonb_exists(payload, 'credit_amount') and event_id <> ? limit 1`, [tenantId, orderId, excludeEventId])
   if (full.length) priorAmounts.push(inv.total)
   return withinRecordedInvoice(inv, { priorAmounts, priorReturns: returns, ...credit })
+}
+
+/** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */
+async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise<CancelCorrection> {
+  const { standalone, returns } = await priorCredits(c, tenantId, order.id, cancelledEventId(order.id))
+  const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
+  return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
 }
 
 /** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */

@@ -90,6 +90,12 @@ describe("payload", () => {
 })
 
 describe("emit", () => {
+  it("a refused enqueue (the id stands with other content) keeps the stored row: returned as existing, never an error", async () => {
+    const stored = { id: "erpo_x", event_id: "exp_exp_01ABC:recorded", type: "expense.recorded", status: "sent", payload: { amount: "1.000" } }
+    ;(outbox.enqueueErpEvent as jest.Mock).mockResolvedValueOnce({ status: "refused", reason: "event_id_reused_with_different_payload", existing: stored })
+    const r: any = await afterExpenseCreated(container(), x, row(), ON)
+    expect(r).toEqual({ status: "exists", row: stored })
+  })
   it("create: exp_<id>:recorded, replay returns the existing row", async () => {
     const r1: any = await afterExpenseCreated(container(), x, row(), ON)
     const r2: any = await afterExpenseCreated(container(), x, row(), ON)
