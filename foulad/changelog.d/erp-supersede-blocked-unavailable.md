@@ -1,0 +1,1 @@
+- Core: `accounting.supersede_blocked` is temporarily unavailable. Every caller (dry run included) is refused with `supersede_blocked_unavailable`; blocked events are left unchanged until the correction is crash-safe and verified.

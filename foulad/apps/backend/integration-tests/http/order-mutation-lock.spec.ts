@@ -197,20 +197,6 @@ medusaIntegrationTestRunner({
         }
       })
 
-      it("barrier: POST /store/returns with receive_now waits for the order lock; without receive_now it is not held", async () => {
-        const o = await order(t.a)
-        const [pk] = await c().resolve(Modules.API_KEY).createApiKeys([{ title: "om", type: "publishable", created_by: "it" }])
-        const store = { headers: { "x-publishable-api-key": pk.token }, validateStatus: () => true }
-        const body = (receive_now: boolean) => ({ order_id: o.id, items: [{ id: "ordli_x", quantity: 1 }], return_shipping: { option_id: "so_x" }, receive_now })
-        const h = await hold(t.a, o.id)
-        const held = api.post("/store/returns", body(true), store as any)
-        expect(await settledWithin(held, BARRIER_MS)).toBe(PENDING)
-        const free = await settledWithin(api.post("/store/returns", body(false), store as any), 8000)
-        expect(free).not.toBe(PENDING) // the request without receive_now answered (its own validation) while the key was held
-        await h.release()
-        expect((await held).status).toBeLessThan(500)
-      })
-
       it("barrier: the Sedra offline capture (payments.record on an order) waits for the order lock, then captures once", async () => {
         const o = await order(t.a)
         const captures = async () => Number((await pg().raw(`select count(*)::text as c from capture cp join payment p on p.id = cp.payment_id join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id where opc.order_id = ?`, [o.id])).rows[0].c)

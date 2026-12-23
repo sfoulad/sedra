@@ -39,6 +39,7 @@ const NOT_LOCKED: Array<[RegExp, string]> = [
   [/^\/admin\/payment-collections\/:id$/, "deletes a pending payment collection that holds no payment"],
   [/^\/admin\/payment-collections\/:id\/payment-sessions$/, "creates a payment session (no money until authorized or captured, both locked or at checkout)"],
   [/^\/store\/orders\/:id\/transfer\//, "changes the owning customer; no money"],
+  [/^\/store\/returns$/, "receive_now refused before any write (store-return-guard.ts, #433); a plain request is a request row only"],
   [/^\/store\/payment-collections(\/.*)?$/, "cart checkout payment sessions: no order exists yet (the order is created by the cart completion)"],
 ]
 
@@ -145,16 +146,6 @@ describe("orderMutationLock middleware (fakes)", () => {
     expect(log[log.length - 1]).toBe("exit")
     res.end() // a late write after the release must not throw or release twice
     expect(log.filter((l) => l === "exit")).toHaveLength(1)
-  })
-
-  it("store return: only receive_now locks, keyed by the body's order id", async () => {
-    const seen: any[] = []
-    const resolve: any = async (_c: any, t: string, id: string, body: any) => { seen.push([t, id, body?.receive_now]); return body?.receive_now === true ? R : null }
-    const { log, lock } = fakeLock()
-    let ran = 0
-    await orderMutationLock("store_return_receive_now", { resolve, lock })(req({ params: {}, body: { order_id: "order_1", receive_now: false } }), mkRes(), () => { ran++ })
-    expect([ran, log]).toEqual([1, []])
-    expect(seen[0]).toEqual(["store_return_receive_now", "order_1", false])
   })
 })
 
