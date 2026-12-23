@@ -8,6 +8,7 @@ import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
+import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
 /**
@@ -22,6 +23,11 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, 
  *  (b) the erp_sync gate is on and the business is eligible (no gate is ever changed here);
  *  (c) the emitter flag of the row's family is on: SEDRA_ERP_STANDALONE_REFUND for a standalone refund hold (payment.refunded under
  *      erp_not_deployed), SEDRA_ERP_INVENTORY_EMITTER for inventory rows. A flag that is off keeps its rows held;
+ *      Booking rows (erp_booking_unconfirmed) are not releasable at all: the reason is outside the catalogue until booking readiness has its own gate.
+ *      Held purchase orders (erp_procurement_unconfirmed: the five purchase_order.* types and a supplier bill that names an order) need
+ *      SEDRA_ERP_PROCUREMENT on as well, a meta.procurement marker, and every one of their dependencies to be released in the same call
+ *      or already pending, sent or applied (a missing, dead-lettered or skipped dependency refuses the row), so the chain
+ *      create, open, update, receive, linked bill is released in dependency order, all or none, and a pending row never waits for a held one;
  *  (d) meta.releasable is not false (inventory rows need it to be true); there is no fallback to meta.held_reason and no rebuild;
  *  (e) the STORED payload still passes erpContractViolation and carries the row's event id and type;
  *  (f) none of its `depends_on` rows is still held (a dependency released in the same call counts as released), and an
@@ -126,6 +132,10 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     if (!inventoryEmitterEnabled(env)) return { detail: "inventory_emitter_off", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED && row.type === "payment.refunded") {
     if (!standaloneRefundEnabled(env)) return { detail: "standalone_refund_flag_off", kind: "releasable" }
+  } else if (reason === HELD_PROCUREMENT_UNCONFIRMED) {
+    if (!procurementEnabled(env)) return { detail: "procurement_flag_off", kind: "releasable" }
+    if (!row.meta?.procurement || typeof row.meta.procurement !== "object") return { detail: "not_a_procurement_row", kind: "releasable" }
+    if (row.type === "purchase.invoiced" && !row.payload?.purchase_order_event_id) return { detail: "not_a_linked_bill", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }
@@ -134,7 +144,11 @@ const byAge = (a: any, b: any) => (new Date(a.created_at).getTime() - new Date(b
 
 type Plan = { ordered: any[]; digest: string; blocked: ReleaseHeldResult["blocked"]; by_reason: ReleaseHeldResult["by_reason"] }
 
-/** Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler. */
+/**
+ * Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler.
+ * The bound rows are locked FOR UPDATE by the handler before this runs; dependency and original rows are read through the module
+ * service, outside that transaction, so they are only as fresh as the read. That is safe because a dependency can only move out of
+ * `held` by this same capability (approval-gated, one at a time) and the digest covers every released row. */
 async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv, limit: number): Promise<Plan> {
   const tenantId = input.tenantId
   const by_reason: Plan["by_reason"] = {}
@@ -207,6 +221,15 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     origState.set(o, !orow || orow.tenant_id !== tenantId || !isInventoryRow(orow) || orow.meta?.releasable !== true ? "bad"
       : ["pending", "applied"].includes(orow.status) ? "ok" : orow.status === "held" && orow.last_error_reason === HELD_NOT_DEPLOYED ? "held" : "bad")
   }
+  // Procurement rows: a dependency that is neither held (and then released in this call) nor deliverable would strand the row.
+  const unusableDep = new Set<string>()
+  const procRows = passing.filter((r) => holdReasonOf(r) === HELD_PROCUREMENT_UNCONFIRMED)
+  if (procRows.length) {
+    const ids = [...new Set(procRows.flatMap(depsOf))]
+    const found: any[] = ids.length ? await svc(c).listErpOutboxEvents({ tenant_id: tenantId, event_id: ids }, { take: ids.length + 1 }) : []
+    const byId = new Map<string, any>(found.filter((d) => d.tenant_id === tenantId).map((d) => [d.event_id, d]))
+    for (const r of procRows) if (depsOf(r).some((d) => !["held", "pending", "sent", "applied"].includes(byId.get(d)?.status))) unusableDep.add(r.event_id)
+  }
   const releasing = new Map<string, any>()
   const originalOk = (row: any) => { const o = originalOf(row); if (!o) return true; const st = origState.get(o); return st === "ok" || (st === "held" && releasing.has(o)) }
   let progress = true
@@ -214,7 +237,7 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     progress = false
     for (const row of passing) {
       if (releasing.has(row.event_id)) continue
-      if (depsOf(row).some((d) => heldDeps.has(d) && !releasing.has(d)) || !originalOk(row)) continue
+      if (unusableDep.has(row.event_id) || depsOf(row).some((d) => heldDeps.has(d) && !releasing.has(d)) || !originalOk(row)) continue
       releasing.set(row.event_id, row)
       progress = true
     }
@@ -223,7 +246,7 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     if (releasing.has(row.event_id)) continue
     const reason = holdReasonOf(row)!
     counts(reason).blocked_dependency++
-    block(row, reason, originalOf(row) && !originalOk(row) ? "original_not_released" : "dependency_held")
+    block(row, reason, unusableDep.has(row.event_id) ? "dependency_unusable" : originalOf(row) && !originalOk(row) ? "original_not_released" : "dependency_held")
   }
   const ordered = [...releasing.values()]
   for (const r of ordered) counts(holdReasonOf(r)!).released++
@@ -278,9 +301,9 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
         const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
         // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
         const { rows: out } = await trx.raw(
-          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
+          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz), last_error_reason = null, meta = ?::jsonb, updated_at = now()
             where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-          [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
         if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
         done.push(row.event_id)
       }

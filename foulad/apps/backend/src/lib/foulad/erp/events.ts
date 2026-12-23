@@ -3,6 +3,7 @@ import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, persistedTaxRate, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
 import { HELD_INVOICE_AMENDED, exactFils, invoiceBasis, refundSplit, type LiveTax, type RecordedInvoice, type RefundContext, type RefundHoldReason } from "./refund-basis"
+import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
 import { erpModelTotalFils, invoiceTaxHold, lineTaxTreatment, lineTaxViolation, type LineTaxTreatment, type TaxHoldReason } from "./line-tax-treatment"
@@ -632,7 +633,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
   "profile.updated": ["type", "event_id", "profile"],
-  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat", "advances"],
+  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat", "advances", "purchase_order_event_id"],
   "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
   // sedra-erp docs/core-contracts/erp-expenses.md (supplier.upserted) and erp-purchasing-banking.md (returns and refunds), on ERP main; available once ERP posts "deployed".
   "supplier.upserted": ["type", "event_id", "supplier_id", "version", "name_en", "name_ar", "vat_number", "commercial_registration", "billing_address", "email", "phone"],
@@ -722,6 +723,7 @@ export const ERP_EXPENSE_CATEGORIES = BUDGET_CATEGORIES
 export function erpContractViolation(ev: any): string | null {
   if (!ev || typeof ev !== "object") return "event: object expected"
   if (ev.type === CHARGEBACK_RESOLVED) return chargebackResolvedViolation(ev)   // held proposal: erp/settlement-event.ts
+  if (isPurchaseOrderType(ev.type)) return purchaseOrderContractViolation(ev)   // purchase_order.* events: erp/purchase-order-contract.ts
   if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
   const t = ev.type as ErpEventType
   if (!ERP_TYPES.includes(t)) return "type: unsupported"
@@ -816,6 +818,7 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
       if (!SHORT_RE.test(String(ev.bill_no ?? ""))) return "bill_no: invalid"
       if (ev.vat !== undefined && typeof ev.vat !== "boolean") return "vat: boolean"
+      if (ev.purchase_order_event_id !== undefined && (typeof ev.purchase_order_event_id !== "string" || !ID_RE.test(ev.purchase_order_event_id))) return "purchase_order_event_id: invalid"
       if (ev.advances !== undefined) {
         const a = ev.advances
         if (!Array.isArray(a) || a.length < 1 || a.length > 20) return "advances: 1 to 20 advances"
