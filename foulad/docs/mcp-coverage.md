@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 327 merchant capabilities; 287 available to AI (60 only as approvals or proposals); 40 people only.
+Totals: 332 merchant capabilities; 292 available to AI (65 only as approvals or proposals); 40 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -138,6 +138,11 @@ Totals: 327 merchant capabilities; 287 available to AI (60 only as approvals or 
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.opening_receivables.import` | yes (`POST finance/opening-receivables`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.purchase_orders.cancel` | yes (`POST finance/purchase-orders/[id]/cancel`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | - |
+| finance | `finance.purchase_orders.create` | yes (`POST finance/purchase-orders`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchase_orders.open` | yes (`POST finance/purchase-orders/[id]/open`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchase_orders.receive` | yes (`POST finance/purchase-orders/[id]/receive`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
+| finance | `finance.purchase_orders.update` | yes (`PATCH finance/purchase-orders/[id]`, `POST finance/purchase-orders/[id]`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.purchases.advance` | yes (`POST finance/purchases/advances`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.purchases.advance_allocate` | yes (`POST finance/purchases/advance-allocations`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
 | finance | `finance.purchases.invoice` | yes (`POST finance/purchases`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:commercial-entitlements, http:erp-exchange-producer, http:erp-purchasing |

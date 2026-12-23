@@ -28,10 +28,10 @@ function world(initial: any[]) {
     await Promise.resolve()
     sqls.push(sql)
     if (/for update/.test(sql)) return { rows: [] }
-    const [now, meta, id, tenant, reason, type, payload] = args
+    const [now, , meta, id, tenant, reason, type, payload] = args
     const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held" && x.last_error_reason === reason && x.type === type && JSON.stringify(x.payload) === payload)
     if (!r) return { rows: [] }
-    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })   // never payload
+    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: new Date(Math.max(+new Date(r.next_attempt_at ?? now), +now)), last_error_reason: null, meta: JSON.parse(meta) })   // never payload
     return { rows: [{ event_id: r.event_id }] }
   }
   const c: any = {
@@ -496,9 +496,9 @@ describe("erp_booking_unconfirmed is never releasable (until the booking mapping
     }
   })
 
-  it("holds that are never releasable stay out of the catalogue together: booking, procurement, no-event-for-movement, skipped stubs", async () => {
+  it("holds that are never releasable stay out of the catalogue together: booking, no-event-for-movement, skipped stubs", async () => {
     const { RELEASE_CATALOGUE } = require("../erp/release-allowlist")
-    const never = [BOOKING, "erp_procurement_unconfirmed", NO_EVENT, "pre_ledger", "reconciliation_required", "closed_period", "wire_unconfirmed", "erp_amount_cancel_unconfirmed"]
+    const never = [BOOKING, NO_EVENT, "pre_ledger", "reconciliation_required", "closed_period", "wire_unconfirmed", "erp_amount_cancel_unconfirmed"]
     for (const reason of never) {
       expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(reason)
       const w = world([{ event_id: "x:1", tenant_id: T1, type: "payment.refunded", status: "held", last_error_reason: reason, payload: refundEvent, meta: { releasable: true } }])
