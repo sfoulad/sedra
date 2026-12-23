@@ -374,9 +374,11 @@ medusaIntegrationTestRunner({
             const rr = await requested("a", 1)
             const s0 = await snap(rr)
             const res = await within(60000, Promise.all([who.ownerA, who.mgrYes, who.opYes, who.ownerA].map((w) => settle(() => receive(w.token, rr, [{ received: 1 }])))))
+            const outcome = res.map((r) => `${r.status}:${r.data?.error?.details?.reason ?? r.data?.error?.message ?? "ok"}`)
             const ok = res.filter((r) => r.status === 200)
             const refused = res.filter((r) => r.status !== 200)
-            expect(ok).toHaveLength(1)
+            expect([...outcome].sort()).toEqual(["200:ok", "409:already_received", "409:already_received", "409:already_received"])
+            expect(await audits("success").then((a) => a.filter((x) => x.request_id === ok[0].data.meta.request_id))).toHaveLength(1)
             for (const r of refused) expect([r.status, r.data.error.details.reason]).toEqual([409, "already_received"])
             const s = await snap(rr)
             expect(s).toMatchObject({ stock: s0.stock + 1, status: "received", received: 1, open_changes: 0 })
@@ -397,6 +399,24 @@ medusaIntegrationTestRunner({
           const later = await receive(who.ownerSolo.token, rr, [{ received: 1 }], "rr-same-key-concurrent")
           expect([later.status, later.data.status]).toEqual([200, "replayed"])
           expect((await snap(rr)).ledger).toHaveLength(1)
+        })
+
+        it("the stock order.return_received subscriber (no direct emitter call) stores exactly one credit note event for the receipt, with the deterministic id", async () => {
+          const rr = await requested("a", 2)
+          const prev = process.env.SEDRA_DISABLE_ERP_SYNC
+          process.env.SEDRA_DISABLE_ERP_SYNC = ""
+          try {
+            const r = await receive(who.ownerA.token, rr, [{ received: 2 }])
+            expect([r.status, r.data.error]).toEqual([200, undefined])
+            let rows: any[] = []
+            for (let i = 0; i < 40 && !rows.length; i++) { rows = (await outbox(rr)).filter((x) => x.type === "order.returned"); if (!rows.length) await new Promise((res) => setTimeout(res, 250)) }
+            await new Promise((res) => setTimeout(res, 1500)) // a second, duplicate row would appear by now
+            rows = (await outbox(rr)).filter((x) => x.type === "order.returned")
+            expect(rows.map((x) => x.event_id)).toEqual([returnedEventId(rr.returnId)])
+          } finally {
+            if (prev === undefined) delete process.env.SEDRA_DISABLE_ERP_SYNC
+            else process.env.SEDRA_DISABLE_ERP_SYNC = prev
+          }
         })
 
         it("the receipt waits for the order's credit lock (the lock key is sedra:order-credit:<tenant>:<order>) and does not run while another holder has it", async () => {
