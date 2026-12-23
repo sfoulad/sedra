@@ -1,7 +1,8 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
-import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
+import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
+import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
@@ -96,7 +97,7 @@ export type InvoicedEvent = {
 /** Core's own figures for reconciliation (never sent). */
 export type InvoicedCore = { currency: string; vat_registered: boolean; item_subtotal: number; discount_total: number; item_tax_total: number; shipping_total: number; shipping_tax_total: number; total: number; expected_invoice_total: number }
 export type CapturedEvent = { type: "payment.captured"; event_id: string; order_id: string; date: string; amount: number; provider: ErpProvider }
-export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
+export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string; credit_amount?: string; tax_lines?: RefundTaxLine[] }
 export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
 /** Refunds recorded outside Sedra add invoice_ref, tax_lines and external_refund (external-refund-event.ts); every other refund keeps the five base fields. */
 export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number
@@ -335,9 +336,10 @@ export function buildDepositEvent(payment: any, booking: { id?: string | null; c
 }
 
 /** order.cancelled: a full credit note for what is still returnable (ERP never edits or cancels an issued invoice). */
-export function buildCancelledEvent(order: { id: string; currency_code?: string; canceled_at?: string | Date | null }, opts: { timeZone?: string }): Built<CancelledEvent> {
+export function buildCancelledEvent(order: { id: string; currency_code?: string; canceled_at?: string | Date | null }, opts: { timeZone?: string }, correction?: { credit_amount: string; tax_lines: RefundTaxLine[] }): Built<CancelledEvent> {
   if (!isBhd(order.currency_code)) return { ok: false, reason: "unsupported_currency" }
-  return { ok: true, event: { type: "order.cancelled", event_id: cancelledEventId(order.id), order_id: order.id, date: localDate(order.canceled_at ?? new Date(), opts.timeZone) }, core: undefined }
+  // With a correction (earlier credits exist) the event carries only the REMAINING amount and its tax lines; without it, the full credit note.
+  return { ok: true, event: { type: "order.cancelled", event_id: cancelledEventId(order.id), order_id: order.id, date: localDate(order.canceled_at ?? new Date(), opts.timeZone), ...(correction ? { credit_amount: correction.credit_amount, tax_lines: correction.tax_lines } : {}) }, core: undefined }
 }
 
 /** order.returned: the received return lines (sku, qty), merged per sku (ERP refuses a duplicate sku). */
@@ -602,7 +604,8 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "prices_include_tax", "payment_plan", "advances"],
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
-  "order.cancelled": ["type", "event_id", "order_id", "date"],
+  // credit_amount + tax_lines (amount-aware cancel, cancel-correction.ts) are accepted by the mirror only once ERP confirms them; until then they are held, never sent.
+  "order.cancelled": ["type", "event_id", "order_id", "date", ...(CANCEL_AMOUNT_WIRE_CONFIRMED ? ["credit_amount", "tax_lines"] : [])],
   "payment.refunded": ["type", "event_id", "order_id", "date", "amount", "invoice_ref", "tax_lines", "external_refund", "advance_event_id"],
   // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
   "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
@@ -811,7 +814,7 @@ export function erpContractViolation(ev: any): string | null {
   switch (t) {
     case "order.invoiced": return party() ?? skuLines(true, true) ?? (ev.prices_include_tax !== undefined && ev.prices_include_tax !== false ? "prices_include_tax: false or absent (line prices are net)" : null) ?? planViolation(ev.payment_plan, ev.date) ?? advancesViolation(ev.advances, money)
     case "order.returned": return skuLines(false)
-    case "order.cancelled": return null
+    case "order.cancelled": return cancelAmountViolation(ev)
     case "payment.captured":
       if (!money(ev.amount)) return "amount: invalid"
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"

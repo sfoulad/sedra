@@ -11,7 +11,7 @@
  *
  * The catalogue below is the ceiling. It lists only holds whose row carries the exact ERP event in `payload` (nothing here ever
  * writes a payload). Not listed, hence never releasable: wire_unconfirmed, erp_no_event_for_movement (no ERP event exists),
- * erp_amount_cancel_unconfirmed (its row keeps a stub payload and the event in meta), invoice_amended, invoice_unverified,
+ * invoice_amended, invoice_unverified,
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
 import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
@@ -24,7 +24,7 @@ export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
  * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it. erp_booking_unmapped (a booking fact with no
  * accepted ERP mapping, a payload-free stub) is never releasable either.
  */
-export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "erp_amount_cancel_unconfirmed", "invoice_amended", "invoice_unverified"] as const
+export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "invoice_amended", "invoice_unverified"] as const
 
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 
@@ -33,6 +33,9 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
+  // Amount-aware cancellation (#389, cancel-correction.ts): the row is `held` with the exact order.cancelled (credit_amount + tax_lines) in its payload.
+  // Released only after the ERP confirms those fields (the release module refuses while CANCEL_AMOUNT_WIRE_CONFIRMED is false).
+  erp_amount_cancel_unconfirmed: ["order.cancelled"],
   // ERP 422 credit_note_open on an amount-aware order.cancelled (credit-note-hold.ts). The row keeps the event as built; release re-checks live that a
   // related refund was applied and nothing related is still waiting (the release module). Default OFF like every entry: the env allowlist names it or nothing is released.
   erp_credit_note_open: ["order.cancelled"],
