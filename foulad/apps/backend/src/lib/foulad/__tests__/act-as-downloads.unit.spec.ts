@@ -34,6 +34,7 @@ const ROUTE_EXEMPT: Record<string, string> = {
   "businesses/[tenant]/finance/quotations/[id]/convert/route.ts": "Write capability finance.quotations.convert, refused while acting; serves no document.",
   "businesses/[tenant]/finance/quotations/[id]/lost/route.ts": "Write capability finance.quotations.lost, refused while acting; serves no document.",
   "businesses/[tenant]/finance/quotations/[id]/send/route.ts": "Write capability finance.quotations.send (issues and sends the document), refused while acting by the finance.* write rule; serves no body.",
+  "businesses/[tenant]/finance/bank-statement-lines/route.ts": "GET over finance.bank.statement_lines, which is in ACT_AS_DENIED_READ_CAPABILITIES: the pipeline refuses it while acting (act_as_financial_download); serves JSON lines, no document body.",
   "businesses/[tenant]/finance/bank-statements/route.ts": "POST import of statement lines (finance.bank_statements.import), a financial write refused while acting; serves nothing.",
   "businesses/[tenant]/billing/invoices/route.ts": "Sedra's own subscription invoices of this business as JSON records (no PDF, no body).",
   "businesses/[tenant]/billing/invoices/[id]/route.ts": "One Sedra subscription invoice record as JSON (no PDF, no body).",

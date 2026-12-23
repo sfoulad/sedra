@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { alreadyAllocated, allocatedByItem, bankItemsLockKey, milliOfStored as allocMilliOfStored, moneyOf as allocMoneyOf } from "./bank-allocation-state"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { FouladError } from "../errors"
@@ -332,8 +333,13 @@ async function checkClearable(c: any, tenantId: string, items: unknown, exceptEv
   if (failed.length) throw new FouladError("conflict", "Some items were refused by accounting (dead letter); fix or retry them before clearing", { reason: "item_failed", items: failed.slice(0, 20) })
   const cleared = await alreadyCleared(c, tenantId, ids, exceptEventId)
   if (cleared.length) throw alreadyClearedError(cleared)
+  const allocated = await alreadyAllocated(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), tenantId, ids)
+  if (allocated.length) throw alreadyAllocatedError(allocated)
   return ids
 }
+
+/** An item held by a live bank allocation cannot also be cleared (bank allocation and bank.cleared exclude each other, under one lock). */
+const alreadyAllocatedError = (items: string[]) => new FouladError("conflict", "Some items are allocated to a bank statement line; reverse the allocation before clearing them", { reason: "already_allocated", items: items.slice(0, 20) })
 
 const alreadyClearedError = (items: string[]) => new FouladError("conflict", "Some items are already cleared by an earlier bank clearance", { reason: "already_cleared", items: items.slice(0, 20) })
 
@@ -579,10 +585,12 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   } else if (kind === "bank.cleared") {
     // Two clearances with different keys cannot both take the same item: the re-check and the enqueue run under a per-business lock.
     r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
-      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:bank-clear:${tenantId}`])
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [bankItemsLockKey(tenantId)])
       if (!(await findByEventId(ctx.container, eventId))) {
         const dup = await alreadyCleared(ctx.container, tenantId, s.dependsOn, eventId, trx)
         if (dup.length) throw alreadyClearedError(dup)
+        const taken = await alreadyAllocated(trx, tenantId, s.dependsOn)
+        if (taken.length) throw alreadyAllocatedError(taken)
       }
       return enqueue()
     })
@@ -714,13 +722,16 @@ export function decodeClearableCursor(cursor: string): { at: string; id: string 
 const partyOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 140) : null)
 
 /** One item for the app: amount as a decimal string (the ERP ledger is BHD), accounting state, cleared flags and why it cannot be cleared. */
-export function shapeClearable(row: any) {
+export function shapeClearable(row: any, allocatedMilli = 0) {
   const p = row.payload ?? {}
   const state = stateOf(row)
   const cleared = !!row.cleared_by_event_id
-  const reason = cleared ? "already_cleared" : state === "failed" ? "item_failed" : null
+  const reason = cleared ? "already_cleared" : state === "failed" ? "item_failed" : allocatedMilli > 0 ? "allocated" : null
+  const total = allocMilliOfStored(p.amount)
   return {
     event_id: row.event_id, type: row.type, amount: moneyStr(p.amount), currency: "BHD", date: typeof p.date === "string" ? p.date : null,
+    // What bank allocation holds of this item and what is left to allocate (the lesser-of amount rule needs the item's remaining).
+    allocated: allocMoneyOf(Math.min(allocatedMilli, Math.max(total, 0))), remaining: allocMoneyOf(Math.max(total - allocatedMilli, 0)),
     party: partyOf(p.customer_name) ?? partyOf(p.supplier_name) ?? partyOf(row.supplier), state,
     cleared, cleared_on: cleared ? row.cleared_on ?? null : null, cleared_by_event_id: cleared ? row.cleared_by_event_id : null,
     clearable: !reason, reason,
@@ -760,7 +771,8 @@ export async function listClearableItems(c: any, tenantId: string, i: ClearableI
       order by o.created_at desc, o.id desc limit ?`, params)
   const page = rows.slice(0, limit)
   const last = page[page.length - 1]
-  const items = page.map(shapeClearable)
+  const held = await allocatedByItem(db, tenantId)
+  const items = page.map((r: any) => shapeClearable(r, held.get(r.event_id) ?? 0))
   return { available: true, beta: true, count: items.length, items, next_cursor: rows.length > limit && last ? encodeClearableCursor(last.created_at_txt, last.id) : null }
 }
 
