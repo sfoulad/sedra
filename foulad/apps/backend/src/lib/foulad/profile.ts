@@ -3,10 +3,14 @@ import { endActAsGrantsForSessions, endActAsGrantsForUser } from "./act-as-end"
 import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { ONBOARDING_MODULE } from "../../modules/onboarding"
+import { HELPDESK_MODULE } from "../../modules/helpdesk"
+import { WEBSITE_MODULE } from "../../modules/website"
+import { withTenantOwnerLock } from "./tenant-owner-lock"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
 import { ingestImage } from "./media-library"
@@ -308,34 +312,77 @@ export async function exportMyData(c: C, actor: Actor) {
   }
 }
 
+/** Owner seats of `mine` that are the only seat of their kind: business owners (vendor_id null) and, per vendor, that vendor's owners. */
+async function soleOwnerSeats(tenants: any, userId: string, mine: any[]) {
+  const tenantIds: string[] = []
+  const vendorIds: string[] = []
+  for (const m of mine.filter((x: any) => x.role === "owner")) {
+    const owners = await tenants.listTenantMembers({ tenant_id: m.tenant_id, actor_type: "user", role: "owner" }, { take: 500 })
+    // A vendor seat is an owner row with vendor_id set: it counts only for its own vendor, never for the business.
+    const others = owners.filter((o: any) => o.actor_id !== userId && (o.vendor_id ?? null) === (m.vendor_id ?? null))
+    if (others.length) continue
+    if (!tenantIds.includes(m.tenant_id)) tenantIds.push(m.tenant_id)
+    if (m.vendor_id && !vendorIds.includes(m.vendor_id)) vendorIds.push(m.vendor_id)
+  }
+  return { tenantIds, vendorIds }
+}
+const soleOwnerError = (s: { tenantIds: string[]; vendorIds: string[] }) =>
+  new FouladError("conflict", "You are the only owner of a business or of a marketplace vendor. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: s.tenantIds, ...(s.vendorIds.length ? { vendor_ids: s.vendorIds } : {}) })
+
+/** All rows of a module list call, page by page (the rows are removed or changed by the caller, so the offset stays 0 only when they are deleted). */
+async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
+  const out: any[] = []
+  for (let skip = 0; skip < 20_000; skip += 500) {
+    const page = await list(filter, { take: 500, skip, order: { id: "ASC" } })
+    out.push(...page)
+    if (page.length < 500) break
+  }
+  return out
+}
+
+/** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
+const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_qa_identity"])
+
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
  * personal fields erased (the user id stays so audit history remains consistent). Refused for platform
- * administrators and for a business's only owner (transfer ownership first). Irreversible; audited.
+ * administrators, for a business's only owner and for a marketplace vendor's only owner (transfer ownership first).
+ * The owner check and the removal of the memberships run under one per-business lock, so two owners deleting at the
+ * same time cannot both pass. Irreversible; audited. Retention: docs/account-deletion.md.
  */
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
   const tenants = c.resolve(TENANT_MODULE)
-  const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
-  const soleOwner: string[] = []
-  for (const m of mine.filter((x: any) => x.role === "owner")) {
-    const owners = await tenants.listTenantMembers({ tenant_id: m.tenant_id, actor_type: "user", role: "owner" }, { take: 5 })
-    if (owners.length <= 1) soleOwner.push(m.tenant_id)
-  }
-  if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: soleOwner })
+  const first = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  // Early answer (before any proof is asked for); the check under the lock below is the authoritative one.
+  const early = await soleOwnerSeats(tenants, actor.id, first)
+  if (early.tenantIds.length) throw soleOwnerError(early)
   await requireRecentAuth(c, actor, sessionId, reauth)
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
-  if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
-  // AI connections this person authorized stop with the account.
   const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
-  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+  const mine = await withTenantOwnerLock(c, first.map((m: any) => m.tenant_id), async () => {
+    const now = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+    const sole = await soleOwnerSeats(tenants, actor.id, now)
+    if (sole.tenantIds.length) throw soleOwnerError(sole)
+    // AI connections this person authorized stop with the account.
+    for (const m of now) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+    if (now.length) await tenants.deleteTenantMembers(now.map((m: any) => m.id))
+    return now
+  })
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
+  const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
-  const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })
-  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, revoked_at: new Date() })))
+  // Medusa's own sign-in identities of this user (admin email and password) carry the email as provider identity.
+  const { rows: authRows } = await pg.raw(`select id from auth_identity where deleted_at is null and app_metadata->>'user_id' = ?`, [actor.id])
+  if (authRows.length) await c.resolve(Modules.AUTH).deleteAuthIdentities(authRows.map((r: any) => r.id))
+  // Sessions: every one is revoked and loses its device name; the rows stay as security records (hash only).
+  const sessions = await allRows((f, o) => access.listAppSessions(f, o), { user_id: actor.id })
+  const open = sessions.filter((s: any) => !s.revoked_at)
+  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, device_name: null, ...(s.revoked_at ? {} : { revoked_at: new Date() }) })))
   // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
   await disablePushForUser(c, actor.id)
   await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out")
@@ -345,8 +392,69 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     const gone = await access.deletePushDevices(devices.map((d: any) => d.id)).then(() => true, () => false)
     if (!gone) break
   }
+  const removed = await erasePersonalRecords(c, actor.id, emails)
   await dropObject(u.avatar_url)
-  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { sedra_deleted_at: new Date().toISOString() } }] } as any })
-  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
-  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: sessions.length }
+  // The user row keeps its id (audit history) but no personal field: pseudonymous email, no names, no avatar, metadata only from the allow-list.
+  const metadata: Record<string, any> = { sedra_deleted_at: new Date().toISOString() }
+  // Medusa MERGES metadata into the stored object (utils mergeMetadata): a key is removed only by sending the empty string.
+  for (const k of Object.keys(u.metadata ?? {})) if (!KEEP_USER_METADATA.has(k)) metadata[k] = ""
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata }] } as any })
+  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: open.length, ...removed })
+  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: open.length }
+}
+
+/**
+ * Removes or anonymises every secondary record of the person's personal data. What is NOT touched, by design (financial and
+ * audit records, opaque user-id references): see docs/account-deletion.md. Idempotent: a retry after a partial failure completes it.
+ */
+async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const onboarding = c.resolve(ONBOARDING_MODULE)
+  const helpdesk = c.resolve(HELPDESK_MODULE)
+  const out: Record<string, number> = {}
+  const del = async (key: string, svc: any, name: string, filter: any) => {
+    const rows = await allRows((f, o) => svc[`list${name}s`](f, o), filter)
+    if (rows.length) await svc[`delete${name}s`](rows.map((r: any) => r.id))
+    out[key] = rows.length
+  }
+  await del("notifications_removed", access, "AppNotification", { user_id: userId })
+  await del("usernames_removed", access, "Username", { owner_type: "person", owner_id: userId })
+  await del("held_usernames_removed", access, "Username", { owner_type: "person", previous_owner_id: userId })
+  await del("phone_verifications_removed", onboarding, "PhoneVerification", { user_id: userId })
+  await del("helpdesk_read_states_removed", helpdesk, "HelpdeskReadState", { user_id: userId })
+  await del("theme_favourites_removed", c.resolve(WEBSITE_MODULE), "ThemeFavourite", { user_id: userId })
+  // Invitations: the address the person accepted with, and invitations still waiting for any address of theirs.
+  const inv = [
+    ...(await allRows((f, o) => access.listInvitations(f, o), { accepted_by: userId })),
+    ...(emails.length ? (await allRows((f, o) => access.listInvitations(f, o), { email: emails })) : []),
+  ]
+  const invSeen = [...new Map(inv.map((i: any) => [i.id, i])).values()].filter((i: any) => i.email)
+  if (invSeen.length) await access.updateInvitations(invSeen.map((i: any) => ({ id: i.id, email: null, ...(i.status === "pending" ? { status: "revoked" } : {}) })))
+  out.invitations_anonymised = invSeen.length
+  const apps = (await allRows((f, o) => access.listVendorApplications(f, o), { applicant_user_id: userId }))
+  if (apps.length) await access.updateVendorApplications(apps.map((a: any) => ({ id: a.id, applicant_email: null, phone: null, ...(a.status === "pending" ? { status: "withdrawn" } : {}) })))
+  out.vendor_applications_anonymised = apps.length
+  const onb = await allRows((f, o) => onboarding.listOnboardingApplications(f, o), { user_id: userId })
+  const drafts = onb.filter((a: any) => !a.tenant_id && a.status !== "provisioning" && a.status !== "provisioned")
+  if (drafts.length) await onboarding.deleteOnboardingApplications(drafts.map((a: any) => a.id))
+  const kept = onb.filter((a: any) => !drafts.includes(a) && a.data?.personal)
+  if (kept.length) await onboarding.updateOnboardingApplications(kept.map((a: any) => ({ id: a.id, data: { ...a.data, personal: null } })))
+  out.onboarding_applications_cleaned = drafts.length + kept.length
+  const reg = await allRows((f, o) => onboarding.listRegistrationInvitations(f, o), { used_by: userId })
+  if (reg.length) await onboarding.updateRegistrationInvitations(reg.map((r: any) => ({ id: r.id, email: null, phone_e164: null, note: null })))
+  out.registration_invitations_anonymised = reg.length
+  const msgs = (await allRows((f, o) => helpdesk.listHelpdeskMessages(f, o), { sender_id: userId, sender_type: "person" })).filter((m: any) => m.sender_name)
+  if (msgs.length) await helpdesk.updateHelpdeskMessages(msgs.map((m: any) => ({ id: m.id, sender_name: null })))
+  out.helpdesk_sender_names_cleared = msgs.length
+  // Linked shopping account: unlinked in both directions, never erased here (the shopper deletes it through its own route).
+  const users = c.resolve(Modules.USER)
+  const [self] = await users.listUsers({ id: userId }, { take: 1 })
+  const customerId = self?.metadata?.sedra_customer_id
+  if (customerId) {
+    const customers = c.resolve(Modules.CUSTOMER)
+    const cu = await customers.retrieveCustomer(customerId).catch(() => null)
+    if (cu?.metadata?.sedra_merchant_user_id === userId) await customers.updateCustomers(cu.id, { metadata: { sedra_merchant_user_id: "" } })
+    out.customer_unlinked = 1
+  }
+  return out
 }

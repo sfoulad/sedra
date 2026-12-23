@@ -1,0 +1,33 @@
+import { FouladError } from "./errors"
+import { withRefundLock } from "./refund-lock"
+
+/**
+ * One per-business lock for every path that REMOVES an owner seat from a business (today: account deletion). The last-owner
+ * check reads the owner rows and the removal writes them; without a shared lock two owners can each read "the other owner is
+ * still there", both pass, and the business is left ownerless. With this lock the owners are re-read INSIDE the lock, so the
+ * second operation sees the first.
+ *
+ * Mechanism: the same one as the refund and order-credit locks (refund-lock.ts `withRefundLock`): a transaction-scoped Postgres
+ * advisory lock `pg_advisory_xact_lock(hashtextextended(key, 0))` on one dedicated connection, cross-process, released at commit or
+ * rollback, with a bounded wait and a bounded number of holders per process. No second mechanism.
+ *
+ * One key per business covers the business owners and every vendor's owners of that business (a vendor seat is a membership of
+ * the same business). Several businesses: the keys are sorted and taken in ONE call, so two calls over opposite pairs cannot
+ * deadlock. A wait that times out is a retryable 409 `account_change_in_progress`; nothing was changed then.
+ */
+export const tenantOwnersKey = (tenantId: string) => `sedra:tenant-owners:${tenantId}`
+
+export async function withTenantOwnerLock<T>(container: any, tenantIds: string[], fn: () => Promise<T>): Promise<T> {
+  const keys = [...new Set(tenantIds.filter(Boolean))].sort().map(tenantOwnersKey)
+  if (!keys.length) return fn()
+  let started = false
+  try {
+    return await withRefundLock(container, keys, () => { started = true; return fn() })
+  } catch (e: any) {
+    // Only the lock-acquisition path (before `fn` started) emits refund_in_progress; give it a wording that fits.
+    if (!started && e?.details?.reason === "refund_in_progress") {
+      throw new FouladError("conflict", "Another change to this business's owners is in progress. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
+    }
+    throw e
+  }
+}
