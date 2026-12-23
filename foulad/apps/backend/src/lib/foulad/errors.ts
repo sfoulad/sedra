@@ -139,6 +139,13 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   customer_blocked: { en: "This business cannot accept new orders or bookings from you right now. Please contact the business.", ar: "لا يمكن لهذا النشاط التجاري قبول طلبات أو حجوزات جديدة منك حاليًا. يرجى التواصل مع النشاط التجاري." },
   channel_customer_only: { en: "Only the customer can turn a channel on. You can turn a channel off", ar: "العميل وحده يمكنه تفعيل القناة. يمكنك إيقافها" },
   customer_erased: { en: "This customer asked for their data to be erased, so the record cannot be changed", ar: "طلب هذا العميل حذف بياناته، لذلك لا يمكن تعديل السجل" },
+  // Approvals: request changes (docs/contracts/approvals-request-changes.md).
+  changes_required: { en: "Say what should change", ar: "اذكر ما الذي يجب تغييره" },
+  changes_not_applicable: { en: "Only a proposal from an AI assistant can be sent back for changes", ar: "يمكن إعادة الاقتراح للتعديل فقط إذا كان من مساعد ذكاء اصطناعي" },
+  changes_not_requested: { en: "No changes were requested on this proposal", ar: "لم يُطلب أي تعديل على هذا الاقتراح" },
+  already_revised: { en: "This proposal was already revised", ar: "تم تعديل هذا الاقتراح مسبقًا" },
+  revision_window_closed: { en: "The time to revise this proposal has passed. Propose it again", ar: "انتهى وقت تعديل هذا الاقتراح. اقترحه من جديد" },
+  revision_limit_reached: { en: "This proposal was revised too many times. Ask for a new request", ar: "تم تعديل هذا الاقتراح مرات كثيرة. اطلب طلبًا جديدًا" },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */

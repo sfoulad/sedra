@@ -4,6 +4,7 @@ import { cancelOrderWorkflow, createOrderWorkflow, createReservationsWorkflow } 
 import { defineCapability } from "../registry"
 import { TenantScope, assertScopedOrder } from "../scope"
 import { FouladError } from "../errors"
+import { withOrderCreditLock } from "../order-credit-lock"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { assertCanTransact } from "../onboarding/verification"
@@ -158,16 +159,20 @@ defineCapability({
     if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot cancel orders")
     await assertScopedOrder(ctx, i.order_id)
     const c = ctx.container
-    const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "status", "metadata", "payment_collections.payments.amount", "payment_collections.payments.captured_at", "payment_collections.payments.refunds.amount"], filters: { id: i.order_id } })
-    const o: any = data[0]
-    if (o.status === "canceled") throw new FouladError("conflict", "This order is already canceled")
-    const unrefunded = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).some((p: any) => p.captured_at && (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0) < Number(p.amount))
-    if (unrefunded) throw new FouladError("conflict", "This order has a captured payment. Refund it first (orders.refund, approval required), then cancel.", { reason: "captured_payment" })
-    try {
-      await cancelOrderWorkflow(c).run({ input: { order_id: i.order_id, canceled_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
-    } catch (e: any) {
-      throw new FouladError("conflict", /fulfillment/i.test(e?.message ?? "") ? "Cancel the order's fulfilments first" : e?.message ?? "This order cannot be canceled", { reason: "not_cancelable" })
-    }
+    // The cancellation credits captured money (Medusa refunds what is captured): it is one of the order credit paths (order-credit-lock.ts),
+    // so the captured-versus-refunded check and the cancel run under the order lock.
+    await withOrderCreditLock(c, ctx.tenantId!, i.order_id, async () => {
+      const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "status", "metadata", "payment_collections.payments.amount", "payment_collections.payments.captured_at", "payment_collections.payments.refunds.amount"], filters: { id: i.order_id } })
+      const o: any = data[0]
+      if (o.status === "canceled") throw new FouladError("conflict", "This order is already canceled")
+      const unrefunded = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).some((p: any) => p.captured_at && (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0) < Number(p.amount))
+      if (unrefunded) throw new FouladError("conflict", "This order has a captured payment. Refund it first (orders.refund, approval required), then cancel.", { reason: "captured_payment" })
+      try {
+        await cancelOrderWorkflow(c).run({ input: { order_id: i.order_id, canceled_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })
+      } catch (e: any) {
+        throw new FouladError("conflict", /fulfillment/i.test(e?.message ?? "") ? "Cancel the order's fulfilments first" : e?.message ?? "This order cannot be canceled", { reason: "not_cancelable" })
+      }
+    })
     await setOrderMetadataKey(c, i.order_id, "cancel_reason", i.reason)
     // A customer's open cancellation request is now settled: accepted and resolved by whoever canceled the order.
     const resolvedRequests = await settleCancelRequests(c, ctx.tenantId!, ctx.actor, i.order_id, i.reason).catch((e: any) => {
