@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import { disablePushForSessions } from "./push-devices"
+import { endActAsGrantsForSessions } from "./act-as-end"
 import jwt from "jsonwebtoken"
 import { Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow, updateUsersWorkflow } from "@medusajs/medusa/core-flows"
@@ -564,6 +565,7 @@ export async function detectReuse(container: Container, refresh: string) {
     const sid = String(old.provider).slice(8)
     await access.updateAppSessions({ id: sid, revoked_at: new Date() })
     await disablePushForSessions(container, [sid])
+    await endActAsGrantsForSessions(container, [sid], String(old.user_id ?? "system"))
     return true
   }
   return false

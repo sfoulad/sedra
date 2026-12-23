@@ -111,11 +111,15 @@ function effectiveAllowlist(input: ReleaseHeldInput, env: NodeJS.ProcessEnv): Re
   return out
 }
 
+const BOOKING_HOLD_REASON = "erp_booking_unconfirmed"
+
 /** Row-level rules that need no other row. Returns the blocking detail, or null. */
 function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): { detail: string; kind: "allowlist" | "releasable" } | null {
   if (!isHoldRow(row)) return { detail: "not_held", kind: "allowlist" }
   const reason = holdReasonOf(row)
   if (!reason) return { detail: "no_hold_reason", kind: "allowlist" }
+  // Booking holds are never released until the booking mapping has its own enable flag, even if a future catalogue lists the reason.
+  if (reason === BOOKING_HOLD_REASON) return { detail: "booking_release_not_enabled", kind: "releasable" }
   if (!allow[reason]) return { detail: "reason_not_allowlisted", kind: "allowlist" }
   if (!allow[reason].includes(row.type)) return { detail: "type_not_allowlisted", kind: "allowlist" }
   if (row.meta?.releasable === false) return { detail: "not_releasable", kind: "releasable" }
@@ -129,8 +133,6 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     // then); until then it stays held with this reason, whatever the allowlist says. The stored event must carry both fields.
     if (!CANCEL_AMOUNT_WIRE_CONFIRMED) return { detail: "cancel_amount_wire_unconfirmed", kind: "releasable" }
     if (row.payload?.credit_amount === undefined || row.payload?.tax_lines === undefined) return { detail: "not_an_amount_cancel", kind: "releasable" }
-  } else if (reason === "erp_booking_unconfirmed") {
-    if (!row.meta?.booking_lifecycle || typeof row.meta.booking_lifecycle !== "object") return { detail: "not_a_booking_row", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }

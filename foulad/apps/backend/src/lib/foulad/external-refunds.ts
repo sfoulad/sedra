@@ -1,7 +1,11 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { withOrderCreditLock } from "./order-credit-lock"
+import { neutralizeMarker, provenanceOf, refusalError, refusalFor, withProvenance, type ConfirmRefusalReason, type RefundProvenance } from "./external-refund-guard"
+import { hasPermission } from "./permissions"
 import { buildExternalRefundKey, verifyExternalRefundKey } from "./external-refund-key"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf } from "./gateway-runtime"
@@ -21,6 +25,11 @@ import {
  *   with the confirm permission checked it): the refund is recorded against the payment through Medusa's refund workflow
  *   with a key the gateway provider treats as record-only, so the order shows it and the existing payment.refunded ERP
  *   event (deterministic id from the refund row) follows the normal outbox path.
+ * - Independent confirmation: the person who recorded the refund, or who proposed it (an AI proposal runs as the approving
+ *   person), can never confirm it; a different signed-in person with payments.refund_external_confirm must
+ *   (external-refund-guard.ts). The proposer is kept in a server-written marker at the end of the note. A business with no
+ *   other person who can confirm is refused with no_independent_confirmer; there is no bypass. The provider-verified path
+ *   (the provider confirms by reference and amount, source external_verified) needs no person and is unchanged.
  * - (tenant, provider, reference) is unique (idempotency_key), so a refund is recorded once.
  */
 export const EXTERNAL_PROVIDERS = ["benefit", "tap", "credimax"] as const
@@ -70,6 +79,14 @@ function refundable(pay: OrderPayment, pending: any[]) {
   return pay.captured - pay.refunded - reserved
 }
 
+/** The approval behind an approved execution (the AI or integration that proposed the record), or null for a direct person. */
+async function proposerOf(ctx: any): Promise<RefundProvenance | null> {
+  const approvalId = ctx.approvedExecution?.approvalId
+  if (!approvalId) return null
+  const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: approvalId }, { take: 1 })
+  return { type: String(apr?.requested_by_type ?? "unknown").slice(0, 40), id: String(apr?.requested_by_id ?? "unknown").slice(0, 80), approval_id: String(approvalId).slice(0, 80) }
+}
+
 export async function recordExternalRefund(ctx: any, i: { order_id: string; provider: ExternalProvider; provider_refund_reference: string; amount: number; currency_code: string; confirmation_note: string; refunded_at?: string | null; idempotency_key?: string | null }) {
   const c = ctx.container
   const reference = i.provider_refund_reference.trim()
@@ -108,7 +125,7 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
     if (check.result === "mismatch") throw new FouladError("conflict", "The provider reports a different refund for this reference", { reason: "provider_mismatch", detail: check.detail })
     const row = await svc(c).createPaymentRecords({
       tenant_id: ctx.tenantId, target_type: "order", target_id: i.order_id, kind: "refund", method: i.provider, amount: i.amount, currency_code: b.currency_code,
-      received_at: i.refunded_at ? new Date(i.refunded_at) : new Date(), reference, note: i.confirmation_note.trim(), source: "external_pending",
+      received_at: i.refunded_at ? new Date(i.refunded_at) : new Date(), reference, note: withProvenance(i.confirmation_note.trim(), await proposerOf(ctx)), source: "external_pending",
       recorded_by: ctx.actor.id, recorded_by_name: await actorName(c, ctx.actor), medusa_payment_id: pay.id, idempotency_key: keyOf(i.provider, reference),
     })
     if (check.result === "verified") return apply(ctx, row, "external_verified")
@@ -116,15 +133,48 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
   }))
 }
 
-/** Confirms a pending external refund (a person's check of the provider portal or statement) and records it against the payment. */
+/** Whether someone other than the recorder and the proposer is a person who may confirm provider refunds in this business. */
+async function otherConfirmerExists(c: any, tenantId: string, row: any) {
+  const tenants = c.resolve(TENANT_MODULE)
+  const [t] = await tenants.listTenants({ id: tenantId }, { take: 1 })
+  if (!t) return false
+  const excluded = new Set([row.recorded_by, provenanceOf(row.note)?.id])
+  const members = await tenants.listTenantMembers({ tenant_id: tenantId, actor_type: "user" }, { take: 500 })
+  return members.some((m: any) => !m.vendor_id && !excluded.has(m.actor_id) && hasPermission({ type: "user", id: m.actor_id, scopes: "*", platformAdmin: false, memberships: { [tenantId]: m.role } } as any, t, "payments.refund_external_confirm"))
+}
+
+/** Audited, append-only refusal row: actor, business, record, reason. No secrets (ids and a reason only). */
+async function auditRefusal(ctx: any, recordId: string, reason: ConfirmRefusalReason, row: any) {
+  try {
+    await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: ctx.actor?.type ?? "unknown", actor_id: ctx.actor?.id ?? "unknown", tenant_id: ctx.tenantId, capability: "payments.refund_external_confirm", action_class: "sensitive", status: "denied",
+      channel: ctx.channel ?? "app", error: reason, input_redacted: { record_id: recordId },
+      result_summary: { refused: true, reason, record_id: recordId, recorded_by: row?.recorded_by ?? null, requested_by: provenanceOf(row?.note)?.id ?? null, approval_id: ctx.approvedExecution?.approvalId ?? null }, duration_ms: 0,
+    })
+  } catch (e: any) {
+    try { ctx.container.resolve("logger")?.error?.(`[sedra] external refund refusal audit failed: ${e?.message ?? e}`) } catch { /* no logger */ }
+  }
+}
+
+/**
+ * Confirms a pending external refund (a person's check of the provider portal or statement) and records it against the payment.
+ * The confirmer must be a signed-in person other than the recorder and the proposer. The check runs inside the order lock on the
+ * freshly read row, on every path (direct call and approved execution run this same handler).
+ */
 export async function confirmExternalRefund(ctx: any, recordId: string, note: string) {
   const c = ctx.container
   const [r] = await svc(c).listPaymentRecords({ id: recordId, tenant_id: ctx.tenantId }, { take: 1 })
   if (!r || r.kind !== "refund" || !String(r.source).startsWith("external_")) throw new FouladError("not_found", "External refund record not found in this business")
   return withLock(`order:${r.target_id}`, () => withOrderCreditLock(c, ctx.tenantId, r.target_id, async () => {
     const [cur] = await svc(c).listPaymentRecords({ id: recordId, tenant_id: ctx.tenantId }, { take: 1 })
+    if (!cur) throw new FouladError("not_found", "External refund record not found in this business")
     if (cur.source !== "external_pending") return { record: recordView(cur), already_confirmed: true }
-    return apply(ctx, { ...cur, note: `${cur.note} | Confirmed: ${note.trim()}`.slice(0, 1000) }, "external_confirmed")
+    const refusal = await refusalFor(ctx.actor, cur, () => otherConfirmerExists(c, ctx.tenantId, cur))
+    if (refusal) {
+      await auditRefusal(ctx, recordId, refusal, cur)
+      throw refusalError(refusal, { record_id: recordId })
+    }
+    return apply(ctx, { ...cur, note: `${cur.note} | Confirmed: ${neutralizeMarker(note.trim())}`.slice(0, 1000) }, "external_confirmed")
   }))
 }
 
