@@ -9,6 +9,7 @@ import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
 import { bookingRefundKeys, refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
+import { withOrderCreditLock } from "./order-credit-lock"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -402,7 +403,9 @@ export async function recordRefund(ctx: any, i: { target: Target; amount: number
     : null
   if (i.target.type === "order" && !candidate) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
   const key = refundLockKey(candidate ? candidate.id : `booking:${i.target.id}`)
-  return withRefundLock(c, key, async () => {
+  // An order refund also takes the order's credit lock (order-credit-lock.ts), so it is serialised with every other credit of the order.
+  const locked = <T>(fn: () => Promise<T>) => (i.target.type === "order" ? withOrderCreditLock(c, ctx.tenantId, i.target.id, fn, { extraKeys: [key] }) : withRefundLock(c, key, fn))
+  return locked(async () => {
     const again = await replayed()
     if (again) return again
     // Orders rely on the advisory lock alone. A reservation also takes the process-local lock (after the advisory lock, as
@@ -443,7 +446,8 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
   // Same per-payment refund lock as orders.refund and recordRefund (advisory first, then the process-local lock). A record
   // without a linked Medusa payment must never map to one global `sedra:refund:null` key: it is locked by its own id and refused below.
   const lockKey = refundLockKey(r.target_type === "order" ? (r.medusa_payment_id ? String(r.medusa_payment_id) : `record:${r.id}`) : `booking:${r.target_id}`)
-  return withRefundLock(c, lockKey, () => localLockForBooking(r.target_type, r.target_id, async () => {
+  const lockedReversal = <T>(fn: () => Promise<T>) => (r.target_type === "order" ? withOrderCreditLock(c, ctx.tenantId, r.target_id, fn, { extraKeys: [lockKey] }) : withRefundLock(c, lockKey, fn))
+  return lockedReversal(() => localLockForBooking(r.target_type, r.target_id, async () => {
     const [cur] = await svc(c).listPaymentRecords({ id: recordId }, { take: 1 })
     if (cur.kind !== "payment") throw new FouladError("conflict", "Only recorded payments can be reversed", { reason: "not_a_payment" })
     if (cur.reversed_by_id) throw new FouladError("conflict", "This payment was already reversed", { reason: "already_reversed", reversal_id: cur.reversed_by_id })
