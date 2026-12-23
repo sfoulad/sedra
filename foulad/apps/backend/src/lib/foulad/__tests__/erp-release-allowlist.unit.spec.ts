@@ -18,7 +18,7 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(5)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_not_deployed", "erp_procurement_unconfirmed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_credit_note_open", "erp_not_deployed", "erp_procurement_unconfirmed"])
   })
   it("booking rows are never releasable: erp_booking_unconfirmed and erp_booking_unmapped are outside the catalogue, dropped by the parser and listed as never releasable", () => {
     for (const r of ["erp_booking_unconfirmed", "erp_booking_unmapped"]) {

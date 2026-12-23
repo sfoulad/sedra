@@ -1,6 +1,7 @@
 const eligible = jest.fn()
 const bizOf = jest.fn()
 const ents = jest.fn()
+jest.mock("../erp/period-blocked", () => ({ periodBlockedItems: async () => ({ items: [], count: 0, open_count: 0, has_more: false }) }))
 jest.mock("../erp/outbox", () => ({ erpEligible: (...a: any[]) => eligible(...a), reconcilingItems: async () => ({ items: [], totals: [], count: 0, has_more: false }) }))
 jest.mock("../erp/business", () => ({ erpBusinessOf: (...a: any[]) => bizOf(...a) }))
 jest.mock("../business-modules", () => ({ entitlementsOf: (...a: any[]) => ents(...a) }))

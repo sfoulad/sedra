@@ -4,6 +4,7 @@ import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type Reconcil
 import { emitBookingFinancials } from "./booking-emit"
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded, emitPaymentReversed, notAReversalRefund } from "./emit"
 import { seedMasterData } from "./master"
+import { revalidateCreditNoteHolds } from "./credit-note-hold"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
 import { pullErpFeeds, reconcileInboundAll } from "./feed"
 
@@ -158,6 +159,13 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
     await run("returns", (r) => emitOrderReturned(c, r.order_id, r.id, corr, env), "returns")
     await run("refunds", (r) => emitPaymentRefunded(c, r.id, corr, env), "refunds")
     await run("reversals", (r) => emitPaymentReversed(c, r.id, corr, env), "reversals")
+    // Credit-note holds (ERP 422 credit_note_open): re-read the related refunds and record whether the hold is now a release candidate. Display and audit only:
+    // nothing is released here (allowlist, previewed ids and a person's approval stay in the release module). Tenant-scoped, never changes the stored event.
+    try {
+      await revalidateCreditNoteHolds(c, biz.tenant_id, now)
+    } catch {
+      out.errors += 1
+    }
     if (biz.state === "ready" && !opts.skipMaster) {
       try {
         const s = await seedMasterData(c, biz.tenant_id, env)

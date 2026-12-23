@@ -1,7 +1,8 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { vatRegistrationOf } from "../vat"
 import { notAReversalRefund } from "./emit"
-import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled, type EnqueueResult } from "./outbox"
+import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled } from "./outbox"
+import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { HELD_BOOKING_UNCONFIRMED, HELD_BOOKING_UNMAPPED, planBookingEvents } from "./booking-wire"
 
@@ -78,13 +79,13 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
   const actor = actorFrom(b.created_by, correlationId ?? b.id)
   const out: EnqueueResult[] = []
   for (const p of plan) {
-    out.push(await enqueueErpEvent(c, {
+    out.push(settleDeterministic(c, await enqueueErpEvent(c, {
       tenantId, type: p.type, eventId: p.eventId, sourceId: p.sourceId, event: p.built.ok && !p.unmapped ? p.built.event : null,
       failure: p.built.ok ? undefined : p.built.reason, actor, dependsOn: p.dependsOn, preLedger: pre,
       ...(p.unmapped ? { heldRow: `${HELD_BOOKING_UNMAPPED}:${p.unmapped}` } : { hold: HELD_BOOKING_UNCONFIRMED }),
       // `releasable:false` (release refuses it) marks a row that must never leave even if a catalogue ever listed its hold reason.
       meta: { ...(p.built.ok && p.built.core ? { core: p.built.core } : {}), booking_lifecycle: p.meta, ...(p.releasable === false ? { releasable: false } : {}) },
-    }, env))
+    }, env), `booking ${p.type}`))
   }
   return out
 }
