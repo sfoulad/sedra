@@ -1,5 +1,7 @@
 import { FouladError } from "./errors"
 import { withRefundLock } from "./refund-lock"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { assertAccountActive, markedAmong } from "./account-deleted"
 
 /**
  * One per-business lock for every path that REMOVES an owner seat from a business (today: account deletion). The last-owner
@@ -41,8 +43,21 @@ export async function withTenantOwnerLock<T>(container: any, tenantIds: string[]
  * vendor_id null; the owners of one vendor share that vendor_id (a vendor seat never counts for the business, nor for another vendor).
  * Call it INSIDE `withTenantOwnerLock` for the member's business, with `member` read inside the same lock.
  */
-export async function isOnlyOwnerOfKind(tenants: any, member: { id: string; tenant_id: string; role: string; vendor_id?: string | null }): Promise<boolean> {
+export async function isOnlyOwnerOfKind(tenants: any, member: { id: string; tenant_id: string; role: string; vendor_id?: string | null }, container?: any): Promise<boolean> {
   if (member.role !== "owner") return false
   const owners = await tenants.listTenantMembers({ tenant_id: member.tenant_id, actor_type: "user", role: "owner" }, { take: 500 })
-  return !owners.some((o: any) => o.id !== member.id && (o.vendor_id ?? null) === (member.vendor_id ?? null))
+  // An owner whose account deletion has started (marker) is on the way out and does not count as the one who stays.
+  const gone = container ? await markedAmong(container, owners.map((o: any) => o.actor_id)) : new Set<string>()
+  return !owners.some((o: any) => o.id !== member.id && !gone.has(o.actor_id) && (o.vendor_id ?? null) === (member.vendor_id ?? null))
+}
+
+/**
+ * The one way to seat a PERSON as a member of a business outside invitation acceptance (provisioning, application approval): under the
+ * person's account lock, refused when the account is marked deleted. A seat written for a deleted account would survive the final sweep.
+ */
+export async function createUserSeat(container: any, seat: { tenant_id: string; actor_id: string; role: string; vendor_id?: string | null }) {
+  return withTenantOwnerLock(container, [], async () => {
+    await assertAccountActive(container, seat.actor_id)
+    return container.resolve(TENANT_MODULE).createTenantMembers({ tenant_id: seat.tenant_id, actor_type: "user", actor_id: seat.actor_id, role: seat.role, ...(seat.vendor_id ? { vendor_id: seat.vendor_id } : {}) })
+  }, { userIds: [seat.actor_id] })
 }

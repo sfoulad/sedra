@@ -391,7 +391,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
       if (!seat) throw new FouladError("conflict", "Your access to this business changed. Ask for a new invitation.", { reason: "membership_changed" })
       // Every other role change keeps one owner; an invitation must not demote the last one either (nor move it to a vendor seat).
       const leavesKind = seat.role === "owner" && (inv.role !== "owner" || (inv.vendor_id ?? null) !== (seat.vendor_id ?? null))
-      if (leavesKind && await isOnlyOwnerOfKind(tenants, seat)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      if (leavesKind && await isOnlyOwnerOfKind(tenants, seat, container)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
       await tenants.updateTenantMembers({ id: seat.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
       return seat.role as string
     }, { userIds: [userId] })

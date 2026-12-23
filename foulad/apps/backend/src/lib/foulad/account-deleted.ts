@@ -18,3 +18,12 @@ export const accountDeletedError = () => new FouladError("unauthenticated", "Thi
 export async function assertAccountActive(container: any, userId: string) {
   if (await isAccountDeleted(container, userId)) throw accountDeletedError()
 }
+
+/** The subset of `ids` whose account carries the deletion marker (one query). Marked people never count as owners. */
+export async function markedAmong(container: any, ids: string[]): Promise<Set<string>> {
+  const list = [...new Set(ids.filter(Boolean))]
+  if (!list.length) return new Set()
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(`select id from "user" where id = any(?) and deleted_at is null and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at')`, [list])
+  return new Set(rows.map((r: any) => r.id as string))
+}

@@ -322,7 +322,7 @@ defineCapability({
       const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
       if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
       if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot remove yourself")
-      if (await isOnlyOwnerOfKind(svc, m)) throw new FouladError("conflict", "The last owner cannot be removed. Make someone else an owner first.", { reason: "last_owner" })
+      if (await isOnlyOwnerOfKind(svc, m, ctx.container)) throw new FouladError("conflict", "The last owner cannot be removed. Make someone else an owner first.", { reason: "last_owner" })
       await svc.deleteTenantMembers(m.id)
       return m
     })
@@ -352,7 +352,7 @@ defineCapability({
       if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
       if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot change your own role")
       if (m.role === input.role) return { unchanged: m }
-      if (await isOnlyOwnerOfKind(svc, m)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      if (await isOnlyOwnerOfKind(svc, m, ctx.container)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
       const previousRole = m.role
       await svc.updateTenantMembers({ id: m.id, role: input.role })
       return { m, previousRole }

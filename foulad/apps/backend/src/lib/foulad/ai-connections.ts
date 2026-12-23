@@ -191,6 +191,7 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
         theirs = allowed
       }
     }
+    const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
     const plan: { cl: any; here: any[]; detach: boolean }[] = []
     for (const cl of theirs) {
       const seats = await listAllRows((f, o) => svc.listTenantMembers(f, o), { actor_type: "api_client", actor_id: cl.id })
@@ -206,19 +207,27 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     }
     if (!theirs.length) return out
     const strict = opts.strict === true
-    // Strict (account deletion): the audit row and the owner notice are written BEFORE the revocation, so a retry after a failed
-    // revocation can never lose them (it may repeat them). The default order (revoke, then record) is unchanged.
+    // Strict (account deletion): the audit row is written BEFORE the revocation (a failed revocation can never lose it), once per
+    // plan (a retry of the same plan does not write it again), and the owner notice is sent AFTER the revocation without waiting for
+    // it: a slow push can never delay the revocation or the deletion. The default order (revoke, then record) is unchanged.
     if (!strict) await apply()
-    const writeAudit = c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 })
-    if (strict) await writeAudit; else await writeAudit.catch(() => undefined)
-    const owners = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 20 })
-    const { notifyUsers } = require("./push")
-    await notifyUsers(c, owners.map((o: any) => o.actor_id).filter((id: string) => id !== userId), {
-      title: "AI connections disconnected",
-      body: `${theirs.length} AI connection${theirs.length > 1 ? "s" : ""} authorized by a person who no longer ${reason === "owner_role_removed" ? "owns" : "belongs to"} this business ${theirs.length > 1 ? "were" : "was"} disconnected.`,
-      data: { type: "ai_connection", tenant_id: tenantId, deep_link: `sedra://business/${tenantId}/ai`, route: "business.ai" },
-    }).catch(() => undefined)
+    const seen = strict ? (await pg.raw(`select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ? and input_redacted->>'user_id' = ? and result_summary = ?::jsonb limit 1`, [tenantId, userId, JSON.stringify(out)])).rows.length > 0 : false
+    if (!seen) {
+      const writeAudit = c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 })
+      if (strict) await writeAudit; else await writeAudit.catch(() => undefined)
+    }
     if (strict) await apply()
+    {
+      // Sent once per successful revocation (the connections are no longer active afterwards, so a retry finds nothing to notify about).
+      const owners = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 20 })
+      const { notifyUsers } = require("./push")
+      const notice = notifyUsers(c, owners.map((o: any) => o.actor_id).filter((id: string) => id !== userId), {
+        title: "AI connections disconnected",
+        body: `${theirs.length} AI connection${theirs.length > 1 ? "s" : ""} authorized by a person who no longer ${reason === "owner_role_removed" ? "owns" : "belongs to"} this business ${theirs.length > 1 ? "were" : "was"} disconnected.`,
+        data: { type: "ai_connection", tenant_id: tenantId, deep_link: `sedra://business/${tenantId}/ai`, route: "business.ai" },
+      }).catch(() => undefined)
+      if (!strict) await notice
+    }
   } catch (e: any) {
     // The membership change itself must not fail; the revocation failure is logged for operators (strict callers get the error).
     if (opts.strict) throw e

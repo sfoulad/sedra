@@ -23,7 +23,7 @@ function fakeContainer(seed: { members: any[]; clients: any[] }) {
   }
   const audit = { createAuditLogs: jest.fn().mockResolvedValue({}) }
   // team.members.remove and set_role now run under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
-  const pg = { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) }
+  const pg = { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) }
   const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : null) }
   return { container, tenants, audit, members, clients }
 }

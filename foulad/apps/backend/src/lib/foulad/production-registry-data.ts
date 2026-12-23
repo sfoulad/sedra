@@ -245,6 +245,7 @@ export const ENV: Record<string, EnvInfo> = {
 export const JOB_GATES: Record<string, string> = {
   "foulad-advance-subscriptions": "Always runs; charging is refused by the charging guard while SUBSCRIPTION_CHARGING_LIVE is false.",
   "foulad-catalog-image-repair": "Always runs.",
+  "foulad-complete-account-deletions": "Always runs; only touches accounts whose deletion started more than 10 minutes ago and was never finished.",
   "foulad-database-backup": "Runs when the BACKUP_* variables are set.",
   "foulad-expire-approvals": "Always runs.",
   "foulad-expire-test-approvals": "Always runs (test businesses only).",

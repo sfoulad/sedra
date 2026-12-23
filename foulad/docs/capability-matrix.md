@@ -140,6 +140,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | --- | --- | --- |
 | `foulad-advance-subscriptions` | `25 1 * * *` | Always runs; charging is refused by the charging guard while SUBSCRIPTION_CHARGING_LIVE is false. |
 | `foulad-catalog-image-repair` | `23 * * * *` | Always runs. |
+| `foulad-complete-account-deletions` | `7,37 * * * *` | Always runs; only touches accounts whose deletion started more than 10 minutes ago and was never finished. |
 | `foulad-database-backup` | `30 23 * * *` | Runs when the BACKUP_* variables are set. |
 | `foulad-expire-approvals` | `*/15 * * * *` | Always runs. |
 | `foulad-expire-test-approvals` | `*/30 * * * *` | Always runs (test businesses only). |

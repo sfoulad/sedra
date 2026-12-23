@@ -33,7 +33,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
     if (!b.remove) await assertAccountActive(req.scope, user.id)
     const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
     const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
-    if (losingOwner && (await isOnlyOwnerOfKind(svc, existing))) throw new FouladError("conflict", "A business must keep at least one owner")
+    if (losingOwner && (await isOnlyOwnerOfKind(svc, existing, req.scope))) throw new FouladError("conflict", "A business must keep at least one owner")
     if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
     // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
     if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
