@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { ERP_MODULE } from "../../src/modules/erp"
@@ -77,6 +78,11 @@ medusaIntegrationTestRunner({
         await ready(t.B.tenant.id)
       })
 
+      /** A real Medusa order of the tenant: the release revalidates against the live order and its invoice (#394), so a held cancellation that is released needs one. */
+      const realOrderId = async (tenant: any) => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Synthetic widget", quantity: 2, unit_price: 4.995, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%", provider_id: "tp_system" }] }], shipping_methods: [{ name: "Standard", amount: 0.5, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%", provider_id: "tp_system" }] }] } as any })
+        return (result as any).id as string
+      }
       /** Invoice applied, cancellation refused with credit_note_open, refund applied later. Returns the ids. */
       const holdScenario = async (tenantId: string, orderId: string, refundId: string) => {
         await enq(tenantId, "order.invoiced", invoice(orderId), orderId)
@@ -109,7 +115,8 @@ medusaIntegrationTestRunner({
       })
 
       it("revalidates after the related refund is applied, then still needs the allowlist, a bound preview and approval; the released resend uses the same event id exactly once", async () => {
-        const { cn, rf, before, gw } = await holdScenario(t.A.tenant.id, "order_cn_a2", "ref_cn_a2")
+        const o2 = await realOrderId(t.A)
+        const { cn, rf, before, gw } = await holdScenario(t.A.tenant.id, o2, "ref_cn_a2")
         // The related refund has not been applied yet: not eligible.
         expect((await revalidateCreditNoteHolds(c(), t.A.tenant.id)).eligible).toBe(0)
         expect((await byId(cn.event_id)).meta.erp_hold.detail).toBe("related_refund_waiting")
@@ -148,13 +155,13 @@ medusaIntegrationTestRunner({
         expect((await rows({ event_id: cn.event_id }))).toHaveLength(1)
         expect((await byId(cn.event_id)).status).toBe("applied")
         // Re-enqueueing the same fact is idempotent; a changed payload under that id is refused.
-        expect((await enq(t.A.tenant.id, "order.cancelled", cn, "order_cn_a2")).status).toBe("exists")
-        expect((await enq(t.A.tenant.id, "order.cancelled", { ...cn, date: "2026-01-01" }, "order_cn_a2")).status).toBe("refused")
+        expect((await enq(t.A.tenant.id, "order.cancelled", cn, o2)).status).toBe("exists")
+        expect((await enq(t.A.tenant.id, "order.cancelled", { ...cn, date: "2026-01-01" }, o2)).status).toBe("refused")
         expect((await byId(cn.event_id)).payload).toEqual(cn)
       })
 
       it("a second credit_note_open after a release holds again: eligibility reset, new approval needed, no dead letter", async () => {
-        const { cn, gw } = await holdScenario(t.A.tenant.id, "order_cn_a3", "ref_cn_a3")
+        const { cn, gw } = await holdScenario(t.A.tenant.id, await realOrderId(t.A), "ref_cn_a3")
         await deliver(gw.send)
         await revalidateCreditNoteHolds(c(), t.A.tenant.id)
         const p = await release(t.A.tenant.id, { dryRun: true })
@@ -189,7 +196,7 @@ medusaIntegrationTestRunner({
       })
 
       it("tenant isolation: another business's refund never resolves a hold, and its rows cannot be released", async () => {
-        const a = await holdScenario(t.A.tenant.id, "order_cn_ia", "ref_cn_ia")
+        const a = await holdScenario(t.A.tenant.id, await realOrderId(t.A), "ref_cn_ia")
         const b = await holdScenario(t.B.tenant.id, "order_cn_ib", "ref_cn_ib")
         // Only A's refund is applied.
         const onlyA = fake((ev) => (ev.event_id === a.rf.event_id ? ok(ev) : ev.type === "payment.refunded" ? refuse("refund_exceeds_invoice") : ok(ev)))
