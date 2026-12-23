@@ -123,6 +123,14 @@ export async function storeObject(c: C, key: string, body: Buffer, type: string)
   const [f] = await c.resolve(Modules.FILE).createFiles([{ filename: key.split("/").pop(), mimeType: type, content: body.toString("base64"), access: "public" }])
   return f.url as string
 }
+/** Like dropObject but a failed delete throws (retryable); a missing object (404) is fine. Used by account deletion, where the image must really go. */
+async function dropObjectStrict(url: string | null | undefined) {
+  if (!url || !ingestConfigured() || !url.startsWith(`${mediaBase()}/media/avatars/`)) return
+  const key = url.slice(mediaBase().length + 1)
+  const r = await fetch(`${process.env.MEDIA_INGEST_URL!.replace(/\/$/, "")}/${key}`, { method: "DELETE", headers: { authorization: `Bearer ${process.env.MEDIA_INGEST_TOKEN}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null)
+  if (!r || (!r.ok && r.status !== 404)) throw new FouladError("conflict", "Your profile photo could not be removed yet. Try again in a moment", { reason: "avatar_delete_failed", retryable: true })
+}
+
 async function dropObject(url: string | null | undefined) {
   if (!url || !ingestConfigured() || !url.startsWith(`${mediaBase()}/media/avatars/`)) return
   const key = url.slice(mediaBase().length + 1)
@@ -329,15 +337,14 @@ async function soleOwnerSeats(tenants: any, userId: string, mine: any[]) {
 const soleOwnerError = (s: { tenantIds: string[]; vendorIds: string[] }) =>
   new FouladError("conflict", "You are the only owner of a business or of a marketplace vendor. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: s.tenantIds, ...(s.vendorIds.length ? { vendor_ids: s.vendorIds } : {}) })
 
-/** All rows of a module list call, page by page (the rows are removed or changed by the caller, so the offset stays 0 only when they are deleted). */
+/** All rows matching `filter`, read page by page in a stable id order BEFORE the caller deletes or changes any of them (so the offsets cannot shift). */
 async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
   const out: any[] = []
-  for (let skip = 0; skip < 20_000; skip += 500) {
+  for (let skip = 0; ; skip += 500) {
     const page = await list(filter, { take: 500, skip, order: { id: "ASC" } })
     out.push(...page)
-    if (page.length < 500) break
+    if (page.length < 500) return out
   }
-  return out
 }
 
 /** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
@@ -362,7 +369,6 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   await requireRecentAuth(c, actor, sessionId, reauth)
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
-  const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
   // The lock keys are taken from the memberships read so far; the memberships are read AGAIN inside the lock. If one was added in
   // between (its business is not locked), nothing is changed, the lock is released and the whole step repeats with the wider key set.
   let locked: string[] = Array.from(new Set<string>(first.map((m: any) => m.tenant_id as string)))
@@ -375,8 +381,8 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
       if (extra.length) return { widen: [...new Set<string>(extra)] as string[] }
       const sole = await soleOwnerSeats(tenants, actor.id, now)
       if (sole.tenantIds.length) throw soleOwnerError(sole)
-      // AI connections this person authorized stop with the account.
-      for (const m of now) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+      // Only the owner re-check and the membership removal run under the lock: no notification or other network call (a hung push
+      // would hold the lock, a connection and a holder slot shared with the refund lock).
       if (now.length) await tenants.deleteTenantMembers(now.map((m: any) => m.id))
       return { done: now }
     })
@@ -384,17 +390,25 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     else locked = [...locked, ...(out.widen ?? [])]
   }
   if (!mine) throw new FouladError("conflict", "Your memberships keep changing. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
-  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  // Resumable order: everything that needs the person's own data (identities, email, avatar) runs while the session still works, and
+  // the steps that end the person's ability to sign in (identities, sessions) run LAST. A failure in any earlier step answers an
+  // error and the same session can simply call again: every step is idempotent and the work already done is not repeated.
+  // AI connections this person authorized stop with the account (best effort, after the lock; notifies the remaining owners).
+  const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
+  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
-  if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
-  // Medusa's own sign-in identities of this user (admin email and password) carry the email as provider identity.
-  const { rows: authRows } = await pg.raw(`select id from auth_identity where deleted_at is null and app_metadata->>'user_id' = ?`, [actor.id])
-  if (authRows.length) await c.resolve(Modules.AUTH).deleteAuthIdentities(authRows.map((r: any) => r.id))
-  // Sessions: every one is revoked and loses its device name; the rows stay as security records (hash only).
-  const sessions = await allRows((f, o) => access.listAppSessions(f, o), { user_id: actor.id })
-  const open = sessions.filter((s: any) => !s.revoked_at)
-  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, device_name: null, ...(s.revoked_at ? {} : { revoked_at: new Date() }) })))
+  const removed = await erasePersonalRecords(c, actor.id, emails)
+  // The avatar object lives in public storage: a failed delete stops the deletion here (retry), it is never swallowed.
+  await dropObjectStrict(u.avatar_url)
+  // The user row keeps its id (audit history) but no personal field: pseudonymous email, no names, no avatar, metadata only from the allow-list.
+  const metadata: Record<string, any> = { sedra_deleted_at: new Date().toISOString() }
+  // Medusa MERGES metadata into the stored object (utils mergeMetadata): a key is removed only by sending the empty string.
+  for (const k of Object.keys(u.metadata ?? {})) if (!KEEP_USER_METADATA.has(k)) metadata[k] = ""
+  if (!u.metadata?.sedra_deleted_at) metadata.sedra_deleted_at = new Date().toISOString()
+  else delete metadata.sedra_deleted_at
+  const pseudonym = String(u.email).endsWith("@users.sedra.invalid") ? u.email : `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: pseudonym, first_name: null, last_name: null, avatar_url: null, metadata }] } as any })
   // Every push token of the person (all pages, enabled or not). A failure is disabled-then-logged, never silent: tokens that could not be deleted are disabled instead.
   await disablePushForUser(c, actor.id)
   await endActAsGrantsForUser(c, actor.id, actor.id, "signed_out")
@@ -404,20 +418,22 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     const gone = await access.deletePushDevices(devices.map((d: any) => d.id)).then(() => true, () => false)
     if (!gone) break
   }
-  const removed = await erasePersonalRecords(c, actor.id, emails)
-  await dropObject(u.avatar_url)
-  // The user row keeps its id (audit history) but no personal field: pseudonymous email, no names, no avatar, metadata only from the allow-list.
-  const metadata: Record<string, any> = { sedra_deleted_at: new Date().toISOString() }
-  // Medusa MERGES metadata into the stored object (utils mergeMetadata): a key is removed only by sending the empty string.
-  for (const k of Object.keys(u.metadata ?? {})) if (!KEEP_USER_METADATA.has(k)) metadata[k] = ""
-  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata }] } as any })
+  // Last: the ways to sign in. Medusa's own sign-in identities of this user (admin email and password) carry the email as provider identity.
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows: authRows } = await pg.raw(`select id from auth_identity where deleted_at is null and app_metadata->>'user_id' = ?`, [actor.id])
+  if (authRows.length) await c.resolve(Modules.AUTH).deleteAuthIdentities(authRows.map((r: any) => r.id))
+  if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
+  // Sessions (the caller's own too): every one is revoked and loses its device name; the rows stay as security records (hash only).
+  const sessions = await allRows((f, o) => access.listAppSessions(f, o), { user_id: actor.id })
+  const open = sessions.filter((s: any) => !s.revoked_at)
+  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, device_name: null, ...(s.revoked_at ? {} : { revoked_at: new Date() }) })))
   await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: open.length, ...removed })
   return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: open.length }
 }
 
 /**
  * Removes or anonymises every secondary record of the person's personal data. What is NOT touched, by design (financial and
- * audit records, opaque user-id references): see docs/account-deletion.md. Idempotent: a retry after a partial failure completes it.
+ * audit records, opaque user-id references): see docs/account-deletion.md. Idempotent, and run while the person can still sign in, so a retry after a partial failure completes it.
  */
 async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   const access = c.resolve(APP_ACCESS_MODULE)
@@ -458,6 +474,11 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   const msgs = (await allRows((f, o) => helpdesk.listHelpdeskMessages(f, o), { sender_id: userId, sender_type: "person" })).filter((m: any) => m.sender_name)
   if (msgs.length) await helpdesk.updateHelpdeskMessages(msgs.map((m: any) => ({ id: m.id, sender_name: null })))
   out.helpdesk_sender_names_cleared = msgs.length
+  // Replay cache of this person's requests (key `user:<id>`): the stored response can echo their own data, so it is redacted; the row (key, capability, request hash) stays.
+  // (Plain SQL: the module update would MERGE the json into the stored response instead of replacing it.)
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const idem = (await pg.raw(`update foulad_idempotency_record set response = ?::jsonb, updated_at = now() where actor_id = ? and deleted_at is null and coalesce(response->>'redacted', '') <> 'true' returning id`, [JSON.stringify({ redacted: true, reason: "account_deleted" }), `user:${userId}`])).rows as any[]
+  out.idempotency_responses_redacted = idem.length
   // Linked shopping account: unlinked in both directions, never erased here (the shopper deletes it through its own route).
   const users = c.resolve(Modules.USER)
   const [self] = await users.listUsers({ id: userId }, { take: 1 })
