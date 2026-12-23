@@ -61,3 +61,22 @@ export async function createUserSeat(container: any, seat: { tenant_id: string; 
     return container.resolve(TENANT_MODULE).createTenantMembers({ tenant_id: seat.tenant_id, actor_type: "user", actor_id: seat.actor_id, role: seat.role, ...(seat.vendor_id ? { vendor_id: seat.vendor_id } : {}) })
   }, { userIds: [seat.actor_id] })
 }
+
+/**
+ * A business created for a person who is then found deleted (the account was marked between the first check and the seat) must
+ * never stay ACTIVE without an owner: it is suspended, with a non-personal note in its settings, and only when it has no person seat
+ * at all. Returns true when it was suspended. Never throws.
+ */
+export async function suspendIfOwnerless(container: any, tenantId: string, note: string) {
+  try {
+    const svc = container.resolve(TENANT_MODULE)
+    const seats = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user" }, { take: 1 })
+    if (seats.length) return false
+    const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+    if (!t) return false
+    await svc.updateTenants({ id: tenantId, status: "suspended", settings: { ...(t.settings ?? {}), ownerless_rollback: note } })
+    return true
+  } catch {
+    return false
+  }
+}

@@ -2,7 +2,11 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import crypto from "crypto"
 import { acceptInvitation, appActor, issueSession } from "../../src/lib/foulad/app-auth"
-import { deleteMyAccount } from "../../src/lib/foulad/profile"
+import { deleteMyAccount, finishAccountDeletion } from "../../src/lib/foulad/profile"
+import { TERMS_VERSION, provisionBusiness, saveDraft } from "../../src/lib/foulad/onboarding/provisioning"
+import { seedCommercialPackages } from "../../src/migration-scripts/seed-commercial-packages"
+import { invalidatePolicy } from "../../src/lib/foulad/onboarding/policy"
+import { PROVEN_EMAIL_KEY } from "../../src/lib/foulad/identity-policy"
 import { inspectAccountDeletions } from "../../src/lib/foulad/account-deletion-inspect"
 import { completeAccountDeletions, MAX_ATTEMPTS } from "../../src/lib/foulad/complete-account-deletions"
 import { withTenantOwnerLock } from "../../src/lib/foulad/tenant-owner-lock"
@@ -10,6 +14,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { invoke } from "../../src/lib/foulad/pipeline"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { mkUser, row, seedPerson } from "./fixtures/deletion-seed"
 
@@ -89,7 +94,9 @@ medusaIntegrationTestRunner({
           expect(await seatsOf(w.p.u)).toHaveLength(1)
           const [u] = await row(c(), `select metadata from "user" where id = ?`, [w.p.u])
           expect(u.metadata.sedra_deleted_at).toBeTruthy()
-          expect(u.metadata.sedra_deletion_job.attempts).toBe(1)
+          // A sole owner waiting for an operator never burns attempts toward the cap (N6): it is retried at the slow interval.
+          expect(u.metadata.sedra_deletion_job.attempts ?? 0).toBe(0)
+          expect(Date.parse(u.metadata.sedra_deletion_job.next_at)).toBeGreaterThan(Date.now() + 3600_000)
           // A clear, non-personal reason is left on the account for an operator.
           expect(u.metadata.sedra_deletion_job.reason).toBe("sole_owner")
         })
@@ -155,7 +162,9 @@ medusaIntegrationTestRunner({
           await crashAfterMarker(z)
           await row(c(), `update "user" set metadata = metadata || jsonb_build_object('sedra_deletion_job', ?::jsonb) where id = ?`, [JSON.stringify({ attempts: MAX_ATTEMPTS, next_at: new Date(0).toISOString() }), z.p.u])
           const capped: any = await completeAccountDeletions(c(), { ...run0, now: later })
-          expect(capped.backed_off).toBeGreaterThanOrEqual(1)
+          // Exhausted accounts are excluded in SQL (N5) and counted separately, so they cannot fill the window.
+          expect(capped.exhausted).toBeGreaterThanOrEqual(1)
+          expect(capped.completed + capped.failed).toBe(0)
           expect((await row(c(), `select 1 from foulad_app_session where user_id = ? and revoked_at is null`, [z.p.u])).length).toBeGreaterThan(0)
         })
 
@@ -205,6 +214,176 @@ medusaIntegrationTestRunner({
           expect(await status(ai)).toBe("revoked")
           expect(await row(c(), `select 1 from foulad_app_notification where user_id = ? and title = 'AI connections disconnected'`, [w.co])).toHaveLength(1)
           expect(await row(c(), `select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ?`, [w.tid])).not.toHaveLength(0) // one from the person's interrupted attempt, one from the job
+        })
+      })
+
+      describe("fifth review round (N2 to N6)", () => {
+        const marker0 = (u: string, ageMs = 3600_000) => row(c(), `update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) where id = ?`, [new Date(Date.now() - ageMs).toISOString(), u])
+
+        it("N2: racing finishers with SEVERAL connections write one revoke audit row, one notice claim and one notice per business", async () => {
+          for (let i = 0; i < 4; i++) {
+            const w = await world()
+            const ais = [await mkAi(w.tid, w.p.u), await mkAi(w.tid, w.p.u), await mkAi(w.tid, w.p.u)]
+            await marker0(w.p.u)
+            await Promise.all([
+              ...[0, 1, 2, 3].map(() => completeAccountDeletions(c(), run0).catch(() => undefined)),
+              ...[0, 1, 2, 3].map(() => finishAccountDeletion(c(), w.p.u).catch(() => undefined)),
+            ])
+            await new Promise((r) => setTimeout(r, 600))
+            for (const ai of ais) expect(await status(ai)).toBe("revoked")
+            expect(await row(c(), `select 1 from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ?`, [w.tid])).toHaveLength(1)
+            expect(await row(c(), `select 1 from foulad_audit_log where capability = 'ai.connections.revoke_notice' and tenant_id = ?`, [w.tid])).toHaveLength(1)
+            expect(await row(c(), `select 1 from foulad_app_notification where user_id = ? and title = 'AI connections disconnected'`, [w.co])).toHaveLength(1)
+          }
+        })
+
+        it("N4: a job note that is not a number does not abort the run: counted as unreadable, the account is handled as new, the next one still runs", async () => {
+          const a = await world(), b = await world()
+          await marker0(a.p.u); await marker0(b.p.u)
+          await row(c(), `update "user" set metadata = metadata || jsonb_build_object('sedra_deletion_job', jsonb_build_object('attempts', 'abc', 'next_at', 'never')) where id = ?`, [a.p.u])
+          const real = c().resolve(Modules.USER).updateUsers.bind(c().resolve(Modules.USER))
+          const spy = jest.spyOn(c().resolve(Modules.USER), "updateUsers").mockImplementation(((arg: any, ...r: any[]) => JSON.stringify(arg).includes(a.p.u) ? Promise.reject(new Error("injected failure")) : (real as any)(arg, ...r)) as any)
+          let out: any
+          try { out = await completeAccountDeletions(c(), run0) } finally { spy.mockRestore() }
+          expect(out.malformed).toBeGreaterThanOrEqual(1)
+          expect(out.failed).toBe(1)
+          expect(out.completed).toBe(1)
+          expect((await jobState(a.p.u)).attempts).toBe(1)
+          expect((await row(c(), `select email from "user" where id = ?`, [b.p.u]))[0].email).toMatch(/@users\.sedra\.invalid$/)
+        })
+
+        it("N5: hundreds of exhausted or backed-off accounts in front cannot fill the window: they are excluded in SQL and counted", async () => {
+          // 300 that used all their attempts (next time long past: only the attempt cap excludes them) and 300 backed off (attempts left, next time ahead).
+          const ghost = (prefix: string, attempts: number, nextAt: string) => row(c(), `insert into "user" (id, email, metadata, created_at, updated_at)
+            select ?::text || lpad(g::text, 4, '0'), ?::text || g || '@racemail.io',
+              jsonb_build_object('sedra_deleted_at', ?::text, 'sedra_deletion_job', jsonb_build_object('attempts', ?::int, 'next_at', ?::text)), now(), now() from generate_series(1, 300) g`,
+            [prefix, prefix, new Date(Date.now() - 86400_000).toISOString(), attempts, nextAt])
+          await ghost("user_00exh", MAX_ATTEMPTS, new Date(Date.now() - 86400_000).toISOString())
+          await ghost("user_00bko", 1, new Date(Date.now() + 86400_000).toISOString())
+          const w = await world()
+          await marker0(w.p.u)
+          const out: any = await completeAccountDeletions(c(), run0)
+          expect(out.completed).toBe(1)
+          expect(out.found).toBeLessThan(10)
+          expect(out.exhausted).toBe(300)
+        })
+
+        it("N6: exhausted accounts and waiting sole owners keep the heartbeat FAILED on every run, with counts only; a sole owner never burns attempts", async () => {
+          const job = require("../../src/jobs/complete-account-deletions").default
+          const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+          const last = async () => (await gov.listJobRuns({ name: "complete-account-deletions" }, { take: 1 }))[0]
+          // an exhausted account
+          const x = await world()
+          await marker0(x.p.u)
+          await row(c(), `update "user" set metadata = metadata || jsonb_build_object('sedra_deletion_job', jsonb_build_object('attempts', ?::int, 'next_at', ?::text)) where id = ?`, [MAX_ATTEMPTS, new Date(Date.now() + 86400_000).toISOString(), x.p.u])
+          await expect(job(c())).rejects.toThrow(/need attention/)
+          let r = await last()
+          expect(r.status).toBe("failed")
+          expect(r.details.exhausted).toBe(1)
+          expect(JSON.stringify(r.details)).not.toMatch(/@|racemail/)
+          // a sole owner: skipped at once, waiting afterwards, attempts untouched, still failing
+          const y = await world(false)
+          await marker0(y.p.u)
+          const first: any = await completeAccountDeletions(c(), run0)
+          expect(first.skipped_sole_owner).toBe(1)
+          const note = await jobState(y.p.u)
+          expect(note.attempts ?? 0).toBe(0)
+          expect(note.reason).toBe("sole_owner")
+          for (let i = 0; i < MAX_ATTEMPTS + 2; i++) {
+            await row(c(), `update "user" set metadata = jsonb_set(metadata, '{sedra_deletion_job,next_at}', to_jsonb(?::text)) where id = ?`, [new Date(Date.now() - 1000).toISOString(), y.p.u])
+            await completeAccountDeletions(c(), run0)
+          }
+          expect((await jobState(y.p.u)).attempts ?? 0).toBe(0)
+          await expect(job(c())).rejects.toThrow(/need attention/)
+          r = await last()
+          expect(r.details.sole_owner_waiting).toBe(1)
+          // nothing waiting: the heartbeat is green again
+          await row(c(), `delete from foulad_tenant_member where actor_id = ?`, [y.p.u])
+          await row(c(), `update "user" set metadata = metadata - 'sedra_deletion_job' where id in (?, ?)`, [x.p.u, y.p.u])
+          await row(c(), `update "user" set metadata = metadata - 'sedra_deleted_at' where id in (?, ?)`, [x.p.u, y.p.u])
+          await job(c())
+          expect((await last()).status).toBe("succeeded")
+        })
+
+        it("N1: an error while selecting candidates carries the error class only, never the database's message", async () => {
+          const pg = c().resolve(ContainerRegistrationKeys.PG_CONNECTION)
+          const wrapped = { resolve: (k: any) => (k === ContainerRegistrationKeys.PG_CONNECTION ? { ...pg, raw: () => Promise.reject(Object.assign(new Error("ERR secret.person@racemail.io"), { code: "42P01" })), transaction: pg.transaction.bind(pg) } : c().resolve(k)) }
+          const err: any = await completeAccountDeletions(wrapped, run0).catch((e: any) => e)
+          expect(String(err.message)).toMatch(/candidate query failed/)
+          expect(String(err.message)).not.toMatch(/secret|racemail/)
+        })
+
+        it("N1: an unexpected error in the person's deletion is a stable retryable conflict that carries no message text", async () => {
+          const w = await world()
+          const spy = jest.spyOn(c().resolve(APP_ACCESS_MODULE), "listAppNotifications").mockRejectedValue(new Error(`boom ${w.p.email}`))
+          const errs = jest.spyOn(console, "error").mockImplementation(() => undefined)
+          let msg = ""
+          try { msg = await outcome(callDelete(w.p.session.access)) } finally { spy.mockRestore(); errs.mockRestore() }
+          expect(msg).toBe("409:account_deletion_interrupted")
+          expect(JSON.stringify(errs.mock.calls)).not.toContain(w.p.email)
+        })
+      })
+
+      describe("N3: a business is never left ACTIVE without an owner by provisioning or approval", () => {
+        const person = async () => {
+          const email = `owner${Date.now()}${++seq}@sedra-registration-it.dev`
+          const [u] = await c().resolve(Modules.USER).createUsers([{ email, first_name: "Owner", metadata: { [PROVEN_EMAIL_KEY]: email } }])
+          return { type: "user" as const, id: u.id as string, scopes: "*" as const, platformAdmin: false, memberships: {} } as any
+        }
+        const register = async (actor: any, name: string) => {
+          await saveDraft(c(), actor, { business: { name, country: "bh", activities: ["retail_goods"] }, personal: { first_name: "Owner" } } as any)
+          return provisionBusiness(c(), actor, `it-n3-${Date.now()}-${++seq}`, { accept_terms: { accepted: true, version: TERMS_VERSION } } as any)
+        }
+        const activeWithoutOwner = async (createdBy: string) => row(c(), `select t.id from foulad_tenant t where t.deleted_at is null and t.status = 'active' and t.settings->'onboarding'->>'created_by' = ?
+          and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)`, [createdBy])
+        const mark = (u: string) => row(c(), `update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) where id = ?`, [new Date().toISOString(), u])
+        beforeEach(async () => { await seedCommercialPackages(c()); invalidatePolicy() })
+
+        it("the account is marked right after the business is created: provisioning answers account_deleted and the business is suspended, not active", async () => {
+          const actor = await person()
+          const real = tenants().updateTenants.bind(tenants())
+          let marked = false
+          const spy = jest.spyOn(tenants(), "updateTenants").mockImplementation((async (...a: any[]) => { const r = await (real as any)(...a); if (!marked) { marked = true; await mark(actor.id) } return r }) as any)
+          let err: any
+          try { err = await register(actor, `N3 Shop ${run}${seq}`).catch((e: any) => e) } finally { spy.mockRestore() }
+          expect(marked ? "marked" : JSON.stringify(err?.details ?? err?.message ?? err).slice(0, 300)).toBe("marked")
+          expect(err?.details?.reason).toBe("account_deleted")
+          expect(await activeWithoutOwner(actor.id)).toHaveLength(0)
+          expect((await row(c(), `select count(*)::int as n from foulad_tenant t where t.settings->'onboarding'->>'created_by' = ? and t.status = 'suspended'`, [actor.id]))[0].n).toBe(1)
+        })
+
+        it("provisioning racing the person's own deletion, many iterations: never an active business without a live owner", async () => {
+          for (let i = 0; i < 8; i++) {
+            const actor = await person()
+            const s: any = await issueSession(c(), actor.id, "email", "iPhone")
+            const delay = Math.floor(Math.random() * 500)
+            const [prov] = await Promise.all([
+              register(actor, `N3 Race ${run}${++seq}`).then(() => "ok", (e: any) => e?.details?.reason ?? e?.message),
+              new Promise((r) => setTimeout(r, delay)).then(() => outcome(callDelete(s.access_token))),
+            ])
+            expect(await activeWithoutOwner(actor.id)).toHaveLength(0)
+            void prov
+          }
+        })
+
+        it("approval of an own-store application: the applicant is marked between the check and the seat: 409, the business is suspended", async () => {
+          const w = await world()
+          const access = c().resolve(APP_ACCESS_MODULE)
+          const name = `N3 Approve ${run}${++seq}`
+          const app = await access.createVendorApplications({ applicant_user_id: w.p.u, kind: "own_store", business_name: name, status: "pending" })
+          const admin = await mkUser(c(), `adm-${run}-${++seq}@racemail.io`)
+          await tenants().createPlatformAdmins({ user_id: admin })
+          const token = ((await issueSession(c(), admin, "email", "iPhone")) as any).access_token
+          // The applicant holds no seat of their own business yet; the marker lands after the first tenant write of the approval.
+          await row(c(), `delete from foulad_tenant_member where actor_id = ?`, [w.p.u])
+          const real = tenants().updateTenants.bind(tenants())
+          let marked = false
+          const spy = jest.spyOn(tenants(), "updateTenants").mockImplementation((async (...a: any[]) => { const r = await (real as any)(...a); if (!marked) { marked = true; await mark(w.p.u) } return r }) as any)
+          let r: any
+          try { r = await api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve", test_business: true }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true }) } finally { spy.mockRestore() }
+          expect(marked).toBe(true)
+          expect([r.status, JSON.stringify(r.data).includes("applicant_account_deleted")]).toEqual([409, true])
+          expect(await row(c(), `select 1 from foulad_tenant t where t.status = 'active' and t.name = ? and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user')`, [name])).toHaveLength(0)
         })
       })
 
@@ -284,7 +463,7 @@ medusaIntegrationTestRunner({
           await inspectAccountDeletions(wrapped, { graceMs: 0 })
           expect(outside).toBe(0)
           expect(seen[0].trim().toLowerCase()).toBe("set transaction read only")
-          for (const q of seen.slice(1)) expect(q.trim().toLowerCase()).toMatch(/^select\b/)
+          for (const q of seen.slice(1)) expect(q.trim().toLowerCase()).toMatch(/^(select\b|set local statement_timeout = \d+$)/)
           expect(seen.length).toBeGreaterThan(1)
         })
         it("the transaction is read-only at the database: a write through it is refused", async () => {

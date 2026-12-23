@@ -9,6 +9,7 @@ import { MAX_ATTEMPTS } from "./complete-account-deletions"
 export type AccountDeletionReport = {
   marked: number
   malformed_markers: number
+  malformed_notes: number
   older_than_grace: number
   eligible_now: number
   backed_off: number
@@ -28,6 +29,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const rows: any[] = await pg.transaction(async (trx: any) => {
     await trx.raw("set transaction read only")
+    await trx.raw("set local statement_timeout = 30000")
     return (await trx.raw(`select u.id, u.metadata->>'sedra_deleted_at' as marked_at, u.metadata->'sedra_deletion_job' as job,
         exists (select 1 from foulad_tenant_member m where m.actor_type = 'user' and m.actor_id = u.id and m.deleted_at is null) as memberships_left,
         exists (select 1 from foulad_app_session s where s.user_id = u.id and s.revoked_at is null and s.deleted_at is null) as sessions_live,
@@ -43,7 +45,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
       from "user" u where u.deleted_at is null and ${MARKED} order by u.id`)).rows
   })
   const r: AccountDeletionReport = {
-    marked: rows.length, malformed_markers: 0, older_than_grace: 0, eligible_now: 0, backed_off: 0, attempts_exhausted: 0,
+    marked: rows.length, malformed_markers: 0, malformed_notes: 0, older_than_grace: 0, eligible_now: 0, backed_off: 0, attempts_exhausted: 0,
     unfinished: { total: 0, memberships_left: 0, sessions_live: 0, ai_connections_live: 0, sign_in_methods_left: 0, push_tokens_left: 0, personal_fields_left: 0 },
     skipped_by_sole_owner_guard: 0, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
   }
@@ -64,6 +66,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
     if (now - marked < graceMs) continue
     r.older_than_grace++
     const attempts = Number(x.job?.attempts ?? 0)
+    if (x.job && x.job.attempts !== undefined && !(Number.isFinite(attempts) && attempts >= 0)) r.malformed_notes++
     const next = Date.parse(String(x.job?.next_at ?? ""))
     if (attempts >= MAX_ATTEMPTS) { r.attempts_exhausted++; cap(r.opaque_ids.exhausted, x.id); continue }
     if (Number.isFinite(next) && next > now) { r.backed_off++; continue }

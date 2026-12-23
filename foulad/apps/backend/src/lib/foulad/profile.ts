@@ -414,7 +414,12 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     else locked = [...locked, ...(out.widen ?? [])]
   }
   if (!mine) throw new FouladError("conflict", "Your memberships keep changing. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
-  const done = await finishAccountDeletion(c, actor.id, actor)
+  // Any unexpected error after the marker is answered as a stable retryable conflict: the raw error (which can carry personal data
+  // in its message) is never logged by sendError, and the retry runs the same steps again.
+  const done = await finishAccountDeletion(c, actor.id, actor).catch((e: any) => {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("conflict", "Deleting your account was interrupted. Try again in a moment", { reason: "account_deletion_interrupted", retryable: true, cause: String(e?.name ?? "Error") })
+  })
   return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: done.sign_in_methods_removed, sessions_revoked: done.sessions_revoked }
 }
 

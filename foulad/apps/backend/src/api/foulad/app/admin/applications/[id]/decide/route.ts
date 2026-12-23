@@ -1,5 +1,5 @@
 import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
-import { createUserSeat } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { createUserSeat, suspendIfOwnerless } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -57,7 +57,14 @@ export const POST = appRoute(
         const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
         // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
         if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
-        await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" })
+        // The account may be marked between the check above and this seat: the business is then suspended (never active without an owner).
+        await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" }).catch(async (e: any) => {
+          if (e?.details?.reason === "account_deleted") {
+            await suspendIfOwnerless(c, r.tenant.id, "owner_account_deleted_during_approval")
+            throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+          }
+          throw e
+        })
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {
         const mk = c.resolve(MARKETPLACE_MODULE)
@@ -66,7 +73,13 @@ export const POST = appRoute(
         const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration })
         const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
         if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
-        await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
+        await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id }).catch(async (e: any) => {
+          if (e?.details?.reason === "account_deleted") {
+            await mk.deleteVendors([v.id]).catch(() => undefined)
+            throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+          }
+          throw e
+        })
         result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
       }
     }

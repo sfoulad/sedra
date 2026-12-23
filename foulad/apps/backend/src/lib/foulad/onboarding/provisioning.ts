@@ -1,4 +1,4 @@
-import { createUserSeat } from "../tenant-owner-lock"
+import { createUserSeat, suspendIfOwnerless } from "../tenant-owner-lock"
 import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
 import { userEmailProven } from "../app-auth"
@@ -317,6 +317,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     if (app.status === "provisioned") return { status: "provisioned", replayed: true, ...(await result(c, app)) }
     return { status: "provisioning", replayed: false, application: applicationView(app) }
   }
+  let createdTenantId: string | null = null
   try {
     ;[app] = await s.listOnboardingApplications({ id: app.id }, { take: 1 })
     const tenants = c.resolve(TENANT_MODULE)
@@ -336,6 +337,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
     const r = await provisionTenant(c, { handle, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
     const tenant = r.tenant
+    createdTenantId = tenant.id
     const owner = settingsOf(tenant).onboarding?.application_id
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
     const fp = await freePlan(c, policy, qaIdentity)
@@ -406,6 +408,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     await notifyUsers(c, [actor.id], { title: "Your business is ready", body: `${d.business!.name} was created. Continue with the setup checklist.`, data: { type: "onboarding", tenant_id: tenant.id, deep_link: `sedra://business/${tenant.id}/setup`, route: "business.setup" } }).catch(() => undefined)
     return { status: "provisioned", replayed: false, ...(await result(c, done)) }
   } catch (e: any) {
+    // The account was deleted after the first check: the business created for it must not stay active without an owner.
+    if (createdTenantId && e?.details?.reason === "account_deleted") await suspendIfOwnerless(c, createdTenantId, "owner_account_deleted_during_provisioning")
     await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", message: String(e?.message ?? e).slice(0, 300), retryable: true } })
     throw e instanceof FouladError ? e : new FouladError("internal", "Creating the business failed. Retry with the same Idempotency-Key.", { reason: "provisioning_failed", retryable: true })
   }

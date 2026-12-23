@@ -15,6 +15,8 @@ export function accountDeletionJobEnabled(env: Record<string, string | undefined
 /** Attempts per account before the job stops retrying it (an operator then looks at it; the marker and the account stay as they are). */
 export const MAX_ATTEMPTS = 8
 /** Back-off after a failed attempt: 30 minutes doubling per attempt, at most 24 hours. */
+/** A sole owner waiting for an operator is retried at this slow interval and never burns attempts toward the cap. */
+export const SOLE_OWNER_RETRY_MS = 6 * 3600_000
 export const backoffMs = (attempts: number) => Math.min(30 * 60_000 * 2 ** Math.max(0, attempts - 1), 24 * 3600_000)
 
 /** SQL predicate: the marked account still has something to finish. */
@@ -56,24 +58,49 @@ async function qaActorFor(pg: any, id: string) {
 export async function completeAccountDeletions(container: any, opts: { limit?: number; graceMs?: number; now?: Date } = {}) {
   if (!accountDeletionJobEnabled()) {
     try { container.resolve("logger")?.info?.("[sedra] account deletion completion job is disabled (SEDRA_ACCOUNT_DELETION_JOB_ENABLED is not set to 1); nothing was done") } catch { /* no logger */ }
-    return { disabled: true, found: 0, completed: 0, failed: 0, skipped_sole_owner: 0, malformed: 0, backed_off: 0 }
+    return { disabled: true, found: 0, completed: 0, failed: 0, skipped_sole_owner: 0, malformed: 0, backed_off: 0, exhausted: 0, sole_owner_waiting: 0 }
   }
   const limit = opts.limit ?? 25
   const graceMs = opts.graceMs ?? 10 * 60_000
   const now = (opts.now ?? new Date()).getTime()
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const log = (msg: string) => { try { container.resolve("logger")?.warn?.(msg) } catch { /* no logger */ } }
-  // Candidates are selected in SQL by the marker's presence only; every time value is parsed here, so one malformed value cannot stop the run.
-  const { rows } = await pg.raw(`select u.id, u.metadata->>'sedra_deleted_at' as marked_at, u.metadata->'sedra_deletion_job' as job from "user" u
+  // Candidates are selected in SQL by the marker's presence and, for rows whose state is well formed, by the grace and the back-off
+  // (ISO strings compare in order), so accounts that are backed off or exhausted can never fill the window. Rows with an unreadable
+  // marker or state are always selected (last), counted and handled per row in code: one of them cannot stop the run.
+  const ISO = `'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+){0,1}Z$'`
+  let rows: any[] = []
+  let attention = { exhausted: 0, sole_owner_waiting: 0 }
+  try {
+    rows = (await pg.raw(`select u.id, u.metadata->>'sedra_deleted_at' as marked_at, u.metadata->'sedra_deletion_job' as job from "user" u
       where u.deleted_at is null and jsonb_exists(coalesce(u.metadata, '{}'::jsonb), 'sedra_deleted_at') and ${UNFINISHED}
-      order by u.id limit 500`)
+        and not (coalesce(u.metadata->>'sedra_deleted_at', '') ~ ${ISO} and u.metadata->>'sedra_deleted_at' > ?)
+        and not (coalesce(u.metadata->'sedra_deletion_job'->>'attempts', '') ~ '^[0-9]{1,6}$' and (u.metadata->'sedra_deletion_job'->>'attempts')::int >= ${MAX_ATTEMPTS})
+        and not (coalesce(u.metadata->'sedra_deletion_job'->>'next_at', '') ~ ${ISO} and u.metadata->'sedra_deletion_job'->>'next_at' > ?)
+      order by (coalesce(u.metadata->>'sedra_deleted_at', '') ~ ${ISO}) desc, u.id limit 500`, [new Date(now - graceMs).toISOString(), new Date(now).toISOString()])).rows
+    // Accounts that need a person (exhausted, or a sole owner waiting for an operator): counted every run for the heartbeat.
+    const att = (await pg.raw(`select count(*) filter (where coalesce(u.metadata->'sedra_deletion_job'->>'attempts', '') ~ '^[0-9]{1,6}$' and (u.metadata->'sedra_deletion_job'->>'attempts')::int >= ${MAX_ATTEMPTS})::int as exhausted,
+        count(*) filter (where u.metadata->'sedra_deletion_job'->>'reason' = 'sole_owner')::int as sole_owner_waiting
+      from "user" u where u.deleted_at is null and jsonb_exists(coalesce(u.metadata, '{}'::jsonb), 'sedra_deleted_at') and ${UNFINISHED}`)).rows[0]
+    attention = { exhausted: Number(att?.exhausted ?? 0), sole_owner_waiting: Number(att?.sole_owner_waiting ?? 0) }
+  } catch (e: any) {
+    // Class only: never the database's message text.
+    throw new Error(`account deletion completion: candidate query failed (${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""})`)
+  }
   const due: string[] = []
+  const attemptsById = new Map<string, number>()
   let malformed = 0, backedOff = 0
   for (const r of rows) {
     const marked = Date.parse(String(r.marked_at))
     if (!Number.isFinite(marked)) { malformed++; log(`[sedra] account deletion completion skipped ${r.id}: unreadable marker`); continue }
     if (now - marked < graceMs) continue
-    const attempts = Number(r.job?.attempts ?? 0)
+    // The job's own note may be unreadable (written by a person): counted, and the account is handled as if it had no history.
+    const raw = r.job?.attempts
+    const n = raw === undefined || raw === null ? 0 : Number(raw)
+    const readable = Number.isFinite(n) && n >= 0 && n < 1_000_000
+    if (!readable) { malformed++; log(`[sedra] account deletion completion note of ${r.id} is unreadable; treated as new`) }
+    const attempts = readable ? Math.floor(n) : 0
+    attemptsById.set(r.id, attempts)
     const next = Date.parse(String(r.job?.next_at ?? ""))
     if (attempts >= MAX_ATTEMPTS || (Number.isFinite(next) && next > now)) { backedOff++; continue }
     due.push(r.id)
@@ -82,7 +109,7 @@ export async function completeAccountDeletions(container: any, opts: { limit?: n
   const tenants = container.resolve(TENANT_MODULE)
   let completed = 0, failed = 0, skipped = 0
   for (const id of batch) {
-    const attempts = Number((rows.find((r: any) => r.id === id)?.job as any)?.attempts ?? 0)
+    const attempts = attemptsById.get(id) ?? 0
     const fail = async (why: string) => {
       failed++
       const n = attempts + 1
@@ -99,7 +126,7 @@ export async function completeAccountDeletions(container: any, opts: { limit?: n
           await pg.raw(`delete from foulad_tenant_member where actor_type = 'user' and actor_id = ?`, [id])
           return false
         }, { userIds: [id] })
-        if (refused) { skipped++; await record(pg, id, { attempts: attempts + 1, next_at: new Date(now + backoffMs(attempts + 1)).toISOString(), reason: "sole_owner" }).catch(() => undefined); log(`[sedra] account deletion completion skipped ${id}: the account is the only owner of a business or vendor, left marked for an operator`); continue }
+        if (refused) { skipped++; await record(pg, id, { attempts, next_at: new Date(now + SOLE_OWNER_RETRY_MS).toISOString(), reason: "sole_owner" }).catch(() => undefined); log(`[sedra] account deletion completion skipped ${id}: the account is the only owner of a business or vendor, left marked for an operator`); continue }
       }
       await finishAccountDeletion(container, id, await qaActorFor(pg, id))
       if (await isUnfinished(pg, id)) await fail("still unfinished after the attempt")
@@ -108,5 +135,5 @@ export async function completeAccountDeletions(container: any, opts: { limit?: n
       await fail(`error ${String(e?.name ?? "Error")}${e?.type ? `/${String(e.type)}` : ""}${e?.details?.reason ? `/${String(e.details.reason)}` : ""}`)
     }
   }
-  return { found: rows.length, due: due.length, completed, failed, skipped_sole_owner: skipped, malformed, backed_off: backedOff }
+  return { found: rows.length, due: due.length, completed, failed, skipped_sole_owner: skipped, malformed, backed_off: backedOff, exhausted: attention.exhausted, sole_owner_waiting: attention.sole_owner_waiting }
 }

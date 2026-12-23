@@ -208,14 +208,15 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     if (!theirs.length) return out
     const strict = opts.strict === true
     // Strict (account deletion): the audit row is written BEFORE the revocation (a failed revocation can never lose it), once per
-    // plan (a retry of the same plan does not write it again), and the owner notice is sent AFTER the revocation without waiting for
+    // business and deletion (a retry or a racing finisher does not write it again), and the owner notice is sent AFTER the revocation without waiting for
     // it: a slow push can never delay the revocation or the deletion. The default order (revoke, then record) is unchanged.
     if (!strict) await apply()
-    // One writer per (business, person, plan): the check and the insert run in one transaction under an advisory lock, so two finishers
+    // One writer per (business, person): a person's account is deleted once, so one audit row and one owner notice per business and
+    // deletion, whatever the plan of each finisher (racing finishers see different plans as the first one revokes). The check and the insert run in one transaction under an advisory lock, so two finishers
     // racing on the same connections write one audit row and send one notice. Each claim is an audit row (the notice claim records that the notice was sent).
     const claim = async (capability: string, summary: any) => pg.transaction(async (trx: any) => {
       await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:ai-revoke:${capability}:${tenantId}:${userId}`])
-      const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = ? and tenant_id = ? and input_redacted->>'user_id' = ? and result_summary = ?::jsonb limit 1`, [capability, tenantId, userId, JSON.stringify(summary)])).rows.length > 0
+      const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = ? and tenant_id = ? and input_redacted->>'user_id' = ? limit 1`, [capability, tenantId, userId])).rows.length > 0
       if (seen) return false
       await trx.raw(
         `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, duration_ms, created_at, updated_at) values (?, 'system', 'sedra', ?, ?, 'sensitive', 'success', 'system', ?::jsonb, ?::jsonb, 0, now(), now())`,
@@ -225,7 +226,7 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     if (strict) await claim("ai.connections.revoke_on_access_change", out)
     else await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "ai.connections.revoke_on_access_change", action_class: "sensitive", status: "success", channel: "system", input_redacted: { user_id: userId, reason }, result_summary: out, duration_ms: 0 }).catch(() => undefined)
     if (strict) await apply()
-    // Sent once per plan, after the revocation, without waiting for the push (strict); the default path keeps its order and waits.
+    // Sent once per business and deletion, after the revocation, without waiting for the push (strict); the default path keeps its order and waits.
     if (!strict || await claim("ai.connections.revoke_notice", out).catch(() => false)) {
       const owners = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 20 })
       const { notifyUsers } = require("./push")
