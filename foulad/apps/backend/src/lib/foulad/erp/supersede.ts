@@ -43,6 +43,17 @@ export type SupersedeInput = {
 }
 export type SupersedeResult = { dry_run: boolean; original_event_id: string; new_event_id: string; type: string; from_date: string; to_date: string; amount: string; remaining_eligible: string; already?: true }
 
+/**
+ * Kill switch (owner directive 2026-12-23): the correction is NOT crash-safe (the claim of the original and the insert of the replacement are
+ * separate commits), so the capability is refused for every caller until the atomic version has been independently verified. A code constant on
+ * purpose: no environment variable, tenant setting or request field can turn it on. Changing it is a reviewed code change.
+ */
+export const SUPERSEDE_BLOCKED_AVAILABLE: boolean = false
+
+export function assertSupersedeAvailable(): void {
+  if (!SUPERSEDE_BLOCKED_AVAILABLE) throw refuse("unavailable", "supersede_blocked_unavailable", "Correcting an event blocked by a closed period is temporarily unavailable. Nothing was changed; the blocked event is kept as it is.", { retryable: false })
+}
+
 export const SUPERSEDABLE_TYPES = ["payment.refunded", "payment.captured"] as const
 const mil = (x: unknown) => Math.round(Number(x) * 1000)
 const money = (m: number) => (m / 1000).toFixed(3)
