@@ -90,7 +90,7 @@ medusaIntegrationTestRunner({
         let reach!: () => void, openIt!: () => void
         const reached = new Promise<void>((r) => (reach = r)), opened = new Promise<void>((r) => (openIt = r))
         const log: Stmt[] = []
-        return { reached, open: openIt, log, hook: async (s: Stmt) => { log.push(s); if (WRITE.test(s.sql)) { reach(); await opened } } }
+        return { reached, open: openIt, log, hook: async (s: Stmt) => { log.push(s); if (WRITE.test(s.sql)) { reach(); await Promise.race([opened, sleep(15000)]) } } }
       }
       const runRelease = (cont: any, tenant: string, ids: string[], digest: string, extra: any = {}) => releaseHeldEvents(cont, { tenantId: tenant, reasons: [HELD], env: ON, eventIds: ids, digest, now: new Date(), ...extra })
 
@@ -213,68 +213,97 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("the delivery worker's transition path (claim pending -> sent -> applied) running while a release is paused neither deadlocks nor lets a stale release through", async () => {
-        const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "skipped" }])
-        await setStatus(s.refunds[1].id, "pending")       // a second refund is waiting: the hold is not eligible; the worker applies it
-        let p = await preview(s.tenant)
-        expect(p.event_ids).toEqual([])
-        const send: Sender = async (_cfg, _b, req) => ({ kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false })
-        await deliverDue(c(), { env: ON, config: CFG, send })
+      it("delivery worker: a claim never waits on or breaks the release (it skips rows the release holds); a refund sent but not yet applied keeps the hold from releasing until the worker applies it", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "pending" }])
+        // The worker claims r2 (pending -> sent) and the gateway call is held open: the hold must not be released on the stale "applied only" view.
+        let reachSend!: () => void, finish!: () => void
+        const inSend = new Promise<void>((r) => (reachSend = r)), done = new Promise<void>((r) => (finish = r))
+        const slow: Sender = async (_cfg, _b, req) => { reachSend(); await done; return { kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false } }
+        const pass = deliverDue(c(), { env: ON, config: CFG, send: slow })
+        await inSend
+        expect((await row(s.refunds[1].event_id)).status).toBe("sent")
+        const mid = await preview(s.tenant)
+        expect(mid.event_ids).toEqual([])
+        expect(mid.blocked[0]).toMatchObject({ event_id: s.cn.event_id, detail: "credit_note:related_refund_waiting" })
+        finish()
+        await pass
         expect((await row(s.refunds[1].event_id)).status).toBe("applied")
-        p = await preview(s.tenant)
+        // The worker's claim while a release holds the related rows: it skips them (FOR UPDATE SKIP LOCKED), no wait and no deadlock.
+        await setStatus(s.refunds[1].id, "skipped")
+        const p = await preview(s.tenant)
         expect(p.event_ids).toEqual([s.cn.event_id])
         const b = barrier()
         const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
-        await b.reached
-        const revive = setStatus(s.refunds[1].id, "pending")   // a revived refund while paused: blocked by the row lock until the release committed
-        const pass = deliverDue(c(), { env: ON, config: CFG, send })   // the worker's claim skips locked rows: no wait, no deadlock
-        await pass
-        await sleep(300)
-        b.open()
+        try {
+          await b.reached
+          const t0 = Date.now()
+          const claimed = await deliverDue(c(), { env: ON, config: CFG, send: slow })
+          expect(Date.now() - t0).toBeLessThan(3000)
+          expect(claimed.claimed).toBe(0)
+        } finally { b.open() }
         expect((await run).released).toBe(1)
-        await revive
-        expect((await row(s.refunds[1].event_id)).status).toBe("pending")   // the revival landed after the release; delivery keeps it behind the released cancellation
         expect(await violations()).toEqual([])
         await cleanup(s.orderId)
       })
 
-      it("both lock orders: a writer that takes the order credit lock then the refund row (the emitters' order) and one that takes the row first then asks for the lock never hang or release stale", async () => {
-        // Same order as the release (advisory lock, then rows): serialised, no deadlock.
+      it("lock timeout: a writer that keeps a related refund row locked past the bounded wait makes the release refuse with the retryable refund_in_progress, nothing written", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }])
+        const p = await preview(s.tenant)
+        let hold!: () => void, locked!: () => void
+        const release = new Promise<void>((r) => (hold = r)), isLocked = new Promise<void>((r) => (locked = r))
+        const writer = pg().transaction(async (trx: any) => { await trx.raw("update foulad_erp_outbox set updated_at = now() where id = ?", [s.refunds[0].id]); locked(); await release })
+        await isLocked
+        const t0 = Date.now()
+        let reason: any
+        try { reason = await reasonOf(runRelease(c(), s.tenant, p.event_ids, p.digest)) } finally { hold(); await writer }
+        expect(reason).toBe("refund_in_progress")
+        expect(Date.now() - t0).toBeLessThan(15000)
+        expect((await row(s.cn.event_id)).status).toBe("held")
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("both lock orders: emitters' order (order lock, then the row) serialises behind the release; the inverse (row first, then the order lock) is a real cycle that Postgres breaks: one side aborts, bounded time, never a stale release", async () => {
+        // Same order as the release: the writer waits on the order lock the release holds, then runs after it.
         const a = await scenario([{ id: "r1", status: "applied" }])
         const pa = await preview(a.tenant)
         const ba = barrier()
         const runA = runRelease(hooked(ba.hook), a.tenant, pa.event_ids, pa.digest)
-        await ba.reached
         let emitterDone = false
-        const emitter = withCreditLock(c(), a.tenant, a.orderId, async () => { await setStatus(a.refunds[0].id, "pending") }, 20000).then(() => { emitterDone = true })
-        await sleep(400)
-        expect(emitterDone).toBe(false)   // waits on the order lock the release holds
-        ba.open()
+        let emitter: Promise<void> = Promise.resolve()
+        try {
+          await ba.reached
+          emitter = withCreditLock(c(), a.tenant, a.orderId, async () => { await setStatus(a.refunds[0].id, "pending") }, 20000).then(() => { emitterDone = true })
+          await sleep(400)
+          expect(emitterDone).toBe(false)
+        } finally { ba.open() }
         expect((await runA).released).toBe(1)
         await emitter
         expect(emitterDone).toBe(true)
         await cleanup(a.orderId)
 
-        // Opposite order (row first, then the order lock): a genuine lock cycle. Postgres resolves it (deadlock or the bounded wait): the release either
-        // commits on a consistent state or refuses with a retryable error, within a bounded time; it never releases on a stale read.
+        // Inverse order: the writer's transaction holds the refund row first; the release (advisory lock taken, then waiting for that row) and the writer (now asking for the advisory lock) form a cycle.
         const s = await scenario([{ id: "r1", status: "applied" }])
         const ps = await preview(s.tenant)
-        const bs = barrier()
-        const started = Date.now()
-        const runS = runRelease(hooked(bs.hook), s.tenant, ps.event_ids, ps.digest)
-        await bs.reached
-        const k = pg()
-        const inverse = k.transaction(async (trx: any) => {
-          await trx.raw("update foulad_erp_outbox set updated_at = now() where id = ?", [s.refunds[0].id])   // row first
-          await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:order-credit:${s.tenant}:${s.orderId}`])   // then the lock the release holds
+        let rowLocked!: () => void, askLock!: () => void
+        const isLocked = new Promise<void>((r) => (rowLocked = r)), go = new Promise<void>((r) => (askLock = r))
+        const inverse = pg().transaction(async (trx: any) => {
+          await trx.raw("update foulad_erp_outbox set updated_at = now() where id = ?", [s.refunds[0].id])
+          rowLocked()
+          await go
+          await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:order-credit:${s.tenant}:${s.orderId}`])
         }).then(() => "inverse-done", (e: any) => `inverse-error:${e?.code}`)
-        await sleep(300)
-        bs.open()
-        const out = await Promise.allSettled([runS, inverse])
+        await isLocked
+        const started = Date.now()
+        const runS = reasonOf(runRelease(c(), s.tenant, ps.event_ids, ps.digest)).then((r) => r ?? "released")
+        await sleep(500)       // the release now holds the advisory lock and waits for the row
+        askLock()
+        const [relOutcome, invOutcome] = await Promise.all([runS, inverse])
         expect(Date.now() - started).toBeLessThan(30000)
-        const rel = out[0]
-        if (rel.status === "fulfilled") expect(rel.value.released).toBe(1)
-        else expect(["refund_in_progress", "release_set_changed"]).toContain(await reasonOf(Promise.reject((rel as any).reason).catch((e) => { throw e })))
+        // Exactly one side is the deadlock victim: the release (retryable refusal) or the writer (40P01); the other completes.
+        expect([relOutcome === "refund_in_progress", invOutcome === "inverse-error:40P01"].filter(Boolean)).toHaveLength(1)
+        if (relOutcome === "released") expect((await row(s.cn.event_id)).status).toBe("pending")
+        else expect((await row(s.cn.event_id)).status).toBe("held")
         expect(await violations()).toEqual([])
         await cleanup(s.orderId)
       })
@@ -285,6 +314,7 @@ medusaIntegrationTestRunner({
         const rand = rng(seed)
         const send: Sender = async (_cfg, _b, req) => ({ kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false })
         const errors: string[] = []
+        const anomalies: string[] = []
         let released = 0, refused = 0
         for (let i = 0; i < ITER; i++) {
           const nRef = 1 + Math.floor(rand() * 3)
@@ -294,6 +324,7 @@ medusaIntegrationTestRunner({
           const bound = await preview(s.tenant)
           const jitter = async () => { await sleep(Math.floor(rand() * 12)) }
           const hook = async (st: Stmt) => { await jitter(); if (WRITE.test(st.sql)) await sleep(Math.floor(rand() * 40)) }   // widest at the decisive point: between the assessment and the write
+          const md5Before = Object.fromEntries((await pg().raw("select event_id, md5(payload::text) as m from foulad_erp_outbox where event_id in (?, ?)", [s.cn.event_id, s2.cn.event_id])).rows.map((r: any) => [r.event_id, r.m]))
           const K = 2 + Math.floor(rand() * 3)
           const rels = Array.from({ length: K }, (_, j) => (async () => {
             await sleep(Math.floor(rand() * 25))
@@ -323,15 +354,21 @@ medusaIntegrationTestRunner({
             }
           }
           for (const r of res.slice(K)) if (r.status === "rejected") errors.push(`writer: ${(r as any).reason?.code ?? (r as any).reason?.message}`)
+          const wins = res.slice(0, K).filter((r) => r.status === "fulfilled").map((r: any) => r.value.event_ids as string[])
           for (const x of [s, s2]) {
             const h = await row(x.cn.event_id)
-            expect(["held", "pending", "sent", "applied", "failed_permanent"]).toContain(h.status)
+            const n = wins.filter((ids) => ids.includes(x.cn.event_id)).length
+            const rowsOf = (await pg().raw("select md5(payload::text) as m from foulad_erp_outbox where event_id = ? and deleted_at is null", [x.cn.event_id])).rows
+            if (n > 1) anomalies.push(`double release ${x.cn.event_id}: ${n}`)                       // a second send of the credit would credit twice
+            if ((h.status !== "held") !== (n === 1)) anomalies.push(`status/${n} mismatch ${x.cn.event_id}: ${h.status}`)
+            if (rowsOf.length !== 1 || rowsOf[0].m !== md5Before[x.cn.event_id]) anomalies.push(`row or payload changed ${x.cn.event_id}`)
             await cleanup(x.orderId)
           }
         }
+        if (process.env.SEDRA_CNH_DEBUG) console.error(`CNH_STATS ${JSON.stringify({ seed, released, refused, anomalies: anomalies.length, errors: errors.length, violations: (await violations()).length })}`)
+        expect({ anomalies, seed }).toEqual({ anomalies: [], seed })
         expect({ errors, seed }).toEqual({ errors: [], seed })
         expect({ violations: await violations(), seed }).toEqual({ violations: [], seed })
-        if (process.env.SEDRA_CNH_DEBUG) console.error(`CNH_STATS ${JSON.stringify({ seed, released, refused, violations: (await violations()).length })}`)
         expect(released).toBeGreaterThan(0)
         expect(refused).toBeGreaterThan(0)
       })
