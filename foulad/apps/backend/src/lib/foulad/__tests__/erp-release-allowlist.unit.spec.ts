@@ -18,7 +18,7 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(6)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_amount_cancel_unconfirmed", "erp_not_deployed", "erp_procurement_unconfirmed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_amount_cancel_unconfirmed", "erp_credit_note_open", "erp_not_deployed", "erp_procurement_unconfirmed"])
     expect(RELEASE_CATALOGUE.erp_amount_cancel_unconfirmed).toEqual(["order.cancelled"])
   })
   it("the amount-cancel pair is listed explicitly or not at all (never by naming the reason alone)", () => {

@@ -153,7 +153,7 @@ describe("finance.bank.clearable", () => {
   })
 
   it("shapes an item: decimal string amount, BHD, party, state and the clearable flag", () => {
-    expect(shapeClearable(row())).toEqual({ event_id: "pay_1:captured", type: "payment.captured", amount: "12.500", currency: "BHD", date: "2026-12-01", party: "Aisha", state: "pending", cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null })
+    expect(shapeClearable(row())).toEqual({ event_id: "pay_1:captured", type: "payment.captured", amount: "12.500", currency: "BHD", date: "2026-12-01", allocated: "0.000", remaining: "12.500", party: "Aisha", state: "pending", cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null })
     expect(shapeClearable(row({ payload: { date: "2026-12-01", amount: 1 } }))).toMatchObject({ party: null })
     expect(shapeClearable(row({ payload: { date: "2026-12-01", amount: 1, customer_name: "  " } }))).toMatchObject({ party: null })
     expect(shapeClearable(row({ payload: {} }))).toMatchObject({ amount: null, date: null })

@@ -49,7 +49,7 @@ describe("catalogue", () => {
 })
 
 describe("default permissions", () => {
-  const expected = { "invoices.issue": "manager", "quotations.manage": "operator", "banking.manage": "manager", "purchasing.manage": "manager", "vat.manage": "manager" } as const
+  const expected = { "invoices.issue": "manager", "quotations.manage": "operator", "banking.manage": "manager", "banking.reconcile": "manager", "purchasing.manage": "manager", "vat.manage": "manager" } as const
   it("have the planned default roles and en/ar labels", () => {
     for (const [k, role] of Object.entries(expected)) {
       const p = (PERMISSIONS as any)[k]

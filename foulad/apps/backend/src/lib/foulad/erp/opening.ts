@@ -5,6 +5,7 @@ import { erpBusinessOf } from "./business"
 import { erpContractViolation, isBhd, localDate, ORDER_FIELDS, WALKIN_KEY, type Built } from "./events"
 import { emitCustomerMaster } from "./master"
 import { enqueueErpEvent, erpEligible, findByEventId, type ErpActor } from "./outbox"
+import { settleDeterministic } from "./enqueue-settle"
 
 /**
  * Historical opening receivables (sedra-erp#51, `opening.receivable`). An order invoiced before the books started is never sent
@@ -90,7 +91,7 @@ export async function importOpeningReceivables(c: any, tenantId: string, actor: 
       const m = await emitCustomerMaster(c, String(order.customer_id), { env, tenantId, requireLedger: false })
       if ("row" in m && m.row?.status !== "failed_permanent") deps.push(m.row.event_id)
     }
-    const r = await enqueueErpEvent(c, { tenantId, type: "opening.receivable", eventId, sourceId: orderId, event: built.event, actor, dependsOn: deps, meta: { core: built.core } }, env)
+    const r = settleDeterministic(c, await enqueueErpEvent(c, { tenantId, type: "opening.receivable", eventId, sourceId: orderId, event: built.event, actor, dependsOn: deps, meta: { core: built.core } }, env), "opening receivable")
     results.push(r.status === "skipped" ? { order_id: orderId, status: "skipped", reason: r.reason } : { order_id: orderId, status: r.status === "exists" ? "exists" : "sent", amount: built.event.amount.toFixed(3), event_id: eventId })
   }
   const count = (s: OpeningResult["status"]) => results.filter((r) => r.status === s).length
