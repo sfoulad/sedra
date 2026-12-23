@@ -52,10 +52,10 @@ before `withOrderCreditLock` returns), so the next holder sees it.
 | Customer return/cancel requests | `customer-requests.ts` (`orders.customer_requests.*`) | n/a | not a credit path: a request only changes the request's status; the credit follows through `orders.refund`, `orders.cancel` or a Medusa return, which are covered |
 | Reconciliation | `finance.reconciliation` | read only | read only |
 
-Not covered (no order invoice, or outside Sedra's code): reservation (booking) refunds and cancellations (their own `sedra:refund:booking:<id>`
-keys), subscription refunds (platform invoices, not an order), and any credit made by Medusa's own admin routes or workflows outside the
-Sedra capabilities (such as a Medusa return received through its admin API: it raises the event that `emitOrderReturned` handles, which is
-covered, but the Medusa write itself is not).
+Not covered (no order invoice, or outside this application's code): reservation (booking) refunds and cancellations (their own
+`sedra:refund:booking:<id>` keys), subscription refunds (platform invoices, not an order), a credit made in a provider's own portal or by a
+direct database write (recorded through `external-refunds.ts`, which takes the lock). Medusa's own order routes are covered since the
+section "Medusa's own order mutation routes" below.
 
 ## Where two operations could each pass the cap (before)
 
@@ -76,6 +76,61 @@ emitter's check-and-write of the same order, and it is the place PMO's revalidat
 
 Event payload bytes, the release plan digest and its `event_ids` binding, `depends_on` ordering, tenant filters, error reasons
 (`exceeds_refundable`, `refund_exceeds_remaining`, `invalid_amount` dead letter, `credit_exceeds_invoice` skip). No migration.
+
+## Medusa's own order mutation routes
+
+Code: `foulad/apps/backend/src/lib/foulad/order-mutation-lock.ts` (route table `ORDER_MUTATION_LOCKS`, middleware `orderMutationLock`, wired in
+`api/middlewares.ts` after the administrator guard). Tests: `__tests__/order-mutation-lock.unit.spec.ts` (route table against the INSTALLED
+Medusa routes, so an upgrade that adds a money or commit route fails until it is classified) and `integration-tests/http/order-mutation-lock.spec.ts`
+(real PostgreSQL, real HTTP).
+
+Mechanism: a route middleware resolves the request's order and its business (the tenant of the order's sales channel, the tenant every Sedra
+path already uses), then calls `next()` INSIDE `withOrderCreditLock` and holds it until the response is written, so the whole stock handler and
+workflow run under the lock. The helper, the key and the order are the same as everywhere else: the order key first, then (payment routes) the
+payment's `sedra:refund:<payment id>` key, in one call on one connection, exactly what `orders.refund` takes. A wait over 4 s answers the
+retryable 409 `refund_in_progress` and the stock handler never runs. Authentication, `platformAdminGuard` and the stock validators are untouched;
+an id that resolves to no order or to an order of no business is passed on to the stock route. A client that disconnects does not stop the
+handler, so the lock is released after the answer, or 60 s after the connection closed if the handler never answers.
+
+Why a middleware: the stock handlers are Medusa's code (overriding a route file would copy and then diverge from them, and a workflow hook cannot
+hold a lock across the workflow), and the Sedra capabilities that do the same work (`orders.cancel`, `orders.refund`, `payments.*`) are only
+reachable through `/sedra/app/invoke`, which already takes the lock. Refusing the Medusa routes was not chosen: a platform administrator can
+legitimately use them and nothing here changes what they answer.
+
+### Inventory (read from the installed `@medusajs/medusa` 2.23.1 route files and this application's code)
+
+Exposure: every `/admin*` route is behind `platformAdminGuard` (`api/middlewares.ts`: platform administrators only; the dashboard shell
+allow-list is `GET` only). `/store*` routes are public with a publishable key; of the order routes only `POST /store/returns` mutates an
+order and it is unauthenticated by Medusa's design. Nothing blocks or redirects any of them to a Sedra capability.
+
+| Route / path | Moves money or commits a change | Before | Now |
+| --- | --- | --- | --- |
+| `POST /admin/orders/:id/cancel` | yes: `cancelOrderWorkflow` refunds what is captured | reachable, unlocked | order key |
+| `POST /admin/payments/:id/refund` | yes: `refundPaymentWorkflow`, provider refund | reachable, unlocked | order key + payment key |
+| `POST /admin/payments/:id/capture` | money in; changes what a refund or cancel sees | reachable, unlocked | order key + payment key |
+| `POST /admin/payment-collections/:id/mark-as-paid` | creates the payment and captures it | reachable, unlocked | order key |
+| `POST /admin/orders/:id/credit-lines` | credit lines against the pending difference | reachable, unlocked | order key |
+| `POST /admin/orders/:id/payment-sessions/authorize` | authorizes (captures with an auto-capture provider) | reachable, unlocked | order key |
+| `POST /admin/order-edits/:id/confirm` | commits an edit (totals, payment collection) | reachable, unlocked | order key |
+| `POST /admin/returns/:id/receive/confirm` | receives a return (`order.return_received`, the ERP credit event) | reachable, unlocked | order key (via the return) |
+| `POST /admin/returns/:id/request`, `POST /admin/claims/:id/request`, `POST /admin/exchanges/:id/request` | commits an order change and its payment collection | reachable, unlocked | order key (via the change) |
+| `POST /store/returns` with `receive_now: true` | creates AND receives a return in one unauthenticated call (raises `order.return_received`) | reachable, unlocked | order key (only when `receive_now` is true) |
+| `orders.refund`, `orders.cancel`, `payments.reverse`, offline refunds, external refund record/confirm, device failure cancel, ERP emitters, held release | yes | locked (#409) | unchanged |
+| `payments.record` (offline capture of an order), device `confirmDispensed` capture | money in | reachable, unlocked | order key + payment key |
+| Sedra customer requests (`orders.customer_requests.*`), `/sedra/customer/account/orders/:id/request` | no: a request row only | not a credit path | unchanged |
+| Order edits/returns/claims/exchanges BUILDING steps (items, shipping methods, dismiss/receive items, begin, cancel), draft orders, order update/archive/complete/transfer, fulfillments and fulfillment cancel (stock, not money), payment-collection create/delete/sessions, store transfer and checkout payment routes | no (nothing is committed or moved until the confirm routes above; checkout has no order yet) | reachable, not a credit path | unchanged, classified in `NOT_LOCKED` of the unit spec |
+| Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, not lockable here (the order is unknown until the provider payload is parsed inside Medusa) | unchanged: capture at checkout, before any credit can exist |
+
+`POST /store/returns` finding for the owner (not changed here): the route is unauthenticated and accepts `receive_now`, so anyone holding a
+publishable key and an order id can mark items of that order received, which raises the ERP credit event. The lock makes it safe to run
+beside a refund; whether to refuse `receive_now` on the store route is a separate decision.
+
+Outside the lock and why: a provider portal refund, a direct database write and another service cannot be reached from this code (the portal
+refund is recorded through `external-refunds.ts`, which takes the lock); the payment webhook above; and a Medusa route added by a later upgrade
+(the unit spec fails until it is locked or classified).
+
+Paths for #417 (the conformance spec of the unified lock): the twelve `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
+from `order-mutation-lock.ts` and iterate it), plus `payments.record` and the device `confirmDispensed` capture.
 
 ## Guarantee and limits
 
@@ -111,14 +166,15 @@ recorded invoice (`erp/credit-cap.ts`). Anything that rewrites the order's total
 credit can therefore make a credit pass that should not. Every path below either takes the canonical lock (same key, same order: order keys sorted,
 then payment extra keys, then outbox row locks) or is argued to need none.
 
-Medusa owns the Admin mutations. The Sedra seam is route middleware (`order-amendment-lock.ts`, registered in `src/api/middlewares.ts` after the
-platform admin guard): it resolves the order from the route id, takes `withOrderCreditLock` and holds it until the response has finished, so the
-whole workflow (all of its transactions) runs inside the lock. A wait over the bound ends in the retryable 409 `refund_in_progress` before the
-handler runs, so nothing is written. Workflow hooks cannot do this: a hook runs between workflow steps and cannot hold a lock across them.
+Medusa owns the Admin mutations. The seam and the mechanism are those of "Medusa's own order mutation routes" above (`order-mutation-lock.ts`,
+#422): a route middleware after the platform admin guard that holds the canonical lock until the response is written. This change adds no second
+mechanism. `order-amendment-lock.ts` only lists the further routes that table does not (`amendmentRoutes()` drops any route already there, so no
+route is wrapped twice), plus the one route whose order id is in the body. "Locked before" below means before this change (#422 included where it
+already listed the route).
 
 | Path | Where | Locked before | Locked now | Reads or writes | Interleaving without the lock |
 | --- | --- | --- | --- | --- | --- |
-| Order edit request, confirm, cancel (POST `/admin/order-edits/:id/request`, `/confirm`, DELETE `/admin/order-edits/:id`; `:id` is the order id) | `order-amendment-lock.ts` table, `src/api/middlewares.ts` | no | yes (middleware) | writes items, totals, version | credit judged on the pre-amendment total, committed on the post-amendment one: excess credit |
+| Order edit request, confirm, cancel (POST `/admin/order-edits/:id/request`, `/confirm`, DELETE `/admin/order-edits/:id`; `:id` is the order id) | `order-mutation-lock.ts` (confirm), `order-amendment-lock.ts` (request, cancel), `src/api/middlewares.ts` | confirm only (#422) | yes (middleware) | writes items, totals, version | credit judged on the pre-amendment total, committed on the post-amendment one: excess credit |
 | Draft order edit request, confirm, convert (`/admin/draft-orders/:id/edit/*`, `/convert-to-order`) | same | no | yes | writes items, totals, order status | same |
 | Exchange and claim request, cancel (`/admin/{exchanges,claims}/:id/request`, `/cancel`; id resolved to the order) | same | no | yes | write items, totals, outbound or inbound lines | same |
 | Return request, receive confirm, cancel (`/admin/returns/:id/request`, `/receive/confirm`, `/cancel`) | same | no | yes | write received quantities (lowers the live item totals) | a return credit judged on totals that move under it |

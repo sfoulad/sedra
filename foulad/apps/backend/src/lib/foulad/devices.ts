@@ -25,6 +25,7 @@ import { FouladError } from "./errors"
 import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { TenantScope } from "./scope"
 import { withOrderCreditLock } from "./order-credit-lock"
+import { refundLockKey } from "./refund-lock"
 import { SANDBOX_PROVIDER_ID, ensurePlatformBase } from "./provision"
 import { redactDeep } from "./redact"
 import { assertCanTransact } from "./onboarding/verification"
@@ -195,7 +196,8 @@ export async function confirmDispensed(container: Container, device: any, vendId
     const { data: [order] } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity", "payment_collections.payments.id"], filters: { id: vend.order_id } })
     await createOrderFulfillmentWorkflow(container).run({ input: { order_id: order.id, location_id: device.stock_location_id, items: order.items.map((i: any) => ({ id: i.id, quantity: Number(i.quantity) })), created_by: `device:${device.id}` } })
     for (const p of order.payment_collections?.flatMap((pc: any) => pc.payments ?? []) ?? []) {
-      await capturePaymentWorkflow(container).run({ input: { payment_id: p.id, captured_by: `device:${device.id}` } })
+      // Money in under the vend's order lock (joined) plus the payment key, as orders.refund takes them.
+      await withOrderCreditLock(container, device.tenant_id, order.id, () => capturePaymentWorkflow(container).run({ input: { payment_id: p.id, captured_by: `device:${device.id}` } }), { extraKeys: [refundLockKey(p.id)] })
     }
     await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispensed" })
     return { vend_id: vend.id, order_id: order.id, status: "dispensed" }
