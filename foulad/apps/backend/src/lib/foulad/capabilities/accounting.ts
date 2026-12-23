@@ -6,6 +6,7 @@ import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
+import { supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -143,6 +144,28 @@ defineCapability({
   mcpExempt: "Giving up on a financial event is a person's decision; it is never offered to AI assistants or integrations.",
   input: recoveryInput,
   handler: async (ctx, i) => recoverEvents(ctx.container, recoveryArgs("acknowledge_unrecoverable")(ctx, i, i.dry_run)),
+})
+
+defineCapability({
+  name: "accounting.supersede_blocked",
+  title: "Correct an event blocked by a closed period",
+  description: "Accounting correction by a person, never by AI or integrations: an accounting event that ERP refused because its date is inside a closed accounting period (event_id of the blocked event) is superseded by a NEW event with a NEW event id, the same content and the corrected date (YYYY-MM-DD, outside every filed period) and a reason. The original stays blocked and visible in reconciliation with a reference to its correction; Sedra never changes the date of the original or reuses its event id, and never changes a date by itself. Use dry_run to see the new event id first. Only a refund (payment.refunded) or payment receipt (payment.captured) can be corrected. Refused (superseding_date_in_closed_period) when the new date is the blocked date or inside any period that is closed or filed in Sedra or reported closed by the ledger, and refused (superseding_amount_exceeds_remaining) when the amount would exceed what is still eligible on the order after every other credit; the date is never adjusted and both checks are repeated when the correction is made. Also refused when the event was already superseded or was not refused for a closed period.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "vat.manage",
+  tenantScoped: true,
+  humanOnly: true,
+  mcpExempt: "An accounting correction in a closed period is decided and made by a person in the Sedra app; AI assistants may read the blocked items in the bank_reconciliation report but never correct them.",
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    new_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+    reason: z.string().trim().min(3).max(300),
+    dry_run: z.boolean().optional(),
+  }).strict(),
+  preview: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true }),
+  handler: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null }),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

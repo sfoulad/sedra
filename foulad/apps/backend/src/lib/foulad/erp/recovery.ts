@@ -168,6 +168,8 @@ async function decide(c: any, input: RecoveryInput, row: any | undefined, eventI
   const base: RecoveryItem = { event_id: row.event_id, type: row.type, status: row.status, cause: cause?.key, attempts: row.attempts, last_error_reason: row.last_error_reason ?? null, amount, currency, erp_status: "not_checked", action: "refused" }
   const no = (refusal: string, detail?: string): RecoveryItem => ({ ...base, refusal, ...(detail ? { detail } : {}) })
   if (row.status !== "failed_permanent") return no("not_failed_permanent")
+  // A period-blocked original that accounting.supersede_blocked already replaced is finished: sending it again would post the fact twice.
+  if (row.meta?.superseded_by) return no("superseded_by_correction")
   if (row.meta?.recovery?.acknowledged) return no("already_acknowledged")
   if (row.meta?.recovery?.posted_at_erp) return no("already_posted_at_erp")
   if (input.mode === "acknowledge_unrecoverable") {
