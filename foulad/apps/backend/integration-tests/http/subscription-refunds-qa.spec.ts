@@ -987,6 +987,10 @@ medusaIntegrationTestRunner({
           await billing().updateBillingAccounts({ id: a.id, trials_used: { ...(a.trials_used ?? {}), pro: "2026-01-01T00:00:00.000Z" } })
           const r = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: `buy-void-${++n}`, now: T0 })
           const [open] = await invoices({ status: "open" })
+          // The stale check compares the fake clock with the row's created_at, which the database stamps with the REAL clock;
+          // pin it to T0 so the 7 day window is measured on the fake clock only (it went red once real time passed 2026-12-23T09:00Z).
+          await billing().updateBillingInvoices({ id: open.id, created_at: T0 } as any)
+          expect(new Date((await invoices({ id: open.id }))[0].created_at).getTime()).toBe(T0.getTime())
           expect(await reconcileHostedCharges(c(), at(20))).toMatchObject({ voided: 1 })
           expect((await invoices({ id: open.id }))[0].status).toBe("void")
           const chg = tap.pay((r.change.instruction as any).charge_id)

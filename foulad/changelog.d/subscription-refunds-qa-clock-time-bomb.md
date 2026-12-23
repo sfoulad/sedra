@@ -1,0 +1,3 @@
+fix(tests): subscription-refunds-qa no longer depends on the wall clock (void-invoice scenario)
+
+- Test only, no product code or contract change. The "capture on a void invoice" scenario voids an open hosted invoice with `reconcileHostedCharges(c, at(20))`, which compares the fake clock with the row's database-stamped `created_at` (real time). It therefore passed only while real time was before 2026-12-23T09:00Z (T0 plus 20 days minus the 7 day stale window) and failed on every PR afterwards. The scenario now pins the invoice's `created_at` to the fake T0 before reconciling, so the 7 day window is measured on the fake clock alone. All assertions are unchanged.
