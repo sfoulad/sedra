@@ -87,7 +87,7 @@ async function hasOrder(c: C, cartId: string) {
 }
 
 /** Shipping option id -> { location kind, linked sales channels } for every stock location of the cart's businesses. */
-async function ownedOptions(c: C, tenants: string[]) {
+export async function ownedOptions(c: C, tenants: string[]) {
   const out = new Map<string, { vending: boolean; channels: string[] }>()
   const locIds = [...new Set((await Promise.all(tenants.map((t) => TenantScope.stockLocationIds(c, t)))).flat())]
   if (!locIds.length) return out

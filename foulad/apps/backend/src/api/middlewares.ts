@@ -26,6 +26,7 @@ import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { storeReturnOwnerGuard, storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
+import { storeReturnRequestGuard } from "../lib/foulad/store-return-request-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -278,6 +279,8 @@ export default defineMiddlewares({
     // caller must be a signed-in customer (a revoked token is refused) who owns the order, at this storefront's business. Receipt stays with the merchant (/admin/returns/:id/receive/confirm,
     // platform administrators only). Before the phone-session gate below, so that gate only ever sees the caller's own orders.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow, authenticate("customer", ["session", "bearer"]), storeCustomerTokenGuard, storeReturnOwnerGuard()] },
+    // The request itself (lib/foulad/store-return-request-guard.ts): the order's own business's return option and location, no caller price, returnable quantities re-read inside the canonical per-order credit lock, which is held until the response is written.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestGuard()] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).

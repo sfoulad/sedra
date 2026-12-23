@@ -17,7 +17,21 @@ multi-business, so the route is closed in front of Medusa's handler. No second r
 `receive_now` is the only installed Medusa store route input that receives a return (a unit guard walks `@medusajs/medusa/dist/api/store`; an upgrade
 that adds another fails there). A customer can only request a return; physical receipt is confirmed on the merchant side, AI agents never confirm it.
 
+## The content of the request (`store-return-request-guard.ts`)
+
+After the ownership check, inside the canonical per-order credit lock (`withOrderCreditLock`, key `sedra:order-credit:<tenant>:<order>`, no new key; held until the response is written):
+
+| Input | Behaviour |
+| --- | --- |
+| `return_shipping.option_id` | Must be a shipping option of the order's own business (stock location of that business; never a vending-machine option). Another business's, deleted and unknown ids give the same 400 `return_shipping_option_invalid`. |
+| `location_id` | Absent, or a stock location of the order's own business. Otherwise 400 `return_location_invalid`. |
+| `return_shipping.price` | Ignored (removed from the body). The charge is the option's own server-side price. |
+| `items[].quantity` | Summed per line and checked against fulfilled minus requested, received and dismissed units, read inside the lock. Over it: 400 `return_quantity_exceeded`; a line not in the order: 400 `return_item_not_in_order`. A refused request never reaches Medusa's workflow, which adds the return shipping method before it checks quantities. |
+| Concurrency | Simultaneous requests for one order are serialised by the lock; the order's state and units are re-read inside it. A wait over the lock's bound (4 s) is the retryable 409 `refund_in_progress` and nothing was changed. |
+
+If the order-mutation lock of #422 is merged later, a nested call from the same request chain joins the held key instead of waiting for it.
+Limits: a client that disconnects releases the lock when the connection closes while Medusa's handler may still be finishing; a signed-in owner can occupy the process's bounded lock holder slots with parallel requests for their own order (the refusals of other lock users are then the retryable 409).
+
 ## Not covered by this change
 
-Concurrency of two simultaneous requests (the order credit lock work), a caller-chosen `return_shipping.price` and `location_id`, a return
-option of another business, and a merchant-staff receipt permission. Tests: `store-return-guard.unit.spec.ts`, `integration-tests/http/store-return-receive-now-guard.spec.ts`.
+A merchant-staff receipt permission (separate work), and Medusa's admin routes, which stay platform-administrator only. Tests: `store-return-guard.unit.spec.ts`, `store-return-request-guard.unit.spec.ts`, `integration-tests/http/store-return-receive-now-guard.spec.ts`, `integration-tests/http/store-return-request-guard.spec.ts`.

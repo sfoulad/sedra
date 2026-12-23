@@ -8,6 +8,7 @@ import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
+import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
 import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold } from "./credit-note-hold"
 import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
@@ -45,8 +46,9 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, 
  * Payloads are immutable here. The one write is a statement guarded by `status = 'held' and last_error_reason = <read> and type = <read>
  * and payload = <read>::jsonb` that sets status, attempts, next_attempt_at, last_error_reason and meta only. Rows that are not
  * releasable are not touched at all (no release_blocked note either); they are reported in the result. Only `held` rows are ever
- * selected: skipped rows (pre_ledger, reconciliation_required, closed_period, and #389 amount-aware cancellations that keep the event
- * in meta.held_event with a stub payload) are never released here. Rows of the legacy shapes (wire_unconfirmed, a stub payload, no
+ * selected: skipped rows (pre_ledger, reconciliation_required, closed_period) are never released here. An amount-aware cancellation (#389)
+ * is a `held` row with the exact event in its payload (reason erp_amount_cancel_unconfirmed) and is releasable only once
+ * CANCEL_AMOUNT_WIRE_CONFIRMED is true (its own gate in rowRefusal, on top of the payload re-validation). Rows of the legacy shapes (wire_unconfirmed, a stub payload, no
  * meta.releasable) are refused as well: they need their own approved correction, never an implicit rebuild.
  */
 const svc = (c: any) => c.resolve(ERP_MODULE)
@@ -136,6 +138,11 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     if (!inventoryEmitterEnabled(env)) return { detail: "inventory_emitter_off", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED && row.type === "payment.refunded") {
     if (!standaloneRefundEnabled(env)) return { detail: "standalone_refund_flag_off", kind: "releasable" }
+  } else if (reason === HELD_CANCEL_AMOUNT) {
+    // An amount-aware cancellation is releasable only once ERP has confirmed credit_amount + tax_lines (the contract mirror accepts them
+    // then); until then it stays held with this reason, whatever the allowlist says. The stored event must carry both fields.
+    if (!CANCEL_AMOUNT_WIRE_CONFIRMED) return { detail: "cancel_amount_wire_unconfirmed", kind: "releasable" }
+    if (row.payload?.credit_amount === undefined || row.payload?.tax_lines === undefined) return { detail: "not_an_amount_cancel", kind: "releasable" }
   } else if (reason === HELD_CREDIT_NOTE_OPEN) {
     // The event is the one ERP refused (kept as built); the live related-refund check runs in planRelease, where the database is available.
     if (row.type !== "order.cancelled" || !row.meta?.erp_hold || row.meta.erp_hold.original_event_id !== row.event_id) return { detail: "not_releasable", kind: "releasable" }
