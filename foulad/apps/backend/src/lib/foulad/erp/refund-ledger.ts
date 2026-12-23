@@ -57,11 +57,13 @@ export async function refundContextOf(c: any, tenantId: string, orderId: string,
     }
   }
   const others = await pg(c).raw(
-    `select type, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and event_id <> ? and type in ('order.returned', 'order.cancelled') and status not in ('failed_permanent', 'skipped')`, [tenantId, orderId, excludeEventId])
+    `select type, status, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and event_id <> ? and type in ('order.returned', 'order.cancelled') and status not in ('failed_permanent', 'skipped')`, [tenantId, orderId, excludeEventId])
   return {
     priors, priorUnsplit, amountOnlyFils,
     returns: others.rows.filter((r: any) => r.type === "order.returned").map((r: any) => (r.payload?.lines ?? []).map((l: any) => ({ sku: String(l.sku), qty: Number(l.qty) }))),
-    cancelled: others.rows.some((r: any) => r.type === "order.cancelled"),
+    // A cancellation that is only HELD (amount-aware, waiting for the ERP wire, or any other hold) is not a credit note the ERP has: it is not 'cancelled' here, exactly as on main,
+    // so an external refund after it issues its own credit note with its own VAT (the held cancellation is refused at release because that credit note covers its remainder).
+    cancelled: others.rows.some((r: any) => r.type === "order.cancelled" && r.status !== "held"),
   }
 }
 
