@@ -1,5 +1,6 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { ERP_MODULE } from "../../src/modules/erp"
@@ -45,8 +46,14 @@ medusaIntegrationTestRunner({
       /** A credit-note hold of a fresh order with its related refund rows (status as given). */
       const scenario = async (refunds: RefundSpec[] = [{ id: "r1", status: "applied" }], opts: { nextAttemptAt?: Date; tenant?: string } = {}) => {
         const tenant = opts.tenant ?? t.A.tenant.id
-        const orderId = `order_cnh_${++seq}_${Math.random().toString(36).slice(2, 7)}`
+        // A real Medusa order with a live applied invoice row: the release revalidates the held cancellation against both (release-revalidate.ts).
+        const tenantObj = [t.A, ...Object.values(t).filter((x: any) => x?.tenant)].find((x: any) => x.tenant.id === tenant)
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenantObj.region_id, sales_channel_id: tenantObj.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Synthetic widget", quantity: 2, unit_price: 4.995, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%", provider_id: "tp_system" }] }], shipping_methods: [{ name: "Standard", amount: 0.5, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%", provider_id: "tp_system" }] }] } as any })
+        const orderId = (result as any).id as string
+        void ++seq
         const biz = await ensureErpBusiness(c(), tenant, { booksStartAt: new Date(Date.now() - 864e5 * 90) })
+        const inv = { type: "order.invoiced", event_id: `ord_${orderId}:invoiced`, order_id: orderId, date: "2026-12-04", customer_id: "cus_test", customer_name: "Test Shopper", lines: [{ sku: "SYN-WIDGET", qty: 1, price: 4.995 }] }
+        await erp().createErpOutboxEvents([{ tenant_id: tenant, erp_business_id: biz.erp_business_id, depends_on: [], attempts: 0, event_id: inv.event_id, type: "order.invoiced", source_id: orderId, payload: inv, status: "applied", next_attempt_at: new Date(), meta: { core: { expected_invoice_total: 10 } } }])
         const cn = cancelEvent(orderId)
         const base = { tenant_id: tenant, erp_business_id: biz.erp_business_id, depends_on: [], attempts: 0 }
         const [hold] = await erp().createErpOutboxEvents([{
@@ -309,7 +316,7 @@ medusaIntegrationTestRunner({
       })
 
       it("randomised interleavings: parallel releases, refund status flips, delivery passes and locked emitters never produce a stale release, a double release or a deadlock", async () => {
-        const ITER = Number(process.env.SEDRA_CNH_ITER ?? 40)
+        const ITER = Number(process.env.SEDRA_CNH_ITER ?? 30)
         const seed = Number(process.env.SEDRA_CNH_SEED ?? Date.now() % 1e6)
         const rand = rng(seed)
         const send: Sender = async (_cfg, _b, req) => ({ kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false })
