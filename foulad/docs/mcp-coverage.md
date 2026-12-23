@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 330 merchant capabilities; 291 available to AI (65 only as approvals or proposals); 39 people only.
+Totals: 331 merchant capabilities; 292 available to AI (65 only as approvals or proposals); 39 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -23,7 +23,8 @@ Totals: 330 merchant capabilities; 291 available to AI (65 only as approvals or 
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:qa-approvals-isolation |
+| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:approvals-request-changes, http:qa-approvals-isolation |
+| approvals | `approvals.revise` | yes (invoke) | yes | yes | viewer | dry_run + idempotency | - | http:approvals-request-changes |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`, `GET billing/invoices`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.assign` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |

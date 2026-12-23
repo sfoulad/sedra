@@ -24,6 +24,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { TenantScope } from "./scope"
+import { withOrderCreditLock } from "./order-credit-lock"
 import { SANDBOX_PROVIDER_ID, ensurePlatformBase } from "./provision"
 import { redactDeep } from "./redact"
 import { assertCanTransact } from "./onboarding/verification"
@@ -200,7 +201,8 @@ export async function reportDispenseFailure(container: Container, device: any, v
   const vend = await vendOf(container, device, vendId)
   if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
   await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
-  await cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any })
+  // Medusa refunds what the order has captured when it cancels: one of the order credit paths (order-credit-lock.ts).
+  await withOrderCreditLock(container, device.tenant_id, vend.order_id, () => cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any }))
   await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
   return { vend_id: vend.id, order_id: vend.order_id, status: "refunded", detail: "Authorization voided; customer not charged." }
 }
