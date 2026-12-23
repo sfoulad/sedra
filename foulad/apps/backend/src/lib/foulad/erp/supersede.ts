@@ -5,6 +5,8 @@ import { FouladError } from "../errors"
 import { enqueueErpEvent, filedPeriodOf, findByEventId, sameFinancialContent, type EnqueueResult } from "./outbox"
 import { erpContractViolation, invoicedEventId } from "./events"
 import { withCreditLock } from "./credit-lock"
+import { SUPERSEDE_BLOCKED_ENV, supersedeBlockedEnabled } from "./supersede-gate"
+export { SUPERSEDE_BLOCKED_ENV, supersedeBlockedEnabled }
 
 /**
  * The only resolution of an event blocked by a closed accounting period: a NEW, audited event under a NEW event id that references the original
@@ -90,6 +92,7 @@ async function remainingEligible(c: any, tenantId: string, orig: any): Promise<{
 }
 
 export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Promise<SupersedeResult> {
+  if (!supersedeBlockedEnabled(input.env ?? process.env)) throw refuse("forbidden", "supersede_disabled_pending_crash_safety", `Correcting an event blocked by a closed period is switched off until its crash safety is verified (${SUPERSEDE_BLOCKED_ENV} is not "true"). Nothing was changed.`)
   if (!input.tenantId) throw refuse("invalid_input", "supersede_tenant_required", "supersede is tenant-scoped")
   if (!input.by) throw refuse("invalid_input", "supersede_actor_required", "a correction is made by a person")
   if (!validDate(input.newDate)) throw refuse("invalid_input", "supersede_date_invalid", "newDate must be a real calendar date, YYYY-MM-DD")

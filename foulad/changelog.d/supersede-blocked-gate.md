@@ -1,0 +1,3 @@
+accounting: supersede_blocked switched off until crash safe
+
+- `accounting.supersede_blocked` (correcting an event ERP refused for a closed period, #411) is now fail-closed behind `SEDRA_ERP_SUPERSEDE_BLOCKED_ENABLED` (must be exactly `true`; default OFF). Dry run and execute are refused with `forbidden` and `details.reason: supersede_disabled_pending_crash_safety`, writing nothing. Reason: a crash between the claim and the replacement insert could lose the original event. Additive contract change (new refusal reason, no field changed); the capability stays human-only and MCP-exempt. The atomic fix follows separately.

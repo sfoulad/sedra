@@ -162,6 +162,11 @@ date to get past a closed period, and `accounting.retry_failed` requeues the sam
 Both shapes are visible in the `bank_reconciliation` report (`period_blocked_items`: event id, type, origin, date, the closed window when Core knows it
 else `null`, `superseded_by`, `correction_required`) and in `accounting.sync_status` (`dead_period_closed`, `held_closed_period`).
 
+**Availability: OFF by default (2026-12-23).** `accounting.supersede_blocked` is fail-closed behind `SEDRA_ERP_SUPERSEDE_BLOCKED_ENABLED`, which must be exactly `true` to enable (unset, empty, `1`, `TRUE` and anything else keep it off).
+While off, the dry run and the execute are both refused with 403 `forbidden`, `details.reason: supersede_disabled_pending_crash_safety`, before any read or write of the outbox or the audit log. The check sits in `supersedeBlockedEvent`, so
+the capability (app and any other caller) cannot bypass it; the capability is already exempt from MCP. Reason: the claim, the replacement insert and the audit are separate statements, so a crash between them could leave an original
+marked superseded with no replacement (the atomic fix is a separate change). Blocked items stay visible in `bank_reconciliation` with `correction_required` unchanged. The description below applies once the flag is on. Additive: a new refusal reason on an existing capability; no field changed.
+
 The only resolution is `accounting.supersede_blocked` (people only: `humanOnly`, so API clients, AI, devices and system actors are refused before anything runs and the capability is
 exempt from MCP; manager with `vat.manage`; tenant-scoped; audited; `dry_run` available). No approval step is added because no machine can reach it. It creates a NEW
 outbox event with a NEW deterministic event id (`<original>:corr<hash of original id and new date>`) and the stored original content with only `date` changed. Rules, all re-read

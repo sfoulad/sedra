@@ -28,6 +28,7 @@ medusaIntegrationTestRunner({
     describe("credit_note_open hold and period_closed correction", () => {
       const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
       const RELEASE_ON = { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "erp_credit_note_open:order.cancelled" } as NodeJS.ProcessEnv
+      const SUPERSEDE_ON = { ...ON, SEDRA_ERP_SUPERSEDE_BLOCKED_ENABLED: "true" } as NodeJS.ProcessEnv   // the action is OFF by default (supersede_disabled_pending_crash_safety)
       const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
       const SYSTEM: ErpActor = { type: "system", id: null, correlation_id: null }
       const t: Record<string, any> = {}
@@ -253,7 +254,7 @@ medusaIntegrationTestRunner({
         const { rf, gw } = await periodScenario(t.A.tenant.id, "order_pc_3", "ref_pc_3")
         const orig = await byId(rf.event_id)
         const sum = md5(orig.payload)
-        const base = { tenantId: t.A.tenant.id, originalEventId: rf.event_id, reason: "Filed return reopened by the accountant", by: "user_accountant", env: ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]) }
+        const base = { tenantId: t.A.tenant.id, originalEventId: rf.event_id, reason: "Filed return reopened by the accountant", by: "user_accountant", env: SUPERSEDE_ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]) }
         const newId = correctionEventId(rf.event_id, "2026-11-02")
         // Dependants that name the original wait for the correction.
         await enq(t.A.tenant.id, "payment.captured", { type: "payment.captured", event_id: "pay_pc_3_dep:captured", order_id: "order_pc_3", date: "2026-12-04", amount: 1, provider: "other" }, "pc_3_dep", [rf.event_id])
@@ -308,7 +309,7 @@ medusaIntegrationTestRunner({
 
       /* ------------------------------------------------------------------ supersede: closed-period controls, caps, duplicates, audit */
 
-      const sup = (rfId: string, over: any = {}) => ({ tenantId: t.A.tenant.id, originalEventId: rfId, newDate: "2026-11-02", reason: "Period reopened by the accountant", by: "user_accountant", env: ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]), ...over })
+      const sup = (rfId: string, over: any = {}) => ({ tenantId: t.A.tenant.id, originalEventId: rfId, newDate: "2026-11-02", reason: "Period reopened by the accountant", by: "user_accountant", env: SUPERSEDE_ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]), ...over })
       const audits = async (tenantId: string) => (await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: tenantId, capability: "accounting.supersede_blocked" }, { take: 50 }))
 
       it("closed-period controls: the date is never adjusted and never lands in a closed or filed period, at dry run and at execute", async () => {
@@ -448,7 +449,7 @@ medusaIntegrationTestRunner({
         expect((r as any).row.status).toBe("skipped")
         const item = (await periodBlockedItems(c(), t.A.tenant.id)).items.find((i) => i.event_id === "ref_ref_pc_sk:refunded")!
         expect(item).toMatchObject({ origin: "core_filed_period", date: "2026-10-15", window: { period_start: "2026-10-01", period_end: "2026-10-31" }, correction_required: true })
-        expect(await reasonOf(supersedeBlockedEvent(c(), { tenantId: t.A.tenant.id, originalEventId: "ref_ref_pc_sk:refunded", newDate: "2026-11-02", reason: "test reason", by: "user_x", env: ON }))).toBe("payload_not_stored")
+        expect(await reasonOf(supersedeBlockedEvent(c(), { tenantId: t.A.tenant.id, originalEventId: "ref_ref_pc_sk:refunded", newDate: "2026-11-02", reason: "test reason", by: "user_x", env: SUPERSEDE_ON }))).toBe("payload_not_stored")
       })
     })
   },
