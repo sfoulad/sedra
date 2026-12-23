@@ -1,54 +1,40 @@
-// SYNTHETIC. The per-order credit lock (credit-state.ts): key, deterministic order, scope, release on error. The real two-connection race is
+// SYNTHETIC. The ERP paths use #409's ONE per-order credit lock (order-credit-lock.ts); there is no second lock in erp/credit-state.ts.
+// Key, deterministic acquisition order and release on error are asserted on a fake transaction. The real two-connection behaviour is
 // integration-tests/http/erp-credit-lock.spec.ts (real PostgreSQL).
-import { CREDIT_LOCK_TYPES, isCreditBearing, lockOrdersInTrx, orderCreditLockKey, withOrderCreditLock } from "../erp/credit-state"
+import { orderCreditKey, orderCreditKeys, withOrderCreditLock } from "../order-credit-lock"
+import * as creditState from "../erp/credit-state"
 
-const fakePg = () => {
-  const log: { op: string; args?: any[] }[] = []
-  const trx = { raw: async (sql: string, a: any[]) => { log.push({ op: sql.includes("pg_advisory_xact_lock") ? "lock" : "other", args: a }); return { rows: [] } } }
-  const c: any = { resolve: () => ({ transaction: async (fn: any) => { log.push({ op: "begin" }); try { const r = await fn(trx); log.push({ op: "commit" }); return r } catch (e) { log.push({ op: "rollback" }); throw e } } }) }
-  return { c, trx, log }
+const fakeTrx = () => {
+  const log: string[] = []
+  const trx: any = { raw: async (sql: string, a: any[] = []) => { if (sql.includes("current_setting")) return { rows: [{ v: "0" }] }; if (sql.includes("pg_advisory_xact_lock")) log.push(a[0]); return { rows: [] } } }
+  return { trx, log }
 }
 
-describe("per-order credit lock (synthetic)", () => {
-  it("one key per (tenant, order), the same for every caller; other orders and tenants differ", () => {
-    expect(orderCreditLockKey("t1", "o1")).toBe("t1:credit:o1")
-    expect(orderCreditLockKey("t1", "o1")).not.toBe(orderCreditLockKey("t1", "o2"))
-    expect(orderCreditLockKey("t1", "o1")).not.toBe(orderCreditLockKey("t2", "o1"))
+describe("single per-order credit lock for the ERP credit paths (synthetic)", () => {
+  it("one key per (tenant, order): sedra:order-credit:<tenant>:<order>; other orders and tenants differ", () => {
+    expect(orderCreditKey("t1", "o1")).toBe("sedra:order-credit:t1:o1")
+    expect(orderCreditKey("t1", "o1")).not.toBe(orderCreditKey("t1", "o2"))
+    expect(orderCreditKey("t1", "o1")).not.toBe(orderCreditKey("t2", "o1"))
   })
 
-  it("lockOrdersInTrx takes the locks in sorted key order, once per order, whatever the input order", async () => {
-    const w = fakePg()
-    await lockOrdersInTrx(w.trx, "t1", ["o3", "o1", "o2", "o1"])
-    expect(w.log.map((l) => l.args![0])).toEqual(["t1:credit:o1", "t1:credit:o2", "t1:credit:o3"])
-    const w2 = fakePg()
-    await lockOrdersInTrx(w2.trx, "t1", ["o2", "o3", "o1"])
-    expect(w2.log.map((l) => l.args![0])).toEqual(w.log.map((l) => l.args![0]))
-    const w3 = fakePg()
-    await lockOrdersInTrx(w3.trx, "t1", [])
-    expect(w3.log).toEqual([])
+  it("keys are sorted and de-duplicated whatever the input order (opposite orders take the same sequence)", () => {
+    expect(orderCreditKeys("t1", ["o3", "o1", "o2", "o1"])).toEqual(["sedra:order-credit:t1:o1", "sedra:order-credit:t1:o2", "sedra:order-credit:t1:o3"])
+    expect(orderCreditKeys("t1", ["o2", "o1"])).toEqual(orderCreditKeys("t1", ["o1", "o2"]))
   })
 
-  it("withOrderCreditLock: lock first, then the work, then commit; the same key as the release uses", async () => {
-    const w = fakePg()
-    const out = await withOrderCreditLock(w.c, "t1", "o1", async () => { w.log.push({ op: "work" }); return 42 })
-    expect(out).toBe(42)
-    expect(w.log.map((l) => l.op)).toEqual(["begin", "lock", "work", "commit"])
-    expect(w.log[1].args).toEqual([orderCreditLockKey("t1", "o1")])
+  it("on the release handler's transaction the locks are taken in that sorted order, then the work runs", async () => {
+    const w = fakeTrx()
+    const out = await withOrderCreditLock(w.trx, "t1", ["o2", "o1"], async () => { w.log.push("work"); return 7 })
+    expect(out).toBe(7)
+    expect(w.log).toEqual(["sedra:order-credit:t1:o1", "sedra:order-credit:t1:o2", "work"])
   })
 
-  it("the lock transaction ends (lock released) when the work throws, and the error propagates", async () => {
-    const w = fakePg()
-    await expect(withOrderCreditLock(w.c, "t1", "o1", async () => { throw new Error("boom") })).rejects.toThrow("boom")
-    expect(w.log.map((l) => l.op)).toEqual(["begin", "lock", "rollback"])
+  it("the work's error propagates and the transaction (owned by the caller) is what releases the lock", async () => {
+    const w = fakeTrx()
+    await expect(withOrderCreditLock(w.trx, "t1", ["o1"], async () => { throw new Error("boom") })).rejects.toThrow("boom")
   })
 
-  it("only credit-bearing rows are locked: returns, cancellations, refunds that name an invoice; never other types or a refund that only pays a credit note", () => {
-    expect(CREDIT_LOCK_TYPES.sort()).toEqual(["order.cancelled", "order.returned", "payment.refunded"])
-    expect(isCreditBearing("order.returned", { order_id: "o1" })).toBe(true)
-    expect(isCreditBearing("order.cancelled", { order_id: "o1" })).toBe(true)
-    expect(isCreditBearing("payment.refunded", { order_id: "o1", invoice_ref: "x" })).toBe(true)
-    expect(isCreditBearing("payment.refunded", { order_id: "o1" })).toBe(false)
-    for (const t of ["order.invoiced", "deposit.received", "payment.captured", "booking.created", "inventory.moved", "vat.period_closed"]) expect(isCreditBearing(t, { order_id: "o1", invoice_ref: "x" })).toBe(false)
-    expect(isCreditBearing("order.returned", {})).toBe(false)
+  it("no second lock: erp/credit-state.ts exports no lock helper", () => {
+    expect(Object.keys(creditState).sort()).toEqual(["priorCredits"])
   })
 })

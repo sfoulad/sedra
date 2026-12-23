@@ -141,10 +141,10 @@ describe("revalidateForRelease (synthetic)", () => {
 })
 
 describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () => {
-  const HOLD = "erp_booking_unconfirmed"   // a catalogue reason whose types include the credit-bearing payment.refunded (the revalidation applies to the type, not to the reason)
-  const ALLOW = `${HOLD}:payment.refunded|order.cancelled|order.invoiced`
-  const env = { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALLOW } as NodeJS.ProcessEnv
-  const lifecycle = { booking_lifecycle: { booking_id: "bkg_syn_1" } }
+  const HOLD = "erp_not_deployed"   // the catalogue reason of a held standalone refund (payment.refunded; its emitter flag is on below): a credit-bearing type, so the revalidation applies
+  const ALLOW = `${HOLD}:payment.refunded`
+  const env = { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALLOW, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
+  const lifecycle = {}
   const heldRef = (id: string, amount: number, extra: any = {}) => ({ ...row(refund(id, amount)), status: "held", last_error_reason: HOLD, meta: lifecycle, ...extra })
   function releaseWorld(initial: any[], ord = order()) {
     // One shared array: the credit SQL of the fake sees every stored row, held ones included (as the real query does).
@@ -156,8 +156,10 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
     const handle = (inTrx: boolean) => async (sql: string, a: any[]) => {
       await Promise.resolve()
       seen.push({ sql, trx: inTrx })
-      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }
-      if (sql.includes("jsonb_exists(payload, 'invoice_ref') as has_invoice_ref")) return { rows: all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => ({ type: r.type, order_id: r.payload?.order_id ?? null, has_invoice_ref: r.payload?.invoice_ref !== undefined })) }
+        // #409 order credit lock (order-credit-lock.ts), taken on the handler's transaction: the owners of the bound rows, then the lock statements.
+        if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }
+        if (sql.includes("set_config('lock_timeout'") || sql.includes("pg_advisory_xact_lock")) return { rows: [] }
+        if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => r.payload?.order_id ?? null))].map((order_id) => ({ order_id })) }
       if (/for update/.test(sql)) return { rows: [] }
       if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {
         const [now, meta, id, tenant, reason, type, payload] = a
