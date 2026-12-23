@@ -3,7 +3,7 @@
  *
  * SEDRA_ERP_RELEASE_HELD_ALLOWLIST maps each HOLD REASON to the explicit set of EVENT TYPES that may be released under it:
  *
- *   erp_not_deployed:inventory.adjusted|inventory.counted|payment.refunded
+ *   erp_not_deployed:inventory.adjusted|inventory.counted|payment.refunded;erp_procurement_unconfirmed:purchase_order.create|purchase_order.opened
  *
  * Reasons are separated by `;`, types by `|`. Unset, empty or malformed releases nothing. A reason named without types, a type that
  * is not in the code-side catalogue of that reason, an unknown reason and a wildcard are all dropped (never widened), so the
@@ -14,6 +14,8 @@
  * erp_amount_cancel_unconfirmed (its row keeps a stub payload and the event in meta), invoice_amended, invoice_unverified,
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
+import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
+
 export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
 
 /**
@@ -31,6 +33,10 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
+  // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
+  erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
+  // erp_booking_unconfirmed (booking lifecycle rows, #390) is deliberately NOT here: it is not releasable until the booking
+  // mapping has its own enable flag. An allowlist entry naming it is dropped as unknown.
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]
 
