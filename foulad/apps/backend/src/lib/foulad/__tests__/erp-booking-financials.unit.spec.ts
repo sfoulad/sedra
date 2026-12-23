@@ -1,4 +1,4 @@
-import { buildDepositEvent, erpContractViolation } from "../erp/events"
+import { buildDepositEvent, depositProviderEnabled, erpContractViolation } from "../erp/events"
 import {
   HELD_BOOKING_UNCONFIRMED, HELD_BOOKING_UNMAPPED, RETAINED_FEE_INVOICE_BLOCKED_BY, bookingInvoicedEventId, bookingKey, bookingReceiptEventId, buildBookingInvoiceEvent, planBookingEvents,
   splitBookingPrice, type BookingPlanInput,
@@ -230,14 +230,103 @@ describe("booking financial lifecycle on ERP's accepted contract (synthetic)", (
       expect(buildBookingInvoiceEvent(booking({ invoice_at: null }) as any, "service", "20.000", [], registered)).toEqual({ ok: false, reason: "invalid_input" })
     })
     it("the deposit is dated by its capture instant the same way", () => {
-      const d = (captured_at: string) => (buildDepositEvent({ id: "pay_dep1", currency_code: "bhd", amount: 5, captured_at }, { id: BKG }, { timeZone: "Asia/Bahrain" }) as any).event.date
+      const d = (captured_at: string) => (buildDepositEvent({ id: "pay_dep1", currency_code: "bhd", amount: 5, captured_at }, { id: BKG }, { timeZone: "Asia/Bahrain", withProvider: true }) as any).event.date
       expect(d(at2330)).toBe("2026-12-10")
       expect(d(at0030)).toBe("2026-12-11")
     })
   })
 
+  describe("deposit reversal whatever the booking status; after allocation never releasable; delivery-order safety", () => {
+    const original = { record_id: "payrec_01SYNTH0000000001", amount: "5.000", currency: "bhd", medusa_payment_id: "pay_01SYNTH" }
+    const rev = (id: string, amount: string, at: string) => ({ id, amount, at, reason: "entered twice", original })
+    it("a confirmed or rescheduled booking plans the reversal of its gateway deposit and nothing else (no invoice, no receipt, no refund)", () => {
+      for (const status of ["confirmed", "rescheduled", "checked_in", "hold"]) {
+        const p = plan(input({ booking: booking({ status }) as any, reversals: [rev("payrec_01SYNTH0000000002", "2.000", "2026-12-06T08:00:00Z")], refunds: [refund("ref_01SYNTH0000000001", "1.000", "2026-12-06T09:00:00Z")], receipts: [{ id: "payrec_01SYNTH0000000009", amount: "1.000", received_at: "2026-12-06T09:00:00Z", method: "cash", currency_code: "bhd" }] }))
+        valid(p)
+        expect(p.map((x) => x.type)).toEqual(["payment.reversed"])
+        expect(p[0].dependsOn).toEqual([dep(1)])
+        expect(p[0].releasable).toBeUndefined()
+      }
+      expect(plan(input({ booking: booking({ status: "confirmed" }) as any }))).toEqual([])
+      // an offline-receipt reversal of such a booking has no ERP event to hang on and plans nothing
+      expect(plan(input({ booking: booking({ status: "confirmed" }) as any, reversals: [{ id: "payrec_01SYNTH0000000003", amount: "1.000", at: "2026-12-06T08:00:00Z", reason: "x", original: { record_id: "payrec_01SYNTH0000000009", amount: "1.000", currency: "bhd" } }] }))).toEqual([])
+    })
+    it("a reversal after the deposit was applied to the invoice is stored releasable:false (it relieves an allocated advance in ERP, whose cap ignores allocations); before the invoice it is not", () => {
+      const d10 = [deposit(1, "10.000")]
+      const after = plan(input({ booking: booking({ price: "4.000" }) as any, deposits: d10, reversals: [rev("payrec_01SYNTH0000000002", "3.000", "2026-12-11T08:00:00Z")] }))
+      const r = after.find((x) => x.type === "payment.reversed")!
+      expect(r.built.ok).toBe(true)
+      expect(r.releasable).toBe(false)
+      expect(r.meta).toMatchObject({ releasable_blocked_reason: "reversal_after_allocation" })
+      const before = plan(input({ booking: booking({ price: "4.000" }) as any, deposits: d10, reversals: [rev("payrec_01SYNTH0000000002", "3.000", "2026-12-09T08:00:00Z")] }))
+      expect(before.find((x) => x.type === "payment.reversed")!.releasable).toBeUndefined()
+      expect(before.find((x) => x.type === "order.invoiced")!.releasable).toBeUndefined()
+    })
+    it("the chain is ordering-only: under EVERY delivery order the dependencies allow, ERP's caps hold (refund <= unapplied, reversal <= not refunded or reversed, allocation <= unapplied)", () => {
+      const original10 = { ...original, amount: "10.000" }
+      const scenarios: BookingPlanInput[] = [
+        input({ deposits: [deposit(1, "10.000")], booking: booking({ price: "4.000" }) as any, refunds: [refund("ref_01SYNTH0000000001", "3.000", "2026-12-05T09:01:00Z"), refund("ref_01SYNTH0000000002", "1.000", "2026-12-11T09:00:00Z")], reversals: [{ id: "payrec_01SYNTH0000000002", amount: "2.000", at: "2026-12-06T08:00:00Z", reason: "x", original: original10 }] }),
+        input({ booking: booking({ status: "cancelled" }) as any, deposits: [deposit(1, "10.000")], refunds: [refund("ref_01SYNTH0000000001", "3.000", "2026-12-05T09:01:00Z")], reversals: [{ id: "payrec_01SYNTH0000000002", amount: "7.000", at: "2026-12-11T08:00:00Z", reason: "x", original: original10 }] }),
+      ]
+      for (const sc of scenarios) {
+        const rows = plan(sc).filter((x) => !x.unmapped && x.built.ok).map((x) => ({ id: (x.built as any).event.event_id as string, type: x.type, dependsOn: x.dependsOn, ev: (x.built as any).event }))
+        const ids = new Set(rows.map((r) => r.id))
+        const deps = (r: (typeof rows)[number]) => r.dependsOn.filter((d) => ids.has(d))
+        const total = 1000 * 10
+        let orders = 0
+        const walk = (done: string[], state: { out: number; alloc: number }) => {
+          const ready = rows.filter((r) => !done.includes(r.id) && deps(r).every((d) => done.includes(d)))
+          if (!ready.length) { expect(done).toHaveLength(rows.length + 1); orders++; return }
+          for (const r of ready) {
+            const amt = (r.type === "order.invoiced" ? 0 : Math.round(Number(r.ev.amount) * 1000))
+            const next = { ...state }
+            if (r.type === "payment.refunded") { expect(amt).toBeLessThanOrEqual(total - state.out - state.alloc); next.out += amt }
+            if (r.type === "payment.reversed") { expect(amt).toBeLessThanOrEqual(total - state.out); next.out += amt }
+            if (r.type === "order.invoiced") { const a = (r.ev.advances ?? []).reduce((t: number, x: any) => t + Math.round(x.amount * 1000), 0); expect(a).toBeLessThanOrEqual(total - state.out - state.alloc); next.alloc += a }
+            walk([...done, r.id], next)
+          }
+        }
+        walk([dep(1)], { out: 0, alloc: 0 })
+        expect(orders).toBeGreaterThan(0)
+      }
+    })
+  })
+
+  describe("SEDRA_ERP_DEPOSIT_PROVIDER gate (default OFF): deposit.received is byte-identical to main's unless ON", () => {
+    const pay = (provider_id: string) => ({ id: "pay_01SYNTH", amount: 5, currency_code: "bhd", provider_id, captured_at: "2026-12-01T08:00:00Z", captures: [{ id: "capt_1", amount: 5, created_at: "2026-12-01T08:00:00Z" }] })
+    const golden = '{"type":"deposit.received","event_id":"pay_pay_01SYNTH:deposit","date":"2026-12-01","amount":5,"customer_id":"cus_01SYNTH00000000000000001","customer_name":"Synthetic"}'
+    const goldenWalkin = '{"type":"deposit.received","event_id":"pay_pay_01SYNTH:deposit","date":"2026-12-01","amount":5,"walkin_key":"walkin","customer_name":"Walk-in customer"}'
+    it("fail-closed parsing of the flag", () => {
+      for (const v of [undefined, "", "0", "off", "false", "maybe", " "]) expect(depositProviderEnabled({ SEDRA_ERP_DEPOSIT_PROVIDER: v } as any)).toBe(false)
+      for (const v of ["1", "true", "ON", "yes"]) expect(depositProviderEnabled({ SEDRA_ERP_DEPOSIT_PROVIDER: v } as any)).toBe(true)
+      expect(depositProviderEnabled({} as any)).toBe(false)
+    })
+    it("OFF (absent, false, or a fee passed): golden JSON for credimax, benefit, tap and the default provider, customer and walk-in, with and without a fee, and even with a booking id", () => {
+      for (const id of ["pp_credimax_credimax", "pp_benefit_benefit", "pp_tap_tap", "pp_system_default"]) {
+        for (const opts of [{ timeZone: "Asia/Bahrain" }, { timeZone: "Asia/Bahrain", withProvider: false }, { timeZone: "Asia/Bahrain", pspFee: 0.1 }]) {
+          for (const withId of [{}, { id: BKG }]) {
+            expect(JSON.stringify((buildDepositEvent(pay(id), { ...withId, customer_id: "cus_01SYNTH00000000000000001", customer_name: "Synthetic" }, opts) as any).event)).toBe(golden)
+            expect(JSON.stringify((buildDepositEvent(pay(id), { ...withId }, opts) as any).event)).toBe(goldenWalkin)
+          }
+        }
+      }
+    })
+    it("ON: provider for the three cards only, the booking key as order_id, psp_fee only with a provider and below the amount; customer and walk-in", () => {
+      const on = (id: string, extra: Record<string, unknown> = {}, party: Record<string, unknown> = { customer_id: "cus_01SYNTH00000000000000001", customer_name: "Synthetic" }) =>
+        buildDepositEvent(pay(id), { id: BKG, ...party }, { timeZone: "Asia/Bahrain", withProvider: true, ...extra }) as any
+      for (const [id, want] of [["pp_credimax_credimax", "credimax"], ["pp_benefit_benefit", "benefit"], ["pp_tap_tap", "tap"]]) {
+        expect(JSON.stringify(on(id).event)).toBe(`{"type":"deposit.received","event_id":"pay_pay_01SYNTH:deposit","order_id":"${BKG}","date":"2026-12-01","amount":5,"customer_id":"cus_01SYNTH00000000000000001","customer_name":"Synthetic","provider":"${want}"}`)
+        expect(erpContractViolation(on(id).event)).toBeNull()
+      }
+      expect("provider" in on("pp_system_default").event).toBe(false)
+      expect(on("pp_tap_tap", { pspFee: "0.150" }).event).toMatchObject({ provider: "tap", psp_fee: 0.15 })
+      expect("psp_fee" in on("pp_system_default", { pspFee: 0.15 }).event).toBe(false)
+      expect(on("pp_tap_tap", {}, {}).event).toMatchObject({ walkin_key: "walkin", customer_name: "Walk-in customer", provider: "tap" })
+    })
+  })
+
   describe("deposit provider and fee", () => {
-    const dp = (provider_id: string | undefined, gatewayFee?: unknown, amount = 5) => buildDepositEvent({ id: "pay_dep1", currency_code: "bhd", amount, provider_id, captured_at: "2026-12-10T09:00:00Z" }, { id: BKG, customer_id: "cus_1" }, { timeZone: "Asia/Bahrain", gatewayFee }) as any
+    const dp = (provider_id: string | undefined, pspFee?: unknown, amount = 5) => buildDepositEvent({ id: "pay_dep1", currency_code: "bhd", amount, provider_id, captured_at: "2026-12-10T09:00:00Z" }, { id: BKG, customer_id: "cus_1" }, { timeZone: "Asia/Bahrain", pspFee, withProvider: true }) as any
     it("a card gateway payment carries its provider, the booking key (informational) and no fee: no adapter exposes one", () => {
       for (const [pid, prov] of [["pp_tap_tap", "tap"], ["pp_benefit_benefit", "benefit"], ["pp_credimax_credimax", "credimax"]]) {
         const r = dp(pid)

@@ -39,6 +39,8 @@ medusaIntegrationTestRunner({
   testSuite: ({ getContainer }) => {
     describe("booking lifecycle to the ERP outbox (real flows)", () => {
       const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+      // SEDRA_ERP_DEPOSIT_PROVIDER is OFF by default (deposit byte-identical to main's); ON_PROVIDER is the shape ERP #125 accepts, recorded as its own variant.
+      const ON_PROVIDER = { ...ON, SEDRA_ERP_DEPOSIT_PROVIDER: "1" } as NodeJS.ProcessEnv
       const c = () => getContainer() as any
       const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
       const erp = () => c().resolve(ERP_MODULE) as any
@@ -90,7 +92,7 @@ medusaIntegrationTestRunner({
       /** Pin the transition's own record, the way a real clock would have written it. */
       const pinStatus = (bookingId: string, to: string, iso: string) => pg().raw(`update foulad_booking_event set created_at = ? where booking_id = ? and type = 'status' and to_status = ?`, [iso, bookingId, to])
       const complete = async (bookingId: string, iso: string) => { await transition(bctx(), bookingId, "checked_in", "user_it_owner"); await transition(bctx(), bookingId, "completed", "user_it_owner"); await pinStatus(bookingId, "completed", iso) }
-      const deposit = (paymentId: string) => emitPaymentCaptured(c(), paymentId, null, ON)
+      const deposit = (paymentId: string, env: NodeJS.ProcessEnv = ON) => emitPaymentCaptured(c(), paymentId, null, env)
 
       beforeEach(async () => {
         biz = await provisionTenant(c(), { handle: `erp-booking-it-${Date.now()}-${++n}`, name: "ERP Booking IT" })
@@ -127,8 +129,9 @@ medusaIntegrationTestRunner({
         const { bookingId, paymentId } = await booking({ provider: "pp_tap_tap", capturedAt: "2026-12-10T20:30:00Z" })
         const [dep] = (await deposit(paymentId)) as any[]
         expect(dep).toMatchObject({ status: "created", row: { type: "deposit.received", status: "pending", event_id: `pay_${paymentId}:deposit`, depends_on: [] } })
-        expect((dep as any).row.payload).toMatchObject({ amount: 5, provider: "tap", order_id: bookingId, date: "2026-12-10", customer_id: "cus_bl_syn" })
-        expect("psp_fee" in (dep as any).row.payload).toBe(false)
+        // Flag OFF (default): no provider, no order_id, no psp_fee. The ON variant is the next test.
+        expect(Object.keys((dep as any).row.payload).sort()).toEqual(["amount", "customer_id", "customer_name", "date", "event_id", "type"])
+        expect((dep as any).row.payload).toMatchObject({ amount: 5, date: "2026-12-10", customer_id: "cus_bl_syn" })
         await complete(bookingId, "2026-12-10T21:30:00Z")
         await recordPayment(octx(), { target: { type: "booking", id: bookingId }, amount: 15, method: "cash_in_store", reference: "cash-bl-1", allow_duplicate: true })
         await pg().raw(`update foulad_payment_record set received_at = ? where target_id = ? and kind = 'payment'`, ["2026-12-10T21:45:00Z", bookingId])
@@ -162,6 +165,20 @@ medusaIntegrationTestRunner({
         expect(rev.payload).toMatchObject({ order_id: bookingId, original_event_id: cap.event_id, amount: "15.000" })
         expect(erpContractViolation(rev.payload)).toBeNull()
         await record("booking-lifecycle", bookingId, [dep.row])
+      })
+
+      it("provider flag ON variant (SEDRA_ERP_DEPOSIT_PROVIDER=1, only after ERP #125 is deployed): the deposit carries provider and the booking order_id; the rest of the chain is unchanged", async () => {
+        const { bookingId, paymentId } = await booking({ provider: "pp_tap_tap", capturedAt: "2026-12-10T20:30:00Z" })
+        const [dep] = (await deposit(paymentId, ON_PROVIDER)) as any[]
+        expect(dep.row.payload).toMatchObject({ amount: 5, provider: "tap", order_id: bookingId, date: "2026-12-10", customer_id: "cus_bl_syn" })
+        expect("psp_fee" in dep.row.payload).toBe(false)
+        expect(erpContractViolation(dep.row.payload)).toBeNull()
+        await complete(bookingId, "2026-12-10T21:30:00Z")
+        await emitBookingFinancials(c(), bookingId, null, ON)
+        const inv = byType(await bookingRows(bookingId), "order.invoiced")[0]
+        expect(inv).toMatchObject({ status: "held", depends_on: [`pay_${paymentId}:deposit`] })
+        expect(inv.payload.advances).toEqual([{ advance_event_id: `pay_${paymentId}:deposit`, amount: 5 }])
+        await record("booking-lifecycle-provider-on", bookingId, [dep.row])
       })
 
       it("cancellation with no invoice: the real refund of the deposit is payment.refunded with advance_event_id; no order.cancelled, no credit, no invoice", async () => {

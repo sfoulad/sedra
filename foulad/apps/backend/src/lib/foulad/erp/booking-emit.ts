@@ -24,7 +24,10 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
             b.starts_at, b.created_at, b.cancellation, b.payment_collection_id, b.created_by, s.tax_inclusive
        from foulad_booking b left join foulad_booking_service s on s.id = b.service_id where b.id = ? and b.deleted_at is null limit 1`, [bookingId])
   if (!b) return [{ status: "skipped", reason: "booking_not_found" }]
-  if (!(BOOKING_FINANCIAL_STATUSES as readonly string[]).includes(b.status)) return [{ status: "skipped", reason: "not_a_financial_status" }]
+  // Any other status plans only the reversal of a gateway deposit (a mistaken payment record is reversed whatever the booking's status; ERP accepts a
+  // reversal on an order id with no invoice and needs no booking transition for it).
+  const financial = (BOOKING_FINANCIAL_STATUSES as readonly string[]).includes(b.status)
+  if (!financial && !(await pg(c).raw(`select 1 from foulad_payment_record r join foulad_payment_record o on o.id = r.reverses_id and o.deleted_at is null where r.tenant_id = ? and r.target_type = 'booking' and r.target_id = ? and r.kind = 'reversal' and r.deleted_at is null and o.medusa_payment_id is not null limit 1`, [b.tenant_id, b.id])).rows[0]) return [{ status: "skipped", reason: "not_a_financial_status" }]
   const gate = await erpEligible(c, b.tenant_id, env)
   if (!gate.ok) return [{ status: "skipped", reason: gate.reason }]
   const tenantId = b.tenant_id as string
@@ -33,7 +36,7 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
   const { rows: [st] } = await pg(c).raw(
     `select created_at from foulad_booking_event where tenant_id = ? and booking_id = ? and type = 'status' and to_status = ? and deleted_at is null order by created_at desc limit 1`, [tenantId, b.id, b.status])
   const statusAt = st?.created_at ?? (b.status === "cancelled" ? b.cancellation?.at ?? null : null)
-  if (!statusAt) return [{ status: "skipped", reason: "status_time_unknown" }]
+  if (financial && !statusAt) return [{ status: "skipped", reason: "status_time_unknown" }]
   const biz = await ensureErpBusiness(c, tenantId, { booksStartAt: booksStartFor(b.created_at) })
   const pre = placedBeforeBooks(biz, b.created_at)
 
@@ -41,14 +44,15 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
   const deposits: Array<{ payment_id: string; amount: unknown; captured_at: unknown; usable: boolean }> = []
   const refunds: Array<{ id: string; amount: unknown; at: any; payment_id?: string | null }> = []
   if (b.payment_collection_id) {
-    const { rows: pays } = await pg(c).raw(`select p.id, p.amount::text as amount, p.captured_at from payment p where p.payment_collection_id = ? and p.deleted_at is null and p.captured_at is not null`, [b.payment_collection_id])
+    const { rows: pays } = await pg(c).raw(`select p.id, coalesce((select sum(cp.amount) from capture cp where cp.payment_id = p.id and cp.deleted_at is null), p.amount)::text as amount, p.captured_at from payment p where p.payment_collection_id = ? and p.deleted_at is null and p.captured_at is not null`, [b.payment_collection_id])
     if (pays.length) {
       // Only a deposit whose own event is a real one (not skipped before the books, not dead-lettered) can be named by an invoice or a refund.
       const { rows: sent } = await pg(c).raw(
-        `select x.source_id from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = ? and x.type = 'deposit.received' and x.source_id = any(?) and x.payload->>'event_id' is not null and x.status in ('pending', 'sent', 'applied')`,
+        `select x.source_id, x.payload->>'amount' as amount from foulad_erp_outbox x where x.deleted_at is null and x.tenant_id = ? and x.type = 'deposit.received' and x.source_id = any(?) and x.payload->>'event_id' is not null and x.status in ('pending', 'sent', 'applied')`,
         [tenantId, pays.map((p: any) => p.id)])
-      const ok = new Set(sent.map((r: any) => r.source_id))
-      for (const p of pays) deposits.push({ payment_id: p.id, amount: p.amount, captured_at: p.captured_at, usable: ok.has(p.id) })
+      // The amount ERP knows is the stored deposit event's (the captured sum, never payment.amount): caps and advances must agree with it on a partial capture.
+      const ok = new Map<string, string | null>(sent.map((r: any) => [r.source_id, r.amount ?? null]))
+      for (const p of pays) deposits.push({ payment_id: p.id, amount: ok.get(p.id) ?? p.amount, captured_at: p.captured_at, usable: ok.has(p.id) })
       const { rows } = await pg(c).raw(
         `select r.id, r.amount::text as amount, r.created_at, r.payment_id from refund r where r.payment_id = any(?) and r.deleted_at is null and r.status <> 'failed' and ${notAReversalRefund("r")} order by r.created_at asc`, [pays.map((p: any) => p.id)])
       refunds.push(...rows.map((r: any) => ({ id: r.id, amount: r.amount, at: r.created_at, payment_id: r.payment_id })))
@@ -78,7 +82,8 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
       tenantId, type: p.type, eventId: p.eventId, sourceId: p.sourceId, event: p.built.ok && !p.unmapped ? p.built.event : null,
       failure: p.built.ok ? undefined : p.built.reason, actor, dependsOn: p.dependsOn, preLedger: pre,
       ...(p.unmapped ? { heldRow: `${HELD_BOOKING_UNMAPPED}:${p.unmapped}` } : { hold: HELD_BOOKING_UNCONFIRMED }),
-      meta: { ...(p.built.ok && p.built.core ? { core: p.built.core } : {}), booking_lifecycle: p.meta },
+      // `releasable:false` (release refuses it) marks a row that must never leave even if a catalogue ever listed its hold reason.
+      meta: { ...(p.built.ok && p.built.core ? { core: p.built.core } : {}), booking_lifecycle: p.meta, ...(p.releasable === false ? { releasable: false } : {}) },
     }, env))
   }
   return out

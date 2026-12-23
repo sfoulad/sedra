@@ -141,6 +141,8 @@ export type PlannedBookingEvent = {
   unmapped?: string
   /** Core's own bookkeeping (never sent). */
   meta: Record<string, unknown>
+  /** false = the row is also stored with meta.releasable:false, which the release refuses whatever the allowlist says. */
+  releasable?: false
 }
 export type BookingDepositInput = {
   payment_id: string; amount: unknown; captured_at: string | Date
@@ -177,24 +179,25 @@ export function planBookingEvents(input: BookingPlanInput, opts: Opts): PlannedB
   const completed = b.status === "completed"
   const invoiceAt = completed && b.invoice_at !== undefined && b.invoice_at !== null ? at(b.invoice_at as any) : null
   if (completed && invoiceAt === null) return []
-  if (!completed && b.status !== "cancelled" && b.status !== "no_show") return []
+  // A status with no financial fact still plans the reversal of a gateway deposit (a mistaken payment record is reversed whatever the status).
+  const financial = completed || b.status === "cancelled" || b.status === "no_show"
   const out: PlannedBookingEvent[] = []
   const ref = { booking: b.id, contract: BOOKING_ERP_CONTRACT }
   const unmapped = (type: PlannedBookingEvent["type"], sourceId: string, eventId: string, code: string, extra: Record<string, unknown> = {}) =>
     out.push({ type, built: { ok: false, reason: "invalid_input" }, sourceId, eventId, dependsOn: [], unmapped: code, meta: { ...ref, unmapped: code, ...extra } })
 
   // Per deposit: what it still holds as an unapplied advance, and the last money event on it (the chain).
-  type Dep = { eventId: string; left: number; usable: boolean; date: string; last: string | null; order: number }
+  type Dep = { eventId: string; applied: number; left: number; usable: boolean; date: string; last: string | null; order: number }
   const deps = new Map<string, Dep>()
   ;[...input.deposits].sort((x, y) => at(x.captured_at) - at(y.captured_at) || x.payment_id.localeCompare(y.payment_id)).forEach((d, i) => {
-    deps.set(d.payment_id, { eventId: depositEventId(d.payment_id), left: fils(d.amount), usable: d.usable, date: localDate(d.captured_at, opts.timeZone), last: null, order: i })
+    deps.set(d.payment_id, { eventId: depositEventId(d.payment_id), applied: 0, left: fils(d.amount), usable: d.usable, date: localDate(d.captured_at, opts.timeZone), last: null, order: i })
   })
 
   type Move = { kind: "refund" | "reversal"; at: number; id: string; row: any }
   const moves: Move[] = [
     ...input.refunds.map((r) => ({ kind: "refund" as const, at: at(r.at), id: r.id, row: r })),
     ...input.reversals.map((r) => ({ kind: "reversal" as const, at: at(r.at), id: r.id, row: r })),
-  ].sort((x, y) => x.at - y.at || x.id.localeCompare(y.id))
+  ].filter((m) => financial || (m.kind === "reversal" && !!(m.row as BookingPlanInput["reversals"][number]).original.medusa_payment_id)).sort((x, y) => x.at - y.at || x.id.localeCompare(y.id))
   const receiptIds = new Set(input.receipts.map((r) => r.id))
 
   let invoiced = false
@@ -227,7 +230,9 @@ export function planBookingEvents(input: BookingPlanInput, opts: Opts): PlannedB
       const built = buildBookingReversedEvent(b, { id: r.id, amount: r.amount, created_at: r.at, reason: r.reason }, r.original, opts)
       if (built.ok && built.event.date < d.date) return unmapped("payment.reversed", r.id, eventId, "reversal_dated_before_deposit")
       d.left -= amount
-      out.push({ type: "payment.reversed", built, sourceId: r.id, eventId, dependsOn: [...new Set([d.eventId, ...(d.last ? [d.last] : []), ...(afterInvoice && d.last !== inv ? [inv] : [])])], meta: { ...ref, original: d.eventId } })
+      // A reversal after the deposit was applied to the invoice relieves an allocated advance in ERP (its cap ignores allocations): never released.
+      const afterAllocation = afterInvoice && d.applied > 0
+      out.push({ type: "payment.reversed", built, sourceId: r.id, eventId, dependsOn: [...new Set([d.eventId, ...(d.last ? [d.last] : []), ...(afterInvoice && d.last !== inv ? [inv] : [])])], meta: { ...ref, original: d.eventId, ...(afterAllocation ? { releasable_blocked_reason: "reversal_after_allocation" } : {}) }, ...(afterAllocation ? { releasable: false as const } : {}) })
       d.last = eventId
       return
     }
@@ -262,7 +267,7 @@ export function planBookingEvents(input: BookingPlanInput, opts: Opts): PlannedB
       meta: { ...ref, kind: "service", advances: advances.map((a) => ({ advance_event_id: a.advance_event_id, amount: a.amount.toFixed(3) })), ...(input.deposits.some((d) => !d.usable) ? { deposits_not_applied: input.deposits.filter((d) => !d.usable).map((d) => depositEventId(d.payment_id)) } : {}) },
     })
     if (built.ok) {
-      for (const [i, d] of used.entries()) { d.left -= fils(advances[i].amount); d.last = inv }
+      for (const [i, d] of used.entries()) { d.left -= fils(advances[i].amount); d.applied += fils(advances[i].amount); d.last = inv }
       invoiced = true
     }
     // 3. The balance paid at the location, after the invoice. A failed invoice leaves nothing to attach a receipt to: they wait with it.
@@ -271,7 +276,7 @@ export function planBookingEvents(input: BookingPlanInput, opts: Opts): PlannedB
     }
     // 4. Money out of a deposit after the invoice (the unapplied remainder only).
     after.forEach(doMove)
-  } else {
+  } else if (financial) {
     // No invoice exists for a cancelled booking (and no fee is invoiced): an offline receipt has no ERP event to hang on.
     for (const r of input.receipts) unmapped("payment.captured", r.id, bookingReceiptEventId(r.id), "receipt_without_invoice")
   }

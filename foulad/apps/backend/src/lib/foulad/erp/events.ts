@@ -301,20 +301,30 @@ const capturedAt = (payment: any) => payment.captured_at ?? (payment.captures ??
  * Bank and later overstates it): a cash, bank or other payment carries none. `psp_fee` only when the gateway adapter reported an exact fee (`opts.gatewayFee`):
  * no adapter exposes one today, so none is sent and none is ever estimated.
  */
-export function buildDepositEvent(payment: any, booking: { id?: string | null; customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string; gatewayFee?: unknown }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
+/**
+ * SEDRA_ERP_DEPOSIT_PROVIDER (fail-closed, OFF unless 1/true/on/yes): send the deposit's advance-contract fields on deposit.received: `provider`
+ * (credimax|benefit|tap; routes the receipt to PSP Clearing in ERP), `psp_fee` (only when the gateway exposes it) and the booking `order_id`.
+ * Enable only after sedra-erp #125 is DEPLOYED and compatibility is verified: an older ERP refuses the unknown field (422) and the deposit would
+ * dead-letter. OFF = the event is byte-identical to what main sent before this contract.
+ */
+export const DEPOSIT_PROVIDER_ENV = "SEDRA_ERP_DEPOSIT_PROVIDER"
+export const depositProviderEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[DEPOSIT_PROVIDER_ENV] ?? "").trim())
+
+export function buildDepositEvent(payment: any, booking: { id?: string | null; customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string; pspFee?: unknown; /** depositProviderEnabled(env); absent = off */ withProvider?: boolean }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
   const cur = String(payment.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
   const amount = capturedSum(payment, cur)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   const name = String(booking.customer_name ?? "").trim().slice(0, 140)
   const provider = providerOf(payment.provider_id)
-  const psp = (ERP_PSP_PROVIDERS as readonly string[]).includes(provider) ? (provider as ErpPspProvider) : null
-  const fee = psp && opts.gatewayFee !== undefined && opts.gatewayFee !== null ? roundMoney(opts.gatewayFee, cur) : null
+  const on = opts.withProvider === true
+  const psp = on && (ERP_PSP_PROVIDERS as readonly string[]).includes(provider) ? (provider as ErpPspProvider) : null
+  const fee = psp && opts.pspFee !== undefined && opts.pspFee !== null ? roundMoney(opts.pspFee, cur) : null
   if (fee !== null && !(Number.isFinite(fee) && fee >= 0 && fee < amount)) return { ok: false, reason: "invalid_amount" }
   return {
     ok: true,
     event: {
-      type: "deposit.received", event_id: depositEventId(payment.id), ...(booking.id ? { order_id: booking.id.startsWith("bkg_") ? booking.id : `bkg_${booking.id}` } : {}), date: localDate(capturedAt(payment), opts.timeZone), amount,
+      type: "deposit.received", event_id: depositEventId(payment.id), ...(on && booking.id ? { order_id: booking.id.startsWith("bkg_") ? booking.id : `bkg_${booking.id}` } : {}), date: localDate(capturedAt(payment), opts.timeZone), amount,
       ...(booking.customer_id ? { customer_id: String(booking.customer_id) } : { walkin_key: WALKIN_KEY }),
       customer_name: booking.customer_id ? name || undefined : "Walk-in customer",
       ...(psp ? { provider: psp } : {}), ...(psp && fee !== null ? { psp_fee: fee } : {}),

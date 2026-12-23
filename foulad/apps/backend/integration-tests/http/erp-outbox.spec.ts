@@ -787,7 +787,7 @@ medusaIntegrationTestRunner({
         const paymentSvc: any = c().resolve(Modules.PAYMENT)
         const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount: 3 }])
         const start = new Date(Date.now() + 864e5)
-        const [bk] = await (c().resolve(BOOKING_MODULE) as any).createBookings([{
+        await (c().resolve(BOOKING_MODULE) as any).createBookings([{
           tenant_id: t.A.tenant.id, reference: "ERP-BK-1", location_id: "loc_erp", service_id: "svc_erp", starts_at: start, ends_at: new Date(+start + 3600e3), block_starts_at: start, block_ends_at: new Date(+start + 3600e3),
           status: "confirmed", price: "10.000", currency_code: "bhd", deposit_amount: "3.000", paid_amount: "3.000", payment_mode: "deposit", payment_status: "deposit_paid", channel: "app", payment_collection_id: pc.id,
         }])
@@ -798,9 +798,10 @@ medusaIntegrationTestRunner({
         const d = await byId("pay_pay_dep1:deposit")
         expect(d).toMatchObject({ type: "deposit.received", status: "pending", depends_on: [] })
         expect(d.payload).toMatchObject({ amount: 3, walkin_key: "walkin", customer_name: "Walk-in customer" })
-        // ERP's accepted deposit shape (erp-booking-advances.md, contracts issue 39 comment 7958322728, Q1): the deposit names its
-        // booking as order_id, which is what later ties the advance to the booking's invoice, refund and reversal.
-        expect(d.payload.order_id).toBe(bk.id)
+        // SEDRA_ERP_DEPOSIT_PROVIDER is OFF here: the deposit is byte-identical to what main sent (no order_id, no provider; the ON shape is asserted in
+        // erp-booking-advances.spec.ts and erp-booking-lifecycle.spec.ts).
+        expect(d.payload.order_id).toBeUndefined()
+        expect(d.payload.provider).toBeUndefined()
       })
 
       /* ------------------------------------------------------------------ review follow-ups (PR #222) */
