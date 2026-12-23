@@ -2,13 +2,13 @@ import { createHash } from "node:crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { FouladError } from "../errors"
+import { withOrderCreditLock } from "../order-credit-lock"
 import { erpEligible, erpSyncEnabled } from "./outbox"
 import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
-import { isCreditBearing, lockOrdersInTrx } from "./credit-state"
 import { revalidateForRelease, type RevalidateVerdict } from "./release-revalidate"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
@@ -127,11 +127,15 @@ function effectiveAllowlist(input: ReleaseHeldInput, env: NodeJS.ProcessEnv): Re
   return out
 }
 
+const BOOKING_HOLD_REASON = "erp_booking_unconfirmed"
+
 /** Row-level rules that need no other row. Returns the blocking detail, or null. */
 function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): { detail: string; kind: "allowlist" | "releasable" } | null {
   if (!isHoldRow(row)) return { detail: "not_held", kind: "allowlist" }
   const reason = holdReasonOf(row)
   if (!reason) return { detail: "no_hold_reason", kind: "allowlist" }
+  // Booking holds are never released until the booking mapping has its own enable flag, even if a future catalogue lists the reason.
+  if (reason === BOOKING_HOLD_REASON) return { detail: "booking_release_not_enabled", kind: "releasable" }
   if (!allow[reason]) return { detail: "reason_not_allowlisted", kind: "allowlist" }
   if (!allow[reason].includes(row.type)) return { detail: "type_not_allowlisted", kind: "allowlist" }
   if (row.meta?.releasable === false) return { detail: "not_releasable", kind: "releasable" }
@@ -145,8 +149,6 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     // then); until then it stays held with this reason, whatever the allowlist says. The stored event must carry both fields.
     if (!CANCEL_AMOUNT_WIRE_CONFIRMED) return { detail: "cancel_amount_wire_unconfirmed", kind: "releasable" }
     if (row.payload?.credit_amount === undefined || row.payload?.tax_lines === undefined) return { detail: "not_an_amount_cancel", kind: "releasable" }
-  } else if (reason === "erp_booking_unconfirmed") {
-    if (!row.meta?.booking_lifecycle || typeof row.meta.booking_lifecycle !== "object") return { detail: "not_a_booking_row", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }
@@ -302,25 +304,28 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
   const at = (input.now ?? new Date()).toISOString()
   // Execution: lock the bound rows, plan again under the lock, refuse on any difference, then the guarded updates (all or none).
   return pg(c).transaction(async (trx: any) => {
-    // Lock order: (1) the order credit lock of every order touched by a credit-bearing row of the set (sorted, see credit-state.ts), then (2) the row locks.
-    // An emitter creating a new credit for one of these orders waits here (or this waits for it), so the credit reads below see every committed credit.
-    const { rows: touched } = await trx.raw(`select type, payload->>'order_id' as order_id, jsonb_exists(payload, 'invoice_ref') as has_invoice_ref from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null`, [input.tenantId, ...eventIds!])
-    await lockOrdersInTrx(trx, input.tenantId, touched.filter((r: any) => isCreditBearing(r.type, { order_id: r.order_id, ...(r.has_invoice_ref ? { invoice_ref: true } : {}) })).map((r: any) => r.order_id))
-    await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
-    const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads run in this transaction, under the row locks
-    verify(p)
-    const done: string[] = []
-    for (const row of p.ordered) {
-      const reason = holdReasonOf(row)!
-      const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
-      // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
-      const { rows: out } = await trx.raw(
-        `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-          where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-        [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
-      if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
-      done.push(row.event_id)
-    }
-    return { ...empty, by_reason: p.by_reason, released: done.length, event_ids: done, digest: p.digest, blocked: p.blocked, revalidation: p.revalidation }
+    // The credit lock of every order the bound rows belong to is taken FIRST (sorted, on this transaction), then the row locks, then the plan
+    // is made again: a credit of the same order (a refund, return or cancellation being enqueued) cannot interleave with the plan and the
+    // writes. Same order as the emitters (advisory lock, then rows). Rows without an order id (inventory, master data) take no order lock.
+    const { rows: owners } = await trx.raw(`select distinct payload->>'order_id' as order_id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null`, [input.tenantId, ...eventIds!])
+    const orderIds = owners.map((r: any) => r.order_id).filter((x: unknown): x is string => typeof x === "string" && !!x)
+    return withOrderCreditLock(trx, input.tenantId, orderIds, async () => {
+      await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
+      const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads (revalidation, priorCredits) run in this transaction, inside the order lock and under the row locks
+      verify(p)
+      const done: string[] = []
+      for (const row of p.ordered) {
+        const reason = holdReasonOf(row)!
+        const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
+        // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
+        const { rows: out } = await trx.raw(
+          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
+            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
+          [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+        if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
+        done.push(row.event_id)
+      }
+      return { ...empty, by_reason: p.by_reason, released: done.length, event_ids: done, digest: p.digest, blocked: p.blocked, revalidation: p.revalidation }
+    })
   })
 }

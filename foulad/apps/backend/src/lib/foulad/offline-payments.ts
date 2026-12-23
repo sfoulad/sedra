@@ -6,9 +6,11 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
+import { provenanceOf, stripProvenance } from "./external-refund-guard"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
 import { bookingRefundKeys, refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
+import { withOrderCreditLock } from "./order-credit-lock"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -268,9 +270,10 @@ export function recordView(r: any, byId: Map<string, any> = new Map()) {
   const rev = r.reversed_by_id ? byId.get(r.reversed_by_id) : null
   return {
     id: r.id, target_type: r.target_type, target_id: r.target_id, kind: r.kind, method: r.method, method_label: (OFFLINE_METHODS as any)[r.method]?.label ?? null,
-    amount: Number(r.amount), currency_code: r.currency_code, received_at: r.received_at, reference: r.reference, note: r.note,
+    amount: Number(r.amount), currency_code: r.currency_code, received_at: r.received_at, reference: r.reference, note: stripProvenance(r.note),
     source: isExternalRefund(r) ? "external_refund" : "manual",
     verification: r.source === "external_pending" ? "pending_reconciliation" : r.source === "external_verified" ? "provider_verified" : r.source === "external_confirmed" ? "person_confirmed" : "manually_recorded",
+    ...(isExternalRefund(r) ? { requested_by: provenanceOf(r.note), independent_confirmation_required: r.source === "external_pending" } : {}),
     ...(isExternalRefund(r) ? { status: r.source === "external_pending" ? "pending_reconciliation" : "recorded", provider: r.method, provider_refund_reference: r.reference } : {}),
     recorded_by: { id: r.recorded_by, name: r.recorded_by_name }, recorded_at: r.created_at,
     confirmed: r.confirmed_at ? { by: r.confirmed_by, at: r.confirmed_at } : null,
@@ -402,7 +405,9 @@ export async function recordRefund(ctx: any, i: { target: Target; amount: number
     : null
   if (i.target.type === "order" && !candidate) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
   const key = refundLockKey(candidate ? candidate.id : `booking:${i.target.id}`)
-  return withRefundLock(c, key, async () => {
+  // An order refund also takes the order's credit lock (order-credit-lock.ts), so it is serialised with every other credit of the order.
+  const locked = <T>(fn: () => Promise<T>) => (i.target.type === "order" ? withOrderCreditLock(c, ctx.tenantId, i.target.id, fn, { extraKeys: [key] }) : withRefundLock(c, key, fn))
+  return locked(async () => {
     const again = await replayed()
     if (again) return again
     // Orders rely on the advisory lock alone. A reservation also takes the process-local lock (after the advisory lock, as
@@ -443,7 +448,8 @@ export async function reversePayment(ctx: any, recordId: string, reason: string)
   // Same per-payment refund lock as orders.refund and recordRefund (advisory first, then the process-local lock). A record
   // without a linked Medusa payment must never map to one global `sedra:refund:null` key: it is locked by its own id and refused below.
   const lockKey = refundLockKey(r.target_type === "order" ? (r.medusa_payment_id ? String(r.medusa_payment_id) : `record:${r.id}`) : `booking:${r.target_id}`)
-  return withRefundLock(c, lockKey, () => localLockForBooking(r.target_type, r.target_id, async () => {
+  const lockedReversal = <T>(fn: () => Promise<T>) => (r.target_type === "order" ? withOrderCreditLock(c, ctx.tenantId, r.target_id, fn, { extraKeys: [lockKey] }) : withRefundLock(c, lockKey, fn))
+  return lockedReversal(() => localLockForBooking(r.target_type, r.target_id, async () => {
     const [cur] = await svc(c).listPaymentRecords({ id: recordId }, { take: 1 })
     if (cur.kind !== "payment") throw new FouladError("conflict", "Only recorded payments can be reversed", { reason: "not_a_payment" })
     if (cur.reversed_by_id) throw new FouladError("conflict", "This payment was already reversed", { reason: "already_reversed", reversal_id: cur.reversed_by_id })
