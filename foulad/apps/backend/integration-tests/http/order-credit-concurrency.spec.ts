@@ -149,9 +149,12 @@ medusaIntegrationTestRunner({
           // The refused refund is a stable dead letter, never a second credit note.
           for (const r of stored.filter((x) => x.type === "payment.refunded" && !live(x))) expect(String(r.last_error_reason)).toMatch(/invalid_amount/)
           // Replaying every emit rewrites nothing.
-          const before = md5s(stored)
+          // (#389: when an amount-aware cancellation won, the refund that was dead-lettered as standalone is no longer standalone on replay and is rebuilt as a plain refund of that credit note; every other row, the cancellation included, stays byte-identical.)
+          const amountCancel = stored.some((y) => y.type === "order.cancelled" && live(y) && y.payload?.credit_amount !== undefined)
+          const before = md5s(stored.filter((x) => live(x) || !amountCancel))
           await Promise.all([emitPaymentRefunded(c(), `pay_w2_${k}_1`, null, ON), emitPaymentRefunded(c(), `pay_w2_${k}_2`, null, ON), emitOrderCancelled(c(), o.id, null, ON)])
-          expect(md5s(await rows(t.a, o.id, ids2))).toEqual(before)
+          const afterMd5 = md5s(await rows(t.a, o.id, ids2))
+          for (const [id, md5] of Object.entries(before)) expect(afterMd5[id]).toBe(md5)
         }
       })
 
@@ -187,7 +190,9 @@ medusaIntegrationTestRunner({
           expect(after.md5).toBe(held.md5)                 // the stored event is never rewritten by the release
           expect(after.payload).toEqual(held.payload)
           expect(stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)).toHaveLength(0) // the released refund already credits 6.600: a full cancellation would pass the invoice
-          expect(stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)).toMatchObject({ status: "failed_permanent" })
+          // The second refund never credits the invoice a second time: refused by the cap, or (#389: an amount-aware cancellation was decided first) a plain refund paying that credit note, without invoice_ref.
+          const second = stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)
+          if (second.status !== "failed_permanent") expect(second.payload.invoice_ref).toBeUndefined()
         }
       })
 
