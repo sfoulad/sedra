@@ -10,7 +10,8 @@ import {
   buildCustomerEvent, buildBusinessPartyEvent, businessPartyEnabled, businessPartyId, buildDeliveryItemEvent, contentHash, buildProductEvent, buildProfile, customerEventId, productEventId, profileEventId, DELIVERY_SKU,
   type Built, type ErpEventType, type ProfileInput,
 } from "./events"
-import { enqueueErpEvent, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor } from "./outbox"
+import { enqueueErpEvent, erpEligible, erpSyncEnabled, type ErpActor } from "./outbox"
+import { settleDeterministic, type EnqueueSettled } from "./enqueue-settle"
 
 /**
  * Master data for the ERP ledger (PR #10): the merchant profile, customers and products (one item per variant, keyed by
@@ -29,7 +30,7 @@ const svc = (c: any) => c.resolve(ERP_MODULE)
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const SYSTEM: ErpActor = { type: "system", id: null, correlation_id: null }
 
-export type MasterResult = EnqueueResult | { status: "unchanged"; row: any } | { status: "skipped"; reason: string }
+export type MasterResult = EnqueueSettled | { status: "unchanged"; row: any } | { status: "skipped"; reason: string }
 
 const versionOf = (row: any): number => Number(row?.payload?.version ?? row?.payload?.profile?.version ?? 0)
 
@@ -54,6 +55,8 @@ async function emitVersioned(
     const hash = contentHash(built.event)
     if (prev && prev.meta?.content_hash === hash) return { status: "unchanged", row: prev }
     const r = await enqueueErpEvent(c, { tenantId, type, eventId: String(built.event.event_id), sourceId, event: built.event, actor, meta: { content_hash: hash } }, env)
+    // This version is already taken by a row with other content (refused: held, sent or applied under this id): take the next version, never rewrite it.
+    if (r.status === "refused") continue
     if (r.status !== "exists") return r
     // Someone else wrote this version first: if it is the same content we are done, otherwise take the next version.
     if (r.row.meta?.content_hash === hash) return { status: "unchanged", row: r.row }
@@ -63,7 +66,7 @@ async function emitVersioned(
 
 async function enqueueFailure(c: any, tenantId: string, type: ErpEventType, sourceId: string, reason: string, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<MasterResult> {
   const id = `${type.split(".")[0].slice(0, 4)}_${sourceId}:unbuildable`
-  return enqueueErpEvent(c, { tenantId, type, eventId: id.slice(0, 96), sourceId, event: null, failure: reason, actor }, env)
+  return settleDeterministic(c, await enqueueErpEvent(c, { tenantId, type, eventId: id.slice(0, 96), sourceId, event: null, failure: reason, actor }, env), "master unbuildable")
 }
 
 export async function emitProductMaster(c: any, productId: string, opts: { env?: NodeJS.ProcessEnv; actor?: ErpActor; requireLedger?: boolean } = {}): Promise<MasterResult[]> {

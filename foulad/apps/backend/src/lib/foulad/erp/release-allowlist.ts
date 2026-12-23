@@ -32,6 +32,9 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
+  // ERP 422 credit_note_open on an amount-aware order.cancelled (credit-note-hold.ts). The row keeps the event as built; release re-checks live that a
+  // related refund was applied and nothing related is still waiting (the release module). Default OFF like every entry: the env allowlist names it or nothing is released.
+  erp_credit_note_open: ["order.cancelled"],
   // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
   erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
   // erp_booking_unconfirmed (booking lifecycle rows, #390) is deliberately NOT here: it is not releasable until the booking

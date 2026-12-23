@@ -149,6 +149,26 @@ medusaIntegrationTestRunner({
         expect(cross.status === 404 || cross.data.available === false).toBe(true)
       })
 
+      it("a step id already sent with other content is refused with idempotency_conflict and the stored row is never rewritten", async () => {
+        const base = "/sedra/app/businesses/quo-erp/finance/quotations"
+        const made = await api.post(base, body(), H(tok.mgr, key()))
+        expect(made.status).toBe(200)
+        const id = made.data.quotation?.id ?? made.data.id
+        const erp: any = getContainer().resolve(ERP_MODULE)
+        const [up] = await erp.listErpOutboxEvents({ tenant_id: erpTenant.tenant.id, type: "quotation.upserted", source_id: id }, { take: 1 })
+        // The quotation was sent (the ERP applied it): the send row stands, then it is marked lost once and that row is applied.
+        await erp.createErpOutboxEvents({ tenant_id: erpTenant.tenant.id, type: "quotation.sent", event_id: `${id}:sent:v1`, source_id: id, status: "applied", payload: { type: "quotation.sent", event_id: `${id}:sent:v1`, quotation_id: id, version: 1 }, depends_on: [up.event_id], erp_business_id: up.erp_business_id, next_attempt_at: new Date() })
+        const first = await api.post(`${base}/${id}/lost`, { reason: "Price too high" }, H(tok.mgr, key()))
+        expect(first.status).toBe(200)
+        const [lost] = await erp.listErpOutboxEvents({ tenant_id: erpTenant.tenant.id, type: "quotation.lost", source_id: id }, { take: 1 })
+        await erp.updateErpOutboxEvents({ id: lost.id, status: "sent" })
+        const second = await api.post(`${base}/${id}/lost`, { reason: "A different reason" }, H(tok.mgr, key()))
+        expect(second.status).toBe(409)
+        expect(JSON.stringify(second.data)).toContain("idempotency_conflict")
+        const [after] = await erp.listErpOutboxEvents({ tenant_id: erpTenant.tenant.id, type: "quotation.lost", source_id: id }, { take: 5 })
+        expect(after.payload?.event?.reason ?? after.payload?.reason).toBe("Price too high")
+      })
+
       it("the legacy /foulad/app path serves the same routes", async () => {
         const r = await api.get("/foulad/app/businesses/quo-plain/finance/quotations", H(tok.mgr))
         expect(r.status).toBe(200)
