@@ -1,8 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
-// The per-order credit LOCK lives in ../order-credit-lock.ts (withOrderCreditLock): the one canonical lock of every credit path. This leaf module
-// only reads stored credits; callers read them INSIDE that lock (see docs/contracts/order-credit-lock.md).
-
 /**
  * Standalone refunds already credited to the order's invoice, and the earlier returns, from Core's own outbox (never failed or skipped rows).
  * Used to hold a return or cancellation that would credit the invoice a second time (see creditWithinInvoice), and again at release time
@@ -26,3 +23,4 @@ export async function priorCredits(c: any, tenantId: string, orderId: string, ex
     returnRows: rows.filter((r: any) => r.type === "order.returned") as { type: string; event_id: string; payload: any }[],
   }
 }
+

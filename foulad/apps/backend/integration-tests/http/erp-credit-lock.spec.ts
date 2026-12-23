@@ -8,7 +8,7 @@ import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad
 import { enqueueErpEvent, type ErpActor } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
-import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
+import { orderCreditKey, withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
 import { decideApproval, invoke } from "../../src/lib/foulad/pipeline"
 
 // SYNTHETIC data only (no provider, no real merchant). Test-local readiness: the ERP has not confirmed the amount-aware cancellation wire, so
@@ -29,7 +29,7 @@ const PAIR = `${HOLD}:order.cancelled`
 const ENV_KEYS = ["SEDRA_DISABLE_ERP_SYNC", "SEDRA_ERP_RELEASE_HELD_ALLOWLIST", "SEDRA_ERP_STANDALONE_REFUND"] as const
 
 /**
- * Per-order credit lock (real PostgreSQL, order-credit-lock.ts): the release handler and every credit-deciding emitter take one transaction-scoped
+ * Per-order credit lock (real PostgreSQL, credit-state.ts): the release handler and every credit-deciding emitter take one transaction-scoped
  * advisory lock per (tenant, order) around read-decide-write, so a new credit row cannot slip past a concurrent check.
  * Deterministic barrier tests (a lock held by the test blocks the release and the emitters of THAT order only) and repeated concurrent races.
  */
@@ -144,13 +144,23 @@ medusaIntegrationTestRunner({
         await orderSvc.receiveReturn({ return_id: r.id, items: [{ id: order.items[0].id, quantity: qty }] })
         return r.id as string
       }
-      /** Holds the (tenant, order) credit lock in its own transaction until `free()` is called. */
+      /** Holds #409's (tenant, order) credit lock (`sedra:order-credit:<tenant>:<order>`) in its own transaction until `free()` is called. */
       const holdLock = async (tenantId: string, orderId: string) => {
         let free!: () => void
         const gate = new Promise<void>((r) => { free = r })
         let acquired!: () => void
         const got = new Promise<void>((r) => { acquired = r })
-        const tx = pg().transaction(async (trx: any) => { await withOrderCreditLock(trx, tenantId, [orderId], async () => { acquired(); await gate }) })
+        const tx = pg().transaction(async (trx: any) => withOrderCreditLock(trx, tenantId, orderId, async () => { acquired(); await gate }))
+        await got
+        return { free: async () => { free(); await tx } }
+      }
+      /** Holds an arbitrary advisory-lock key (used for the retired key format: it must block nothing). */
+      const holdRawKey = async (key: string) => {
+        let free!: () => void
+        const gate = new Promise<void>((r) => { free = r })
+        let acquired!: () => void
+        const got = new Promise<void>((r) => { acquired = r })
+        const tx = pg().transaction(async (trx: any) => { await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [key]); acquired(); await gate })
         await got
         return { free: async () => { free(); await tx } }
       }
@@ -189,6 +199,35 @@ medusaIntegrationTestRunner({
         expect(otherOut).toBe("done")
         await Promise.all([ret, ref, can])
         expect(await creditSum(order.id)).toBeLessThanOrEqual(HELD_ORDER_TOTAL + 1e-9)
+      })
+
+      it("single key: the lock is `sedra:order-credit:<tenant>:<order>`; a lock held on the retired `<tenant>:credit:<order>` key blocks nothing (the barrier tests above hold the real key and do block)", async () => {
+        const { order, eventId } = await heldCancellation()
+        expect(orderCreditKey(t.A.tenant.id, order.id)).toBe(`sedra:order-credit:${t.A.tenant.id}:${order.id}`)
+        const pv = await preview()
+        const old = await holdRawKey(`${t.A.tenant.id}:credit:${order.id}`)
+        let out: any
+        try { out = await raceWith(releaseHeldEvents(c(), base({ eventIds: pv.event_ids, digest: pv.digest, by: platform.id })), 8000) } finally { await old.free() }
+        expect(out).toBe("done")
+        expect((await one(eventId)).status).toBe("pending")
+      })
+
+      it("no deadlock: two orders locked by concurrent callers in opposite order always complete (sorted acquisition)", async () => {
+        const a = await realOrder(t.A), b = await realOrder(t.A)
+        for (let i = 0; i < 8; i++) {
+          const order: string[] = []
+          const work = (tag: string) => async () => { order.push(tag); await new Promise((r) => setTimeout(r, 25)) }
+          const res = await Promise.race([
+            Promise.all([
+              withOrderCreditLock(c(), t.A.tenant.id, [a.id, b.id], work("ab")),
+              withOrderCreditLock(c(), t.A.tenant.id, [b.id, a.id], work("ba")),
+              withOrderCreditLock(c(), t.A.tenant.id, [b.id, a.id], work("ba2")),
+            ]).then(() => "done"),
+            new Promise((r) => setTimeout(() => r("deadlock"), 20000)),
+          ])
+          expect(res).toBe("done")
+          expect(order).toHaveLength(3)
+        }
       })
 
       it("barrier: a lock on one order delays nothing on another order of the same tenant, nor on another tenant (release and emitters)", async () => {

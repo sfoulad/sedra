@@ -6,7 +6,6 @@ jest.mock("../erp/outbox", () => ({ erpSyncEnabled: () => true, erpEligible: asy
 import { revalidateForRelease } from "../erp/release-revalidate"
 import { releaseHeldEvents } from "../erp/release-held"
 import { remainingCancelCorrection } from "../erp/cancel-correction"
-import { RELEASE_CATALOGUE } from "../erp/release-allowlist"
 
 const afterOf = (sql: string, a: any[]) => (sql.includes("(created_at, id) >") ? { at: new Date(a[a.length - 2]).getTime(), id: String(a[a.length - 1]) } : null)
 const laterHeld = (r: any, after: { at: number; id: string } | null) => !!after && r.status === "held" && (new Date(r.created_at).getTime() > after.at || (new Date(r.created_at).getTime() === after.at && r.id > after.id))
@@ -142,14 +141,10 @@ describe("revalidateForRelease (synthetic)", () => {
 })
 
 describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () => {
-  // The revalidation applies to the event TYPE, not to the hold reason. The booking reason is no longer in the release catalogue (it is not releasable until the booking
-  // mapping has its own enable flag), so this spec adds a synthetic carrier reason with the credit-bearing types to the catalogue for its own duration only.
-  const HOLD = "erp_syn_revalidation_carrier"
-  beforeAll(() => { (RELEASE_CATALOGUE as any)[HOLD] = ["payment.refunded", "order.cancelled", "order.invoiced"] })
-  afterAll(() => { delete (RELEASE_CATALOGUE as any)[HOLD] })
-  const ALLOW = `${HOLD}:payment.refunded|order.cancelled|order.invoiced`
-  const env = { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALLOW } as NodeJS.ProcessEnv
-  const lifecycle = { booking_lifecycle: { booking_id: "bkg_syn_1" } }
+  const HOLD = "erp_not_deployed"   // the catalogue reason of a held standalone refund (payment.refunded; its emitter flag is on below): a credit-bearing type, so the revalidation applies
+  const ALLOW = `${HOLD}:payment.refunded`
+  const env = { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALLOW, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
+  const lifecycle = {}
   const heldRef = (id: string, amount: number, extra: any = {}) => ({ ...row(refund(id, amount)), status: "held", last_error_reason: HOLD, meta: lifecycle, ...extra })
   function releaseWorld(initial: any[], ord = order()) {
     // One shared array: the credit SQL of the fake sees every stored row, held ones included (as the real query does).
@@ -161,10 +156,10 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
     const handle = (inTrx: boolean) => async (sql: string, a: any[]) => {
       await Promise.resolve()
       seen.push({ sql, trx: inTrx })
-      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }
-      if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }   // order-credit-lock.ts on a transaction
-      if (sql.includes("set_config('lock_timeout'")) return { rows: [] }
-      if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(all.filter((r: any) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r: any) => r.payload?.order_id).filter(Boolean))].map((order_id) => ({ order_id })) }   // the orders of the bound rows (release-held.ts)
+        // #409 order credit lock (order-credit-lock.ts), taken on the handler's transaction: the owners of the bound rows, then the lock statements.
+        if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }
+        if (sql.includes("set_config('lock_timeout'") || sql.includes("pg_advisory_xact_lock")) return { rows: [] }
+        if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => r.payload?.order_id ?? null))].map((order_id) => ({ order_id })) }
       if (/for update/.test(sql)) return { rows: [] }
       if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {
         const [now, meta, id, tenant, reason, type, payload] = a

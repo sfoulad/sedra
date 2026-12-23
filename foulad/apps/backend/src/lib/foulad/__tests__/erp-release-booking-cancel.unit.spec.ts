@@ -65,10 +65,10 @@ function makeWorld() {
   const raw = async (sql: string, a: any[] = []) => {
     await Promise.resolve()
     sqls.push(sql)
-    if (sql.includes("pg_advisory_xact_lock")) return { rows: [] }   // the per-order credit lock (order-credit-lock.ts)
-    if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }   // order-credit-lock.ts on a transaction
-    if (sql.includes("set_config('lock_timeout'")) return { rows: [] }
-    if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(rows.filter((r: any) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r: any) => r.payload?.order_id).filter(Boolean))].map((order_id) => ({ order_id })) }   // the orders of the bound rows (release-held.ts)
+    // #409 order credit lock (order-credit-lock.ts), taken on the handler's transaction: the owners of the bound rows, then the lock statements.
+    if (sql.includes("select current_setting('lock_timeout')")) return { rows: [{ v: "0" }] }
+    if (sql.includes("set_config('lock_timeout'") || sql.includes("pg_advisory_xact_lock")) return { rows: [] }
+    if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(rows.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => r.payload?.order_id ?? null))].map((order_id) => ({ order_id })) }
     if (/for update/.test(sql)) return { rows: [] }
     if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {   // the guard of releaseHeldEvents' single statement
       const [now, meta, id, tenant_id, reason, type, payload] = a

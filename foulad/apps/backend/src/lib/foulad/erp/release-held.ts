@@ -311,7 +311,7 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
     const orderIds = owners.map((r: any) => r.order_id).filter((x: unknown): x is string => typeof x === "string" && !!x)
     return withOrderCreditLock(trx, input.tenantId, orderIds, async () => {
       await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
-      const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads run in this transaction, under the credit lock and the row locks
+      const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads (revalidation, priorCredits) run in this transaction, inside the order lock and under the row locks
       verify(p)
       const done: string[] = []
       for (const row of p.ordered) {

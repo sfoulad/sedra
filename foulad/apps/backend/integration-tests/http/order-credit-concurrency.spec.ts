@@ -144,9 +144,8 @@ medusaIntegrationTestRunner({
           const standalone = stored.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref)
           const cancel = stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)   // a full cancellation (an amount-aware one, #389, credits only the remainder and may follow a standalone refund)
           expect(standalone.length + cancel.length).toBeGreaterThanOrEqual(1)
-          // A plain (full) cancellation excludes every standalone refund; a cancellation after a refund is amount-aware (credit_amount = the remainder) and the two together fill the invoice, never pass it.
-          if (cancel.some((r) => r.payload?.credit_amount === undefined)) expect(standalone).toHaveLength(0)
-          else expect(standalone.length).toBeLessThanOrEqual(1)
+          if (cancel.length) expect(standalone).toHaveLength(0)
+          else expect(standalone).toHaveLength(1)
           // The refused refund is a stable dead letter, never a second credit note.
           for (const r of stored.filter((x) => x.type === "payment.refunded" && !live(x))) expect(String(r.last_error_reason)).toMatch(/invalid_amount/)
           // Replaying every emit rewrites nothing.
@@ -163,7 +162,7 @@ medusaIntegrationTestRunner({
         const allow = { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD_NOT_DEPLOYED}:payment.refunded` } as NodeJS.ProcessEnv
         for (let k = 0; k < RUNS; k++) {
           const o = await setup(t.a, `w3_${k}`)
-          await emitOrderInvoiced(c(), o.id, null, ON)   // the release revalidates against the posted invoice (invoice_missing otherwise)
+          await emitOrderInvoiced(c(), o.id, null, ON)   // the release revalidates against the order's live invoice row (#394): without it the held refund would be blocked (invoice_missing)
           await refundRow(`refu_w3_${k}_1`, `pay_w3_${k}_1`, 6.6)
           await refundRow(`refu_w3_${k}_2`, `pay_w3_${k}_2`, 6.6)
           expect((await emitPaymentRefunded(c(), `pay_w3_${k}_1`, null, OFF)).map((x: any) => x.status)).toEqual(["created"])
