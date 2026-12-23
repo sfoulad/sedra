@@ -6,7 +6,7 @@ import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
-import { supersedeBlockedEvent } from "../erp/supersede"
+import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -164,8 +164,8 @@ defineCapability({
     reason: z.string().trim().min(3).max(300),
     dry_run: z.boolean().optional(),
   }).strict(),
-  preview: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true }),
-  handler: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null }),
+  preview: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true })),
+  handler: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null })),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
