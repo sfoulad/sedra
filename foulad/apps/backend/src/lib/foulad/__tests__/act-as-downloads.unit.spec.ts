@@ -25,6 +25,7 @@ const PRODUCERS = /invoiceDocument\(|quotationPdf\(|expenseAttachment\(|attachme
 
 /** Routes that match the scan but serve no financial document body, each with the reason. */
 const ROUTE_EXEMPT: Record<string, string> = {
+  "admin/accounting/recovery-report/route.ts": "Platform-context admin route (superAdmin): JSON counts and amounts per cause from SELECTs, no document body and no party data; the acting-as header is ignored on platform routes. The per-business capability accounting.recovery_report is denied while acting.",
   "businesses/[tenant]/inventory/export/route.ts": "Stock levels CSV (quantities, no prices or party data): operational, not financial; the grant is session-bound like every merchant route.",
   "businesses/[tenant]/finance/reports/[report]/route.ts": "Runs finance.erp_report through the capability pipeline: party-level and document-level reports are refused there (ACT_AS_ALLOWED_REPORTS), aggregates stay.",
   "businesses/[tenant]/finance/invoices/route.ts": "JSON list of invoice records through finance.invoices.list (record read, no document body; the PDF has its own route).",
