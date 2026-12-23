@@ -95,13 +95,13 @@ handler, so the lock is released after the answer, or 60 s after the connection 
 Why a middleware: the stock handlers are Medusa's code (overriding a route file would copy and then diverge from them, and a workflow hook cannot
 hold a lock across the workflow), and the Sedra capabilities that do the same work (`orders.cancel`, `orders.refund`, `payments.*`) are only
 reachable through `/sedra/app/invoke`, which already takes the lock. Refusing the Medusa routes was not chosen: a platform administrator can
-legitimately use them and nothing here changes what they answer.
+legitimately use them and nothing here changes what they answer. The one exception is the generic workflow API (`/admin/workflows-executions`), which cannot be locked by route and is refused.
 
 ### Inventory (read from the installed `@medusajs/medusa` 2.23.1 route files and this application's code)
 
 Exposure: every `/admin*` route is behind `platformAdminGuard` (`api/middlewares.ts`: platform administrators only; the dashboard shell
 allow-list is `GET` only). `/store*` routes are public with a publishable key; of the order routes only `POST /store/returns` mutates an
-order; Medusa leaves it unauthenticated by design, and this application now closes it (see the finding below). Nothing blocks or redirects any of them to a Sedra capability.
+order; Medusa leaves it unauthenticated by design, and this application closes it (customer sign-in, ownership, no `receive_now`, the order lock; see below). Nothing blocks or redirects any of them to a Sedra capability, except `/admin/workflows-executions` (refused, see below).
 
 | Route / path | Moves money or commits a change | Before | Now |
 | --- | --- | --- | --- |
@@ -114,7 +114,9 @@ order; Medusa leaves it unauthenticated by design, and this application now clos
 | `POST /admin/order-edits/:id/confirm` | commits an edit (totals, payment collection) | reachable, unlocked | order key |
 | `POST /admin/returns/:id/receive/confirm` | receives a return (`order.return_received`, the ERP credit event) | reachable, unlocked | order key (via the return) |
 | `POST /admin/returns/:id/request`, `POST /admin/claims/:id/request`, `POST /admin/exchanges/:id/request` | commits an order change and its payment collection | reachable, unlocked | order key (via the change) |
-| `POST /store/returns` with `receive_now` | creates AND receives a return in one unauthenticated call (raises `order.return_received`) | reachable, unlocked | refused 403 before any lookup or lock (`store-return-guard.ts`, #433); not a lock target |
+| `POST /store/returns` with `receive_now` | creates AND receives a return in one unauthenticated call (raises `order.return_received`) | reachable, unlocked | refused 403 before any lookup or lock (`store-return-guard.ts`, #433) |
+| `POST /store/returns` (every plain request; the order is the body's `order_id`) | commits an order change: items, the return shipping method, the order total that the credit cap reads | reachable, unlocked (3 concurrent requests all committed) | order key (after the `receive_now` refusal) |
+| `POST /admin/workflows-executions/:workflow_id/run`, `.../steps/success`, `.../steps/failure` (any verb but GET) | runs or resumes ANY workflow by id with a caller input (`cancel-order`, `capture-payment-workflow`, `confirm-order-edit-request`, `confirm-return-request`, `complete-cart`, ...), the order is not in the path | reachable, unlocked (ran `cancel-order` while the key was held) | refused 403 `workflow_execution_not_allowed` for every workflow id (`workflow-execution-guard.ts`) |
 | `orders.refund`, `orders.cancel`, `payments.reverse`, offline refunds, external refund record/confirm, device failure cancel, ERP emitters, held release | yes | locked (#409) | unchanged |
 | `payments.record` (offline capture of an order), device `confirmDispensed` capture | money in | reachable, unlocked | order key + payment key |
 | Sedra customer requests (`orders.customer_requests.*`), `/sedra/customer/account/orders/:id/request` | no: a request row only | not a credit path | unchanged |
@@ -122,18 +124,35 @@ order; Medusa leaves it unauthenticated by design, and this application now clos
 | Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, unlocked | order key, then payment key, after the signature is validated (#424, see Payment webhooks below) |
 
 `POST /store/returns` (owner decision 2026-12-23, `lib/foulad/store-return-guard.ts`): `receive_now` is refused on the public route (403
-`receive_not_allowed`, before authentication, lookup or lock; #433 took this refusal from here and its lock entry was removed, 11 routes), so no public route can mark items received. A return REQUEST needs a signed-in
+`receive_not_allowed`, before authentication, lookup or lock; #433), so no public route can mark items received. A return REQUEST needs a signed-in
 customer who owns the order, at the business of the request's publishable key; another customer's order, another business's order and a
 missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
 platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
 (`order.return_received`; `emitOrderReturned` also skips a return that has no `received_at`). Merchant STAFF (non-platform-administrators)
 have no receipt path today: that is a gap for the owner, not built here.
 
+A PLAIN request is not harmless either: it commits an order change (items, the return shipping method, the order's total that the credit cap reads),
+and concurrent plain requests on one order all committed. So the route is locked for EVERY request that reaches it (entry `/store/returns`,
+target `store_return`, the order is the body's `order_id`, resolved to the order's business exactly like the other entries; no payment key), and in
+`api/middlewares.ts` the lock runs AFTER the ownership check (anonymous and foreign callers never take it) and before Medusa's handler.
+`ORDER_MUTATION_LOCKS` has 12 routes.
+
+`/admin/workflows-executions` (Medusa's generic workflow API): `POST /:workflow_id/run` runs any registered workflow with a caller-supplied
+input, and `POST /:workflow_id/steps/success|failure` resumes or fails an async step. The order is not in the path, so the route cannot be locked,
+and it reaches every order- and payment-mutating workflow of `@medusajs/core-flows` (`cancel-order`, `capture-payment-workflow`,
+`refund-payment-and-recreate-payment-session`, `authorize-payment-session-for-order`, `confirm-order-edit-request`, `confirm-return-request`,
+`confirm-return-receive`, `confirm-claim-request`, `confirm-exchange-request`, `create-order-credit-lines`, `create-orders`, `complete-cart`, ...; the
+unit spec derives the list from the installed constants). Decision: fail-closed, the whole mutating surface of that directory (POST/PUT/PATCH/DELETE,
+every workflow id) is refused 403 `workflow_execution_not_allowed` (`lib/foulad/workflow-execution-guard.ts`, after `platformAdminGuard`). No
+allow-list: a workflow id is not a stable contract (an upgrade or a plugin adds ids), and nothing in Sedra or the Medusa dashboard calls these
+routes. The read routes (GET) are untouched. The route walk in the unit spec includes the directory, so a new route there is unclassified (fails)
+until it is covered by the refusal or classified.
+
 Outside the lock and why: a provider portal refund, a direct database write and another service cannot be reached from this code (the portal
 refund is recorded through `external-refunds.ts`, which takes the lock); and a Medusa route added by a later upgrade
 (the unit spec fails until it is locked or classified).
 
-Paths for #417 (the conformance spec of the unified lock): the eleven `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
+Paths for #417 (the conformance spec of the unified lock): the twelve `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
 from `order-mutation-lock.ts` and iterate it), plus `payments.record` and the device `confirmDispensed` capture.
 
 ## Payment webhooks (inbound provider notifications)

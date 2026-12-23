@@ -10,8 +10,11 @@ import { sendError } from "./http"
  * Sedra's capabilities, the ERP emitters and the held-event release already take `withOrderCreditLock`. Medusa's stock admin and
  * store routes (and the workflows behind them) did not: a platform administrator could cancel an order, refund or capture a payment,
  * mark a payment collection paid, or confirm an order edit, a claim, an exchange or a return, at the same moment as a Sedra refund of the
- * same order. (`POST /store/returns` is not here: it refuses `receive_now`, so a public route never receives a return, see
- * store-return-guard.ts.) This module closes those routes with the SAME helper, the SAME key and the SAME acquisition order, with no second mechanism:
+ * same order. `POST /store/returns` (public) is here too, for EVERY request: it refuses `receive_now` first (store-return-guard.ts, so it
+ * never receives a return), but a plain request still commits an order change (items, shipping method, the order's total that the credit
+ * cap reads), so concurrent plain requests must not interleave with each other or with a refund. `POST /admin/workflows-executions/...`
+ * (Medusa's generic "run any workflow" API) is not lockable by route and is refused instead, see workflow-execution-guard.ts.
+ * This module closes those routes with the SAME helper, the SAME key and the SAME acquisition order, with no second mechanism:
  *
  *   order credit lock of the order (tenant of the order's sales channel), then the payment's refund key for a payment route
  *   (`sedra:refund:<payment id>`), both in ONE call on one connection: exactly what `orders.refund` takes.
@@ -27,7 +30,7 @@ import { sendError } from "./http"
  * a provider portal (recorded through `external-refunds.ts`, which does take the lock), direct database writes, or another service.
  */
 
-export type LockTarget = "order" | "payment" | "payment_collection" | "return" | "claim" | "exchange"
+export type LockTarget = "order" | "payment" | "payment_collection" | "return" | "claim" | "exchange" | "store_return"
 
 export type LockedRoute = { matcher: string; methods: string[]; target: LockTarget; why: string }
 
@@ -44,6 +47,8 @@ export const ORDER_MUTATION_LOCKS: LockedRoute[] = [
   { matcher: "/admin/returns/:id/request", methods: ["POST"], target: "return", why: "commits a return request (order change and payment collection)" },
   { matcher: "/admin/claims/:id/request", methods: ["POST"], target: "claim", why: "commits a claim (order change and payment collection)" },
   { matcher: "/admin/exchanges/:id/request", methods: ["POST"], target: "exchange", why: "commits an exchange (order change and payment collection)" },
+  // The order is named by the BODY (`order_id`), not by the path. receive_now is refused before this entry (store-return-guard.ts), so it only ever sees plain requests.
+  { matcher: "/store/returns", methods: ["POST"], target: "store_return", why: "a plain return request commits an order change (items, return shipping method, the order total the credit cap reads)" },
 ]
 
 export type Resolved = { tenantId: string; orderId: string; extraKeys: string[] }
@@ -71,6 +76,7 @@ export async function resolveOrderLock(c: any, target: LockTarget, id: string, b
     case "return": orderId = (await one(c, `select order_id from "return" where id = ? and deleted_at is null limit 1`, [id]))?.order_id; break
     case "claim": orderId = (await one(c, `select order_id from order_claim where id = ? and deleted_at is null limit 1`, [id]))?.order_id; break
     case "exchange": orderId = (await one(c, `select order_id from order_exchange where id = ? and deleted_at is null limit 1`, [id]))?.order_id; break
+    case "store_return": orderId = id; break // `id` is the body's order_id (see the middleware)
   }
   if (!orderId) return null
   const o = await one(c, `select sales_channel_id from "order" where id = ? and deleted_at is null limit 1`, [orderId])
@@ -93,7 +99,7 @@ export function orderMutationLock(target: LockTarget, deps: { resolve?: typeof r
   return async function orderMutationLockMiddleware(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
     let r: Resolved | null
     try {
-      const id = (req.params as any)?.id
+      const id = target === "store_return" ? (req.body as any)?.order_id : (req.params as any)?.id
       r = await resolve(req.scope, target, id, req.body)
     } catch (e) {
       // Fails closed: the lock could not even be located, so the stock handler does not run unlocked.
