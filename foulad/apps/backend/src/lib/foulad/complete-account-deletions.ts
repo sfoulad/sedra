@@ -77,7 +77,8 @@ export async function completeAccountDeletions(container: any, opts: { limit?: n
         and not (coalesce(u.metadata->>'sedra_deleted_at', '') ~ ${ISO} and u.metadata->>'sedra_deleted_at' > ?)
         and not (coalesce(u.metadata->'sedra_deletion_job'->>'attempts', '') ~ '^[0-9]{1,6}$' and (u.metadata->'sedra_deletion_job'->>'attempts')::int >= ${MAX_ATTEMPTS})
         and not (coalesce(u.metadata->'sedra_deletion_job'->>'next_at', '') ~ ${ISO} and u.metadata->'sedra_deletion_job'->>'next_at' > ?)
-      order by (coalesce(u.metadata->>'sedra_deleted_at', '') ~ ${ISO}) desc, u.id limit 500`, [new Date(now - graceMs).toISOString(), new Date(now).toISOString()])).rows
+      order by (coalesce(u.metadata->>'sedra_deleted_at', '') ~ ${ISO}) desc,
+        (case when coalesce(u.metadata->'sedra_deletion_job'->>'attempts', '') ~ '^[0-9]{1,6}$' then (u.metadata->'sedra_deletion_job'->>'attempts')::int else 0 end), u.id limit 500`, [new Date(now - graceMs).toISOString(), new Date(now).toISOString()])).rows
     // Accounts that need a person (exhausted, or a sole owner waiting for an operator): counted every run for the heartbeat.
     const att = (await pg.raw(`select count(*) filter (where coalesce(u.metadata->'sedra_deletion_job'->>'attempts', '') ~ '^[0-9]{1,6}$' and (u.metadata->'sedra_deletion_job'->>'attempts')::int >= ${MAX_ATTEMPTS})::int as exhausted,
         count(*) filter (where u.metadata->'sedra_deletion_job'->>'reason' = 'sole_owner')::int as sole_owner_waiting

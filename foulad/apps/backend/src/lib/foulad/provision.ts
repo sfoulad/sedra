@@ -83,6 +83,8 @@ export async function ensurePlatformBase(container: Container) {
 
 export type TenantSpec = {
   handle: string
+  /** Created as "suspended" while no owner seat exists; the caller activates it after the seat (activateOwnedTenant). Default: active. */
+  status?: "active" | "suspended"
   name: string
   default_locale?: "en" | "ar"
   /** Additive: business currency and timezone (defaults: BHD, Asia/Bahrain). */
@@ -115,6 +117,7 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   const tenant = await tenants.createTenants({
     handle: spec.handle,
     name: spec.name,
+    ...(spec.status ? { status: spec.status } : {}),
     default_currency_code: spec.currency_code ?? "bhd",
     default_locale: spec.default_locale ?? "en",
     supported_locales: { locales: ["en", "ar"] },

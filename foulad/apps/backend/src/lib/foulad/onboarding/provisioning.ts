@@ -1,4 +1,5 @@
-import { createUserSeat, suspendIfOwnerless } from "../tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, suspendIfOwnerless } from "../tenant-owner-lock"
+import { errorClass, stableError } from "../safe-error"
 import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
 import { userEmailProven } from "../app-auth"
@@ -284,6 +285,11 @@ export type ProvisionInput = { application_id?: string; accept_terms: { version:
  * verification record (prefilled from the registry when a CR was given), and the setup checklist.
  */
 export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: string | undefined, b: ProvisionInput) {
+  // An unexpected error (a database error can carry personal data in its text) leaves as a stable retryable error, class only.
+  return provisionBusinessInner(c, actor, idempotencyKey, b).catch((e: any) => { throw stableError(e, "provisioning_failed", "Creating the business failed. Retry with the same Idempotency-Key.") })
+}
+
+async function provisionBusinessInner(c: C, actor: Actor, idempotencyKey: string | undefined, b: ProvisionInput) {
   if (!idempotencyKey || !/^[A-Za-z0-9_\-:.]{8,128}$/.test(idempotencyKey)) throw new FouladError("idempotency_key_required", "Send an Idempotency-Key header (8-128 characters)")
   if (actor.type !== "user") throw new FouladError("forbidden", "Businesses are created by a person in the Sedra app", { reason: "human_only" })
   if (b.accept_terms?.accepted !== true || b.accept_terms.version !== TERMS_VERSION) throw new FouladError("invalid_input", "Accept the current Sedra merchant terms", { reason: "terms_not_accepted", terms_version: TERMS_VERSION })
@@ -335,7 +341,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
     }
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
-    const r = await provisionTenant(c, { handle, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
+    const r = await provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
     const tenant = r.tenant
     createdTenantId = tenant.id
     const owner = settingsOf(tenant).onboarding?.application_id
@@ -361,6 +367,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     // 3. Owner membership.
     const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
     if (!m) await createUserSeat(c, { tenant_id: tenant.id, actor_id: actor.id, role: "owner" })
+    // The business was born suspended: it becomes active only now that its owner seat exists.
+    await activateOwnedTenant(c, tenant.id)
     // 4. Modules: the chosen activities plus every available module the plan includes (owner decision 2026-12-05:
     // a new business gets everything its package includes). Marketplace operation is a different kind of business and
     // is enabled only when chosen as an activity.
@@ -408,9 +416,10 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     await notifyUsers(c, [actor.id], { title: "Your business is ready", body: `${d.business!.name} was created. Continue with the setup checklist.`, data: { type: "onboarding", tenant_id: tenant.id, deep_link: `sedra://business/${tenant.id}/setup`, route: "business.setup" } }).catch(() => undefined)
     return { status: "provisioned", replayed: false, ...(await result(c, done)) }
   } catch (e: any) {
-    // The account was deleted after the first check: the business created for it must not stay active without an owner.
-    if (createdTenantId && e?.details?.reason === "account_deleted") await suspendIfOwnerless(c, createdTenantId, "owner_account_deleted_during_provisioning")
-    await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", message: String(e?.message ?? e).slice(0, 300), retryable: true } })
+    // Any error between the business and its owner seat: the business is born suspended and stays so (suspended again here when it
+    // was created active before this change); a failed rollback is logged and audited by suspendIfOwnerless.
+    if (createdTenantId) await suspendIfOwnerless(c, createdTenantId, e?.details?.reason === "account_deleted" ? "owner_account_deleted_during_provisioning" : "provisioning_failed_before_owner_seat")
+    await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", cause: errorClass(e), retryable: true } })
     throw e instanceof FouladError ? e : new FouladError("internal", "Creating the business failed. Retry with the same Idempotency-Key.", { reason: "provisioning_failed", retryable: true })
   }
 }

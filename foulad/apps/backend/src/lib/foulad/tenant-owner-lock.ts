@@ -1,6 +1,8 @@
 import { FouladError } from "./errors"
 import { withRefundLock } from "./refund-lock"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { MARKETPLACE_MODULE } from "../../modules/marketplace"
 import { assertAccountActive, markedAmong } from "./account-deleted"
 
 /**
@@ -62,10 +64,20 @@ export async function createUserSeat(container: any, seat: { tenant_id: string; 
   }, { userIds: [seat.actor_id] })
 }
 
+/** Marks a business that was created for a person and has no owner seat yet: it is born SUSPENDED and activated only after the seat. */
+export const PENDING_OWNER = "pending_owner"
+
+/** A failed rollback is never silent: a non-personal log line and an audit row (ids only). */
+async function ownerlessAlert(container: any, kind: "tenant" | "vendor", id: string, tenantId: string | null, note: string, why: string) {
+  try { container.resolve("logger")?.error?.(`[sedra] ownerless ${kind} ${id} could not be rolled back (${note}): ${why}`) } catch { /* no logger */ }
+  try {
+    await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "onboarding.ownerless_rollback_failed", action_class: "sensitive", status: "failed", channel: "system", input_redacted: { kind, id, note }, result_summary: null, duration_ms: 0 })
+  } catch { /* the log line above remains */ }
+}
+
 /**
- * A business created for a person who is then found deleted (the account was marked between the first check and the seat) must
- * never stay ACTIVE without an owner: it is suspended, with a non-personal note in its settings, and only when it has no person seat
- * at all. Returns true when it was suspended. Never throws.
+ * A business that must never stay ACTIVE without an owner: suspended (idempotent; also when it was created active), only when it has no
+ * person seat at all. A failure is made visible (log and audit, error class only) and returns false. Never throws.
  */
 export async function suspendIfOwnerless(container: any, tenantId: string, note: string) {
   try {
@@ -74,9 +86,34 @@ export async function suspendIfOwnerless(container: any, tenantId: string, note:
     if (seats.length) return false
     const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
     if (!t) return false
+    if (t.status === "suspended" && (t.settings as any)?.ownerless_rollback) return true
     await svc.updateTenants({ id: tenantId, status: "suspended", settings: { ...(t.settings ?? {}), ownerless_rollback: note } })
     return true
-  } catch {
+  } catch (e: any) {
+    await ownerlessAlert(container, "tenant", tenantId, tenantId, note, `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
+    return false
+  }
+}
+
+/** Activates a business born pending an owner, once its owner seat exists (and only then). Clears the pending note. */
+export async function activateOwnedTenant(container: any, tenantId: string) {
+  const svc = container.resolve(TENANT_MODULE)
+  const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
+  if (!t || !(t.settings as any)?.[PENDING_OWNER]) return false
+  const seats = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user" }, { take: 1 })
+  if (!seats.length) throw new FouladError("conflict", "The business has no owner yet", { reason: "owner_seat_missing", retryable: true })
+  // Cleared explicitly (the settings update may merge, so a removed key could survive).
+  await svc.updateTenants({ id: tenantId, status: "active", settings: { ...(t.settings ?? {}), [PENDING_OWNER]: false, ownerless_rollback: null } })
+  return true
+}
+
+/** A vendor created for a person is rolled back (removed) when its owner seat cannot be written; a failed removal stays suspended, visible. */
+export async function removeOwnerlessVendor(container: any, vendorId: string, tenantId: string) {
+  try {
+    await container.resolve(MARKETPLACE_MODULE).deleteVendors([vendorId])
+    return true
+  } catch (e: any) {
+    await ownerlessAlert(container, "vendor", vendorId, tenantId, "owner_seat_failed", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
     return false
   }
 }

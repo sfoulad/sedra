@@ -1,5 +1,5 @@
 import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
-import { createUserSeat, suspendIfOwnerless } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, removeOwnerlessVendor, suspendIfOwnerless } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -10,6 +10,8 @@ import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { provisionTenant } from "../../../../../../../lib/foulad/provision"
 import { assertQaActorMayAct, credentialUseRefused, isTestIdentityUser } from "../../../../../../../lib/foulad/qa-scope"
 import { resolveNotificationActions } from "../../../../../../../lib/foulad/notification-meta"
+import { stableError } from "../../../../../../../lib/foulad/safe-error"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../../../modules/agent-governance"
 
 const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "seller"
@@ -51,36 +53,49 @@ export const POST = appRoute(
         }
         if (a.kind === "marketplace_vendor") await assertQaActorMayAct(c, { ...applicant, qaSession: true }, a.target_tenant_id, "applications.approve")
       }
-      if (a.kind === "own_store") {
-        let handle = b.handle ?? slug(a.business_name)
-        for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
-        const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
-        // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
-        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
-        // The account may be marked between the check above and this seat: the business is then suspended (never active without an owner).
-        await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" }).catch(async (e: any) => {
-          if (e?.details?.reason === "account_deleted") {
-            await suspendIfOwnerless(c, r.tenant.id, "owner_account_deleted_during_approval")
-            throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+      try {
+        if (a.kind === "own_store") {
+          // A business created by an earlier, failed attempt of THIS approval is reused (never a second one): it is born suspended
+          // and carries the application id until its owner seat exists.
+          const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+          const [prev] = (await pg.raw(`select handle from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ? limit 1`, [a.id])).rows
+          let handle = prev?.handle ?? b.handle ?? slug(a.business_name)
+          if (!prev) for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+          const r = await provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true, approval_application_id: a.id }, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
+          try {
+            // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
+            if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
+            await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" })
+            // The business is born suspended: active only now that its owner seat exists.
+            await activateOwnedTenant(c, r.tenant.id)
+          } catch (e: any) {
+            await suspendIfOwnerless(c, r.tenant.id, e?.details?.reason === "account_deleted" ? "owner_account_deleted_during_approval" : "approval_failed_before_owner_seat")
+            if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+            throw e
           }
-          throw e
-        })
-        result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
-      } else {
-        const mk = c.resolve(MARKETPLACE_MODULE)
-        let handle = b.handle ?? slug(a.business_name)
-        for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
-        const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration })
-        const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
-        if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
-        await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id }).catch(async (e: any) => {
-          if (e?.details?.reason === "account_deleted") {
-            await mk.deleteVendors([v.id]).catch(() => undefined)
-            throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+          result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
+        } else {
+          const mk = c.resolve(MARKETPLACE_MODULE)
+          // Checked BEFORE anything is created: a refusal never leaves an orphan vendor.
+          const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
+          if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
+          let handle = b.handle ?? slug(a.business_name)
+          for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+          // Born suspended, active only after the owner seat; removed again when the seat cannot be written.
+          const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration, status: "suspended" })
+          try {
+            await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
+            await mk.updateVendors({ id: v.id, status: "active" })
+          } catch (e: any) {
+            await removeOwnerlessVendor(c, v.id, a.target_tenant_id)
+            if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
+            throw e
           }
-          throw e
-        })
-        result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
+          result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
+        }
+      } catch (e: any) {
+        // Class only: a raw error (a database message can carry personal data) is never logged by sendError.
+        throw stableError(e, "approval_failed", "Approving the application failed. Try again.")
       }
     }
     const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })

@@ -8,6 +8,7 @@ import { seedCommercialPackages } from "../../src/migration-scripts/seed-commerc
 import { invalidatePolicy } from "../../src/lib/foulad/onboarding/policy"
 import { PROVEN_EMAIL_KEY } from "../../src/lib/foulad/identity-policy"
 import { inspectAccountDeletions } from "../../src/lib/foulad/account-deletion-inspect"
+import { suspendIfOwnerless } from "../../src/lib/foulad/tenant-owner-lock"
 import { completeAccountDeletions, MAX_ATTEMPTS } from "../../src/lib/foulad/complete-account-deletions"
 import { withTenantOwnerLock } from "../../src/lib/foulad/tenant-owner-lock"
 import { provisionTenant } from "../../src/lib/foulad/provision"
@@ -60,6 +61,7 @@ medusaIntegrationTestRunner({
       const seatsOf = (u: string) => row(c(), `select 1 from foulad_tenant_member where actor_id = ? and deleted_at is null`, [u])
       const jobState = async (u: string) => (await row(c(), `select metadata->'sedra_deletion_job' as j from "user" where id = ?`, [u]))[0].j
       const run0 = { graceMs: 0 }
+      const marker0 = (u: string, ageMs = 3600_000) => row(c(), `update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) where id = ?`, [new Date(Date.now() - ageMs).toISOString(), u])
       // The job is OFF unless opted in (owner decision): the suite opts in, and restores the variable afterwards.
       const prevEnv = process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED
       beforeAll(() => { process.env.SEDRA_ACCOUNT_DELETION_JOB_ENABLED = "1" })
@@ -218,7 +220,6 @@ medusaIntegrationTestRunner({
       })
 
       describe("fifth review round (N2 to N6)", () => {
-        const marker0 = (u: string, ageMs = 3600_000) => row(c(), `update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) where id = ?`, [new Date(Date.now() - ageMs).toISOString(), u])
 
         it("N2: racing finishers with SEVERAL connections write one revoke audit row, one notice claim and one notice per business", async () => {
           for (let i = 0; i < 4; i++) {
@@ -489,6 +490,230 @@ medusaIntegrationTestRunner({
           expect(JSON.stringify(r.data)).toContain("applicant_account_deleted")
           expect(await countTenants()).toBe(before)
           expect(before).toBeGreaterThan(0)
+        })
+      })
+
+      describe("sixth review round (F1 to F4): ownerless states, personal data, audit row, fairness", () => {
+        const EMAIL = "leak.person@racemail.io"
+        const person = async () => {
+          const email = `owner${Date.now()}${++seq}@sedra-registration-it.dev`
+          const [u] = await c().resolve(Modules.USER).createUsers([{ email, first_name: "Owner", metadata: { [PROVEN_EMAIL_KEY]: email } }])
+          return { type: "user" as const, id: u.id as string, scopes: "*" as const, platformAdmin: false, memberships: {} } as any
+        }
+        const register = async (actor: any, name: string, key?: string) => {
+          await saveDraft(c(), actor, { business: { name, country: "bh", activities: ["retail_goods"] }, personal: { first_name: "Owner" } } as any).catch(() => undefined)
+          return provisionBusiness(c(), actor, key ?? `it-f1-${Date.now()}-${++seq}`, { accept_terms: { accepted: true, version: TERMS_VERSION } } as any)
+        }
+        const tenantsOf = (u: string) => row(c(), `select id, status, settings from foulad_tenant where deleted_at is null and settings->'onboarding'->>'created_by' = ?`, [u])
+        const activeWithoutOwner = () => row(c(), `select t.id from foulad_tenant t where t.deleted_at is null and t.status = 'active' and t.settings->'onboarding'->>'created_by' is not null
+          and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)`)
+        beforeEach(async () => { await seedCommercialPackages(c()); invalidatePolicy() })
+
+        describe("F1: provisioning", () => {
+          const cases: Array<[string, () => jest.SpyInstance]> = [
+            ["the settings write right after the business is created", () => jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))],
+            ["the owner seat", () => jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))],
+            ["the activation after the seat", () => { const real = tenants().updateTenants.bind(tenants()); let n = 0; return jest.spyOn(tenants(), "updateTenants").mockImplementation(((...a: any[]) => (++n === 2 ? Promise.reject(new Error(`boom ${EMAIL}`)) : (real as any)(...a))) as any) }],
+          ]
+          for (const [name, inject] of cases) {
+            it(`an error (not a deletion) at ${name}: never an active business without an owner; the application stores a class only; the retry reuses the same business`, async () => {
+              const actor = await person()
+              const key = `it-f1-${Date.now()}-${++seq}`
+              const spy = inject()
+              const errs = jest.spyOn(console, "error").mockImplementation(() => undefined)
+              let err: any
+              try { err = await register(actor, `F1 Shop ${run}${seq}`, key).catch((e: any) => e) } finally { spy.mockRestore() }
+              expect(err?.details?.reason ?? err?.message).toBeTruthy()
+              expect(JSON.stringify(err?.details ?? {}) + String(err?.message)).not.toContain(EMAIL)
+              expect(await activeWithoutOwner()).toHaveLength(0)
+              const [app] = await row(c(), `select status, error from foulad_onboarding_application where user_id = ?`, [actor.id])
+              expect(app.status).toBe("failed")
+              expect(JSON.stringify(app.error)).not.toContain(EMAIL)
+              expect(JSON.stringify(errs.mock.calls)).not.toContain(EMAIL)
+              errs.mockRestore()
+              // The retry (same Idempotency-Key) finishes the SAME business: one business, active, with its owner.
+              const r: any = await register(actor, `F1 Shop ${run}${seq}`, key)
+              expect(r.status).toBe("provisioned")
+              const ts = await tenantsOf(actor.id)
+              expect(ts).toHaveLength(1)
+              expect(ts[0].status).toBe("active")
+              expect((ts[0].settings as any).pending_owner).toBeFalsy()
+              expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and role = 'owner' and deleted_at is null`, [ts[0].id, actor.id])).toHaveLength(1)
+            })
+          }
+
+          it("a crash (the failure handler itself fails): the business stays suspended and pending an owner, and the inspection reports it", async () => {
+            const actor = await person()
+            const seat = jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error("process died"))
+            const s = c().resolve(require("../../src/modules/onboarding").ONBOARDING_MODULE)
+            const real = s.updateOnboardingApplications.bind(s)
+            const failed = jest.spyOn(s, "updateOnboardingApplications").mockImplementation(((arg: any) => (arg?.status === "failed" ? Promise.reject(new Error("process died")) : (real as any)(arg))) as any)
+            try { await register(actor, `F1 Crash ${run}${seq}`).catch(() => undefined) } finally { seat.mockRestore(); failed.mockRestore() }
+            expect(await activeWithoutOwner()).toHaveLength(0)
+            const ts = await tenantsOf(actor.id)
+            expect(ts).toHaveLength(1)
+            expect([ts[0].status, (ts[0].settings as any).pending_owner]).toEqual(["suspended", true])
+            const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r.ownerless.suspended_pending_owner_tenants).toBe(1)
+            expect(r.ownerless.active_self_service_tenants).toBe(0)
+          })
+
+          it("a rollback that fails is visible (log and audit, class only) and idempotent when it works", async () => {
+            const t: any = await provisionTenant(c(), { handle: `f1own${Date.now()}${++seq}`, name: "F1 Ownerless" } as any)   // created active, no seat (older state)
+            const logger = c().resolve("logger")
+            const lines: string[] = []
+            const le = jest.spyOn(logger, "error").mockImplementation((...a: any[]) => { lines.push(a.join(" ")) })
+            const upd = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(Object.assign(new Error(`db said ${EMAIL}`), { code: "XX000" }))
+            try { expect(await suspendIfOwnerless(c(), t.tenant.id, "test")).toBe(false) } finally { upd.mockRestore(); le.mockRestore() }
+            expect(lines.join("\n")).toContain(t.tenant.id)
+            expect(lines.join("\n")).not.toContain(EMAIL)
+            const audits = await row(c(), `select input_redacted, error from foulad_audit_log where capability = 'onboarding.ownerless_rollback_failed' and tenant_id = ?`, [t.tenant.id])
+            expect(audits).toHaveLength(1)
+            expect(JSON.stringify(audits)).not.toContain(EMAIL)
+            expect(await suspendIfOwnerless(c(), t.tenant.id, "test")).toBe(true)
+            const calls = jest.spyOn(tenants(), "updateTenants")
+            try { expect(await suspendIfOwnerless(c(), t.tenant.id, "test")).toBe(true); expect(calls).not.toHaveBeenCalled() } finally { calls.mockRestore() }
+          })
+        })
+
+        describe("F1: application approval", () => {
+          async function approval(kind: "own_store" | "marketplace_vendor", target?: string) {
+            const applicant = await person()
+            const access = c().resolve(APP_ACCESS_MODULE)
+            const name = `F1 Approve ${run}${++seq}`
+            const app = await access.createVendorApplications({ applicant_user_id: applicant.id, applicant_email: EMAIL, kind, business_name: name, ...(target ? { target_tenant_id: target } : {}), status: "pending" })
+            const admin = await mkUser(c(), `adm-${run}-${++seq}@racemail.io`)
+            await tenants().createPlatformAdmins({ user_id: admin })
+            const token = ((await issueSession(c(), admin, "email", "iPhone")) as any).access_token
+            const decide = () => api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve" }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+            return { applicant, app, name, decide }
+          }
+          it("own store: a seat error (not a deletion) leaves a suspended business, the retry reuses it (no second business), and the response and logs carry no message text", async () => {
+            const { applicant, app, decide } = await approval("own_store")
+            const errs = jest.spyOn(console, "error").mockImplementation(() => undefined)
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))
+            let r: any
+            try { r = await decide() } finally { spy.mockRestore() }
+            expect([r.status, JSON.stringify(r.data).includes("approval_failed")]).toEqual([409, true])
+            expect(JSON.stringify(r.data)).not.toContain(EMAIL)
+            expect(JSON.stringify(errs.mock.calls)).not.toContain(EMAIL)
+            errs.mockRestore()
+            const mine = () => row(c(), `select id, status from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+            expect(await mine()).toEqual([expect.objectContaining({ status: "suspended" })])
+            const r2 = await decide()
+            expect(r2.status).toBe(200)
+            const after = await mine()
+            expect(after).toHaveLength(1)
+            expect(after[0].status).toBe("active")
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and role = 'owner' and deleted_at is null`, [after[0].id, applicant.id])).toHaveLength(1)
+          })
+
+          async function market() {
+            const t: any = await provisionTenant(c(), { handle: `f1m${Date.now()}${++seq}`, name: "F1 Market" } as any)
+            await tenants().updateTenants({ id: t.tenant.id, mode: "marketplace", settings: { accepting_vendors: true } })
+            return t.tenant.id as string
+          }
+          const vendorsOf = (tid: string, name: string) => row(c(), `select id, status from foulad_vendor where tenant_id = ? and name = ? and deleted_at is null`, [tid, name])
+          it("vendor: a seat error removes the new vendor (nothing active without a seat)", async () => {
+            const tid = await market()
+            const { applicant, name, decide } = await approval("marketplace_vendor", tid)
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))
+            let r: any
+            try { r = await decide() } finally { spy.mockRestore() }
+            expect(r.status).toBe(409)
+            expect(await vendorsOf(tid, name)).toHaveLength(0)
+            expect(await row(c(), `select 1 from foulad_tenant_member where actor_id = ? and deleted_at is null`, [applicant.id])).toHaveLength(0)
+            const ok = await decide()
+            expect(ok.status).toBe(200)
+            expect((await vendorsOf(tid, name)).map((v: any) => v.status)).toEqual(["active"])
+          })
+          it("vendor: when the removal fails as well the vendor stays SUSPENDED, the failure is audited, and the inspection counts it", async () => {
+            const tid = await market()
+            const { name, decide } = await approval("marketplace_vendor", tid)
+            const seat = jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error("boom"))
+            const del = jest.spyOn(c().resolve(MARKETPLACE_MODULE), "deleteVendors").mockRejectedValueOnce(new Error(`db said ${EMAIL}`))
+            try { await decide() } finally { seat.mockRestore(); del.mockRestore() }
+            expect((await vendorsOf(tid, name)).map((v: any) => v.status)).toEqual(["suspended"])
+            const audits = await row(c(), `select input_redacted from foulad_audit_log where capability = 'onboarding.ownerless_rollback_failed' and tenant_id = ?`, [tid])
+            expect(audits).toHaveLength(1)
+            expect(JSON.stringify(audits)).not.toContain(EMAIL)
+            const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r.ownerless.suspended_pending_owner_vendors).toBe(1)
+            expect(r.ownerless.active_vendors).toBe(0)
+          })
+          it("vendor: an applicant who already has a seat is refused BEFORE any vendor is created", async () => {
+            const tid = await market()
+            const { applicant, name, decide } = await approval("marketplace_vendor", tid)
+            await tenants().createTenantMembers({ tenant_id: tid, actor_type: "user", actor_id: applicant.id, role: "manager" })
+            const r = await decide()
+            expect(r.status).toBe(409)
+            expect(JSON.stringify(r.data)).toContain("already has access")
+            expect(await vendorsOf(tid, name)).toHaveLength(0)
+          })
+        })
+
+        describe("F1: the inspection counts active businesses and vendors without a live owner", () => {
+          it("opaque ids and counts only", async () => {
+            const own = await provisionTenant(c(), { handle: `f1ins${Date.now()}${++seq}`, name: "F1 Inspect" } as any)
+            const mk = c().resolve(MARKETPLACE_MODULE)
+            const v = await mk.createVendors({ tenant_id: own.tenant.id, handle: `f1v${seq}`, name: "F1 Orphan Vendor", commission_rate: 10 })
+            const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r.ownerless.active_tenants).toBeGreaterThanOrEqual(1)
+            expect(r.ownerless.opaque_ids.tenants).toContain(own.tenant.id)
+            expect(r.ownerless.opaque_ids.vendors).toContain(v.id)
+            expect(JSON.stringify(r)).not.toMatch(/F1 Inspect|F1 Orphan|@/)
+          })
+        })
+
+        describe("F2: personal data in errors of these flows", () => {
+          it("the person's deletion BEFORE the marker answers a stable retryable error and logs no message text", async () => {
+            const w = await world()
+            const { actor, sessionId } = await appActor(c(), `Bearer ${w.p.session.access}`, { allowDeleted: true })
+            const spy = jest.spyOn(c().resolve(APP_ACCESS_MODULE), "listAppSessions").mockRejectedValue(new Error(`boom ${EMAIL}`))
+            const errs = jest.spyOn(console, "error").mockImplementation(() => undefined)
+            let o = ""
+            try { o = await outcome(deleteMyAccount(c(), actor as any, sessionId, "DELETE")) } finally { spy.mockRestore(); errs.mockRestore() }
+            expect(o).toBe("409:account_deletion_interrupted")
+            expect(JSON.stringify(errs.mock.calls)).not.toContain(EMAIL)
+          })
+          it("a failed notification inbox write logs the error class only", async () => {
+            const w = await world()
+            const spy = jest.spyOn(c().resolve(APP_ACCESS_MODULE), "createAppNotifications").mockRejectedValue(Object.assign(new Error(`inbox ${EMAIL}`), { code: "XX001" }))
+            const logger = c().resolve("logger")
+            const lines: string[] = []
+            const le = jest.spyOn(logger, "error").mockImplementation((...a: any[]) => { lines.push(a.join(" ")) })
+            try { await require("../../src/lib/foulad/push").notifyUsers(c(), [w.co], { title: "t", body: "b", data: {} }) } finally { spy.mockRestore(); le.mockRestore() }
+            expect(lines.join("\n")).toMatch(/notification inbox write failed/)
+            expect(lines.join("\n")).not.toContain(EMAIL)
+          })
+        })
+
+        describe("F3: the audit row of the deletion is not suppressed by an earlier row for the same person and business", () => {
+          it("a pre-existing member_removed row does not stop the account_deleted row", async () => {
+            const w = await world()
+            await row(c(), `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, duration_ms, created_at, updated_at)
+              values ('aud_f3_${run}${seq}', 'system', 'sedra', ?, 'ai.connections.revoke_on_access_change', 'sensitive', 'success', 'system', ?::jsonb, '{}'::jsonb, 0, now(), now())`, [w.tid, JSON.stringify({ user_id: w.p.u, reason: "member_removed" })])
+            const ai = await mkAi(w.tid, w.p.u)
+            await marker0(w.p.u)
+            await completeAccountDeletions(c(), run0)
+            expect(await status(ai)).toBe("revoked")
+            const reasons = (await row(c(), `select input_redacted->>'reason' as r from foulad_audit_log where capability = 'ai.connections.revoke_on_access_change' and tenant_id = ?`, [w.tid])).map((x: any) => x.r).sort()
+            expect(reasons).toEqual(["account_deleted", "member_removed"])
+          })
+        })
+
+        describe("F4: accounts that never failed go first", () => {
+          it("600 due failing accounts with lower ids do not delay a healthy one (limit 1)", async () => {
+            await row(c(), `insert into "user" (id, email, metadata, created_at, updated_at)
+              select 'user_00fail' || lpad(g::text, 4, '0'), 'fail' || g || '@racemail.io',
+                jsonb_build_object('sedra_deleted_at', ?::text, 'sedra_deletion_job', jsonb_build_object('attempts', 2, 'next_at', ?::text)), now(), now() from generate_series(1, 600) g`,
+              [new Date(Date.now() - 86400_000).toISOString(), new Date(Date.now() - 3600_000).toISOString()])
+            const w = await world()
+            await marker0(w.p.u)
+            const out: any = await completeAccountDeletions(c(), { ...run0, limit: 1 })
+            expect(out.completed).toBe(1)
+            expect((await row(c(), `select email from "user" where id = ?`, [w.p.u]))[0].email).toMatch(/@users\.sedra\.invalid$/)
+          })
         })
       })
 

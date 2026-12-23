@@ -12,6 +12,7 @@ import { HELPDESK_MODULE } from "../../modules/helpdesk"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { isAccountDeleted, markedAmong } from "./account-deleted"
 import { withTenantOwnerLock } from "./tenant-owner-lock"
+import { stableError } from "./safe-error"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
 import { ingestImage } from "./media-library"
@@ -361,6 +362,11 @@ const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sed
  * same time cannot both pass. Irreversible; audited. Retention: docs/account-deletion.md.
  */
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
+  // Before the marker too: an unexpected error is a stable retryable conflict (class only), never logged with its message.
+  return deleteMyAccountInner(c, actor, sessionId, confirm, reauth).catch((e: any) => { throw stableError(e, "account_deletion_interrupted", "Deleting your account was interrupted. Try again in a moment") })
+}
+
+async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })

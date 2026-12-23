@@ -136,7 +136,7 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
       push_status: !pushConfigured() ? "not_configured" : delivered.has(user_id) ? "sent" : failed.has(user_id) ? "failed" : "no_device",
     })))
   } catch (e: any) {
-    logger.error(`[sedra] notification inbox write failed: ${e?.message ?? e}`)
+    logger.error(`[sedra] notification inbox write failed: ${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
   }
   return { sent }
 }

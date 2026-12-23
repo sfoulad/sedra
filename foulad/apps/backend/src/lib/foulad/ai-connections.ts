@@ -216,7 +216,7 @@ export async function revokeConnectionsAuthorizedBy(c: C, tenantId: string, user
     // racing on the same connections write one audit row and send one notice. Each claim is an audit row (the notice claim records that the notice was sent).
     const claim = async (capability: string, summary: any) => pg.transaction(async (trx: any) => {
       await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:ai-revoke:${capability}:${tenantId}:${userId}`])
-      const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = ? and tenant_id = ? and input_redacted->>'user_id' = ? limit 1`, [capability, tenantId, userId])).rows.length > 0
+      const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = ? and tenant_id = ? and input_redacted->>'user_id' = ? and input_redacted->>'reason' = ? limit 1`, [capability, tenantId, userId, reason])).rows.length > 0
       if (seen) return false
       await trx.raw(
         `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, duration_ms, created_at, updated_at) values (?, 'system', 'sedra', ?, ?, 'sensitive', 'success', 'system', ?::jsonb, ?::jsonb, 0, now(), now())`,

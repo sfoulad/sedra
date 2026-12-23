@@ -17,6 +17,8 @@ export type AccountDeletionReport = {
   unfinished: { total: number; memberships_left: number; sessions_live: number; ai_connections_live: number; sign_in_methods_left: number; push_tokens_left: number; personal_fields_left: number }
   skipped_by_sole_owner_guard: number
   opaque_ids: { malformed: string[]; sole_owner: string[]; exhausted: string[] }
+  /** Businesses and vendors with NO live owner seat (see docs/account-deletion.md for the operator action). */
+  ownerless: { active_tenants: number; active_self_service_tenants: number; suspended_pending_owner_tenants: number; active_vendors: number; suspended_pending_owner_vendors: number; opaque_ids: { tenants: string[]; vendors: string[] } }
   grace_ms: number
   job_enabled: boolean
 }
@@ -27,9 +29,16 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
   const graceMs = opts.graceMs ?? 10 * 60_000
   const now = (opts.now ?? new Date()).getTime()
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  let owners: any = { tenants: [], vendors: [] }
   const rows: any[] = await pg.transaction(async (trx: any) => {
     await trx.raw("set transaction read only")
     await trx.raw("set local statement_timeout = 30000")
+    const noSeat = (tenant: string, vendor: string | null) => `not exists (select 1 from foulad_tenant_member m where m.tenant_id = ${tenant} and m.actor_type = 'user' and m.deleted_at is null${vendor ? ` and m.vendor_id = ${vendor}` : ""})`
+    owners = {
+      tenants: (await trx.raw(`select t.id, t.status, (t.settings->'onboarding'->>'created_by' is not null) as self_service, coalesce((t.settings->>'pending_owner')::boolean, false) as pending from foulad_tenant t
+        where t.deleted_at is null and ${noSeat("t.id", null)} and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.deleted_at is null and m.actor_type = 'user') order by t.id`)).rows,
+      vendors: (await trx.raw(`select v.id, v.status from foulad_vendor v where v.deleted_at is null and ${noSeat("v.tenant_id", "v.id")} order by v.id`)).rows,
+    }
     return (await trx.raw(`select u.id, u.metadata->>'sedra_deleted_at' as marked_at, u.metadata->'sedra_deletion_job' as job,
         exists (select 1 from foulad_tenant_member m where m.actor_type = 'user' and m.actor_id = u.id and m.deleted_at is null) as memberships_left,
         exists (select 1 from foulad_app_session s where s.user_id = u.id and s.revoked_at is null and s.deleted_at is null) as sessions_live,
@@ -47,7 +56,15 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
   const r: AccountDeletionReport = {
     marked: rows.length, malformed_markers: 0, malformed_notes: 0, older_than_grace: 0, eligible_now: 0, backed_off: 0, attempts_exhausted: 0,
     unfinished: { total: 0, memberships_left: 0, sessions_live: 0, ai_connections_live: 0, sign_in_methods_left: 0, push_tokens_left: 0, personal_fields_left: 0 },
-    skipped_by_sole_owner_guard: 0, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
+    skipped_by_sole_owner_guard: 0, ownerless: { active_tenants: 0, active_self_service_tenants: 0, suspended_pending_owner_tenants: 0, active_vendors: 0, suspended_pending_owner_vendors: 0, opaque_ids: { tenants: [], vendors: [] } }, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
+  }
+  for (const t of owners.tenants) {
+    if (t.status === "active") { r.ownerless.active_tenants++; if (t.self_service) r.ownerless.active_self_service_tenants++; if (r.ownerless.opaque_ids.tenants.length < 100) r.ownerless.opaque_ids.tenants.push(t.id) }
+    else if (t.pending) r.ownerless.suspended_pending_owner_tenants++
+  }
+  for (const v of owners.vendors) {
+    if (v.status === "active") { r.ownerless.active_vendors++; if (r.ownerless.opaque_ids.vendors.length < 100) r.ownerless.opaque_ids.vendors.push(v.id) }
+    else r.ownerless.suspended_pending_owner_vendors++
   }
   const cap = (list: string[], id: string) => { if (list.length < 100) list.push(id) }
   for (const x of rows) {
