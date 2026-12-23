@@ -6,11 +6,11 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { deliverDue, enqueueErpEvent, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, REQUEUE_MAX_PER_DAY } from "../../src/lib/foulad/erp/recovery"
 import type { ReconcileResult } from "../../src/lib/foulad/erp/client"
 import { invoke } from "../../src/lib/foulad/pipeline"
-import { supersedeBlockedEvent } from "../../src/lib/foulad/erp/supersede"
+import { correctionEventId } from "../../src/lib/foulad/erp/supersede"
 
 jest.setTimeout(240 * 1000)
 
@@ -288,12 +288,16 @@ medusaIntegrationTestRunner({
 
       it("a period_closed original superseded by a correction is never requeued or acknowledged; a missing replacement is its own class", async () => {
         const r = t.REAL.tenant.id
-        const SUP_ON = { ...ON, SEDRA_ERP_SUPERSEDE_BLOCKED_ENABLED: "1" } as NodeJS.ProcessEnv
         const blocked = { last_error_reason: "http_422:rejected:period_closed", last_http_status: 422, attempts: 1, meta: { erp_code: "period_closed" } }
         await seed(r, { type: "order.invoiced", event_id: "ord_order_sp1:invoiced", order_id: "order_sp1", date: "2026-10-01", lines: [] } as any, { status: "applied", attempts: 1, last_error_reason: null, meta: { core: { expected_invoice_total: "10.000" } } })
         await seed(r, refund("sp1", "order_sp1", 3), blocked)
-        const done = await supersedeBlockedEvent(c(), { tenantId: r, originalEventId: "ref_sp1:refunded", newDate: "2026-12-05", reason: "Period reopened by the accountant", by: "user_accountant", env: SUP_ON, closedPeriods: async () => [] })
-        expect((await one("ref_sp1:refunded")).meta.superseded_by).toBe(done.new_event_id)
+        // supersedeBlockedEvent is switched off by a code constant (#431), so the superseded state is written directly. It mirrors exactly what
+        // supersedeBlockedEvent stores: a replacement row enqueued under the correction id, and meta.superseded_by on the original (a jsonb_set).
+        const newId = correctionEventId("ref_sp1:refunded", "2026-12-05")
+        const enq = await enqueueErpEvent(c(), { tenantId: r, type: "payment.refunded", eventId: newId, sourceId: "order_sp1", event: { ...refund("sp1", "order_sp1", 3), event_id: newId, date: "2026-12-05" }, actor: { type: "user", id: "user_accountant", correlation_id: null } }, ON)
+        expect(enq.status).toBe("created")
+        await pg().raw(`update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{superseded_by}', to_jsonb(?::text), true) where event_id = ? and tenant_id = ?`, [newId, "ref_sp1:refunded", r])
+        expect((await one("ref_sp1:refunded")).meta.superseded_by).toBe(newId)
         // Replacement id points to nothing: the crash-lost case.
         await seed(r, refund("sp2", "order_sp1", 2), { ...blocked, meta: { erp_code: "period_closed", superseded_by: "ref_sp2:refunded:corr0000000000" } })
         const fp = async (id: string) => (await pg().raw("select md5(payload::text || status || meta::text || attempts::text || coalesce(last_error_reason, '')) as m from foulad_erp_outbox where event_id = ?", [id])).rows[0].m
