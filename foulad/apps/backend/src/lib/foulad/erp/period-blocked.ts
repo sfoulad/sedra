@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { notReallySupersededSql } from "./outbox"
 
 /**
  * Events blocked by a closed accounting period, for reconciliation (owner directive 2026-12-22, item 2). Two shapes exist and both are listed:
@@ -20,7 +21,7 @@ const obj = (v: any) => (typeof v === "string" ? JSON.parse(v) : v)
 
 export async function periodBlockedItems(c: any, tenantId: string, toDate?: string): Promise<{ items: PeriodBlockedItem[]; count: number; open_count: number; has_more: boolean }> {
   const { rows } = await pg(c).raw(
-    `select event_id, type, source_id, status, payload, meta from foulad_erp_outbox
+    `select event_id, type, source_id, status, payload, meta, ${notReallySupersededSql("o")} as uncorrected from foulad_erp_outbox o
       where tenant_id = ? and deleted_at is null
         and ((status = 'skipped' and last_error_reason = 'closed_period') or (status = 'failed_permanent' and meta->>'erp_code' = 'period_closed'))
       order by created_at asc, id asc`, [tenantId])
@@ -29,7 +30,8 @@ export async function periodBlockedItems(c: any, tenantId: string, toDate?: stri
     const w = meta.closed_period
     const origin = r.status === "skipped" ? "core_filed_period" : "erp_refused"
     const date = typeof payload.date === "string" ? payload.date.slice(0, 10) : typeof w?.date === "string" ? w.date : null
-    const superseded_by = typeof meta.superseded_by === "string" ? meta.superseded_by : null
+    // A claim that names no existing correction is stranded: the item still requires one.
+    const superseded_by = typeof meta.superseded_by === "string" && !r.uncorrected ? meta.superseded_by : null
     return {
       event_id: r.event_id, type: r.type, source_id: r.source_id, origin, status: r.status, date,
       window: w?.period_start && w?.period_end ? { period_start: String(w.period_start), period_end: String(w.period_end) } : null,
