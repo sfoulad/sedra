@@ -162,7 +162,8 @@ describe("standalone refund gate and invoice match (SYNTHETIC data)", () => {
   it("only a not-deployed hold is releasable; closed-period, amended and unverified holds are not", () => {
     expect(RELEASABLE_HOLDS).toEqual(["erp_not_deployed"])
     expect(isReleasableHold({ status: "held", last_error_reason: "erp_not_deployed" })).toBe(true)
-    for (const r of ["invoice_amended", "invoice_unverified", "closed_period", "wire_unconfirmed"]) expect(isReleasableHold({ status: "held", last_error_reason: r })).toBe(false)
+    // The older automatic path (outbox.releaseHeld, run when an emitter re-enqueues the same id) can never release an amount-aware cancellation: only approved release (accounting.release_held) may.
+    for (const r of ["invoice_amended", "invoice_unverified", "closed_period", "wire_unconfirmed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed"]) expect(isReleasableHold({ status: "held", last_error_reason: r })).toBe(false)
     expect(isReleasableHold({ status: "pending", last_error_reason: "erp_not_deployed" })).toBe(false)
     expect(isReleasableHold({ status: "sent", last_error_reason: "erp_not_deployed" })).toBe(false)
   })
