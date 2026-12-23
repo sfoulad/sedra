@@ -4,6 +4,7 @@ import { hasRole } from "../../../../lib/foulad/authz"
 import { approvalPresentation } from "../../../../lib/foulad/approval-kinds"
 import { resolveTenant } from "../../../../lib/foulad/pipeline"
 import { limitOf, nextOffsetCursor, offsetFrom } from "../../../../lib/foulad/paging"
+import { revisionView } from "../../../../lib/foulad/approval-revisions"
 import { approvalFeed } from "../../../../lib/foulad/qa-visibility"
 import { inboxContext } from "../../../../lib/foulad/notification-scope"
 
@@ -44,7 +45,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
       requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, result: r.result,
       can_decide: r.status === "pending" && hasRole(a, r.tenant_id, "manager"),
       // Additive: what to show and where to open it. payment_proposal = an AI proposal; approving records it under your name.
-      ...approvalPresentation(r), requested_by_type: r.requested_by_type, requested_by_id: r.requested_by_id,
+      ...approvalPresentation(r), ...revisionView(r), requested_by_type: r.requested_by_type, requested_by_id: r.requested_by_id,
     })),
     count: feed.count,
     next_cursor: nextOffsetCursor(offset, rows.length, feed.count),
