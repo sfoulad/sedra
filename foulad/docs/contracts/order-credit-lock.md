@@ -132,6 +132,36 @@ refund is recorded through `external-refunds.ts`, which takes the lock); the pay
 Paths for #417 (the conformance spec of the unified lock): the twelve `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
 from `order-mutation-lock.ts` and iterate it), plus `payments.record` and the device `confirmDispensed` capture.
 
+## Payment webhooks (inbound provider notifications)
+
+Not a credit path (a notification captures or authorizes; Medusa's refund notification is NOT_SUPPORTED), but a financial state change on an
+order that a refund or cancel can race, so it takes the same locks after the signature is validated. Code: `payment-webhook-lock.ts`,
+`subscribers/payment-webhook-locked.ts`. Tests: `__tests__/payment-webhook-lock.unit.spec.ts`, `integration-tests/http/payment-webhook-lock.spec.ts`.
+
+| Step | Where | Lock |
+| --- | --- | --- |
+| `POST /hooks/payment/<provider>` | Medusa's stock route: enqueues `payment.webhook_received` (5 s delay, 3 attempts), answers 200; parses and validates nothing | none (nothing is changed) |
+| Signature validation | the provider's `getWebhookActionAndData` (sandbox HMAC `x-foulad-sandbox-signature`; Tap `hashstring`; CrediMax `x-notification-secret`; BENEFIT has none), unchanged | none; an invalid or unknown notification has no session id and stops here |
+| Resolution | payment session -> payment collection -> order -> business (reads) | none |
+| State change | `processPaymentWorkflow` (capture, authorize) | order key, then `sedra:refund:<payment id>` (same helper, same order as `orders.refund`) |
+| No order yet (the authorize that creates the order from the cart) or an order of no business | the workflow runs as before | none (no credit can exist) |
+
+The stock subscriber `payment-webhook-handler` stays registered but gets no action from Sedra's providers (they answer only inside
+`asSedraWebhook`, used by Sedra's subscriber), so exactly one handler changes state. A Medusa upgrade that changes the stock route or subscriber
+fails the guard in the unit spec until the locked path follows it.
+
+Retry: the HTTP answer is always 200 (the stock route acknowledges before processing), so a provider never redelivers because of a lock wait.
+The retry is the event bus: a wait over 4 s throws the retryable `refund_in_progress` out of the subscriber (nothing was changed) and the
+event is re-run (`attempts` 3 with the Redis event bus; the local in-memory bus used without Redis does not retry). Replays are idempotent
+(Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not capture a payment twice).
+If all attempts lose to a holder, the event fails in the queue and is logged; the gateways re-read the provider on the shopper's return and
+on every authorize/capture, so the payment still completes from the provider's own status. Provider calls (the status re-read) happen in the
+provider's validation, BEFORE the lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
+
+The capture inside that workflow is Sedra's guard (docs/payments.md, "Capture"): the payment module's `capturePayment` is wrapped, takes the same two keys (joining the hold this subscriber already has), writes the attempt row before the provider call and collapses a redelivery into the first capture. The guard adds no second webhook lock.
+
+Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
+
 ## Guarantee and limits
 
 - Serialises the check-and-write of every Sedra path above, per order, across processes. A second credit of the same order sees the first.

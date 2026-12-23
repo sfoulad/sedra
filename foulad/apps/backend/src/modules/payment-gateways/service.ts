@@ -8,6 +8,7 @@ import type {
 } from "@medusajs/framework/types"
 import { gatewayOf, sanitizeDetail, stableRef, type GatewayStatus, type Mode } from "../../lib/foulad/gateways"
 import { rootContainer } from "../../lib/foulad/root-container"
+import { isSedraWebhookCall } from "../../lib/foulad/payment-webhook-lock"
 import { checkoutBlockedFor, providerOf } from "../../lib/foulad/payment-providers"
 import { FouladError } from "../../lib/foulad/errors"
 import { assertNotRealSandbox, assertNotTestLive } from "../../lib/foulad/sandbox-only"
@@ -215,6 +216,8 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
 
     async getWebhookActionAndData(payload: ProviderWebhookPayload["payload"]): Promise<WebhookActionResult> {
       if (!this.gw.verifyWebhook) return { action: PaymentActions.NOT_SUPPORTED }
+      // Only Sedra's locked webhook subscriber gets an action (payment-webhook-lock.ts); Medusa's stock subscriber gets nothing.
+      if (!isSedraWebhookCall()) return { action: PaymentActions.NOT_SUPPORTED }
       try {
         const c = rootContainer()
         const body: any = payload.data ?? {}
