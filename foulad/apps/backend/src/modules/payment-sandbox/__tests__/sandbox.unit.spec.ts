@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import FouladSandboxPaymentProvider from "../service"
+import { asSedraWebhook } from "../../../lib/foulad/payment-webhook-lock"
 
 const provider = new FouladSandboxPaymentProvider({ logger: console } as any, { webhookSecret: "whsec_test" })
 
@@ -28,9 +29,11 @@ describe("foulad-sandbox payment provider", () => {
   it("verifies webhook signatures and ignores forged ones", async () => {
     const raw = JSON.stringify({ type: "payment.captured", session_id: "payses_1", amount: 5 })
     const sig = crypto.createHmac("sha256", "whsec_test").update(raw).digest("hex")
-    const good = await provider.getWebhookActionAndData({ data: JSON.parse(raw), rawData: raw, headers: { "x-foulad-sandbox-signature": sig } } as any)
+    const good = await asSedraWebhook(() => provider.getWebhookActionAndData({ data: JSON.parse(raw), rawData: raw, headers: { "x-foulad-sandbox-signature": sig } } as any))
     expect(good.action).toBe("captured")
-    const bad = await provider.getWebhookActionAndData({ data: JSON.parse(raw), rawData: raw, headers: { "x-foulad-sandbox-signature": "00" } } as any)
+    const bad = await asSedraWebhook(() => provider.getWebhookActionAndData({ data: JSON.parse(raw), rawData: raw, headers: { "x-foulad-sandbox-signature": "00" } } as any))
     expect(bad.action).toBe("failed")
+    // Medusa's stock subscriber (outside Sedra's locked one) gets no action, even for a genuine signature.
+    expect((await provider.getWebhookActionAndData({ data: JSON.parse(raw), rawData: raw, headers: { "x-foulad-sandbox-signature": sig } } as any)).action).toBe("not_supported")
   })
 })

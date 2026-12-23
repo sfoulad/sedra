@@ -8,6 +8,7 @@ import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad
 import { enqueueErpEvent, type ErpActor } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderCancelled, emitOrderInvoiced, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
+import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
 import { decideApproval, invoke } from "../../src/lib/foulad/pipeline"
 
 // SYNTHETIC data only (no provider, no real merchant). Test-local readiness: the ERP has not confirmed the amount-aware cancellation wire, so
@@ -245,6 +246,84 @@ medusaIntegrationTestRunner({
         expect(out.ok).toBe(false)
         expect(out.e.details.reason).toBe("release_set_changed")
         expect((await one(eventId)).status).toBe("held")
+      })
+
+      /** Holds #409's order credit lock (`sedra:order-credit:<tenant>:<order>`) in its own transaction until `free()`. */
+      const holdLock = async (tenantId: string, orderId: string) => {
+        let free!: () => void
+        const gate = new Promise<void>((r) => { free = r })
+        let acquired!: () => void
+        const got = new Promise<void>((r) => { acquired = r })
+        const tx = pg().transaction(async (trx: any) => withOrderCreditLock(trx, tenantId, orderId, async () => { acquired(); await gate }))
+        await got
+        return { free: async () => { free(); await tx } }
+      }
+      const settled = (p: Promise<any>) => p.then((r) => ({ ok: true as const, r }), (e) => ({ ok: false as const, e }))
+      /** Preview, then start the bound release while the test holds the order lock; `change` commits while the release waits; then the lock is freed. */
+      const releaseWaitingForLock = async (order: any, eventId: string, change?: () => Promise<void>) => {
+        const pv = await preview()
+        expect(pv.event_ids).toEqual([eventId])
+        const before = await one(eventId)
+        const lock = await holdLock(t.A.tenant.id, order.id)
+        const attempt = settled(releaseHeldEvents(c(), base({ eventIds: pv.event_ids, digest: pv.digest, by: platform.id })))
+        await new Promise((r) => setTimeout(r, 400))
+        expect((await one(eventId)).status).toBe("held")                // it is waiting for the lock: nothing has moved
+        if (change) await change()                                      // committed while the release waits (the writer holds the lock, like every credit path)
+        await lock.free()
+        return { out: await attempt, before }
+      }
+
+      it("order state is read after the lock is held: positive control (nothing changed while waiting) still releases", async () => {
+        const { order, eventId } = await heldCancellation()
+        const { out, before } = await releaseWaitingForLock(order, eventId)
+        expect(out.ok).toBe(true)
+        const after = await one(eventId)
+        expect(after).toMatchObject({ status: "pending", payload_md5: before.payload_md5 })
+      })
+
+      it("a credit (return) committed while the release waits for the lock is seen: the release is voided, the row stays held, payload untouched", async () => {
+        const { order, eventId } = await heldCancellation()
+        const { out, before } = await releaseWaitingForLock(order, eventId, () => returnAfterHold(order, t.A.tenant.id))
+        expect(out.ok).toBe(false)
+        expect((out as any).e.details.reason).toBe("release_set_changed")
+        expect(await one(eventId)).toEqual(before)
+      })
+
+      it("an invoice amendment committed while the release waits (order line price lowered) is seen: blocked, row and payload untouched", async () => {
+        const { order, eventId } = await heldCancellation()
+        const { out, before } = await releaseWaitingForLock(order, eventId, async () => {
+          await pg().raw(`update order_line_item set unit_price = 1, raw_unit_price = ?::jsonb where id in (select item_id from order_item where order_id = ?)`, [JSON.stringify({ value: "1", precision: 20 }), order.id])
+        })
+        expect(out.ok).toBe(false)
+        expect((out as any).e.details.reason).toBe("release_set_changed")
+        expect(await one(eventId)).toEqual(before)
+        const pv = await preview()                                      // and the live state now blocks it with a reason
+        expect(pv.event_ids).toEqual([])
+        expect(pv.revalidation[0]).toMatchObject({ event_id: eventId, ok: false })
+        expect(["amount_changed", "credit_exceeds_outstanding"]).toContain(pv.revalidation[0].reason)
+      })
+
+      it("a refund dead-lettered while the release waits changes the remaining correction: seen, blocked, payload untouched", async () => {
+        const { order, eventId } = await heldCancellation()
+        const { out, before } = await releaseWaitingForLock(order, eventId, async () => { await pg().raw(`update foulad_erp_outbox set status = 'failed_permanent' where type = 'payment.refunded' and tenant_id = ?`, [t.A.tenant.id]) })
+        expect(out.ok).toBe(false)
+        expect((out as any).e.details.reason).toBe("release_set_changed")
+        expect(await one(eventId)).toEqual(before)
+      })
+
+      it("a later next_attempt_at is kept by the release; an earlier one becomes the release time (the column is NOT NULL)", async () => {
+        const future = new Date(Date.now() + 36 * 3600_000)
+        const now = new Date(Date.now() + 3600_000)
+        for (const [label, setTo, expected] of [["future", future, future], ["earlier", new Date(Date.now() - 7 * 864e5), now]] as const) {
+          const { eventId } = await heldCancellation(t.A, `na_${label}`)
+          await pg().raw(`update foulad_erp_outbox set next_attempt_at = ? where event_id = ?`, [setTo, eventId])
+          const pv = await preview()
+          expect(pv.event_ids).toEqual([eventId])
+          await releaseHeldEvents(c(), base({ eventIds: pv.event_ids, digest: pv.digest, now }))
+          const { rows } = await pg().raw(`select status, next_attempt_at from foulad_erp_outbox where event_id = ?`, [eventId])
+          expect(rows[0].status).toBe("pending")
+          expect(new Date(rows[0].next_attempt_at).getTime()).toBe(expected.getTime())
+        }
       })
 
       it("tenant isolation: another business's release never touches or blocks this business's held event, and its credits do not count", async () => {

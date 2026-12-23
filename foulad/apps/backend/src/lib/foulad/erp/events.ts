@@ -3,6 +3,7 @@ import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
+import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
 import { erpModelTotalFils, invoiceTaxHold, lineTaxTreatment, lineTaxViolation, type LineTaxTreatment, type TaxHoldReason } from "./line-tax-treatment"
@@ -567,7 +568,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance", "bank.allocated", "bank.allocation_reversed", "bank.allocation_corrected"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -586,7 +587,7 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
   "product.upserted": ["type", "event_id", "product_id", "variant_id", "sku", "version", "name_en", "name_ar", "uom", "tax_class", "accounting_category", "is_stock_item", "cost"],
   "profile.updated": ["type", "event_id", "profile"],
-  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat", "advances"],
+  "purchase.invoiced": ["type", "event_id", "date", "supplier_id", "supplier_name", "bill_no", "lines", "vat", "advances", "purchase_order_event_id"],
   "purchase.paid": ["type", "event_id", "date", "purchase_event_id", "amount", "paid_from"],
   // sedra-erp docs/core-contracts/erp-expenses.md (supplier.upserted) and erp-purchasing-banking.md (returns and refunds), on ERP main; available once ERP posts "deployed".
   "supplier.upserted": ["type", "event_id", "supplier_id", "version", "name_en", "name_ar", "vat_number", "commercial_registration", "billing_address", "email", "phone"],
@@ -596,6 +597,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "supplier.advance_paid": ["type", "event_id", "date", "supplier_id", "supplier_name", "amount", "paid_from", "purchase_order_event_id", "reference"],
   "supplier.advance_allocated": ["type", "event_id", "date", "advance_event_id", "purchase_event_id", "amount"],
   "bank.cleared": ["type", "event_id", "date", "items"],
+  // Bank statement allocation (contracts issue 39, proposal v1; docs/contracts/bank-allocation.md). Same gates as the other banking events.
+  "bank.allocated": ["type", "event_id", "allocation_id", "bank_account_code", "statement_line_id", "date", "items", "authorized_by_role", "note"],
+  "bank.allocation_reversed": ["type", "event_id", "allocation_id", "reverses", "reason", "date", "authorized_by_role"],
+  "bank.allocation_corrected": ["type", "event_id", "allocation_id", "version", "supersedes", "bank_account_code", "statement_line_id", "date", "items", "authorized_by_role", "note", "reason"],
   "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
@@ -663,6 +668,41 @@ function inventoryContractViolation(ev: any): string | null {
   return null
 }
 
+/** Bank statement allocation (proposal v1): ids, exact BHD decimal strings and the three event shapes. */
+export const ALLOCATION_ID_RE = /^alc_[0-9a-f]{24}$/
+export const STATEMENT_LINE_RE = /^[A-Za-z0-9_.:-]{8,90}#\d{1,3}$/
+const ALLOCATION_AMOUNT_RE = /^\d{1,9}\.\d{3}$/
+function allocationContractViolation(ev: any): string | null {
+  if (ev.event_id.length > 90) return "event_id: at most 90 characters"
+  if (typeof ev.allocation_id !== "string" || !ALLOCATION_ID_RE.test(ev.allocation_id)) return "allocation_id: invalid"
+  const dateOk = typeof ev.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ev.date) && !Number.isNaN(Date.parse(ev.date)) && new Date(ev.date).toISOString().slice(0, 10) === ev.date
+  if (!dateOk) return "date: ISO date expected"
+  if (!["manager", "owner"].includes(ev.authorized_by_role)) return "authorized_by_role: manager or owner"
+  const text = (v: unknown, required: boolean) => (v === undefined && !required) || (typeof v === "string" && (!required || v.trim().length > 0) && v.length <= 140 && !/[\u0000-\u001f<>]/.test(v))
+  if (ev.type === "bank.allocation_reversed") {
+    if (ev.event_id !== `alloc_${ev.allocation_id}:reversed`) return "event_id: must be alloc_<allocation_id>:reversed"
+    if (typeof ev.reverses !== "string" || !new RegExp(`^alloc_${ev.allocation_id}:v[0-9]{1,3}$`).test(ev.reverses)) return "reverses: a version of this allocation"
+    return text(ev.reason, true) ? null : "reason: invalid"
+  }
+  if (!CODE_RE.test(String(ev.bank_account_code ?? ""))) return "bank_account_code: invalid"
+  if (typeof ev.statement_line_id !== "string" || !STATEMENT_LINE_RE.test(ev.statement_line_id) || Number(ev.statement_line_id.split("#")[1]) > 499) return "statement_line_id: invalid"
+  if (!text(ev.note, false)) return "note: invalid"
+  if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 50) return "items: 1 to 50 items"
+  const seen = new Set<string>()
+  for (const [i, it] of ev.items.entries()) {
+    const extra = Object.keys(it ?? {}).filter((k) => !["event_id", "amount"].includes(k))
+    if (!it || extra.length || typeof it.event_id !== "string" || !ID_RE.test(it.event_id)) return `items[${i}]: invalid`
+    if (seen.has(it.event_id)) return "items: distinct event ids"
+    seen.add(it.event_id)
+    if (typeof it.amount !== "string" || !ALLOCATION_AMOUNT_RE.test(it.amount) || !/[1-9]/.test(it.amount)) return `items[${i}].amount: invalid`
+  }
+  if (ev.type === "bank.allocated") return ev.event_id === `alloc_${ev.allocation_id}:v1` ? null : "event_id: must be alloc_<allocation_id>:v1"
+  if (!Number.isInteger(ev.version) || ev.version < 2 || ev.version > 999) return "version: 2 or more"
+  if (ev.event_id !== `alloc_${ev.allocation_id}:v${ev.version}`) return "event_id: must be alloc_<allocation_id>:v<version>"
+  if (ev.supersedes !== `alloc_${ev.allocation_id}:v${ev.version - 1}`) return "supersedes: the previous version of this allocation"
+  return text(ev.reason, true) ? null : "reason: invalid"
+}
+
 /** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
 export const ASSET_CATEGORIES = ["equipment", "furniture", "vehicle", "it", "other"] as const
 export const BUDGET_CATEGORIES = ["rent", "utilities", "salaries", "marketing", "supplies", "bank_fees", "other"] as const
@@ -676,6 +716,7 @@ export const ERP_EXPENSE_CATEGORIES = BUDGET_CATEGORIES
 export function erpContractViolation(ev: any): string | null {
   if (!ev || typeof ev !== "object") return "event: object expected"
   if (ev.type === CHARGEBACK_RESOLVED) return chargebackResolvedViolation(ev)   // held proposal: erp/settlement-event.ts
+  if (isPurchaseOrderType(ev.type)) return purchaseOrderContractViolation(ev)   // purchase_order.* events: erp/purchase-order-contract.ts
   if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
   const t = ev.type as ErpEventType
   if (!ERP_TYPES.includes(t)) return "type: unsupported"
@@ -770,6 +811,7 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.supplier_name != null && (typeof ev.supplier_name !== "string" || ev.supplier_name.length < 1 || ev.supplier_name.length > 140 || /[\u0000-\u001f]/.test(ev.supplier_name))) return "supplier_name: invalid"
       if (!SHORT_RE.test(String(ev.bill_no ?? ""))) return "bill_no: invalid"
       if (ev.vat !== undefined && typeof ev.vat !== "boolean") return "vat: boolean"
+      if (ev.purchase_order_event_id !== undefined && (typeof ev.purchase_order_event_id !== "string" || !ID_RE.test(ev.purchase_order_event_id))) return "purchase_order_event_id: invalid"
       if (ev.advances !== undefined) {
         const a = ev.advances
         if (!Array.isArray(a) || a.length < 1 || a.length > 20) return "advances: 1 to 20 advances"
@@ -821,6 +863,10 @@ export function erpContractViolation(ev: any): string | null {
     case "bank.cleared":
       if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
       return null
+    case "bank.allocated":
+    case "bank.allocation_reversed":
+    case "bank.allocation_corrected":
+      return allocationContractViolation(ev)
     case "department.upserted":
       if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
       if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"

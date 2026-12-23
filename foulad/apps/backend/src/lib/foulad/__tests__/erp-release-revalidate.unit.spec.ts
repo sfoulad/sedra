@@ -162,7 +162,7 @@ describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () =
         if (sql.includes("select distinct payload->>'order_id' as order_id")) return { rows: [...new Set(all.filter((r) => r.tenant_id === a[0] && a.slice(1).includes(r.event_id)).map((r) => r.payload?.order_id ?? null))].map((order_id) => ({ order_id })) }
       if (/for update/.test(sql)) return { rows: [] }
       if (sql.includes("update foulad_erp_outbox set status = 'pending'")) {
-        const [now, meta, id, tenant, reason, type, payload] = a
+        const [now, , meta, id, tenant, reason, type, payload] = a
         const r = all.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held" && x.last_error_reason === reason && x.type === type && JSON.stringify(x.payload) === payload)
         if (!r) return { rows: [] }
         Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) }); return { rows: [{ event_id: r.event_id }] }

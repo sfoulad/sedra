@@ -97,7 +97,7 @@ Example: `GET .../finance/bank-clearances/clearable?limit=2`
 4. No `due_date` (ERP uses the bill date) and no payment terms. Blocked: ERP #81 (payment terms, ageing) is an open draft and `purchase.invoiced` carries no `due_date` on ERP main.
 5. Only stock or item lines: every line needs an existing item `sku` (`product.upserted`); there are no non-stock, service or free-text expense lines.
 6. `bill_no` uniqueness per supplier is not enforced by ERP's contract; Core refuses a live duplicate (`duplicate_bill`) before enqueueing, so ERP itself would still accept one sent by another path.
-7. (Credit note and refund done in Core: `finance.purchases.return` emits `purchase.returned`, `finance.purchases.refund` emits `purchase.refunded`.) Still open: bill cancellation or amendment. Supplier advances are done in Core (see Supplier advances below). Purchase orders and goods receipts exist in ERP but are not built in Core (not in the offered entitlement; owner decision).
+7. (Credit note and refund done in Core: `finance.purchases.return` emits `purchase.returned`, `finance.purchases.refund` emits `purchase.refunded`.) Still open: bill cancellation or amendment. Supplier advances are done in Core (see Supplier advances below). Purchase orders and goods receipts: built in Core, held and off (see Purchase orders below).
 8. `purchase.paid` has no bank account choice (default bank or cash accounts only), no payment reference and no multi-bill allocation; an overpayment is refused by ERP only when applied (dead letter, not 422 at Core, because Core keeps no balances).
 9. `bank.cleared` marks payments by event id only: there are no statement lines, amounts, bank account or statement balance in the event, so ERP cannot verify a clearance against a statement; an unknown item fails the whole event at apply time, and ERP-originated payment entries (feed ids) cannot be cleared.
 10. ERP has no list or get for these documents: the list comes from Core's outbox; `reconcile` only returns amount and outstanding.
@@ -126,3 +126,20 @@ Idempotency: a reused `Idempotency-Key` with different content is 409-class `ide
 ERP main must deploy the three events (`supplier.upserted`, `purchase.returned`, `purchase.refunded`) before any tenant flag is enabled for them.
 
 Requests to ERP: `due_date` and payment terms on `purchase.invoiced` (merge and deploy #81), `vat_amount`, non-stock lines, bill cancellation or amendment, and `purchase.refunded` as a clearable bank item (not added to the clearable types until confirmed).
+
+## Purchase orders and goods receipts (Beta, held, flag off)
+
+Wire contract: sedra-erp `docs/core-contracts/erp-procurement.md`. Same gates as above (ERP binding, `purchasing.manage`, AI only proposes, `Idempotency-Key` required, dry run, 422 for input ERP would refuse). Core keeps no order, receipt or balance.
+
+| Capability | Route | ERP event |
+| --- | --- | --- |
+| `finance.purchase_orders.create` | `POST .../finance/purchase-orders` | `purchase_order.create` (draft; plan-gated like a bill) |
+| `finance.purchase_orders.update` | `POST` or `PATCH .../finance/purchase-orders/{po_id}` | `purchase_order.updated` (draft only; Core numbers the version) |
+| `finance.purchase_orders.open` | `POST .../{po_id}/open` | `purchase_order.opened` |
+| `finance.purchase_orders.cancel` | `POST .../{po_id}/cancel` | `purchase_order.cancelled` |
+| `finance.purchase_orders.receive` | `POST .../{po_id}/receive` | `purchase_order.received` (one delivery; `received_at` per call) |
+
+- `po_id` is the `event_id` returned by create. Every later event waits for the order (and updates for the previous update; a receipt for the open). Receiving without an open in Core's records is 409 `purchase_order_not_open`; another business's id is 404 `purchase_order_not_found`; a refused order is 409 `purchase_order_failed`.
+- `finance.purchases.invoice` takes an optional `purchase_order_event_id` (the bill waits for the order; ERP bills received goods against the receipts and refuses an unlinked bill for goods already received, code `purchase_order_link_required`: resend with the link and a new key).
+- Held: while `SEDRA_ERP_PROCUREMENT` is off every row is stored `held` with reason `erp_procurement_unconfirmed` and never delivered; status shows it as `pending` with that `retry_reason`. The owner turns the flag on only after ERP posts the procurement wire as deployed on issue 39; held rows are then released by the approval-gated release flow, never automatically.
+- Reads: `finance.purchases.status` lists the events (`type` accepts the five types). The ERP order list and supplier price history are ERP reports (`purchase_orders`, `item_supplier_prices`) and are a separate Core change.

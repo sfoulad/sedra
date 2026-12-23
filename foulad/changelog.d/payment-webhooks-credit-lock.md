@@ -1,0 +1,3 @@
+payments: inbound payment webhooks take the canonical order and payment locks
+
+- Core: after the provider validates the signature and the payment, order and business are resolved, the webhook's capture or authorize runs under the same per-order credit lock and per-payment lock as refunds and cancellations (one mechanism, one key, order lock first). An invalid signature, an unknown payment or an order not yet created take no lock. A wait over 4 s is the retryable `refund_in_progress` and the event bus re-runs the event. No new endpoint, flag or setting. Contract: docs/contracts/order-credit-lock.md.

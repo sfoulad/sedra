@@ -1,10 +1,12 @@
 import crypto from "node:crypto"
+import { alreadyAllocated, allocatedByItem, bankItemsLockKey, milliOfStored as allocMilliOfStored, moneyOf as allocMoneyOf } from "./bank-allocation-state"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { FouladError } from "../errors"
 import { erpBusinessOf } from "./business"
 import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type ErpSendOptions } from "./client"
 import { erpContractViolation } from "./events"
+import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled, type PurchaseOrderEventType } from "./purchase-order-contract"
 import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox"
 
 /**
@@ -17,7 +19,7 @@ import { actorFrom, enqueueErpEvent, erpEligible, findByEventId } from "./outbox
  * Event ids are deterministic from (business, actor, idempotency key): a retry with the same key is the same event and
  * returns the existing outbox row; an approved AI proposal uses the approval id as its key and the approver as actor.
  */
-export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "supplier.advance_paid", "supplier.advance_allocated", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set", "vat.payment_recorded"] as const
+export const PURCHASING_EVENT_TYPES = ["purchase.invoiced", "purchase.paid", "supplier.upserted", "purchase.returned", "purchase.refunded", "supplier.advance_paid", "supplier.advance_allocated", "purchase_order.create", "purchase_order.opened", "purchase_order.updated", "purchase_order.cancelled", "purchase_order.received", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "asset.acquired", "budget.set", "vat.payment_recorded"] as const
 export type PurchasingEventType = (typeof PURCHASING_EVENT_TYPES)[number]
 
 const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string }> = {
@@ -28,6 +30,11 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
   "purchase.refunded": { prefix: "pref", suffix: "refunded" },
   "supplier.advance_paid": { prefix: "sadv", suffix: "paid" },
   "supplier.advance_allocated": { prefix: "sadva", suffix: "allocated" },
+  "purchase_order.create": { prefix: "po", suffix: "create" },
+  "purchase_order.opened": { prefix: "poo", suffix: "opened" },
+  "purchase_order.updated": { prefix: "pou", suffix: "updated" },
+  "purchase_order.cancelled": { prefix: "poc", suffix: "cancelled" },
+  "purchase_order.received": { prefix: "por", suffix: "received" },
   "bank.cleared": { prefix: "bnk", suffix: "cleared" },
   "department.upserted": { prefix: "dept", suffix: "upserted" },
   "bank_account.upserted": { prefix: "bacc", suffix: "upserted" },
@@ -43,11 +50,16 @@ const EVENT_PREFIX: Record<PurchasingEventType, { prefix: string; suffix: string
 export const CLEARABLE_TYPES = ["payment.captured", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "expense.recorded", "purchase.paid"]
 
 export type PurchaseLineInput = { sku: string; qty: string | number; price: string | number }
-export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; lines: PurchaseLineInput[]; advances?: { advance_event_id: string; amount: string | number }[] }
+export type InvoiceInput = { date: string; supplier_id: string; supplier_name?: string; bill_no: string; vat?: boolean; purchase_order_event_id?: string; lines: PurchaseLineInput[]; advances?: { advance_event_id: string; amount: string | number }[] }
 /** advances: supplier advances (finance.purchases.advance) applied to the bill once ERP posts it; 1 to 20, each advance once. */
 export type AdvanceUse = { advance_event_id: string; amount: string | number }
 export type AdvanceInput = { date: string; supplier_id: string; supplier_name?: string; amount: string | number; paid_from?: "bank" | "cash"; reference?: string }
 export type AllocationInput = { date: string; advance_event_id: string; purchase_event_id: string; amount: string | number }
+/** Purchase orders and goods receipts (ERP erp-procurement.md). `po_id` is the event id returned when the order was created. */
+export type PurchaseOrderInput = { date: string; required_by?: string; supplier_id: string; supplier_name?: string; lines: PurchaseLineInput[] }
+export type PurchaseOrderUpdateInput = { po_id: string; version?: number; date?: string; required_by?: string; supplier_id?: string; supplier_name?: string; lines?: PurchaseLineInput[] }
+export type PurchaseOrderRefInput = { po_id: string }
+export type PurchaseOrderReceiveInput = { po_id: string; received_at: string; lines: { sku: string; quantity: string | number }[] }
 export type PaymentInput = { date: string; purchase_event_id: string; amount: string | number; paid_from?: "bank" | "cash" }
 /** A field left out keeps what accounting already holds; null clears it. */
 export type SupplierInput = { supplier_id: string; name_en: string; name_ar?: string | null; vat_number?: string | null; commercial_registration?: string | null; email?: string | null; phone?: string | null; billing_address?: { line1: string; line2?: string; city: string; po_box?: string } | null }
@@ -66,6 +78,8 @@ export type RefundInput = { date: string; purchase_return_event_id: string; amou
 export type ClearInput = { date: string; items: string[] }
 type Ctx = { container: any; actor: { type: string; id: string }; tenantId: string | null; requestId: string; idempotencyKey?: string | null }
 
+const isProcurementKind = (t: string): t is PurchaseOrderEventType => t.startsWith("purchase_order.")
+
 export const eventIdFor = (type: PurchasingEventType, tenantId: string, actor: { type: string; id: string }, key: string) => {
   const h = crypto.createHash("sha256").update(`${tenantId}|${actor.type}:${actor.id}|${key}`, "utf8").digest("hex").slice(0, 24)
   return `${EVENT_PREFIX[type].prefix}_${h}:${EVENT_PREFIX[type].suffix}`
@@ -79,6 +93,15 @@ export function decimalOf(v: unknown, field: string): number {
   const s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : typeof v === "string" ? v.trim() : ""
   if (!/^\d{1,10}(\.\d{1,3})?$/.test(s)) throw unprocessable(`${field}: a positive decimal with at most 3 decimal places`)
   return Number(s)
+}
+
+/** The same value as an exact decimal string with 3 places ("2.500"): money and quantities of purchase orders go on the wire as strings, never as binary floats. */
+export function exact3(v: unknown, field: string, allowZero = false): string {
+  const n = allowZero ? decimalOfOrZero(v, field) : decimalOf(v, field)
+  const [i, f = ""] = (typeof v === "string" ? v.trim() : String(v)).split(".")
+  const out = `${i.replace(/^0+(?=\d)/, "")}.${f.padEnd(3, "0")}`
+  if (Number(out) !== n) throw unprocessable(`${field}: a positive decimal with at most 3 decimal places`)
+  return out
 }
 
 /** Like decimalOf, but zero is allowed (a salvage value). */
@@ -119,6 +142,7 @@ export function buildInvoiceEvent(eventId: string, i: InvoiceInput) {
   return check({
     type: "purchase.invoiced", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
     bill_no: i.bill_no, lines, vat: i.vat ?? true,
+    ...(i.purchase_order_event_id !== undefined ? { purchase_order_event_id: i.purchase_order_event_id } : {}),
     ...(i.advances !== undefined ? { advances: (Array.isArray(i.advances) ? i.advances : []).map((a, n) => ({ advance_event_id: String(a?.advance_event_id ?? ""), amount: decimalOf(a?.amount, `advances[${n}].amount`) })) } : {}),
   })
 }
@@ -155,6 +179,34 @@ export function buildAdvanceEvent(eventId: string, i: AdvanceInput) {
 
 export function buildAllocationEvent(eventId: string, i: AllocationInput) {
   return check({ type: "supplier.advance_allocated", event_id: eventId, date: i.date, advance_event_id: i.advance_event_id, purchase_event_id: i.purchase_event_id, amount: decimalOf(i.amount, "amount") })
+}
+
+const poLines = (lines: unknown) => (Array.isArray(lines) ? lines : []).map((l: any, n) => ({ sku: String(l?.sku ?? ""), qty: exact3(l?.qty, `lines[${n}].qty`), price: exact3(l?.price, `lines[${n}].price`, true) }))
+
+export function buildPurchaseOrderEvent(eventId: string, i: PurchaseOrderInput) {
+  return check({
+    type: "purchase_order.create", event_id: eventId, date: i.date, supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}),
+    ...(i.required_by ? { required_by: i.required_by } : {}), lines: poLines(i.lines),
+  })
+}
+
+/** `version` is the order's next update version (ERP ignores a version not above the stored one). */
+export function buildPurchaseOrderUpdateEvent(eventId: string, version: number, i: PurchaseOrderUpdateInput) {
+  return check({
+    type: "purchase_order.updated", event_id: eventId, po_id: i.po_id, version,
+    ...(i.date ? { date: i.date } : {}), ...(i.required_by ? { required_by: i.required_by } : {}),
+    ...(i.supplier_id ? { supplier_id: i.supplier_id, ...(i.supplier_name ? { supplier_name: i.supplier_name } : {}) } : i.supplier_name ? { supplier_name: i.supplier_name } : {}),
+    ...(i.lines !== undefined ? { lines: poLines(i.lines) } : {}),
+  }, false)
+}
+
+export function buildPurchaseOrderRefEvent(type: "purchase_order.opened" | "purchase_order.cancelled", eventId: string, i: PurchaseOrderRefInput) {
+  return check({ type, event_id: eventId, po_id: i.po_id }, false)
+}
+
+export function buildPurchaseOrderReceivedEvent(eventId: string, i: PurchaseOrderReceiveInput) {
+  const lines = (Array.isArray(i.lines) ? i.lines : []).map((l, n) => ({ sku: String(l?.sku ?? ""), quantity: exact3(l?.quantity, `lines[${n}].quantity`), received_at: i.received_at }))
+  return check({ type: "purchase_order.received", event_id: eventId, po_id: i.po_id, lines }, false)
 }
 
 export function buildClearEvent(eventId: string, i: ClearInput) {
@@ -246,6 +298,15 @@ export async function latestSupplierEvent(c: any, tenantId: string, supplierId: 
   return row ? { ...row, payload: typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload } : null
 }
 
+/** The newest live event of a purchase order of one kind (`purchase_order.updated` carries a version, `.opened` has none). */
+export async function latestOrderEvent(c: any, tenantId: string, poId: string, type: PurchaseOrderEventType, db: any = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)) {
+  const { rows } = await db.raw(
+    `select event_id, coalesce((payload->>'version')::int, 0) as version from foulad_erp_outbox where tenant_id = ? and type = ? and deleted_at is null and status <> 'failed_permanent'
+        and payload->>'po_id' = ? order by coalesce((payload->>'version')::int, 0) desc, created_at desc limit 1`, [tenantId, type, poId])
+  const row = rows[0] as { event_id: string; version: number } | undefined
+  return row ?? null
+}
+
 /** A return must name this business's own live bill; a refund this business's own live return. */
 async function ownEvent(c: any, tenantId: string, eventId: unknown, type: string, notFound: string, failed: string, what: string) {
   const row = typeof eventId === "string" ? await findByEventId(c, eventId) : null
@@ -272,8 +333,13 @@ async function checkClearable(c: any, tenantId: string, items: unknown, exceptEv
   if (failed.length) throw new FouladError("conflict", "Some items were refused by accounting (dead letter); fix or retry them before clearing", { reason: "item_failed", items: failed.slice(0, 20) })
   const cleared = await alreadyCleared(c, tenantId, ids, exceptEventId)
   if (cleared.length) throw alreadyClearedError(cleared)
+  const allocated = await alreadyAllocated(c.resolve(ContainerRegistrationKeys.PG_CONNECTION), tenantId, ids)
+  if (allocated.length) throw alreadyAllocatedError(allocated)
   return ids
 }
+
+/** An item held by a live bank allocation cannot also be cleared (bank allocation and bank.cleared exclude each other, under one lock). */
+const alreadyAllocatedError = (items: string[]) => new FouladError("conflict", "Some items are allocated to a bank statement line; reverse the allocation before clearing them", { reason: "already_allocated", items: items.slice(0, 20) })
 
 const alreadyClearedError = (items: string[]) => new FouladError("conflict", "Some items are already cleared by an earlier bank clearance", { reason: "already_cleared", items: items.slice(0, 20) })
 
@@ -328,18 +394,74 @@ export async function filedReturnEvent(c: any, tenantId: string, start: string, 
   return (rows[0]?.event_id as string | undefined) ?? null
 }
 
-type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[] }
+/** `poDeps`: the dependencies that are purchase-order events (an order's create and open): the ones that must be released before this row. */
+type Shaped = { type: PurchasingEventType; event: Record<string, unknown>; dependsOn: string[]; poDeps?: string[] }
+
+/** A cancelled order accepts nothing more (ERP would answer 422 and the row would be a permanent dead letter): refused here, 409. */
+async function refuseCancelled(ctx: Ctx, orderId: string) {
+  const cancelled = await latestOrderEvent(ctx.container, ctx.tenantId!, orderId, "purchase_order.cancelled")
+  if (cancelled) throw new FouladError("conflict", "This purchase order is cancelled", { reason: "purchase_order_cancelled", po_id: orderId, cancelled_by: cancelled.event_id })
+}
+
+/** A procurement row is a purchase_order.* event, or a supplier bill that names an order (it waits for the order's open). */
+const isProcurementRow = (kind: string, event: Record<string, unknown>) => isProcurementKind(kind) || (kind === "purchase.invoiced" && !!event.purchase_order_event_id)
+
+/**
+ * With SEDRA_ERP_PROCUREMENT on, a new procurement row may only wait for rows that can still be delivered. A dependency that is held
+ * (an older create or open nobody released yet) or dead-lettered would leave the new row pending for ever (delivery waits for every
+ * dependency to be applied), so it is refused: 409 purchase_order_dependency_held. While the flag is off the new row is held itself
+ * and is released with its dependencies, in order, by accounting.release_held.
+ */
+async function requireDeliverableDeps(ctx: Ctx, ids: string[]) {
+  for (const id of ids) {
+    const dep = await findByEventId(ctx.container, id)
+    if (!dep || dep.tenant_id !== ctx.tenantId) throw new FouladError("not_found", "A purchase order record this one waits for is missing", { reason: "purchase_order_not_found", event_id: id })
+    if (dep.status === "held") throw new FouladError("conflict", "A purchase order record this one waits for is still held: release it first (accounting.release_held), then record this again", { reason: "purchase_order_dependency_held", event_id: id, held_reason: dep.last_error_reason ?? null })
+    if (!["pending", "sent", "applied"].includes(dep.status)) throw new FouladError("conflict", "A purchase order record this one waits for was refused or skipped", { reason: "purchase_order_failed", event_id: id })
+  }
+}
 
 async function shape(ctx: Ctx, kind: PurchasingEventType, input: any, eventId: string): Promise<Shaped> {
   if (kind === "purchase.invoiced") {
     const ev: any = buildInvoiceEvent(eventId, input)
     const dep: string[] = []
+    const poDeps: string[] = []
+    if (ev.purchase_order_event_id) {
+      const order = await ownEvent(ctx.container, ctx.tenantId!, String(ev.purchase_order_event_id), "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
+      // ERP needs the order submitted before it is billed against: wait for the latest open, and never for a cancelled order.
+      await refuseCancelled(ctx, order.event_id)
+      const opened = await latestOrderEvent(ctx.container, ctx.tenantId!, order.event_id, "purchase_order.opened")
+      if (!opened) throw new FouladError("conflict", "Open the purchase order before billing against it", { reason: "purchase_order_not_open", po_id: order.event_id })
+      dep.push(order.event_id, opened.event_id)
+      poDeps.push(order.event_id, opened.event_id)
+    }
     for (const a of ev.advances ?? []) {
       const adv = await ownEvent(ctx.container, ctx.tenantId!, a.advance_event_id, "supplier.advance_paid", "advance_not_found", "advance_failed", "supplier advance")
       if (adv.payload?.supplier_id && adv.payload.supplier_id !== ev.supplier_id) throw advanceMismatch(adv.event_id, eventId)
       dep.push(adv.event_id)
     }
-    return { type: kind, event: ev, dependsOn: dep }
+    return { type: kind, event: ev, dependsOn: dep, poDeps }
+  }
+  if (kind === "purchase_order.create") return { type: kind, event: buildPurchaseOrderEvent(eventId, input), dependsOn: [] }
+  if (kind === "purchase_order.updated") {
+    const order = await ownEvent(ctx.container, ctx.tenantId!, input.po_id, "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
+    await refuseCancelled(ctx, order.event_id)
+    const last = await latestOrderEvent(ctx.container, ctx.tenantId!, order.event_id, "purchase_order.updated")
+    const dep = [order.event_id, ...(last ? [last.event_id] : [])]
+    return { type: kind, event: buildPurchaseOrderUpdateEvent(eventId, (last?.version ?? 0) + 1, input), dependsOn: dep, poDeps: dep }
+  }
+  if (kind === "purchase_order.opened" || kind === "purchase_order.cancelled" || kind === "purchase_order.received") {
+    const order = await ownEvent(ctx.container, ctx.tenantId!, input.po_id, "purchase_order.create", "purchase_order_not_found", "purchase_order_failed", "purchase order")
+    await refuseCancelled(ctx, order.event_id)
+    const dep = [order.event_id]
+    // An order is opened before goods are received against it, and a receipt waits for the open (ERP refuses a receipt for a draft).
+    if (kind === "purchase_order.received") {
+      const opened = await latestOrderEvent(ctx.container, ctx.tenantId!, order.event_id, "purchase_order.opened")
+      if (!opened) throw new FouladError("conflict", "Open the purchase order before receiving goods against it", { reason: "purchase_order_not_open", po_id: order.event_id })
+      dep.push(opened.event_id)
+    }
+    const ev = kind === "purchase_order.received" ? buildPurchaseOrderReceivedEvent(eventId, input) : buildPurchaseOrderRefEvent(kind, eventId, input)
+    return { type: kind, event: ev, dependsOn: dep, poDeps: dep }
   }
   if (kind === "supplier.advance_paid") return { type: kind, event: buildAdvanceEvent(eventId, input), dependsOn: [] }
   if (kind === "supplier.advance_allocated") {
@@ -420,11 +542,12 @@ export async function previewPurchasing(ctx: Ctx, kind: PurchasingEventType, inp
   await requireActiveErp(ctx.container, ctx.tenantId!, env)
   const previewId = eventIdFor(kind, ctx.tenantId!, ctx.actor, ctx.idempotencyKey ?? "preview")
   const s = await shape(ctx, kind, input, previewId)
+  if (procurementEnabled(env) && isProcurementRow(kind, s.event)) await requireDeliverableDeps(ctx, s.poDeps ?? [])
   if (kind === "purchase.invoiced") {
     const dup = await duplicateBillOf(ctx.container, ctx.tenantId!, String(s.event.supplier_id), String(s.event.bill_no), previewId)
     if (dup) throw duplicateBill(dup)
   }
-  return { would_enqueue: { type: s.type, event: { ...s.event, event_id: undefined }, waits_for: s.dependsOn }, beta: true }
+  return { would_enqueue: { type: s.type, event: { ...s.event, event_id: undefined }, waits_for: s.dependsOn, ...(isProcurementRow(kind, s.event) && !procurementEnabled(env) ? { held: HELD_PROCUREMENT_UNCONFIRMED } : {}) }, beta: true }
 }
 
 /** Validates, then enqueues exactly one event. Nothing is enqueued when the business is not active or the input is refused. */
@@ -436,8 +559,17 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   // The event id comes from the idempotency key; the hash of the request lets a reused key with different content be told apart from a replay.
   const requestHash = crypto.createHash("sha256").update(stableJson({ kind, input }), "utf8").digest("hex")
   let s = await shape(ctx, kind, input, eventId)
-  const enqueue = () => enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn, meta: { request_hash: requestHash } }, env)
-  let r: Awaited<ReturnType<typeof enqueue>>
+  // Procurement is held (stored, never delivered) until ERP confirms the wire on issue 39 and SEDRA_ERP_PROCUREMENT is turned on.
+  // A supplier bill that names an order is part of the same chain: held with the order, released with it. The payload is built once here
+  // and never rewritten (a replay of the key returns the stored row; releasing only changes status, never the payload).
+  const enqueue = async () => {
+    const procurement = isProcurementRow(kind, s.event)
+    const enabled = procurementEnabled(env)
+    if (procurement && enabled && !(await findByEventId(ctx.container, eventId))) await requireDeliverableDeps(ctx, s.poDeps ?? [])
+    const hold = procurement && !enabled ? { hold: HELD_PROCUREMENT_UNCONFIRMED } : {}
+    return enqueueErpEvent(ctx.container, { tenantId, type: kind as any, eventId, sourceId: eventId, event: s.event, actor: actorOf(ctx), dependsOn: s.dependsOn, meta: { request_hash: requestHash, ...(procurement ? { procurement: { kind } } : {}) }, ...hold }, env)
+  }
+  let r: Awaited<ReturnType<typeof enqueueErpEvent>>
   if (kind === "purchase.invoiced") {
     // One bill per supplier and bill number: the check and the enqueue run under a transaction-scoped advisory lock, so two
     // requests with different keys cannot both pass. The same key (same event id) is a replay and never a duplicate.
@@ -453,11 +585,21 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
   } else if (kind === "bank.cleared") {
     // Two clearances with different keys cannot both take the same item: the re-check and the enqueue run under a per-business lock.
     r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
-      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:bank-clear:${tenantId}`])
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [bankItemsLockKey(tenantId)])
       if (!(await findByEventId(ctx.container, eventId))) {
         const dup = await alreadyCleared(ctx.container, tenantId, s.dependsOn, eventId, trx)
         if (dup.length) throw alreadyClearedError(dup)
+        const taken = await alreadyAllocated(trx, tenantId, s.dependsOn)
+        if (taken.length) throw alreadyAllocatedError(taken)
       }
+      return enqueue()
+    })
+  } else if (kind === "purchase_order.updated" || kind === "purchase_order.received" || kind === "purchase_order.opened" || kind === "purchase_order.cancelled") {
+    // Updates take the next version and every follow-up reads the order's current events under one per-order lock, so two requests with different keys cannot interleave.
+    const po = String(input.po_id)
+    r = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:purchase-order:${tenantId}:${po}`])
+      if (!(await findByEventId(ctx.container, eventId))) s = await shape(ctx, kind, input, eventId)
       return enqueue()
     })
   } else if (kind === "supplier.upserted") {
@@ -479,6 +621,8 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       return enqueue()
     })
   } else r = await enqueue()
+  // The same key (same event id) with different content: the stored row is never rewritten (enqueue refuses a held, sent or applied row whose event differs).
+  if (r.status === "refused") throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: r.reason })
   if (r.status === "exists" && r.row.meta?.request_hash && r.row.meta.request_hash !== requestHash) {
     throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
@@ -497,6 +641,10 @@ function summaryOf(row: any) {
   if (row.type === "supplier.upserted") return { supplier_id: p.supplier_id ?? null, version: p.version ?? null, name_en: p.name_en ?? null }
   if (row.type === "purchase.returned") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0, reason: p.reason ?? null }
   if (row.type === "purchase.refunded") return { date: p.date ?? null, purchase_return_event_id: p.purchase_return_event_id ?? null, amount: moneyStr(p.amount), paid_to: p.paid_to ?? null }
+  if (row.type === "purchase_order.create") return { date: p.date ?? null, required_by: p.required_by ?? null, supplier_id: p.supplier_id ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
+  if (row.type === "purchase_order.updated") return { po_id: p.po_id ?? null, version: p.version ?? null, lines: Array.isArray(p.lines) ? p.lines.length : null }
+  if (row.type === "purchase_order.opened" || row.type === "purchase_order.cancelled") return { po_id: p.po_id ?? null }
+  if (row.type === "purchase_order.received") return { po_id: p.po_id ?? null, received_at: p.lines?.[0]?.received_at ?? null, lines: Array.isArray(p.lines) ? p.lines.length : 0 }
   if (row.type === "supplier.advance_paid") return { date: p.date ?? null, supplier_id: p.supplier_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
   if (row.type === "supplier.advance_allocated") return { date: p.date ?? null, advance_event_id: p.advance_event_id ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount) }
   if (row.type === "purchase.paid") return { date: p.date ?? null, purchase_event_id: p.purchase_event_id ?? null, amount: moneyStr(p.amount), paid_from: p.paid_from ?? null }
@@ -576,13 +724,16 @@ export function decodeClearableCursor(cursor: string): { at: string; id: string 
 const partyOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 140) : null)
 
 /** One item for the app: amount as a decimal string (the ERP ledger is BHD), accounting state, cleared flags and why it cannot be cleared. */
-export function shapeClearable(row: any) {
+export function shapeClearable(row: any, allocatedMilli = 0) {
   const p = row.payload ?? {}
   const state = stateOf(row)
   const cleared = !!row.cleared_by_event_id
-  const reason = cleared ? "already_cleared" : state === "failed" ? "item_failed" : null
+  const reason = cleared ? "already_cleared" : state === "failed" ? "item_failed" : allocatedMilli > 0 ? "allocated" : null
+  const total = allocMilliOfStored(p.amount)
   return {
     event_id: row.event_id, type: row.type, amount: moneyStr(p.amount), currency: "BHD", date: typeof p.date === "string" ? p.date : null,
+    // What bank allocation holds of this item and what is left to allocate (the lesser-of amount rule needs the item's remaining).
+    allocated: allocMoneyOf(Math.min(allocatedMilli, Math.max(total, 0))), remaining: allocMoneyOf(Math.max(total - allocatedMilli, 0)),
     party: partyOf(p.customer_name) ?? partyOf(p.supplier_name) ?? partyOf(row.supplier), state,
     cleared, cleared_on: cleared ? row.cleared_on ?? null : null, cleared_by_event_id: cleared ? row.cleared_by_event_id : null,
     clearable: !reason, reason,
@@ -622,7 +773,8 @@ export async function listClearableItems(c: any, tenantId: string, i: ClearableI
       order by o.created_at desc, o.id desc limit ?`, params)
   const page = rows.slice(0, limit)
   const last = page[page.length - 1]
-  const items = page.map(shapeClearable)
+  const held = await allocatedByItem(db, tenantId)
+  const items = page.map((r: any) => shapeClearable(r, held.get(r.event_id) ?? 0))
   return { available: true, beta: true, count: items.length, items, next_cursor: rows.length > limit && last ? encodeClearableCursor(last.created_at_txt, last.id) : null }
 }
 

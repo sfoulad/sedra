@@ -283,7 +283,7 @@ medusaIntegrationTestRunner({
         expect(all.data.items.map((i: any) => i.event_id)).toEqual([pay.data.event_id, "dep_it_clr_2:received", "pay_it_clr_1:captured"])
         expect(all.data.items[0]).toEqual({
           event_id: pay.data.event_id, type: "purchase.paid", amount: "1.250", currency: "BHD", date: "2026-12-06", party: "Gulf Supplies WLL", state: "pending",
-          cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null,
+          cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null, allocated: "0.000", remaining: "1.250",
         })
         expect(all.data.items[1]).toMatchObject({ party: "Aisha Ali", amount: "3.000" })
         expect(all.data.items[2]).toMatchObject({ party: null, amount: "12.500", currency: "BHD" })
@@ -435,6 +435,27 @@ medusaIntegrationTestRunner({
         const okRoute = await api.post("/sedra/app/businesses/pur-a/finance/purchasing/suppliers", { supplier_id: "sup_route", name_en: "Route Co" }, H(tok, { "idempotency-key": "it-pur-route-0001" }))
         expect(okRoute.status).toBe(200)
         expect(okRoute.data).toMatchObject({ type: "supplier.upserted", state: "pending" })
+      })
+
+      it("purchase orders: held until procurement is confirmed, chained to the order, receipts need an open, bills may name the order; viewers and unbound businesses are refused", async () => {
+        const po: any = await A("finance.purchase_orders.create", { date: "2026-12-05", required_by: "2026-12-20", supplier_id: "sup_po", supplier_name: "PO Co", lines: [{ sku: "SKU-1", qty: "6", price: "2.500" }] })
+        expect(po.ok).toBe(true)
+        expect(po.data).toMatchObject({ type: "purchase_order.create", state: "pending", retry_reason: "erp_procurement_unconfirmed", supplier_id: "sup_po", lines: 1 })
+        expect((await rows({ event_id: po.data.event_id }))[0]).toMatchObject({ status: "held", last_error_reason: "erp_procurement_unconfirmed" })
+        const noOpen: any = await A("finance.purchase_orders.receive", { po_id: po.data.event_id, received_at: "2026-12-08", lines: [{ sku: "SKU-1", quantity: "2" }] })
+        expect(noOpen.error).toMatchObject({ code: "conflict", details: { reason: "purchase_order_not_open" } })
+        const open: any = await A("finance.purchase_orders.open", { po_id: po.data.event_id })
+        expect(open.data.waits_for).toEqual([po.data.event_id])
+        const rcv: any = await A("finance.purchase_orders.receive", { po_id: po.data.event_id, received_at: "2026-12-08", lines: [{ sku: "SKU-1", quantity: "2.500" }] })
+        expect([...rcv.data.waits_for].sort()).toEqual([po.data.event_id, open.data.event_id].sort())
+        const billed: any = await A("finance.purchases.invoice", bill({ bill_no: "PO-B1", supplier_id: "sup_po", date: "2026-12-09", purchase_order_event_id: po.data.event_id }))
+        expect([...billed.data.waits_for].sort()).toEqual([po.data.event_id, open.data.event_id].sort())
+        expect((await rows({ event_id: billed.data.event_id }))[0].payload.purchase_order_event_id).toBe(po.data.event_id)
+        const foreign: any = await run(ownerB(), "finance.purchase_orders.open", { po_id: po.data.event_id }, { tenant: "pur-b" })
+        expect(foreign.error).toMatchObject({ details: { reason: "purchase_order_not_found" } })
+        const input = { date: "2026-12-05", supplier_id: "sup_po", lines: [{ sku: "SKU-1", qty: "1", price: "1" }] }
+        expect(((await run(viewer(), "finance.purchase_orders.create", input, { tenant: "pur-a" })) as any).error.code).toMatch(/forbidden/)
+        expect(((await run(ownerReal(), "finance.purchase_orders.create", input, { tenant: "pur-real" })) as any).error).toMatchObject({ code: "conflict", details: { reason: "erp_not_active" } })
       })
 
       it("supplier advances: an advance, its allocation to a bill and advances on a bill wait for what they name; foreign, failed and other-supplier ones are refused", async () => {

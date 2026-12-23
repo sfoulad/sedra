@@ -10,6 +10,9 @@ import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
 import { revalidateForRelease, type RevalidateVerdict } from "./release-revalidate"
+import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold } from "./credit-note-hold"
+import { creditNoteReleaseGuard } from "./credit-note-hold"
+import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
 /**
@@ -24,8 +27,17 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, 
  *  (b) the erp_sync gate is on and the business is eligible (no gate is ever changed here);
  *  (c) the emitter flag of the row's family is on: SEDRA_ERP_STANDALONE_REFUND for a standalone refund hold (payment.refunded under
  *      erp_not_deployed), SEDRA_ERP_INVENTORY_EMITTER for inventory rows. A flag that is off keeps its rows held;
+ *      Booking rows (erp_booking_unconfirmed) are not releasable at all: the reason is outside the catalogue until booking readiness has its own gate.
+ *      Held purchase orders (erp_procurement_unconfirmed: the five purchase_order.* types and a supplier bill that names an order) need
+ *      SEDRA_ERP_PROCUREMENT on as well, a meta.procurement marker, and every one of their dependencies to be released in the same call
+ *      or already pending, sent or applied (a missing, dead-lettered or skipped dependency refuses the row), so the chain
+ *      create, open, update, receive, linked bill is released in dependency order, all or none, and a pending row never waits for a held one;
  *  (d) meta.releasable is not false (inventory rows need it to be true); there is no fallback to meta.held_reason and no rebuild;
  *  (e) the STORED payload still passes erpContractViolation and carries the row's event id and type;
+ *  (e2) a credit-note hold (erp_credit_note_open) is eligible only by LIVE state: a related payment.refunded of the same order and tenant was applied after
+ *      the hold opened and none is still waiting or dead-lettered (credit-note-hold.ts); the stored meta flag is display only. In the handler this is judged
+ *      under the order's credit lock on the release transaction, the related refund rows stay locked FOR SHARE until commit, and it is judged again
+ *      with the final re-check before the writes;
  *  (f) none of its `depends_on` rows is still held (a dependency released in the same call counts as released), and an
  *      inventory.reversed row waits for its original;
  *  (g) REVALIDATION (release-revalidate.ts) of every row that passed (a)-(f), in release order, from LIVE reads: the order and the invoice
@@ -104,10 +116,10 @@ const depsOf = (row: any): string[] => (Array.isArray(row?.depends_on) ? row.dep
 
 const canon = (v: any): any => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v)
 const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(canon(v))).digest("hex")
-/** The digest binds the released rows (stored event) AND the revalidation outcome each was judged on (verdict, stored amount, outstanding credit). */
+/** A credit-note hold also binds the live assessment (the related refunds that resolved it). The digest binds the released rows (stored event) AND the revalidation outcome each was judged on (verdict, stored amount, outstanding credit). */
 const digestOf = (tenantId: string, rows: any[], verdicts: Revalidation[] = []) => {
   const by = new Map(verdicts.map((v) => [v.event_id, v]))
-  return sha({ tenant: tenantId, items: rows.map((r) => { const v = by.get(r.event_id); return [r.event_id, r.type, r.status, r.last_error_reason ?? null, sha(r.payload ?? null), v ? [v.ok, v.reason ?? null, v.detail, v.stored ?? null, v.outstanding ?? null] : null] }) })
+  return sha({ tenant: tenantId, items: rows.map((r) => { const v = by.get(r.event_id); return [r.event_id, r.type, r.status, r.last_error_reason ?? null, sha(r.payload ?? null), v ? [v.ok, v.reason ?? null, v.detail, v.stored ?? null, v.outstanding ?? null] : null, ...(r.__resolved_by ? [r.__resolved_by] : [])] }) })
 }
 
 const refuse = (code: "forbidden" | "conflict" | "invalid_input", reason: string, message: string, extra: Record<string, unknown> = {}) => new FouladError(code, message, { reason, ...extra })
@@ -149,6 +161,13 @@ function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): 
     // then); until then it stays held with this reason, whatever the allowlist says. The stored event must carry both fields.
     if (!CANCEL_AMOUNT_WIRE_CONFIRMED) return { detail: "cancel_amount_wire_unconfirmed", kind: "releasable" }
     if (row.payload?.credit_amount === undefined || row.payload?.tax_lines === undefined) return { detail: "not_an_amount_cancel", kind: "releasable" }
+  } else if (reason === HELD_CREDIT_NOTE_OPEN) {
+    // The event is the one ERP refused (kept as built); the live related-refund check runs in planRelease, where the database is available.
+    if (row.type !== "order.cancelled" || !row.meta?.erp_hold || row.meta.erp_hold.original_event_id !== row.event_id) return { detail: "not_releasable", kind: "releasable" }
+  } else if (reason === HELD_PROCUREMENT_UNCONFIRMED) {
+    if (!procurementEnabled(env)) return { detail: "procurement_flag_off", kind: "releasable" }
+    if (!row.meta?.procurement || typeof row.meta.procurement !== "object") return { detail: "not_a_procurement_row", kind: "releasable" }
+    if (row.type === "purchase.invoiced" && !row.payload?.purchase_order_event_id) return { detail: "not_a_linked_bill", kind: "releasable" }
   } else if (reason === HELD_NOT_DEPLOYED) return { detail: "type_not_allowlisted", kind: "allowlist" }
   return null
 }
@@ -157,7 +176,11 @@ const byAge = (a: any, b: any) => (new Date(a.created_at).getTime() - new Date(b
 
 type Plan = { ordered: any[]; digest: string; blocked: ReleaseHeldResult["blocked"]; by_reason: ReleaseHeldResult["by_reason"]; revalidation: Revalidation[] }
 
-/** Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler. */
+/**
+ * Read-only: which rows would be released, in dependency order. Used by the preview, by the verification and under lock by the handler.
+ * The bound rows are locked FOR UPDATE by the handler before this runs; dependency and original rows are read through the module
+ * service, outside that transaction, so they are only as fresh as the read. That is safe because a dependency can only move out of
+ * `held` by this same capability (approval-gated, one at a time) and the digest covers every released row. */
 async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv, limit: number, trx?: any): Promise<Plan> {
   const tenantId = input.tenantId
   const by_reason: Plan["by_reason"] = {}
@@ -214,6 +237,18 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     passing.push(row)
   }
 
+  // (e2) a credit-note hold is released only while the live state still says its related refund was applied and nothing related waits (in the handler:
+  // read on `trx` under the order lock, refund rows locked, and judged again immediately before the writes).
+  const afterAssessment: any[] = []
+  for (const row of passing) {
+    if (holdReasonOf(row) !== HELD_CREDIT_NOTE_OPEN) { afterAssessment.push(row); continue }
+    const a = await assessCreditNoteHold(c, row, { trx })
+    if (!a.eligible) { counts(HELD_CREDIT_NOTE_OPEN).blocked_dependency++; block(row, HELD_CREDIT_NOTE_OPEN, `credit_note:${a.detail}`); continue }
+    afterAssessment.push(Object.assign(row, { __resolved_by: a.resolved_by }))
+  }
+  passing.length = 0
+  passing.push(...afterAssessment)
+
   // (f) dependencies: a row waits while any dependency is still held. A dependency released in this call counts as released.
   const heldDeps = new Set<string>()
   const need = [...new Set(passing.flatMap(depsOf))]
@@ -230,6 +265,15 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     origState.set(o, !orow || orow.tenant_id !== tenantId || !isInventoryRow(orow) || orow.meta?.releasable !== true ? "bad"
       : ["pending", "applied"].includes(orow.status) ? "ok" : orow.status === "held" && orow.last_error_reason === HELD_NOT_DEPLOYED ? "held" : "bad")
   }
+  // Procurement rows: a dependency that is neither held (and then released in this call) nor deliverable would strand the row.
+  const unusableDep = new Set<string>()
+  const procRows = passing.filter((r) => holdReasonOf(r) === HELD_PROCUREMENT_UNCONFIRMED)
+  if (procRows.length) {
+    const ids = [...new Set(procRows.flatMap(depsOf))]
+    const found: any[] = ids.length ? await svc(c).listErpOutboxEvents({ tenant_id: tenantId, event_id: ids }, { take: ids.length + 1 }) : []
+    const byId = new Map<string, any>(found.filter((d) => d.tenant_id === tenantId).map((d) => [d.event_id, d]))
+    for (const r of procRows) if (depsOf(r).some((d) => !["held", "pending", "sent", "applied"].includes(byId.get(d)?.status))) unusableDep.add(r.event_id)
+  }
   const releasing = new Map<string, any>()
   const originalOk = (row: any) => { const o = originalOf(row); if (!o) return true; const st = origState.get(o); return st === "ok" || (st === "held" && releasing.has(o)) }
   let progress = true
@@ -237,7 +281,7 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     progress = false
     for (const row of passing) {
       if (releasing.has(row.event_id)) continue
-      if (depsOf(row).some((d) => heldDeps.has(d) && !releasing.has(d)) || !originalOk(row)) continue
+      if (unusableDep.has(row.event_id) || depsOf(row).some((d) => heldDeps.has(d) && !releasing.has(d)) || !originalOk(row)) continue
       releasing.set(row.event_id, row)
       progress = true
     }
@@ -246,7 +290,7 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     if (releasing.has(row.event_id)) continue
     const reason = holdReasonOf(row)!
     counts(reason).blocked_dependency++
-    block(row, reason, originalOf(row) && !originalOk(row) ? "original_not_released" : "dependency_held")
+    block(row, reason, unusableDep.has(row.event_id) ? "dependency_unusable" : originalOf(row) && !originalOk(row) ? "original_not_released" : "dependency_held")
   }
   // (g) revalidate every row that would be released, in release order, from live reads (inside the handler's transaction when `trx` is given).
   // A row's prior credits are every stored credit except itself and the held credits created after it (priorCredits): the first of two held
@@ -313,15 +357,31 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
       await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
       const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads (revalidation, priorCredits) run in this transaction, inside the order lock and under the row locks
       verify(p)
+      // Re-check the decisive facts (credit-note hold assessment, order, invoice, outstanding credit, filed period) of every row immediately before the writes, on the same
+      // transaction and still under the order lock. Writers that take the lock are already serialised; this narrows the window for one that does
+      // not (Medusa's own admin routes): a changed verdict voids the release (nothing is written, nothing is modified).
+      for (const row of p.ordered) {
+        if (holdReasonOf(row) === HELD_CREDIT_NOTE_OPEN) {
+          const a = await assessCreditNoteHold(c, row, { trx })
+          if (!a.eligible || !sameIds(a.resolved_by, row.__resolved_by)) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: `credit_note:${a.detail}` })
+        }
+        const was = p.revalidation.find((v) => v.event_id === row.event_id)
+        const now = await revalidateForRelease(c, input.tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id } })
+        if (!now.ok || now.detail !== was?.detail || now.stored !== was?.stored || now.outstanding !== was?.outstanding) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: now.detail })
+      }
       const done: string[] = []
       for (const row of p.ordered) {
         const reason = holdReasonOf(row)!
-        const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest } }
+        const meta = { ...(row.meta ?? {}), release_blocked: null, released: { from: reason, from_status: "held", at, by: input.by ?? null, digest: p.digest }, ...(reason === HELD_CREDIT_NOTE_OPEN && row.meta?.erp_hold ? { erp_hold: { ...row.meta.erp_hold, eligible: false, released_at: at, released_by: input.by ?? null } } : {}) }
+        // A refund's stored settle delay is never shortened by a release. A credit-note-open hold has no such delay: its stored time is only the
+        // delivery backoff that led to the hold, and an approved release is due now.
+        const laterOf = reason === HELD_CREDIT_NOTE_OPEN ? "greatest(?::timestamptz, ?::timestamptz)" : "greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz)"
+        const guard = reason === HELD_CREDIT_NOTE_OPEN ? creditNoteReleaseGuard(row) : { sql: "", params: [] }   // the assessment again, in the writing statement
         // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
         const { rows: out } = await trx.raw(
-          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ?, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-          [input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+          `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ${laterOf}, last_error_reason = null, meta = ?::jsonb, updated_at = now()
+            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null${guard.sql} returning event_id`,
+          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload), ...guard.params])
         if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
         done.push(row.event_id)
       }
