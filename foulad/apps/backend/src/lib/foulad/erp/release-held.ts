@@ -34,7 +34,9 @@ import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, 
  *  (d) meta.releasable is not false (inventory rows need it to be true); there is no fallback to meta.held_reason and no rebuild;
  *  (e) the STORED payload still passes erpContractViolation and carries the row's event id and type;
  *  (e2) a credit-note hold (erp_credit_note_open) is eligible only by LIVE state: a related payment.refunded of the same order and tenant was applied after
- *      the hold opened and none is still waiting or dead-lettered (credit-note-hold.ts); the stored meta flag is display only;
+ *      the hold opened and none is still waiting or dead-lettered (credit-note-hold.ts); the stored meta flag is display only. In the handler this is judged
+ *      under the order's credit lock on the release transaction, the related refund rows stay locked FOR SHARE until commit, and it is judged again
+ *      with the final re-check before the writes;
  *  (f) none of its `depends_on` rows is still held (a dependency released in the same call counts as released), and an
  *      inventory.reversed row waits for its original;
  *  (g) REVALIDATION (release-revalidate.ts) of every row that passed (a)-(f), in release order, from LIVE reads: the order and the invoice
@@ -234,11 +236,12 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
     passing.push(row)
   }
 
-  // (e2) a credit-note hold is released only while the live state still says its related refund was applied and nothing related waits (checked again under the lock).
+  // (e2) a credit-note hold is released only while the live state still says its related refund was applied and nothing related waits (in the handler:
+  // read on `trx` under the order lock, refund rows locked, and judged again immediately before the writes).
   const afterAssessment: any[] = []
   for (const row of passing) {
     if (holdReasonOf(row) !== HELD_CREDIT_NOTE_OPEN) { afterAssessment.push(row); continue }
-    const a = await assessCreditNoteHold(c, row)
+    const a = await assessCreditNoteHold(c, row, { trx })
     if (!a.eligible) { counts(HELD_CREDIT_NOTE_OPEN).blocked_dependency++; block(row, HELD_CREDIT_NOTE_OPEN, `credit_note:${a.detail}`); continue }
     afterAssessment.push(Object.assign(row, { __resolved_by: a.resolved_by }))
   }
@@ -353,10 +356,14 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
       await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
       const p = await planRelease(c, base, allow, env, limit, trx)   // the credit and period reads (revalidation, priorCredits) run in this transaction, inside the order lock and under the row locks
       verify(p)
-      // Re-check the decisive facts (order, invoice, outstanding credit, filed period) of every row immediately before the writes, on the same
+      // Re-check the decisive facts (credit-note hold assessment, order, invoice, outstanding credit, filed period) of every row immediately before the writes, on the same
       // transaction and still under the order lock. Writers that take the lock are already serialised; this narrows the window for one that does
       // not (Medusa's own admin routes): a changed verdict voids the release (nothing is written, nothing is modified).
       for (const row of p.ordered) {
+        if (holdReasonOf(row) === HELD_CREDIT_NOTE_OPEN) {
+          const a = await assessCreditNoteHold(c, row, { trx })
+          if (!a.eligible || !sameIds(a.resolved_by, row.__resolved_by)) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: `credit_note:${a.detail}` })
+        }
         const was = p.revalidation.find((v) => v.event_id === row.event_id)
         const now = await revalidateForRelease(c, input.tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id } })
         if (!now.ok || now.detail !== was?.detail || now.stored !== was?.stored || now.outstanding !== was?.outstanding) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: now.detail })
