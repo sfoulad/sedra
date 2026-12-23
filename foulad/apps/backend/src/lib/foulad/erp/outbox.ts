@@ -267,10 +267,10 @@ export function heldCancelAmountViolation(ev: Record<string, unknown>): string |
 const NEVER_LATE = new Set(["supplier.upserted", "customer.upserted", "product.upserted", "profile.updated", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "cost_center.upserted", "budget.set"])
 
 /** The live `vat.period_closed` period that contains the event's posting date, or null. Tenant-scoped. */
-export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>) {
+export async function filedPeriodOf(c: any, tenantId: string, type: string, event: Record<string, unknown>, db?: any) {
   const date = typeof event.date === "string" ? event.date.slice(0, 10) : ""
   if (NEVER_LATE.has(type) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
-  const { rows } = await pg(c).raw(
+  const { rows } = await (db ?? pg(c)).raw(
     `select payload->>'period_start' as period_start, payload->>'period_end' as period_end from foulad_erp_outbox
       where tenant_id = ? and type = 'vat.period_closed' and deleted_at is null and status <> 'failed_permanent'
         and payload->>'period_start' <= ? and payload->>'period_end' >= ? limit 1`, [tenantId, date, date])
