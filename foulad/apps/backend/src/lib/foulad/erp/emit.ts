@@ -10,7 +10,7 @@ import type { RefundBasisInput } from "./events"
 import { HELD_NOT_DEPLOYED, creditWithinInvoice, standaloneRefundEnabled } from "./external-refund-event"
 import { HELD_INVOICE_AMENDED, isRefundHoldReason } from "./refund-basis"
 import { notAReversalRefund, plainRefundExceedsInvoice, recordedInvoiceOf, refundContextOf } from "./refund-ledger"
-import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
+import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, HELD_CANCEL_UNPLACED, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
@@ -260,6 +260,8 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   return withOrderCreditLock(c, g.tenantId, order.id, async () => {
     const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
     if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult   // already fully credited: nothing left to credit
+    // An earlier standalone refund has no tax split (untaxed invoice): the remainder cannot be placed exactly, so no event is built and the cancellation is HELD for a person, never sent as a full credit note on top of it.
+    if (correction.kind === "unplaced") return enqueueBuilt(c, g, { ok: false, reason: "invalid_input" }, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], heldRow: HELD_CANCEL_UNPLACED, fallbackEventId: cancelledEventId(order.id) })
     const partial = correction.kind === "partial" ? correction : undefined
     const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
     return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })

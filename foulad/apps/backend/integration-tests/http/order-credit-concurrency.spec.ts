@@ -73,14 +73,14 @@ medusaIntegrationTestRunner({
       /** What the ERP would credit against the invoice: standalone refund credit notes, plus a full cancellation credit note. */
       const credited = (rs: any[], invoice: number) =>
         rs.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref).reduce((s, r) => s + dec(r.payload.amount), 0)
-        + rs.filter((r) => r.type === "order.cancelled" && live(r)).reduce((s, r) => s + (r.payload?.credit_amount !== undefined ? dec(r.payload.credit_amount) : invoice), 0)   // #389: an amount-aware cancellation credits only its credit_amount
+        + rs.filter((r) => r.type === "order.cancelled" && live(r) && !r.payload?.held).reduce((s, r) => s + (r.payload?.credit_amount !== undefined ? dec(r.payload.credit_amount) : invoice), 0)   // #389: an amount-aware cancellation credits only its credit_amount
       const md5s = (rs: any[]) => Object.fromEntries(rs.map((r) => [r.event_id, r.md5]))
       const INVOICE_VAT = 1000
       const taxOf = (r: any) => (r.payload?.tax_lines ?? []).reduce((s: number, l: any) => s + dec(l.tax_amount), 0)
       /** MONEY the stored events say went back to customers: every payment.refunded that carries an amount and is not dead-lettered or skipped (a held refund that kept its event counts, a refund held for exceeding the invoice kept none). */
       const moneyBack = (rs: any[]) => rs.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.amount !== undefined).reduce((s, r) => s + dec(r.payload.amount), 0)
       /** VAT credited by the credit notes the ERP would issue: tax_lines of standalone refunds and of an amount-aware cancellation, the whole invoice VAT of a full cancellation. */
-      const vatCredited = (rs: any[]) => rs.filter((r) => live(r) && ((r.type === "payment.refunded" && r.payload?.invoice_ref) || r.type === "order.cancelled"))
+      const vatCredited = (rs: any[]) => rs.filter((r) => live(r) && !r.payload?.held && ((r.type === "payment.refunded" && r.payload?.invoice_ref) || r.type === "order.cancelled"))
         .reduce((s, r) => s + (r.type === "order.cancelled" && r.payload?.credit_amount === undefined ? INVOICE_VAT : taxOf(r)), 0)
       /** The four financial invariants of one order, each on its own: credit, money, VAT and the ledger balances derived from them. */
       const invariants = (rs: any[]) => {
@@ -381,6 +381,37 @@ medusaIntegrationTestRunner({
           await Promise.all([emit(0), emit(1), emit(2), settle(() => emitOrderCancelled(c(), o.id, null, ON))])
           expect(md5s(await rows(t.a, o.id, ids))).toEqual(snapshot)
         }
+      })
+
+      it("an untaxed invoice (a standalone refund records tax_lines []): the cancellation after it is HELD, never a full credit note on top of the refund; credit never passes the invoice", async () => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: t.a.region_id, sales_channel_id: t.a.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Plain", quantity: 1, unit_price: 10 }] } as any })
+        const o = result as any
+        await pay(o.id, "pay_untaxed_1", OFFLINE_PROVIDER_ID, 10)
+        await emitOrderInvoiced(c(), o.id, null, ON)
+        await refundRow("refu_untaxed_1", "pay_untaxed_1", 4)
+        expect((await emitPaymentRefunded(c(), "pay_untaxed_1", null, ON)).map((x: any) => x.status)).toEqual(["created"])
+        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")
+        const stored = await rows(t.a, o.id, ["refu_untaxed_1", o.id])
+        const refund = stored.find((r) => r.type === "payment.refunded")
+        const cancel = stored.find((r) => r.type === "order.cancelled")
+        expect(refund).toMatchObject({ status: "pending" })
+        expect(refund.payload.tax_lines).toEqual([])
+        // CREDIT: the refund credits 4.000; the cancellation is held, with no event: it credits nothing until a person places the remainder.
+        expect(cancel).toMatchObject({ status: "held", last_error_reason: "held_cancel_prior_credit_unplaced" })
+        expect(cancel.payload.credit_amount).toBeUndefined()
+        expect(cancel.payload.date).toBeUndefined()
+        const credit = credited(stored, 10000)
+        expect(credit).toBe(4000)
+        expect(credit).toBeLessThanOrEqual(10000)
+        // MONEY and LEDGER: 4.000 paid back against the 4.000 credit note; invoice outstanding 6.000, credit-note balance 0.
+        expect(moneyBack(stored)).toBe(4000)
+        expect(10000 - credit).toBe(6000)
+        expect(credit - moneyBack(stored)).toBe(0)
+        // The held cancellation cannot be released by naming its reason, and a replay creates no row and rewrites none.
+        await expect(releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: ["held_cancel_prior_credit_unplaced"], env: { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "held_cancel_prior_credit_unplaced:order.cancelled" } as NodeJS.ProcessEnv, dryRun: true })).rejects.toBeDefined()
+        const snapshot = md5s(stored)
+        await Promise.all([emitPaymentRefunded(c(), "pay_untaxed_1", null, ON), emitOrderCancelled(c(), o.id, null, ON), emitOrderCancelled(c(), o.id, null, ON)])
+        expect(md5s(await rows(t.a, o.id, ["refu_untaxed_1", o.id]))).toEqual(snapshot)
       })
 
       it("tenant isolation: the same-looking order of another business, credited at the same moment, is judged on its own", async () => {

@@ -313,6 +313,10 @@ its five fields while the money paid back on the order, in creation order (`crea
 invoice (`plainRefundExceedsInvoice`). The refund that would take the total above the invoice is held with `held_refund_exceeds_invoice`, exactly as a standalone
 refund above what remains is: never sent, never dead-lettered, never released automatically. What counts against a refund is every other refund of the order created before it (even one with no outbox row yet, so the refund created first is the one that stands whichever is emitted first) and every refund that already has a live outbox row; a refund held for exceeding the invoice credits nothing and counts for nobody. The ERP adapter refuses a refund above the credit note balance (`post_refund`: "refund exceeds the credit note balance"); Core no longer enqueues such a refund, it holds it for a person.
 
+A cancellation after a standalone refund whose invoice carried no tax data (`tax_lines: []`, only its amount known) cannot be computed per sku: Core builds no event and holds the
+`order.cancelled` row with `held_cancel_prior_credit_unplaced` for a person, instead of a full credit note on top of the refund (invoice 10.000, refund 4.000, full cancellation 10.000 would credit 14.000).
+The reason is outside the release catalogue: it is never released automatically.
+
 ### payment.reversed (additive, same gates as `payment.refunded`)
 
 A reversal corrects a receipt that was recorded by mistake. Unlike `payment.refunded` (which follows a credit note and lowers the
