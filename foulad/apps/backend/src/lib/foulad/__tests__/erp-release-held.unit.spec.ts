@@ -3,7 +3,7 @@
 jest.mock("../../../modules/erp", () => ({ ERP_MODULE: "erp" }))
 const mockSync = jest.fn()
 const mockEligible = jest.fn()
-jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a) }))
+jest.mock("../erp/outbox", () => ({ erpSyncEnabled: (...a: any[]) => mockSync(...a), erpEligible: (...a: any[]) => mockEligible(...a), filedPeriodOf: async () => null }))   // revalidation (#394) asks for a filed VAT period: none here
 import fs from "node:fs"
 import path from "node:path"
 import { holdReasonOf, isHoldRow, releaseHeldEvents } from "../erp/release-held"
