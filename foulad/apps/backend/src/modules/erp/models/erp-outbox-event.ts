@@ -17,6 +17,8 @@ export const ErpOutboxEvent = model
     id: model.id({ prefix: "erpo" }).primaryKey(),
     event_id: model.text().unique(),
     tenant_id: model.text().index(),
+    /** Set on a correction only: the event id of the blocked original it replaces (lib/foulad/erp/supersede.ts). At most one row per original. */
+    supersedes: model.text().nullable(),
     /** The business id bound at enqueue time; delivery refuses a row whose tenant now maps to another id. */
     erp_business_id: model.text(),
     type: model.enum(["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "quotation.upserted", "quotation.sent", "quotation.lost", "quotation.converted", "inventory.movement", "order.fulfilled", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "payment.reversed", "inventory.adjusted", "inventory.counted", "inventory.transferred", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "purchase_order.create", "purchase_order.opened", "purchase_order.updated", "purchase_order.cancelled", "purchase_order.received", "vat.payment_recorded", "opening.payable", "opening.balance", "bank.allocated", "bank.allocation_reversed", "bank.allocation_corrected"]),
@@ -39,4 +41,7 @@ export const ErpOutboxEvent = model
     erp_document: model.text().nullable(),
     applied_at: model.dateTime().nullable(),
   })
-  .indexes([{ name: "IDX_foulad_erp_outbox_due", on: ["status", "next_attempt_at"], where: "deleted_at IS NULL" }])
+  .indexes([
+    { name: "IDX_foulad_erp_outbox_due", on: ["status", "next_attempt_at"], where: "deleted_at IS NULL" },
+    { name: "IDX_foulad_erp_outbox_supersedes_unique", on: ["supersedes"], unique: true, where: "supersedes IS NOT NULL AND deleted_at IS NULL" },
+  ])

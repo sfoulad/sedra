@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { withOrderCreditLock } from "../order-credit-lock"
 
 /**
  * Recoverable hold for ERP's 422 `credit_note_open` (owner directive 2026-12-22, item 1).
@@ -40,22 +41,29 @@ export type CreditNoteAssessment = {
 
 const orderIdOf = (row: any): string | null => (typeof row?.payload?.order_id === "string" && row.payload.order_id ? row.payload.order_id : null)
 
-/** The refunds of the same tenant and order (payment.refunded rows with an ERP event; skipped rows are not ledger facts). Read-only. */
-async function relatedRefunds(c: any, row: any): Promise<any[]> {
+/**
+ * The refunds of the same tenant and order (payment.refunded rows with an ERP event; skipped rows are not ledger facts). Read-only.
+ * With `trx` the rows are read on that transaction and locked FOR SHARE until it ends: a writer that does not take the order credit lock
+ * (the reconciliation requeue, the delivery worker, a retry) cannot change a refund's status between a decision made from it and the commit.
+ */
+async function relatedRefunds(c: any, row: any, trx?: any): Promise<any[]> {
   const orderId = orderIdOf(row)
   if (!orderId) return []
-  const { rows } = await pg(c).raw(
+  const { rows } = await (trx ?? pg(c)).raw(
     `select event_id, status from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status <> 'skipped'
-      order by created_at asc, id asc limit 200`, [row.tenant_id, orderId])
+      order by created_at asc, id asc limit 200${trx ? " for share" : ""}`, [row.tenant_id, orderId])
   return rows
 }
 
-/** Live, read-only assessment of one credit-note hold. Used by the sweep revalidation and again, under the release lock, at release time. */
-export async function assessCreditNoteHold(c: any, row: any): Promise<CreditNoteAssessment> {
+/**
+ * Live, read-only assessment of one credit-note hold. Used by the sweep revalidation and at release time. A decision that something is written
+ * from is made while holding the order's credit lock (order-credit-lock.ts); the release also passes its transaction (`trx`), see relatedRefunds.
+ */
+export async function assessCreditNoteHold(c: any, row: any, opts: { trx?: any } = {}): Promise<CreditNoteAssessment> {
   if (!orderIdOf(row)) return { eligible: false, resolved_by: [], waiting_on: [], dead_lettered: [], detail: "no_order" }
   const atHold: string[] = Array.isArray(row.meta?.erp_hold?.applied_at_hold) ? row.meta.erp_hold.applied_at_hold : []
-  const refunds = await relatedRefunds(c, row)
+  const refunds = await relatedRefunds(c, row, opts.trx)
   const resolved_by = refunds.filter((r) => r.status === "applied" && !atHold.includes(r.event_id)).map((r) => r.event_id as string)
   const waiting_on = refunds.filter((r) => ["pending", "sent", "held"].includes(r.status)).map((r) => r.event_id as string)
   const dead_lettered = refunds.filter((r) => r.status === "failed_permanent").map((r) => r.event_id as string)
@@ -113,21 +121,35 @@ export async function revalidateCreditNoteHolds(c: any, tenantId: string, now: D
   const out: RevalidationSummary = { checked: 0, eligible: 0, waiting: 0, blocked: 0 }
   if (!tenantId) return out
   const rows: any[] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, status: ["held"], last_error_reason: HELD_CREDIT_NOTE_OPEN }, { take: 200, order: { created_at: "ASC" } })
-  for (const row of rows) {
-    if (row.tenant_id !== tenantId || !row.meta?.erp_hold) continue
-    out.checked++
-    const a = await assessCreditNoteHold(c, row)
-    if (a.eligible) out.eligible++
-    else if (a.detail === "related_refund_waiting") out.waiting++
-    else out.blocked++
-    const cur = row.meta.erp_hold
-    const same = cur.eligible === a.eligible && cur.detail === a.detail && JSON.stringify(cur.resolved_by ?? []) === JSON.stringify(a.resolved_by) && JSON.stringify(cur.waiting_on ?? []) === JSON.stringify(a.waiting_on)
-    if (same) continue
-    const meta = { ...row.meta, erp_hold: { ...cur, eligible: a.eligible, detail: a.detail, resolved_by: a.resolved_by, waiting_on: a.waiting_on, dead_lettered: a.dead_lettered, revalidated_at: now.toISOString() } }
-    await pg(c).raw(
-      `update foulad_erp_outbox set meta = ?::jsonb, updated_at = now() where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and deleted_at is null`,
-      [JSON.stringify(meta), row.id, tenantId, HELD_CREDIT_NOTE_OPEN])
-    if (a.eligible) await audit(c, row, { revalidated: "eligible_for_release", resolved_by: a.resolved_by, outbox_id: row.id }, `${row.event_id}:revalidated:${cur.episode ?? 1}:${a.resolved_by.join(",")}`)
+  for (const listed of rows) {
+    if (listed.tenant_id !== tenantId || !listed.meta?.erp_hold) continue
+    const orderId = orderIdOf(listed)
+    try {
+      // Read, judge and record as one unit under the order's credit lock: a refund being recorded cannot slip in between, and a release (same
+      // lock) cannot run between the read and the write, so an older hold episode is never written back over a newer one.
+      await withOrderCreditLock(c, tenantId, orderId ? [orderId] : [], () => revalidateOne(c, tenantId, listed.id, now, out))
+    } catch (e: any) {
+      if (e?.details?.reason !== "refund_in_progress") throw e   // lock busy: nothing was written for this row; the next sweep reads it again
+    }
   }
   return out
+}
+
+/** One row of the sweep; the caller holds the order's credit lock. The row is read again here, never taken from the unlocked listing. */
+async function revalidateOne(c: any, tenantId: string, id: string, now: Date, out: RevalidationSummary): Promise<void> {
+  const [row] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, id, status: ["held"], last_error_reason: HELD_CREDIT_NOTE_OPEN }, { take: 1 })
+  if (!row || row.tenant_id !== tenantId || !row.meta?.erp_hold) return
+  out.checked++
+  const a = await assessCreditNoteHold(c, row)
+  if (a.eligible) out.eligible++
+  else if (a.detail === "related_refund_waiting") out.waiting++
+  else out.blocked++
+  const cur = row.meta.erp_hold
+  const same = cur.eligible === a.eligible && cur.detail === a.detail && JSON.stringify(cur.resolved_by ?? []) === JSON.stringify(a.resolved_by) && JSON.stringify(cur.waiting_on ?? []) === JSON.stringify(a.waiting_on)
+  if (same) return
+  const meta = { ...row.meta, erp_hold: { ...cur, eligible: a.eligible, detail: a.detail, resolved_by: a.resolved_by, waiting_on: a.waiting_on, dead_lettered: a.dead_lettered, revalidated_at: now.toISOString() } }
+  await pg(c).raw(
+    `update foulad_erp_outbox set meta = ?::jsonb, updated_at = now() where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and deleted_at is null`,
+    [JSON.stringify(meta), row.id, tenantId, HELD_CREDIT_NOTE_OPEN])
+  if (a.eligible) await audit(c, row, { revalidated: "eligible_for_release", resolved_by: a.resolved_by, outbox_id: row.id }, `${row.event_id}:revalidated:${cur.episode ?? 1}:${a.resolved_by.join(",")}`)
 }
