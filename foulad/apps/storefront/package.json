@@ -18,7 +18,7 @@
     "evidence:lighthouse": "node test/evidence/run-lighthouse.mjs ../../docs/evidence/d16 3"
   },
   "dependencies": {
-    "hono": "4.13.23"
+    "hono": "4.13.26"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.10.2",
