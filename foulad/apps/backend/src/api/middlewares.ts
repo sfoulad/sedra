@@ -28,6 +28,7 @@ import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptio
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
+import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -274,7 +275,10 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Medusa's generic "run / resume any workflow" API would run cancel-order, refund-payment... without the order lock: refused (lib/foulad/workflow-execution-guard.ts).
+    { matcher: WORKFLOW_EXECUTION_MATCHER, methods: WORKFLOW_EXECUTION_REFUSED_METHODS as any, middlewares: [refuseWorkflowExecution] },
     // A public route never marks items as received (lib/foulad/store-return-guard.ts): receive_now is refused before any lookup or write.
+    // A plain request is then locked per order by the ORDER_MUTATION_LOCKS entry below (the order is named by the body's order_id).
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow] },
     // Medusa's own order mutation routes take the canonical per-order credit lock (lib/foulad/order-mutation-lock.ts, same helper, key and
     // order as the Sedra capabilities). After the administrator guard: authentication and the stock validators are untouched.

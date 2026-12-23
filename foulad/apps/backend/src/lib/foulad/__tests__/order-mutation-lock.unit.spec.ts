@@ -5,6 +5,7 @@ import { EventEmitter } from "events"
 jest.mock("../scope", () => ({ TenantScope: { tenantOfSalesChannel: async (_c: any, sc: string) => (sc === "sc_none" ? null : "ten_a") } }))
 import { ORDER_MUTATION_LOCKS, orderMutationLock, resolveOrderLock } from "../order-mutation-lock"
 import middlewares from "../../../api/middlewares"
+import { WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS, WORKFLOW_EXECUTION_ROUTE } from "../workflow-execution-guard"
 
 /**
  * Medusa's own order mutation routes take the canonical per-order credit lock (order-mutation-lock.ts). These tests pin:
@@ -14,10 +15,13 @@ import middlewares from "../../../api/middlewares"
  */
 
 const API = path.join(path.dirname(require.resolve("@medusajs/medusa/package.json")), "dist/api")
-const DIRS = ["admin/orders", "admin/order-edits", "admin/returns", "admin/claims", "admin/exchanges", "admin/payments", "admin/payment-collections", "admin/draft-orders", "admin/order-changes", "admin/fulfillments", "store/orders", "store/returns", "store/payment-collections"]
+const DIRS = ["admin/orders", "admin/order-edits", "admin/returns", "admin/claims", "admin/exchanges", "admin/payments", "admin/payment-collections", "admin/draft-orders", "admin/order-changes", "admin/fulfillments", "store/orders", "store/returns", "store/payment-collections", "admin/workflows-executions"]
 const routeFiles = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? routeFiles(path.join(dir, d.name)) : d.name === "route.js" ? [path.join(dir, d.name)] : [])) : [])
 const toPath = (f: string) => "/" + path.relative(API, path.dirname(f)).split(path.sep).map((s) => s.replace(/^\[(.+)\]$/, ":$1")).join("/")
 const methodsOf = (f: string) => [...new Set([...fs.readFileSync(f, "utf8").matchAll(/exports\.(GET|POST|PUT|PATCH|DELETE)\b/g)].map((m) => m[1]))].filter((m) => m !== "GET")
+
+/** Routes that are REFUSED wholesale (workflow-execution-guard.ts): they can run any order or payment workflow, and the order is not in the path, so they cannot be locked. */
+const isRefused = (p: string) => WORKFLOW_EXECUTION_ROUTE.test(p)
 
 /** Mutating Medusa routes that are NOT locked, with the reason. A route must be locked or match one of these. */
 const NOT_LOCKED: Array<[RegExp, string]> = [
@@ -52,8 +56,45 @@ describe("order mutation locks: the route table against the installed Medusa rou
 
   it("every mutating order/payment route is locked or classified as not moving money or committing a change", () => {
     const locked = new Set(ORDER_MUTATION_LOCKS.map((r) => r.matcher))
-    const unclassified = found.filter((r) => !locked.has(r.path) && !NOT_LOCKED.some(([re]) => re.test(r.path))).map((r) => `${r.methods.join("|")} ${r.path}`)
+    const unclassified = found.filter((r) => !locked.has(r.path) && !isRefused(r.path) && !NOT_LOCKED.some(([re]) => re.test(r.path))).map((r) => `${r.methods.join("|")} ${r.path}`)
     expect(unclassified).toEqual([])
+  })
+
+  it("POST /store/returns is locked (every plain request, not only receive_now) and is NOT classified as unlocked", () => {
+    const e = ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")
+    expect(e).toMatchObject({ methods: ["POST"], target: "store_return" })
+    expect(NOT_LOCKED.some(([re]) => re.test("/store/returns"))).toBe(false)
+    expect(found.some((f) => f.path === "/store/returns" && f.methods.includes("POST"))).toBe(true)
+  })
+
+  it("the route table has exactly 12 locked routes (11 admin order/payment routes and POST /store/returns)", () => {
+    expect(ORDER_MUTATION_LOCKS).toHaveLength(12)
+    expect(new Set(ORDER_MUTATION_LOCKS.map((r) => r.matcher)).size).toBe(12)
+  })
+
+  it("the /admin/workflows-executions directory is walked: every mutating route in it is refused wholesale, and a route in it that is GET only is not a mutation", () => {
+    const wf = found.filter((r) => r.path.startsWith("/admin/workflows-executions"))
+    expect(wf.map((r) => r.path).sort()).toEqual(["/admin/workflows-executions/:workflow_id/run", "/admin/workflows-executions/:workflow_id/steps/failure", "/admin/workflows-executions/:workflow_id/steps/success"])
+    for (const r of wf) { expect(isRefused(r.path)).toBe(true); expect(r.methods.every((m) => WORKFLOW_EXECUTION_REFUSED_METHODS.includes(m))).toBe(true) }
+    // The walk really sees the directory (a future mutating route there is unclassified only if the guard's pattern stopped matching it).
+    expect(DIRS).toContain("admin/workflows-executions")
+    expect(isRefused("/admin/workflows-executions/:workflow_id/anything/new")).toBe(true)
+  })
+
+  it("api/middlewares.ts registers the refusal for the workflow execution directory after the administrator guard, for every mutating verb", () => {
+    const routes: any[] = (middlewares as any).routes
+    const guard = routes.findIndex((r) => r.matcher === "/admin*")
+    const i = routes.findIndex((r) => r.matcher === WORKFLOW_EXECUTION_MATCHER && r.middlewares?.some((m: any) => m.name === "refuseWorkflowExecution"))
+    expect(i).toBeGreaterThan(guard)
+    expect(routes[i].methods).toEqual(expect.arrayContaining(["POST", "PUT", "PATCH", "DELETE"]))
+  })
+
+  it("on /store/returns the receive_now refusal runs BEFORE the lock", () => {
+    const routes: any[] = (middlewares as any).routes
+    const refuse = routes.findIndex((r) => r.matcher === "/store/returns" && r.middlewares?.some((m: any) => m.name === "storeReturnRefuseReceiveNow"))
+    const lock = routes.findIndex((r) => r.matcher === "/store/returns" && r.middlewares?.some((m: any) => m.name === "orderMutationLockMiddleware"))
+    expect(refuse).toBeGreaterThanOrEqual(0)
+    expect(lock).toBeGreaterThan(refuse)
   })
 
   it("a locked route is not also classified as unlocked, and every table entry has a reason and POST only", () => {
@@ -122,6 +163,20 @@ describe("orderMutationLock middleware (fakes)", () => {
     expect(res.body.error.details.reason).toBe("refund_in_progress")
   })
 
+  it("POST /store/returns: the order is named by the BODY order_id (not the path), and the chain runs inside the lock", async () => {
+    const { log, lock } = fakeLock()
+    const res = mkRes()
+    const seen: any[] = []
+    const mw = orderMutationLock("store_return", { resolve: async (_c, target, id) => { seen.push([target, id]); return { tenantId: "ten_a", orderId: id as string, extraKeys: [] } }, lock })
+    const done = mw(req({ params: {}, body: { order_id: "order_77", items: [] } }), res, () => { log.push("handler start") })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(seen).toEqual([["store_return", "order_77"]])
+    expect(log).toEqual(["enter ten_a/order_77/", "handler start"])
+    res.json({ ok: true })
+    await done
+    expect(log[log.length - 1]).toBe("exit")
+  })
+
   it("passes through (no lock) when nothing resolves, and fails closed (error answer, no handler) when resolution throws", async () => {
     const { log, lock } = fakeLock()
     let ran = 0
@@ -146,16 +201,6 @@ describe("orderMutationLock middleware (fakes)", () => {
     res.end() // a late write after the release must not throw or release twice
     expect(log.filter((l) => l === "exit")).toHaveLength(1)
   })
-
-  it("store return: only receive_now locks, keyed by the body's order id", async () => {
-    const seen: any[] = []
-    const resolve: any = async (_c: any, t: string, id: string, body: any) => { seen.push([t, id, body?.receive_now]); return body?.receive_now === true ? R : null }
-    const { log, lock } = fakeLock()
-    let ran = 0
-    await orderMutationLock("store_return_receive_now", { resolve, lock })(req({ params: {}, body: { order_id: "order_1", receive_now: false } }), mkRes(), () => { ran++ })
-    expect([ran, log]).toEqual([1, []])
-    expect(seen[0]).toEqual(["store_return_receive_now", "order_1", false])
-  })
 })
 
 describe("resolveOrderLock (SQL fakes)", () => {
@@ -168,6 +213,11 @@ describe("resolveOrderLock (SQL fakes)", () => {
     for (const [t, tbl] of [["return", 'from "return"'], ["claim", "from order_claim"], ["exchange", "from order_exchange"], ["payment_collection", "from order_payment_collection"]] as const) {
       expect((await resolveOrderLock(c({ [tbl]: { order_id: "order_9" }, 'from "order"': { sales_channel_id: "sc_1" } }), t, "x_1"))?.orderId).toBe("order_9")
     }
+  })
+  it("store_return: the body's order id is the order (no extra key); a missing or non-string order id locks nothing", async () => {
+    expect(await resolveOrderLock(c({ 'from "order"': { sales_channel_id: "sc_1" } }), "store_return", "order_5")).toEqual({ tenantId: "ten_a", orderId: "order_5", extraKeys: [] })
+    for (const bad of [undefined, null, 5, {}, [], ""] as any[]) expect(await resolveOrderLock(c({ 'from "order"': { sales_channel_id: "sc_1" } }), "store_return", bad)).toBeNull()
+    expect(await resolveOrderLock(c({}), "store_return", "order_nope")).toBeNull()
   })
   it("unknown id, an order of no sales channel or of no business: nothing to lock", async () => {
     expect(await resolveOrderLock(c({}), "order", "order_x")).toBeNull()
