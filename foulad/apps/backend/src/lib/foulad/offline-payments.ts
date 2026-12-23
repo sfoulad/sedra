@@ -7,6 +7,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
 import { assertRefundWithinInvoice } from "./erp/refund-ledger"
+import { provenanceOf, stripProvenance } from "./external-refund-guard"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
 import { bookingRefundKeys, refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
@@ -269,9 +270,10 @@ export function recordView(r: any, byId: Map<string, any> = new Map()) {
   const rev = r.reversed_by_id ? byId.get(r.reversed_by_id) : null
   return {
     id: r.id, target_type: r.target_type, target_id: r.target_id, kind: r.kind, method: r.method, method_label: (OFFLINE_METHODS as any)[r.method]?.label ?? null,
-    amount: Number(r.amount), currency_code: r.currency_code, received_at: r.received_at, reference: r.reference, note: r.note,
+    amount: Number(r.amount), currency_code: r.currency_code, received_at: r.received_at, reference: r.reference, note: stripProvenance(r.note),
     source: isExternalRefund(r) ? "external_refund" : "manual",
     verification: r.source === "external_pending" ? "pending_reconciliation" : r.source === "external_verified" ? "provider_verified" : r.source === "external_confirmed" ? "person_confirmed" : "manually_recorded",
+    ...(isExternalRefund(r) ? { requested_by: provenanceOf(r.note), independent_confirmation_required: r.source === "external_pending" } : {}),
     ...(isExternalRefund(r) ? { status: r.source === "external_pending" ? "pending_reconciliation" : "recorded", provider: r.method, provider_refund_reference: r.reference } : {}),
     recorded_by: { id: r.recorded_by, name: r.recorded_by_name }, recorded_at: r.created_at,
     confirmed: r.confirmed_at ? { by: r.confirmed_by, at: r.confirmed_at } : null,

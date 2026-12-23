@@ -191,5 +191,9 @@ describe("Core line-tax conformance exchange for the ERP recorded-exchange bridg
     if (WRITE) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(EXCHANGE, text); fs.writeFileSync(EXPECT, expText) }
     expect(fs.readFileSync(EXCHANGE, "utf8")).toBe(text)
     expect(fs.readFileSync(EXPECT, "utf8")).toBe(expText)
+    // The copy ERP fetches by the bridge's path convention (foulad/qa/erp-exchange/<flow>.jsonl) is the same file.
+    const COPY = path.resolve(__dirname, "..", "..", "..", "..", "..", "..", "qa", "erp-exchange", "line-tax-mixed.jsonl")
+    if (WRITE) { fs.mkdirSync(path.dirname(COPY), { recursive: true }); fs.writeFileSync(COPY, text) }
+    expect(fs.readFileSync(COPY, "utf8")).toBe(text)
   })
 })

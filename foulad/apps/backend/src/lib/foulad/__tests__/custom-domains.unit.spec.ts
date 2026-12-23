@@ -1,11 +1,11 @@
 import { capacityOf, customHostnameLimit, isApex, isPlatformHost, isServable, registrableDomain, wwwOf } from "../custom-domain-policy"
 import { classifyNameServers, buildInstructions, detectDnsProvider } from "../domain-instructions"
-import { domainView, errorsFromEdge, stepOf, translateError } from "../domain-status"
+import { domainSummary, domainView, errorsFromEdge, servingOf, stepOf, translateError } from "../domain-status"
 
 jest.mock("../business-modules", () => ({ entitlementsOf: jest.fn(async () => ({ features: { custom_domains: true } })), activeModules: jest.fn() }))
 import { entitlementsOf } from "../business-modules"
 import { resetCapacityWarning } from "../edge"
-import { addDomain, checkDomain, customHostnameCapacity, instructionsFor, removeDomain, syncCustomDomains } from "../website"
+import { addDomain, checkDomain, customHostnameCapacity, instructionsFor, removeDomain, setPrimary, syncCustomDomains } from "../website"
 import { WEBSITE_MODULE } from "../../../modules/website"
 
 /* ------------------------------------------------------------------ fakes (no live Cloudflare or DNS calls) */
@@ -484,5 +484,187 @@ describe("subdomain case (for example shop-test.example.com)", () => {
     const svc = fakeService(); net = fakeNetwork()
     const d = await addDomain(containerOf(svc), "ten_a", "shop-test.example.com")
     expect(d.hostname).toBe("shop-test.example.com"); expect(d.normalized_to_www).toBeUndefined()
+  })
+})
+
+/* ------------------------------------------------------------------ lifecycle closure: serving, replacement, removal */
+
+const LIVE = { published: true, offline: false, business_active: true, test_business: false }
+describe("serving: a verified domain is not complete until the website is served through it", () => {
+  const active = { kind: "custom", status: "active" }
+  it("serves only when the domain is active and the website is published and online", () => {
+    expect(servingOf(active, LIVE)).toEqual({ serving: true, serving_blockers: [] })
+    expect(servingOf(active, { ...LIVE, published: false }).serving_blockers.map((b) => b.code)).toEqual(["website_not_published"])
+    expect(servingOf(active, { ...LIVE, offline: true }).serving_blockers.map((b) => b.code)).toEqual(["website_offline"])
+    expect(servingOf(active, { ...LIVE, business_active: false }).serving).toBe(false)
+    expect(servingOf(active, { ...LIVE, test_business: true }).serving).toBe(false)
+    expect(servingOf({ kind: "custom", status: "provisioning" }, LIVE).serving_blockers[0].code).toBe("domain_not_active")
+    expect(servingOf({ kind: "custom", status: "verified" }, LIVE).serving).toBe(false)
+  })
+  it("blockers are bilingual", () => {
+    const b = servingOf(active, { ...LIVE, published: false }).serving_blockers[0]
+    expect(b.en).toMatch(/not published/); expect(b.ar.length).toBeGreaterThan(10)
+  })
+  it("summarises for Website Studio: none, setting_up, needs_attention, ready_not_serving, serving", () => {
+    const row = (o: Row) => ({ kind: "custom", hostname: "www.a.com", status: "active", ...o })
+    expect(domainSummary([], LIVE).state).toBe("none")
+    expect(domainSummary([{ kind: "sedra_subdomain", hostname: "x.sedra.one", status: "active" }], LIVE).state).toBe("none")
+    expect(domainSummary([row({ status: "pending_verification" })], LIVE).state).toBe("setting_up")
+    expect(domainSummary([row({ status: "failed" })], LIVE).state).toBe("needs_attention")
+    expect(domainSummary([row({})], { ...LIVE, published: false }).state).toBe("ready_not_serving")
+    const s = domainSummary([row({ hostname: "www.b.com", status: "provisioning" }), row({ is_primary: true })], LIVE)
+    expect(s).toMatchObject({ state: "serving", serving_host: "www.a.com" })
+  })
+})
+
+describe("replacement and removal", () => {
+  const live = (o: Row = {}) => ({ tenant_id: "ten_a", kind: "custom", status: "active", provider_ref: "ch_1", verification_token: "t", ...o })
+  it("removing the primary domain promotes another live custom domain of the same business", async () => {
+    const svc = fakeService([live({ hostname: "www.a.com", is_primary: true }), live({ hostname: "www.b.com", provider_ref: "ch_2" }), live({ hostname: "www.c.com", tenant_id: "ten_b", provider_ref: "ch_3" })]); net = fakeNetwork()
+    net.hostnames.push({ id: "ch_1", hostname: "www.a.com", status: "active", ssl: { status: "active" } })
+    await removeDomain(containerOf(svc), "ten_a", "dom_1")
+    expect(svc.rows[0]).toMatchObject({ status: "removed", is_primary: false })
+    expect(svc.rows[1].is_primary).toBe(true); expect(svc.rows[2].is_primary).toBe(false)
+  })
+  it("refuses to mark a Cloudflare-connected domain removed when the edge is not configured (no orphaned hostname)", async () => {
+    const svc = fakeService([live({ hostname: "www.a.com" })]); net = fakeNetwork()
+    delete process.env.CLOUDFLARE_SAAS_API_TOKEN
+    await expect(removeDomain(containerOf(svc), "ten_a", "dom_1")).rejects.toMatchObject({ details: { reason: "edge_not_configured" } })
+    expect(svc.rows[0].status).toBe("active")
+  })
+  it("only a live custom domain can be primary", async () => {
+    const svc = fakeService([live({ hostname: "www.a.com", status: "verified" }), live({ hostname: "www.b.com" })])
+    await expect(setPrimary(containerOf(svc), "ten_a", "dom_1")).rejects.toMatchObject({ details: { reason: "domain_not_active" } })
+    await expect(setPrimary(containerOf(svc), "ten_b", "dom_2")).rejects.toBeDefined()
+    expect((await setPrimary(containerOf(svc), "ten_a", "dom_2")).is_primary).toBe(true)
+  })
+  it("a replacement domain becomes primary when live and releases the old one at Cloudflare", async () => {
+    const svc = fakeService([live({ hostname: "www.old.com", is_primary: true })]); net = fakeNetwork()
+    net.hostnames.push({ id: "ch_1", hostname: "www.old.com", status: "active", ssl: { status: "active" } })
+    net.routes.push({ id: "rt_0", pattern: "www.old.com/*", script: "sedra-sites" })
+    const c = containerOf(svc)
+    const added = await addDomain(c, "ten_a", "www.new.com", { replaces_domain_id: "dom_1" })
+    expect(svc.rows[1].dns_status.replaces).toBe("dom_1")
+    net.restore(); net = fakeNetwork({ txt: verifiedTxt("www.new.com", svc.rows[1].verification_token) })
+    net.hostnames.push({ id: "ch_1", hostname: "www.old.com", status: "active", ssl: { status: "active" } })
+    net.routes.push({ id: "rt_0", pattern: "www.old.com/*", script: "sedra-sites" })
+    await checkDomain(c, "ten_a", added.id)
+    net.hostnames.find((h) => h.hostname === "www.new.com")!.status = "active"; net.hostnames.find((h) => h.hostname === "www.new.com")!.ssl = { status: "active", validation_errors: [] }
+    await syncCustomDomains(c)
+    expect(svc.rows[1]).toMatchObject({ status: "active", is_primary: true })
+    expect(svc.rows[0]).toMatchObject({ status: "removed", is_primary: false })
+    expect(net.hostnames.map((h) => h.hostname)).toEqual(["www.new.com"])
+  })
+  it("refuses to replace another business's domain, a removed one, or itself", async () => {
+    const svc = fakeService([live({ hostname: "www.a.com", tenant_id: "ten_b" }), live({ hostname: "www.r.com", status: "removed" })]); net = fakeNetwork()
+    await expect(addDomain(containerOf(svc), "ten_a", "www.n.com", { replaces_domain_id: "dom_1" })).rejects.toMatchObject({ code: "not_found" })
+    await expect(addDomain(containerOf(svc), "ten_a", "www.n.com", { replaces_domain_id: "dom_2" })).rejects.toMatchObject({ code: "not_found" })
+    expect(svc.rows).toHaveLength(2)
+  })
+  it("a hostname created at Cloudflare while the domain is removed is released again (no orphan)", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.a.com", kind: "custom", status: "verified", verification_token: "t" }]); net = fakeNetwork()
+    const c = containerOf(svc)
+    const orig = (svc.listDomains as jest.Mock).getMockImplementation()!
+    let removedOnce = false
+    ;(svc.listDomains as jest.Mock).mockImplementation(async (f: Row, o: Row) => {
+      // The merchant removes the domain after the sync read it, while Cloudflare is being called.
+      if (!removedOnce && f.provider_ref) { removedOnce = true; svc.rows[0].status = "removed" }
+      return orig(f, o)
+    })
+    await syncCustomDomains(c)
+    expect(svc.rows[0].status).toBe("removed")
+    expect(net.hostnames).toHaveLength(0)
+  })
+  /** Takes over the claim (tenant change) the moment the sync reads the database count, i.e. while Cloudflare is being called. */
+  const takeOverDuringSync = (svc: any, patch: Row) => {
+    const orig = (svc.listDomains as jest.Mock).getMockImplementation()!
+    let done = false
+    ;(svc.listDomains as jest.Mock).mockImplementation(async (f: Row, o: Row) => {
+      if (!done && f.provider_ref) { done = true; Object.assign(svc.rows[0], patch) }
+      return orig(f, o)
+    })
+  }
+  const deletes = () => net.calls.filter((x) => x.startsWith("DELETE"))
+  it("a tenant change never releases at Cloudflare: the other business's claim keeps its hostname and route", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.a.com", kind: "custom", status: "verified", verification_token: "t" }]); net = fakeNetwork()
+    takeOverDuringSync(svc, { tenant_id: "ten_b", status: "pending_verification", verification_token: "tb", provider_ref: null })
+    await syncCustomDomains(containerOf(svc))
+    expect(svc.rows[0]).toMatchObject({ tenant_id: "ten_b", status: "pending_verification", provider_ref: null })
+    expect(deletes()).toEqual([])
+    expect(net.hostnames.map((h) => h.hostname)).toEqual(["www.a.com"])
+  })
+  it("two businesses asking for the same hostname at once: the second claim's edge hostname and route survive the first's sync", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.a.com", kind: "custom", status: "verified", verification_token: "t" }]); net = fakeNetwork()
+    // Business B's claim already provisioned the (shared by name) hostname and route while A's sync was still running.
+    net.hostnames.push({ id: "ch_b", hostname: "www.a.com", status: "pending", ssl: { status: "initializing", validation_errors: [] }, verification_errors: [] })
+    net.routes.push({ id: "rt_b", pattern: "www.a.com/*", script: "sedra-sites" })
+    takeOverDuringSync(svc, { tenant_id: "ten_b", status: "provisioning", verification_token: "tb", provider_ref: "ch_b" })
+    await syncCustomDomains(containerOf(svc))
+    expect(svc.rows[0]).toMatchObject({ tenant_id: "ten_b", provider_ref: "ch_b" })
+    expect(deletes()).toEqual([])
+    expect(net.hostnames.map((h) => h.id)).toEqual(["ch_b"]); expect(net.routes.map((r) => r.id)).toEqual(["rt_b"])
+  })
+  it("a removed row whose hostname another live row still points at is not released either", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.a.com", kind: "custom", status: "verified", verification_token: "t" }, { tenant_id: "ten_b", hostname: "www.b.com", kind: "custom", status: "provisioning", provider_ref: "ch_1", verification_token: "tb" }]); net = fakeNetwork()
+    takeOverDuringSync(svc, { status: "removed" })
+    await syncCustomDomains(containerOf(svc))
+    expect(svc.rows[0].status).toBe("removed")
+    expect(deletes()).toEqual([])
+  })
+  it("a failed release of the orphaned hostname is logged, not thrown", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.a.com", kind: "custom", status: "verified", verification_token: "t" }]); net = fakeNetwork()
+    const inner = globalThis.fetch
+    globalThis.fetch = (async (i: any, init: any = {}) => (init.method === "DELETE" ? new Response("{}", { status: 500 }) : inner(i, init))) as any
+    const warn = jest.fn()
+    takeOverDuringSync(svc, { status: "removed" })
+    await expect(syncCustomDomains(containerOf(svc, warn))).resolves.toBeDefined()
+    expect(warn.mock.calls.some((x) => /orphaned custom hostname/.test(String(x[0])))).toBe(true)
+  })
+  describe("a failed release of the replaced domain is retried by the sync job", () => {
+    const seed = () => {
+      const svc = fakeService([
+        { tenant_id: "ten_a", hostname: "www.old.com", kind: "custom", status: "active", is_primary: true, provider_ref: "ch_old", verification_token: "o" },
+        { tenant_id: "ten_a", hostname: "www.new.com", kind: "custom", status: "provisioning", provider_ref: "ch_new", verification_token: "n", dns_status: { replaces: "dom_1" } },
+      ])
+      net = fakeNetwork()
+      net.hostnames.push({ id: "ch_old", hostname: "www.old.com", status: "active", ssl: { status: "active" } }, { id: "ch_new", hostname: "www.new.com", status: "active", ssl: { status: "active", validation_errors: [] } })
+      net.routes.push({ id: "rt_old", pattern: "www.old.com/*", script: "sedra-sites" })
+      return svc
+    }
+    it("keeps the marker and the old domain while Cloudflare refuses, then releases and clears it", async () => {
+      const svc = seed()
+      const inner = globalThis.fetch
+      let fail = true
+      globalThis.fetch = (async (i: any, init: any = {}) => (fail && init.method === "DELETE" ? new Response("{}", { status: 500 }) : inner(i, init))) as any
+      const warn = jest.fn(), c = containerOf(svc, warn)
+      await syncCustomDomains(c)
+      expect(svc.rows[1]).toMatchObject({ status: "active", is_primary: true }); expect(svc.rows[1].dns_status.replaces).toBe("dom_1")
+      expect(svc.rows[0]).toMatchObject({ status: "active", is_primary: false })
+      expect(warn.mock.calls.some((x) => /could not be released yet/.test(String(x[0])))).toBe(true)
+      // Still failing: the next run tries again and keeps the marker.
+      const again = await syncCustomDomains(c)
+      expect(again.released).toBe(0); expect(svc.rows[1].dns_status.replaces).toBe("dom_1")
+      fail = false
+      const ok = await syncCustomDomains(c)
+      expect(ok.released).toBe(1)
+      expect(svc.rows[0]).toMatchObject({ status: "removed", provider_ref: null })
+      expect(svc.rows[1].dns_status.replaces).toBeUndefined(); expect(svc.rows[1]).toMatchObject({ status: "active", is_primary: true })
+      expect(net.hostnames.map((h) => h.id)).toEqual(["ch_new"]); expect(net.routes).toEqual([])
+      // Done: later runs make no Cloudflare call for it.
+      net.calls.length = 0
+      await syncCustomDomains(c)
+      expect(net.calls).toEqual([])
+    })
+    it("only clears the marker when the replaced domain is already removed (idempotent)", async () => {
+      const svc = seed(); svc.rows[0].status = "removed"; svc.rows[0].provider_ref = null
+      const out = await syncCustomDomains(containerOf(svc))
+      expect(out.errors).toBe(0); expect(svc.rows[1].dns_status.replaces).toBeUndefined()
+      expect(net.calls.filter((x) => x.startsWith("DELETE"))).toEqual([])
+    })
+    it("never releases a domain of another business named by the marker", async () => {
+      const svc = seed(); svc.rows[0].tenant_id = "ten_b"
+      await syncCustomDomains(containerOf(svc))
+      expect(svc.rows[0].status).toBe("active"); expect(net.calls.filter((x) => x.startsWith("DELETE"))).toEqual([])
+    })
   })
 })
