@@ -15,6 +15,9 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import SandboxProvider from "../../src/modules/payment-sandbox/service"
 import * as inquiry from "../../src/lib/foulad/payment-capture-inquiry"
+import { processWebhookAction } from "../../src/lib/foulad/payment-webhook-lock"
+import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
+import { refundLockKey } from "../../src/lib/foulad/refund-lock"
 
 jest.setTimeout(480 * 1000)
 // Sign-in-first is the default; these flows are staff and device flows, not shopper sign-in.
@@ -165,6 +168,19 @@ medusaIntegrationTestRunner({
         })
       })
 
+      describe("already captured at authorize", () => {
+        it("a fixed-amount capture of exactly what the provider already captured is satisfied (no capture, no event); any other amount is refused", async () => {
+          const o = await order(t.a)
+          const p = await authorized(t.a, o.id, "auto_cap")
+          await capturePaymentGuarded(c(), { paymentId: p.id, entryPoint: "module", tenantId: t.a.tenant.id })
+          const again = await capturePaymentGuarded(c(), { paymentId: p.id, amount: "11.000", entryPoint: "booking_deposit", idempotencyKey: "booking:x:deposit", tenantId: t.a.tenant.id })
+          expect(again.replayed).toBe(true)
+          expect(await captures(p.id)).toHaveLength(1)
+          await expect(capturePaymentGuarded(c(), { paymentId: p.id, amount: "4.000", entryPoint: "offline_record", idempotencyKey: "rec-x", tenantId: t.a.tenant.id })).rejects.toMatchObject({ details: { reason: "capture_exceeds_authorized" } })
+          expect(await captures(p.id)).toHaveLength(1)
+        })
+      })
+
       describe("across entry points", () => {
         it(`${RUNS} fresh payments: admin route, payment webhook (and its redelivery), staff, device-style and approval captures of one payment at once capture once`, async () => {
           for (let k = 0; k < RUNS; k++) {
@@ -177,6 +193,23 @@ medusaIntegrationTestRunner({
               settle(() => capturePaymentGuarded(c(), { paymentId: p.id, capturedBy: "device:x", entryPoint: "device_dispense", idempotencyKey: "vend:1", tenantId: t.a.tenant.id })),
               settle(() => capturePaymentGuarded(c(), { paymentId: p.id, capturedBy: "user_staff", entryPoint: "approval", idempotencyKey: `other-key-${k}`, tenantId: t.a.tenant.id })),
             ])
+            expect(res.filter((r) => r.status === "rejected").map(reasonOf)).toEqual([])
+            await expectOneCapture(t.a, p)
+          }
+        })
+
+        it(`${RUNS} fresh payments: the LOCKED webhook path (payment-webhook-lock.ts, redelivered) beside the admin route and a staff capture captures once, with no deadlock`, async () => {
+          for (let k = 0; k < RUNS; k++) {
+            const o = await order(t.a)
+            const p = await authorized(t.a, o.id, `wl_${k}`)
+            const viaLockedWebhook = () => withCaptureContext({ entryPoint: "webhook" }, () => processWebhookAction(c(), { action: "captured", data: { session_id: p.session, amount: 11 } }))
+            const viaAdmin = () => withCaptureContext({ entryPoint: "admin_route" }, () => withOrderCreditLock(c(), t.a.tenant.id, o.id, () => capturePaymentWorkflow(c()).run({ input: { payment_id: p.id, captured_by: "user_admin" } as any }), { extraKeys: [refundLockKey(p.id)] }))
+            const started = Date.now()
+            const res = await Promise.allSettled([
+              settle(viaLockedWebhook), settle(viaLockedWebhook), settle(viaAdmin), settle(viaLockedWebhook),
+              settle(() => capturePaymentGuarded(c(), { paymentId: p.id, capturedBy: "user_staff", entryPoint: "offline_record", idempotencyKey: `st-${k}`, tenantId: t.a.tenant.id })),
+            ])
+            expect(Date.now() - started).toBeLessThan(30_000)
             expect(res.filter((r) => r.status === "rejected").map(reasonOf)).toEqual([])
             await expectOneCapture(t.a, p)
           }

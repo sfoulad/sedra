@@ -276,10 +276,9 @@ export default defineMiddlewares({
     // Medusa's own order mutation routes take the canonical per-order credit lock (lib/foulad/order-mutation-lock.ts, same helper, key and
     // order as the Sedra capabilities). After the administrator guard: authentication and the stock validators are untouched.
     ...ORDER_MUTATION_LOCKS.map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderMutationLock(r.target)] })) as any[],
-    // Medusa's own capture paths run through the capture guard (the `*` middleware above wraps the payment module's capturePayment once per process); these only name the
+    // Medusa's own capture paths run through the capture guard (the `*` middleware above wraps the payment module's capturePayment once per process; the locked webhook subscriber names its own entry point); this only names the
     // entry point on the intent row (lib/foulad/payment-capture-guard.ts).
     { matcher: "/admin/payments/:id/capture", methods: ["POST"], middlewares: [(_req: any, _res: any, next: any) => withCaptureContext({ entryPoint: "admin_route" }, async () => next())] },
-    { matcher: "/hooks/payment/:provider", methods: ["POST"], middlewares: [(_req: any, _res: any, next: any) => withCaptureContext({ entryPoint: "webhook" }, async () => next())] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).

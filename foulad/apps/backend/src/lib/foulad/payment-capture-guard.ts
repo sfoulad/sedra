@@ -234,6 +234,9 @@ async function locked(c: any, req: CaptureRequest, tenantId: string, key: string
     if (key === "full" && caps.length) return replay(c, payment, { capture_id: caps[caps.length - 1].id, id: null })
     throw new FouladError("conflict", "Nothing is left to capture on this payment", { reason: "capture_exceeds_authorized", remaining: left })
   }
+  // Already fully captured (a provider that captures at authorize, for example the sandbox) and the request is for exactly what is captured: it is satisfied,
+  // as Medusa's own no-op was. No capture, no event. Any other amount is still refused below.
+  if (MathBN.eq(left, 0) && caps.length && MathBN.eq(MathBN.convert(amount), MathBN.convert(sumOf(caps)))) return replay(c, payment, { capture_id: caps[caps.length - 1].id, id: null })
   if (!amountWithin(amount, left)) throw new FouladError("conflict", "The capture is more than what is left of the authorised amount", { reason: "capture_exceeds_authorized", remaining: left })
   const attemptNo = all.reduce((m, a) => Math.max(m, Number(a.attempt_no)), 0) + 1
   const id = captureAttemptId(payment.id, attemptNo)
@@ -286,7 +289,7 @@ export function capturePaymentGuarded(c: any, req: CaptureRequest, run?: (amount
  */
 export function installPaymentCaptureGuard(container: any) {
   const mod: any = container.resolve(Modules.PAYMENT)
-  if (!mod || mod.__sedraCaptureGuard) return
+  if (!mod || typeof mod.capturePayment !== "function" || mod.__sedraCaptureGuard) return
   const original = mod.capturePayment.bind(mod)
   mod.capturePayment = async (data: any, sharedContext?: any) => {
     if (insideGuard.getStore() || data?.is_captured) return original(data, sharedContext)

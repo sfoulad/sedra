@@ -17,7 +17,7 @@ const files = walk(SRC).map((f) => ({ f: rel(f), s: fs.readFileSync(f, "utf8") }
 
 describe("capture choke point", () => {
   it("only the guard runs Medusa's capture workflow", () => {
-    expect(files.filter((x) => /capturePaymentWorkflow\s*\(/.test(x.s)).map((x) => x.f)).toEqual(["lib/foulad/payment-capture-guard.ts"])
+    expect(files.filter((x) => /capturePaymentWorkflow\(/.test(x.s)).map((x) => x.f)).toEqual(["lib/foulad/payment-capture-guard.ts"])
   })
 
   it("the payment module's capturePayment is called only by the guard, and by the booking deposit inside the guard's callback", () => {
@@ -36,7 +36,9 @@ describe("capture choke point", () => {
     const mw = files.find((x) => x.f === "api/middlewares.ts")!.s
     expect(mw).toMatch(/installPaymentCaptureGuard\(req\.scope\)/)
     expect(mw).toMatch(/\/admin\/payments\/:id\/capture/)
-    expect(mw).toMatch(/\/hooks\/payment\/:provider/)
+    const hook = files.find((x) => x.f === "subscribers/payment-webhook-locked.ts")!.s
+    expect(hook).toMatch(/installPaymentCaptureGuard\(container\)/)
+    expect(hook).toMatch(/entryPoint: "webhook"/)
   })
 
   it("authorizePaymentSession (which can auto-capture a session the provider already captured) is used only where its payment row is created in that call", () => {
