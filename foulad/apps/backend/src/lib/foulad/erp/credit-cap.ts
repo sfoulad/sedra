@@ -1,4 +1,5 @@
-import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
+import { MathBN } from "@medusajs/framework/utils"
+import { ERP_MODULE } from "../../../modules/erp"
 import { addMoney, compareMoney, roundMoney } from "../finance/money"
 import { DELIVERY_SKU, invoicedEventId } from "./events"
 
@@ -23,10 +24,11 @@ export type RecordedLine = { sku: string; qty: number; price: number | string }
 export type RecordedInvoice = { total: string; lines: RecordedLine[]; itemNet: string; itemTax: string }
 
 export async function recordedInvoiceOf(c: any, tenantId: string, orderId: string): Promise<RecordedInvoice | null> {
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select payload->'lines' as lines, meta->'core'->>'expected_invoice_total' as total, meta->'core'->>'item_subtotal' as item_subtotal, meta->'core'->>'discount_total' as discount_total, meta->'core'->>'item_tax_total' as item_tax
-       from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? and status <> 'skipped' limit 1`, [tenantId, invoicedEventId(orderId)])
-  const r = rows?.[0]
+  // Through the ERP module (not a raw statement): the same rows, written once, and a world that stubs the module sees them as well.
+  const [row] = await c.resolve(ERP_MODULE).listErpOutboxEvents({ tenant_id: tenantId, event_id: invoicedEventId(orderId) }, { take: 1 })
+  const core = row && row.status !== "skipped" ? row.meta?.core : null
+  const str = (v: unknown) => (v === null || v === undefined ? null : String(v))
+  const r = row && row.status !== "skipped" ? { lines: row.payload?.lines, total: str(core?.expected_invoice_total), item_subtotal: str(core?.item_subtotal), discount_total: str(core?.discount_total), item_tax: str(core?.item_tax_total) } : null
   if (!r || r.total === null || r.total === undefined || !Number.isFinite(Number(r.total))) return null
   const lines: RecordedLine[] = Array.isArray(r.lines) ? r.lines.filter((l: any) => l && typeof l.sku === "string" && Number(l.qty) > 0 && Number.isFinite(Number(l.price))) : []
   const itemNet = roundMoney(MathBN.sub(r.item_subtotal ?? 0, r.discount_total ?? 0))
