@@ -518,7 +518,9 @@ describe("erp_booking_unconfirmed is never releasable (until the booking mapping
     const { RELEASE_CATALOGUE } = require("../erp/release-allowlist")
     const never = [BOOKING, "erp_procurement_unconfirmed", NO_EVENT, "pre_ledger", "reconciliation_required", "closed_period", "wire_unconfirmed"]   // erp_amount_cancel_unconfirmed (#389) is in the catalogue: releasable only after the ERP confirms the wire (its own tests)
     for (const reason of never) {
-      expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(reason)
+      // #389: the amount-aware cancellation reason IS in the catalogue, for order.cancelled only (and refused while its wire is unconfirmed); any other type under it is dropped.
+      if (reason !== "erp_amount_cancel_unconfirmed") expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(reason)
+      else expect(RELEASE_CATALOGUE[reason]).toEqual(["order.cancelled"])
       const w = world([{ event_id: "x:1", tenant_id: T1, type: "payment.refunded", status: "held", last_error_reason: reason, payload: refundEvent, meta: { releasable: true } }])
       const before = snapshot(w)
       await refused(releaseHeldEvents(w.c, base({ env: envOf({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${reason}:payment.refunded|order.invoiced` }), reasons: [reason], dryRun: true })), "release_allowlist_empty")

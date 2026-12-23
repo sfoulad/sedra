@@ -261,10 +261,10 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   if (!isGate(g)) return g
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const pre = placedBeforeBooks(biz, order.created_at)
-  // The credit cap is read (what the earlier refunds / returns already credited) and the credit event written under the order's credit
-  // lock (order-credit-lock.ts): two credits of one order cannot each read the other's absence.
+  // The cancel-correction read (cancelCorrectionOf: earlier standalone refunds / returns, held amount cancels included), the decision and the
+  // enqueue of the exact (possibly held) event run in ONE block under the order's credit lock (order-credit-lock.ts, #409): two credits of one
+  // order cannot each read the other's absence. The cancellation credits only the remainder (money only; stock is the return's own path).
   return withOrderCreditLock(c, g.tenantId, order.id, async () => {
-    // Earlier standalone refunds / returns: the cancellation credits only the remainder (money only; stock is the return's own path).
     const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
     if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult   // already fully credited: nothing left to credit
     const partial = correction.kind === "partial" ? correction : undefined
