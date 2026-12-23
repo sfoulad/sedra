@@ -73,7 +73,7 @@ medusaIntegrationTestRunner({
       /** What the ERP would credit against the invoice: standalone refund credit notes, plus a full cancellation credit note. */
       const credited = (rs: any[], invoice: number) =>
         rs.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref).reduce((s, r) => s + dec(r.payload.amount), 0)
-        + (rs.some((r) => r.type === "order.cancelled" && live(r)) ? invoice : 0)
+        + rs.filter((r) => r.type === "order.cancelled" && live(r)).reduce((s, r) => s + (r.payload?.credit_amount !== undefined ? dec(r.payload.credit_amount) : invoice), 0)   // #389: an amount-aware cancellation credits only its credit_amount
       const md5s = (rs: any[]) => Object.fromEntries(rs.map((r) => [r.event_id, r.md5]))
 
       const INVOICE = 11000
@@ -142,7 +142,7 @@ medusaIntegrationTestRunner({
           expect(credited(stored, INVOICE)).toBeLessThanOrEqual(INVOICE)
           // Exactly one credit won: a standalone refund of 6.600 (the other refund is refused by the cap) or the cancellation (its refunds are plain payments of the credit note).
           const standalone = stored.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref)
-          const cancel = stored.filter((r) => r.type === "order.cancelled" && live(r))
+          const cancel = stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)   // a full cancellation (an amount-aware one, #389, credits only the remainder and may follow a standalone refund)
           expect(standalone.length + cancel.length).toBeGreaterThanOrEqual(1)
           if (cancel.length) expect(standalone).toHaveLength(0)
           else expect(standalone).toHaveLength(1)
@@ -186,7 +186,7 @@ medusaIntegrationTestRunner({
           expect(after.status).toBe("pending")
           expect(after.md5).toBe(held.md5)                 // the stored event is never rewritten by the release
           expect(after.payload).toEqual(held.payload)
-          expect(stored.filter((r) => r.type === "order.cancelled" && live(r))).toHaveLength(0) // the released refund already credits 6.600: a full cancellation would pass the invoice
+          expect(stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)).toHaveLength(0) // the released refund already credits 6.600: a full cancellation would pass the invoice
           expect(stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)).toMatchObject({ status: "failed_permanent" })
         }
       })

@@ -227,6 +227,32 @@ medusaIntegrationTestRunner({
         expect(bp.event_ids).toEqual([b.id])
       })
 
+      it("#409 lock: a cancellation with correction and a concurrent standalone refund of one order never credit the invoice twice; the held payload is byte-identical afterwards (repeated)", async () => {
+        for (let i = 0; i < 6; i++) {
+          const o = await order(t.A)
+          await emitOrderInvoiced(c(), o.id, null, ON())
+          await captured(o.id, `pay_cc${i}`)
+          await refund(`refu_cc${i}`, `pay_cc${i}`, 6)
+          const [cancelled, refunded] = await Promise.all([emitOrderCancelled(c(), o.id, null, ON()), emitPaymentRefunded(c(), `pay_cc${i}`, null, ON())]) as any[]
+          const rows = (await state()).filter((r) => r.payload_text.includes(o.id) && !["failed_permanent", "skipped"].includes(r.status)).map((r) => ({ ...r, p: JSON.parse(r.payload_text) }))
+          const cancel = rows.find((r) => r.p.type === "order.cancelled")
+          const standalone = rows.find((r) => r.p.type === "payment.refunded" && r.p.invoice_ref !== undefined)
+          expect(cancel).toBeDefined()
+          if (standalone) {
+            // The refund was decided first: the cancellation must credit only the remainder (11.000 - 6.000), held as the amount-aware cancellation.
+            expect(cancel.p.credit_amount).toBe("5.000")
+            expect(cancel.status).toBe("held")
+          } else {
+            // The cancellation was decided first (full credit): the refund is not standalone any more (no invoice_ref), it pays the credit note.
+            expect(cancel.p.credit_amount).toBeUndefined()
+          }
+          void cancelled; void refunded
+          const before = await one(cancel.event_id)
+          await emitOrderCancelled(c(), o.id, null, ON())      // replay: same row, payload untouched
+          expect(await one(cancel.event_id)).toEqual(before)
+        }
+      })
+
       it("the release stays approval-gated: the real capability needs a person's approval, and its preview/handler refuse while the wire is unconfirmed", async () => {
         const { id } = await scenario(t.A, "a6")
         process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = PAIR
