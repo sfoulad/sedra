@@ -385,7 +385,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     // Under the per-business owner lock (tenant-owner-lock.ts) the seat is read again and the last-owner rule re-checked, so an
     // acceptance racing an account deletion or another demotion can never leave the business or vendor without an owner.
     const previousRole = await withTenantOwnerLock(container, [inv.tenant_id], async () => {
-      const [seat] = await tenants.listTenantMembers({ id: existing.id, tenant_id: inv.tenant_id, actor_type: "user" }, { take: 1 })
+      const [seat] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
       if (!seat) throw new FouladError("conflict", "Your access to this business changed. Ask for a new invitation.", { reason: "membership_changed" })
       // Every other role change keeps one owner; an invitation must not demote the last one either (nor move it to a vendor seat).
       const leavesKind = seat.role === "owner" && (inv.role !== "owner" || (inv.vendor_id ?? null) !== (seat.vendor_id ?? null))

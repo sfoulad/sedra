@@ -1,4 +1,4 @@
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { ONBOARDING_MODULE } from "../../../modules/onboarding"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -159,6 +159,8 @@ describe("AI connections on a team change by a QA session (revokeConnectionsAuth
       { id: "c_session", kind: "ai_assistant", status: "active", created_by: "u_qa", scopes: { issued_in_qa_session: qaSessionTag("sess_1"), connected: { authorized_by: "u_leaving" } } },
     ]
     const services: Record<string, any> = {
+    // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
+    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [TENANT_MODULE]: {
         listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
         listTenantMembers: async (f: any) => f.actor_id ? [{ id: `m_${f.actor_id}`, tenant_id: tenantId, actor_id: f.actor_id }] : f.actor_type === "api_client" ? clients.map((cl) => ({ id: `m_${cl.id}`, tenant_id: tenantId, actor_id: cl.id })) : [],
@@ -213,6 +215,8 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
     ]
     const inv = { id: "inv_1", tenant_id: tenantId, email: USERS.u_leaving, role: "manager", status: "pending", expires_at: new Date(Date.now() + 3600_000).toISOString() }
     const services: Record<string, any> = {
+    // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
+    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [APP_ACCESS_MODULE]: {
         listAppIdentities: async () => [{ id: "ident_1", user_id: "u_leaving" }],
         updateAppIdentities: async (u: any) => u,
@@ -287,6 +291,8 @@ describe("disconnecting one AI connection by a QA session (revokeConnection)", (
     const audits: any[] = []
     const revoked: string[] = []
     const services: Record<string, any> = {
+    // Invitation acceptance by an existing member runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
+    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
       [TENANT_MODULE]: {
         listTenants: async (f: any) => TENANTS.filter((t) => ([] as string[]).concat(f.id).includes(t.id)),
         listTenantMembers: async () => [{ id: `m_${cl.id}`, tenant_id: tenantId, actor_type: "api_client", actor_id: cl.id }],

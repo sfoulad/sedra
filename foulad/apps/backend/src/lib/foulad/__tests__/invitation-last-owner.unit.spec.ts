@@ -1,3 +1,4 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { acceptInvitation } from "../app-auth"
@@ -12,6 +13,8 @@ function container(ownerCount: number) {
       updateTenantMembers: async (u: any) => { updates.push(u) },
     },
     [APP_ACCESS_MODULE]: { updateInvitations: async () => ({}) },
+    // The role change runs under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
+    [ContainerRegistrationKeys.PG_CONNECTION]: { transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) },
   }
   return { updates, c: { resolve: (k: string) => services[k] } as any }
 }
