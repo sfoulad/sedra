@@ -297,6 +297,17 @@ describe("send, lost and convert", () => {
     apply(qrows(w2)[0], erpState({ status: "lost" }))
     await expect(sendQuotation(ctx(w2), IDS[0], D())).rejects.toMatchObject({ details: { reason: "quotation_not_sendable" } })
   })
+  it("a step id already held, sent or applied with other content is refused, never rewritten (API-driven callers raise idempotency_conflict)", async () => {
+    const w = await drafted()
+    await sendQuotation(ctx(w), IDS[0], D())
+    apply(qrows(w)[1], erpState({ status: "sent", docstatus: 1, erp_status: "Open" }))
+    await markQuotationLost(ctx(w), IDS[0], "Price too high", D())
+    const lost = qrows(w).find((r: any) => r.type === "quotation.lost")
+    lost.status = "sent"
+    await expect(markQuotationLost(ctx(w), IDS[0], "A different reason", D())).rejects.toMatchObject({ code: "idempotency_conflict", details: { reason: "event_id_reused_with_different_payload" } })
+    expect(lost.payload.reason).toBe("Price too high")
+    expect(qrows(w).filter((r: any) => r.type === "quotation.lost")).toHaveLength(1)
+  })
   it("lost needs a sent quotation, takes an optional reason, and a converted one cannot be lost", async () => {
     const w = await drafted()
     await expect(markQuotationLost(ctx(w), IDS[0], "Price", D())).rejects.toMatchObject({ details: { reason: "quotation_not_sent" } })

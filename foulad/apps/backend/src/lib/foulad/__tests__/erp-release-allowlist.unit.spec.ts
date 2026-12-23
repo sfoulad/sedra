@@ -18,7 +18,7 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(5)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_not_deployed", "erp_procurement_unconfirmed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_credit_note_open", "erp_not_deployed", "erp_procurement_unconfirmed"])
   })
   it("the catalogue has no booking reason: an allowlist naming it is dropped, never released, and the allowlist stays inactive", () => {
     expect(Object.keys(RELEASE_CATALOGUE)).not.toContain("erp_booking_unconfirmed")

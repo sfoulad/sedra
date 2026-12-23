@@ -2,7 +2,8 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { vatRegistrationOf } from "../vat"
 import { cancellationTerms } from "../booking/engine"
 import { notAReversalRefund } from "./emit"
-import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled, type EnqueueResult } from "./outbox"
+import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled } from "./outbox"
+import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { HELD_BOOKING_UNCONFIRMED, planBookingEvents, bookingKey } from "./booking-wire"
 
@@ -69,10 +70,10 @@ export async function emitBookingFinancials(c: any, bookingId: string, correlati
   const out: EnqueueResult[] = []
   for (const p of plan) {
     const eventId = p.built.ok ? p.built.event.event_id : `${p.type.replace(/\W/g, "_")}_${bookingKey(b.id)}_${p.sourceId}:unbuildable`.slice(0, 96)
-    out.push(await enqueueErpEvent(c, {
+    out.push(settleDeterministic(c, await enqueueErpEvent(c, {
       tenantId, type: p.type, eventId, sourceId: p.sourceId, event: p.built.ok ? p.built.event : null, failure: p.built.ok ? undefined : p.built.reason, actor,
       dependsOn: p.dependsOn, preLedger: pre, hold: HELD_BOOKING_UNCONFIRMED, meta: { ...(p.built.ok && p.built.core ? { core: p.built.core } : {}), booking_lifecycle: p.meta },
-    }, env))
+    }, env), `booking ${p.type}`))
   }
   return out
 }
