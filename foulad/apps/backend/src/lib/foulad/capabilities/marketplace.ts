@@ -1,4 +1,4 @@
-import { genuineOwners, isGenuineOwner, withOwnershipLock } from "../ownership"
+import { isGenuineOwner, otherOwners, withOwnershipLock } from "../ownership"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
@@ -322,7 +322,7 @@ defineCapability({
       const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
       if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
       if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot remove yourself")
-      if (isGenuineOwner(m) && (await genuineOwners(ctx.container, ctx.tenantId!)).length <= 1) throw new FouladError("conflict", "A business must keep at least one owner. Make someone else an owner first.", { reason: "last_owner" })
+      if (isGenuineOwner(m) && !(await otherOwners(ctx.container, ctx.tenantId!, m.actor_id)).length) throw new FouladError("conflict", "A business must keep at least one owner. Make someone else an owner first.", { reason: "last_owner" })
       await svc.deleteTenantMembers(m.id)
       // AI connections this person authorized for the business stop with their access.
       const { revokeConnectionsAuthorizedBy } = require("../ai-connections")
@@ -352,8 +352,11 @@ defineCapability({
       if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot change your own role")
       if (m.role === input.role) return { member_id: m.id, role: m.role, changed: false }
       if (m.role === "owner") {
-        const owners = (await svc.listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", role: "owner" }, { take: 500 })).filter((x: any) => (x.vendor_id ?? null) === (m.vendor_id ?? null))
-        if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+        // Vendor seats have their own last owner, counted per vendor; a business owner is counted apart from them.
+        const others = m.vendor_id
+          ? (await svc.listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", role: "owner" }, { take: 500 })).filter((x: any) => x.vendor_id === m.vendor_id && x.id !== m.id)
+          : await otherOwners(ctx.container, ctx.tenantId!, m.actor_id)
+        if (!others.length) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
       }
       const previousRole = m.role
       await svc.updateTenantMembers({ id: m.id, role: input.role })

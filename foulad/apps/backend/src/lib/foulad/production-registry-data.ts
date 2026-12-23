@@ -248,6 +248,7 @@ export const JOB_GATES: Record<string, string> = {
   "foulad-expire-approvals": "Always runs.",
   "foulad-expire-test-approvals": "Always runs (test businesses only).",
   "foulad-retention": "Always runs; SEDRA_RETENTION_HOLD=1 pauses closures and purge.",
+  "sedra-account-deletion-resume": "Always runs; completes account deletions that did not finish.",
   "sedra-booking-holds": "Always runs.",
   "sedra-booking-reminders": "Always runs.",
   "sedra-business-workspace": "Kill switch SEDRA_DISABLE_BUSINESS_WORKSPACE.",

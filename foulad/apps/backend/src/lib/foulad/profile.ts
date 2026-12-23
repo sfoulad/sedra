@@ -8,7 +8,7 @@ import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { ONBOARDING_MODULE } from "../../modules/onboarding"
-import { genuineOwners, isGenuineOwner, withOwnershipLock } from "./ownership"
+import { DELETION_STARTED_KEY, DELETION_TENANTS_KEY, isGenuineOwner, otherOwners, withAccountLock, withOwnershipLock } from "./ownership"
 import { TEST_IDENTITY_FLAG } from "./production-metrics"
 import { USERNAME_HOLD_MS } from "./usernames"
 import { FouladError } from "./errors"
@@ -347,30 +347,49 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
-  const tenants = c.resolve(TENANT_MODULE)
-  const myMemberships = () => tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
-  // A marketplace vendor seat is not business ownership: it neither blocks deletion nor counts as "another owner".
-  const refuseSoleOwner = async (memberships: any[]) => {
-    const soleOwner: string[] = []
-    for (const m of memberships.filter(isGenuineOwner)) if ((await genuineOwners(c, m.tenant_id)).length <= 1) soleOwner.push(m.tenant_id)
-    // There is no business closure flow, so the only way forward offered is another owner.
-    if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner before deleting your account.", { reason: "sole_owner", tenant_ids: soleOwner })
+  const users = c.resolve(Modules.USER)
+  // A deletion that already started was checked and confirmed then; asking again must not be able to strand it.
+  if (!(await users.retrieveUser(actor.id)).metadata?.[DELETION_STARTED_KEY]) {
+    await refuseSoleOwner(c, await membershipsOfUser(c, actor.id), actor.id)
+    await requireRecentAuth(c, actor, sessionId, reauth)
   }
-  const before = await myMemberships()
-  await refuseSoleOwner(before)
-  await requireRecentAuth(c, actor, sessionId, reauth)
+  // Under the account lock no new seat can be given to this person until the deletion is finished (seatingAccount).
+  return withAccountLock(c, actor.id, async () => {
+    const u = await users.retrieveUser(actor.id)
+    if (!u.metadata?.[DELETION_STARTED_KEY]) {
+      const tenantIds = (await membershipsOfUser(c, actor.id)).map((m: any) => m.tenant_id)
+      await withOwnershipLock(c, tenantIds, async () => {
+        // Checked again under the lock: another owner may have left or been demoted since the first check.
+        await refuseSoleOwner(c, await membershipsOfUser(c, actor.id), actor.id)
+        // From here the account no longer counts as an owner, and the deletion is completed even if a step fails.
+        await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, metadata: { ...(u.metadata ?? {}), [DELETION_STARTED_KEY]: new Date().toISOString(), [DELETION_TENANTS_KEY]: tenantIds } }] } as any })
+      })
+    }
+    return finishAccountDeletion(c, actor)
+  })
+}
+
+const membershipsOfUser = (c: C, userId: string) => c.resolve(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: userId }, { take: 500 })
+
+/** A marketplace vendor seat is not business ownership: it neither blocks deletion nor counts as "another owner". */
+async function refuseSoleOwner(c: C, memberships: any[], userId: string) {
+  const soleOwner: string[] = []
+  for (const m of memberships.filter(isGenuineOwner)) if (!(await otherOwners(c, m.tenant_id, userId)).length) soleOwner.push(m.tenant_id)
+  // There is no business closure flow, so the only way forward offered is another owner.
+  if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner before deleting your account.", { reason: "sole_owner", tenant_ids: soleOwner })
+}
+
+/** Every step is safe to repeat; the last one anonymises the user and clears the in-progress marker. */
+async function finishAccountDeletion(c: C, actor: Actor) {
+  const tenants = c.resolve(TENANT_MODULE)
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
-  // Checked again under the lock: another owner may have left or been demoted since the first check.
-  const mine = await withOwnershipLock(c, before.map((m: any) => m.tenant_id), async () => {
-    const rows = await myMemberships()
-    await refuseSoleOwner(rows)
-    if (rows.length) await tenants.deleteTenantMembers(rows.map((m: any) => m.id))
-    return rows
-  })
+  const mine = await membershipsOfUser(c, actor.id)
+  const tenantIds: string[] = [...new Set<string>([...(u.metadata?.[DELETION_TENANTS_KEY] ?? []), ...mine.map((m: any) => m.tenant_id)])]
+  if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
   // AI connections this person authorized stop with the account.
   const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
-  for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
+  for (const tenantId of tenantIds) await revokeConnectionsAuthorizedBy(c, tenantId, actor.id, "account_deleted", actor)
   const ids = await access.listAppIdentities({ user_id: actor.id }, { take: 50 })
   if (ids.length) await access.deleteAppIdentities(ids.map((i: any) => i.id))
   const sessions = await access.listAppSessions({ user_id: actor.id, revoked_at: null }, { take: 500 })
@@ -388,7 +407,27 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
   await eraseAccountTraces(c, actor.id)
   // Metadata updates merge: a key is only removed by sending "" for it (name, phone, preferences, proven email).
   const cleared = Object.fromEntries(Object.keys(u.metadata ?? {}).filter((k) => !KEPT_USER_METADATA.includes(k)).map((k) => [k, ""]))
+  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: tenantIds.length, identities_removed: ids.length, sessions_revoked: sessions.length })
   await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { ...cleared, sedra_deleted_at: new Date().toISOString() } }] } as any })
-  await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
-  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: sessions.length }
+  return { deleted: true, user_id: actor.id, memberships_removed: tenantIds.length, sign_in_methods_removed: ids.length, sessions_revoked: sessions.length }
+}
+
+/** Completes deletions left unfinished for longer than `minAgeMs` (jobs/account-deletion-resume.ts). */
+export async function resumeAccountDeletions(c: C, minAgeMs = 5 * 60_000) {
+  const before = new Date(Date.now() - minAgeMs).toISOString()
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from "user" where deleted_at is null and metadata->>'${DELETION_STARTED_KEY}' <= ? limit 100`, [before])
+  let completed = 0, failed = 0
+  for (const { id } of rows) {
+    try {
+      await withAccountLock(c, id, async () => {
+        if (!(await c.resolve(Modules.USER).retrieveUser(id)).metadata?.[DELETION_STARTED_KEY]) return
+        await finishAccountDeletion(c, { type: "user", id, platformAdmin: false, memberships: {} } as any)
+        completed++
+      })
+    } catch (e: any) {
+      failed++
+      c.resolve("logger")?.warn?.(`[account-deletion] ${id} not completed: ${e?.name ?? "Error"}`)
+    }
+  }
+  return { pending: rows.length, completed, failed }
 }

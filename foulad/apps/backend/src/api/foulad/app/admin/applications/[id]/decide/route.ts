@@ -1,3 +1,4 @@
+import { seatingAccount } from "../../../../../../../lib/foulad/ownership"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -37,34 +38,37 @@ export const POST = appRoute(
     const decided = { decided_by: ctx!.actor.id, decided_at: new Date(), decision_note: b.note ?? null }
     let result: any = null
     if (b.decision === "approve") {
-      const tenants = c.resolve(TENANT_MODULE)
-      // QA scope (qa-scope.ts), re-checked at decision time: a test identity never becomes an owner of a real business.
-      // A vendor seat only in a QA marketplace; an own store only as a QA test business (test_business + qa_created).
-      if (await isTestIdentityUser(c, a.applicant_user_id)) {
-        const applicant = { type: "user" as const, id: a.applicant_user_id, scopes: "*" as const, platformAdmin: false, memberships: {} }
-        if (a.kind === "own_store" && !b.test_business) {
-          throw await credentialUseRefused(c, ctx!.actor, null, "applications.approve", { application_id: a.id, kind: a.kind, test_identity_applicant: true })
+      // The applicant becomes a member: never an account that is deleted or being deleted.
+      await seatingAccount(c, a.applicant_user_id, async () => {
+        const tenants = c.resolve(TENANT_MODULE)
+        // QA scope (qa-scope.ts), re-checked at decision time: a test identity never becomes an owner of a real business.
+        // A vendor seat only in a QA marketplace; an own store only as a QA test business (test_business + qa_created).
+        if (await isTestIdentityUser(c, a.applicant_user_id)) {
+          const applicant = { type: "user" as const, id: a.applicant_user_id, scopes: "*" as const, platformAdmin: false, memberships: {} }
+          if (a.kind === "own_store" && !b.test_business) {
+            throw await credentialUseRefused(c, ctx!.actor, null, "applications.approve", { application_id: a.id, kind: a.kind, test_identity_applicant: true })
+          }
+          if (a.kind === "marketplace_vendor") await assertQaActorMayAct(c, { ...applicant, qaSession: true }, a.target_tenant_id, "applications.approve")
         }
-        if (a.kind === "marketplace_vendor") await assertQaActorMayAct(c, { ...applicant, qaSession: true }, a.target_tenant_id, "applications.approve")
-      }
-      if (a.kind === "own_store") {
-        let handle = b.handle ?? slug(a.business_name)
-        for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
-        const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
-        // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
-        if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
-        await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
-        result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
-      } else {
-        const mk = c.resolve(MARKETPLACE_MODULE)
-        let handle = b.handle ?? slug(a.business_name)
-        for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
-        const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration })
-        const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
-        if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
-        await tenants.createTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
-        result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
-      }
+        if (a.kind === "own_store") {
+          let handle = b.handle ?? slug(a.business_name)
+          for (let i = 2; (await tenants.listTenants({ handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+          const r = await provisionTenant(c, { handle, name: a.business_name, default_locale: a.business_name_ar ? "ar" : "en" })
+          // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
+          if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
+          await tenants.createTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner" })
+          result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
+        } else {
+          const mk = c.resolve(MARKETPLACE_MODULE)
+          let handle = b.handle ?? slug(a.business_name)
+          for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+          const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration })
+          const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
+          if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
+          await tenants.createTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
+          result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
+        }
+      })
     }
     const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: ctx!.actor.id, tenant_id: result?.tenant_id ?? null, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: a.id, decision: b.decision }, result_summary: result, duration_ms: 0 })

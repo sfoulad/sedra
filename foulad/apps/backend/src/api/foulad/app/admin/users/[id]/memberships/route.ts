@@ -6,7 +6,7 @@ import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { assertTestIdentitySeat } from "../../../../../../../lib/foulad/qa-scope"
-import { genuineOwners, isGenuineOwner, withOwnershipLock } from "../../../../../../../lib/foulad/ownership"
+import { isGenuineOwner, otherOwners, seatingAccount, withAccountLock, withOwnershipLock } from "../../../../../../../lib/foulad/ownership"
 import { losesAuthorizerRight, revokeConnectionsAuthorizedBy } from "../../../../../../../lib/foulad/ai-connections"
 
 const Body = z.object({
@@ -27,10 +27,11 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   if (!t) throw new FouladError("not_found", "Business not found")
   const svc = s.resolve(TENANT_MODULE)
   // Under the ownership lock: the owner count and the change are one step (lib/foulad/ownership.ts).
-  const { existing, previousRole, result } = await withOwnershipLock(s, [t.id], async () => {
+  const seating = b.remove ? withAccountLock : seatingAccount
+  const { existing, previousRole, result } = await seating(s, user.id, () => withOwnershipLock(s, [t.id], async () => {
     const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
     const losingOwner = isGenuineOwner(existing) && (b.remove || b.role !== "owner")
-    if (losingOwner && (await genuineOwners(s, t.id)).length <= 1) throw new FouladError("conflict", "A business must keep at least one owner", { reason: "last_owner" })
+    if (losingOwner && !(await otherOwners(s, t.id, user.id)).length) throw new FouladError("conflict", "A business must keep at least one owner", { reason: "last_owner" })
     if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
     // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
     if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
@@ -48,7 +49,7 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
       result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
     }
     return { existing, previousRole, result }
-  })
+  }))
   if (existing && losesAuthorizerRight(previousRole, { removed: !!b.remove, role: b.role })) {
     // AI connections this person authorized for the business stop with their owner access.
     await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed", ctx!.actor)

@@ -144,6 +144,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | `foulad-expire-approvals` | `*/15 * * * *` | Always runs. |
 | `foulad-expire-test-approvals` | `*/30 * * * *` | Always runs (test businesses only). |
 | `foulad-retention` | `17 3 * * *` | Always runs; SEDRA_RETENTION_HOLD=1 pauses closures and purge. |
+| `sedra-account-deletion-resume` | `*/5 * * * *` | Always runs; completes account deletions that did not finish. |
 | `sedra-booking-holds` | `* * * * *` | Always runs. |
 | `sedra-booking-reminders` | `*/5 * * * *` | Always runs. |
 | `sedra-business-workspace` | `30 4 * * *` | Kill switch SEDRA_DISABLE_BUSINESS_WORKSPACE. |

@@ -1,4 +1,4 @@
-import { genuineOwners, isGenuineOwner, withOwnershipLock } from "./ownership"
+import { isGenuineOwner, otherOwners, seatingAccount, withOwnershipLock } from "./ownership"
 import crypto from "crypto"
 import { disablePushForSessions } from "./push-devices"
 import { endActAsGrantsForSessions } from "./act-as-end"
@@ -376,7 +376,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     throw new FouladError("conflict", "Invitation expired", { reason: "invitation_expired" })
   }
   // Under the ownership lock: the last-owner check and the write are one step.
-  await withOwnershipLock(container, [inv.tenant_id], async () => {
+  await seatingAccount(container, userId, () => withOwnershipLock(container, [inv.tenant_id], async () => {
     const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
     if (!existing && !inv.vendor_id) {
       // Plan limit at acceptance too (this invitation is already counted as pending, so check members only).
@@ -388,7 +388,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
       // Every other role change keeps one owner; an invitation must not demote the last one either, nor turn it into a
       // vendor seat.
       if (isGenuineOwner(existing) && (inv.role !== "owner" || inv.vendor_id)) {
-        if ((await genuineOwners(container, inv.tenant_id)).length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+        if (!(await otherOwners(container, inv.tenant_id, userId)).length) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
       }
       await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
       // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
@@ -396,7 +396,7 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
       if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
     }
     else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
-  })
+  }))
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
 }

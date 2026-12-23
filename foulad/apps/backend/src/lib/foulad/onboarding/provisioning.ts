@@ -1,3 +1,4 @@
+import { seatingAccount } from "../ownership"
 import crypto from "crypto"
 import { userEmailProven } from "../app-auth"
 import { z } from "zod"
@@ -353,8 +354,10 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     }
     await tenants.updateTenants({ id: tenant.id, settings })
     // 3. Owner membership.
-    const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
-    if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
+    await seatingAccount(c, actor.id, async () => {
+      const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
+      if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
+    })
     // 4. Modules: the chosen activities plus every available module the plan includes (owner decision 2026-12-05:
     // a new business gets everything its package includes). Marketplace operation is a different kind of business and
     // is enabled only when chosen as an activity.

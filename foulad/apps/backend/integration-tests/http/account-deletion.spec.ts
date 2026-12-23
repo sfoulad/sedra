@@ -3,6 +3,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { acceptInvitation, issueSession, PROVEN_EMAIL_AT_KEY } from "../../src/lib/foulad/app-auth"
+import { resumeAccountDeletions } from "../../src/lib/foulad/profile"
 import { PROVEN_EMAIL_KEY } from "../../src/lib/foulad/identity-policy"
 import { generateInviteCode } from "../../src/lib/foulad/invites"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -41,7 +42,8 @@ medusaIntegrationTestRunner({
         svc(TENANT_MODULE).createTenantMembers({ tenant_id: tenantId, actor_type: "user", actor_id: userId, role, vendor_id: vendorId })
       const genuineOwners = async (tenantId: string) =>
         (await svc(TENANT_MODULE).listTenantMembers({ tenant_id: tenantId, actor_type: "user", role: "owner" }, { take: 50 })).filter((m: any) => !m.vendor_id).map((m: any) => m.actor_id)
-      const del = (token: string) => api.post("/sedra/app/me/delete-request", { confirm: "DELETE" }, H(token))
+      // Each call from its own address: the route's per-address rate limit (20 a minute) is not what is under test.
+      const del = (token: string) => api.post("/sedra/app/me/delete-request", { confirm: "DELETE" }, { ...H(token), headers: { ...H(token).headers, "x-forwarded-for": `198.51.100.${(++n % 250) + 1}` } })
       const invoke = (token: string, capability: string, input: any, tenant: string) =>
         api.post(`/sedra/app/invoke/${capability}`, { tenant, input, idempotency_key: `it-del-${++n}-${Date.now()}` }, H(token))
 
@@ -142,6 +144,78 @@ medusaIntegrationTestRunner({
         }
         expect((await post(vendor.id, { remove: true })).status).toBe(200)
         expect(await genuineOwners(shop.id)).toEqual([a.id])
+      })
+
+      it("an invitation accepted while the account is being deleted gives no seat", async () => {
+        const a = await person(), b = await person()
+        await seat(shop.id, a.id, "manager")
+        await seat(other.id, b.id)
+        const inv = await svc(APP_ACCESS_MODULE).createInvitations({ code_hash: generateInviteCode().hash, email: a.email, tenant_id: other.id, vendor_id: null, role: "owner", expires_at: new Date(Date.now() + 864e5), invited_by: b.id })
+        const tenants = svc(TENANT_MODULE)
+        const original = tenants.deleteTenantMembers.bind(tenants)
+        let accept: Promise<any> = Promise.resolve()
+        const spy = jest.spyOn(tenants, "deleteTenantMembers").mockImplementationOnce(async (...args: any[]) => {
+          accept = acceptInvitation(getContainer(), inv, a.id).then(() => "accepted", (e) => e.details?.reason)
+          await new Promise((r) => setTimeout(r, 1500))
+          return original(...args)
+        })
+        expect((await del(a.token)).status).toBe(200)
+        spy.mockRestore()
+        expect(await accept).toBe("account_deleted")
+        expect(await tenants.listTenantMembers({ actor_type: "user", actor_id: a.id })).toHaveLength(0)
+        expect(await genuineOwners(other.id)).toEqual([b.id])
+      })
+
+      it("a deletion asked while a seat is being given waits for it, and removes it", async () => {
+        const a = await person(), b = await person()
+        await seat(other.id, b.id)
+        const inv = await svc(APP_ACCESS_MODULE).createInvitations({ code_hash: generateInviteCode().hash, email: a.email, tenant_id: other.id, vendor_id: null, role: "owner", expires_at: new Date(Date.now() + 864e5), invited_by: b.id })
+        const tenants = svc(TENANT_MODULE)
+        const original = tenants.createTenantMembers.bind(tenants)
+        let deletion: Promise<any> = Promise.resolve()
+        const spy = jest.spyOn(tenants, "createTenantMembers").mockImplementationOnce(async (...args: any[]) => {
+          deletion = del(a.token)
+          await new Promise((r) => setTimeout(r, 1500))
+          return original(...args)
+        })
+        await acceptInvitation(getContainer(), inv, a.id)
+        spy.mockRestore()
+        expect((await deletion).status).toBe(200)
+        expect(await tenants.listTenantMembers({ actor_type: "user", actor_id: a.id })).toHaveLength(0)
+        expect(await genuineOwners(other.id)).toEqual([b.id])
+      })
+
+      it("a failure after the sessions are revoked is completed without the person's session", async () => {
+        const a = await person({ sedra_profile: { display_name: "Nora" } }), b = await person()
+        await seat(shop.id, a.id)
+        await seat(shop.id, b.id)
+        const access = svc(APP_ACCESS_MODULE)
+        const spy = jest.spyOn(access, "listUsernames").mockRejectedValueOnce(new Error("injected"))
+        expect((await del(a.token)).status).toBe(500)
+        spy.mockRestore()
+        expect((await del(a.token)).status).toBe(401)
+        expect(await resumeAccountDeletions(getContainer(), 0)).toEqual({ pending: 1, completed: 1, failed: 0 })
+        const [u] = await svc(Modules.USER).listUsers({ id: a.id }, { take: 1 })
+        expect(u).toMatchObject({ first_name: null, last_name: null })
+        expect(u.email).toMatch(/@users\.sedra\.invalid$/)
+        expect(Object.keys(u.metadata)).toEqual(["sedra_deleted_at"])
+        expect((await access.listAppSessions({ user_id: a.id })).map((s: any) => s.device_name)).toEqual([null])
+        expect(await resumeAccountDeletions(getContainer(), 0)).toMatchObject({ pending: 0 })
+      })
+
+      it("a half-deleted account does not count as an owner, and its own retry finishes the deletion", async () => {
+        const a = await person(), b = await person()
+        await seat(shop.id, a.id)
+        await seat(shop.id, b.id)
+        const spy = jest.spyOn(svc(TENANT_MODULE), "deleteTenantMembers").mockRejectedValueOnce(new Error("injected"))
+        expect((await del(a.token)).status).toBe(500)
+        spy.mockRestore()
+        const r = await del(b.token)
+        expect(r.status).toBe(409)
+        expect(r.data.error.details).toMatchObject({ reason: "sole_owner" })
+        expect((await del(a.token)).status).toBe(200)
+        expect(await genuineOwners(shop.id)).toEqual([b.id])
+        expect(await svc(TENANT_MODULE).listTenantMembers({ actor_type: "user", actor_id: a.id })).toHaveLength(0)
       })
 
       it("removes the account's personal data and leaves business, financial and audit records unchanged", async () => {
