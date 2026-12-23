@@ -8,6 +8,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { erpContractViolation, localDate } from "./erp/events"
 import { importOpeningReceivables, openingEventId } from "./erp/opening"
 import { enqueueErpEvent, erpEligible, findByEventId, type ErpActor } from "./erp/outbox"
+import { settleDeterministic } from "./erp/enqueue-settle"
 import { latestSupplierEvent } from "./erp/purchasing"
 
 /**
@@ -424,7 +425,7 @@ export async function sendOpeningLedger(c: any, tenantId: string, actor: ErpActo
     if (violation) { for (const g of group) results.push({ id: g.line_id, status: "skipped", reason: "erp_rejected" }); return }
     if (await findByEventId(c, event.event_id)) { for (const g of group) { await mark(g, event.event_id); results.push({ id: g.line_id, status: "exists", event_id: event.event_id }) } return }
     if (opts.dry_run) { for (const g of group) results.push({ id: g.line_id, status: "would_send", event_id: event.event_id }); return }
-    const r = await enqueueErpEvent(c, { tenantId, type, eventId: event.event_id, sourceId, event, actor, dependsOn, meta: { core: { as_of: event.date, lines: group.map((g) => g.line_id) } } }, env)
+    const r = settleDeterministic(c, await enqueueErpEvent(c, { tenantId, type, eventId: event.event_id, sourceId, event, actor, dependsOn, meta: { core: { as_of: event.date, lines: group.map((g) => g.line_id) } } }, env), "opening balance")
     if (r.status === "skipped") { for (const g of group) results.push({ id: g.line_id, status: "skipped", reason: "erp_not_active" }); return }
     for (const g of group) { await mark(g, event.event_id); results.push({ id: g.line_id, status: r.status === "exists" ? "exists" : "sent", event_id: event.event_id }) }
   }
