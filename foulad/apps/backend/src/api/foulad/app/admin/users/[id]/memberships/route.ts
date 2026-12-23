@@ -6,6 +6,7 @@ import { resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { audit } from "../../../../../../../lib/foulad/admin-audit"
 import { TENANT_MODULE } from "../../../../../../../modules/tenant"
 import { assertTestIdentitySeat } from "../../../../../../../lib/foulad/qa-scope"
+import { genuineOwners, isGenuineOwner, withOwnershipLock } from "../../../../../../../lib/foulad/ownership"
 import { losesAuthorizerRight, revokeConnectionsAuthorizedBy } from "../../../../../../../lib/foulad/ai-connections"
 
 const Body = z.object({
@@ -25,26 +26,29 @@ export const POST = appRoute({ superAdmin: true, limit: 30, body: Body }, async 
   const t = await resolveTenant(req.scope, b.tenant)
   if (!t) throw new FouladError("not_found", "Business not found")
   const svc = s.resolve(TENANT_MODULE)
-  const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
-  const owners = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", role: "owner" }, { take: 10 })
-  const losingOwner = existing?.role === "owner" && (b.remove || b.role !== "owner")
-  if (losingOwner && owners.length <= 1) throw new FouladError("conflict", "A business must keep at least one owner")
-  if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
-  // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
-  if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
-  const previousRole = existing?.role ?? null
-  let result: any
-  if (b.remove) {
-    if (!existing) throw new FouladError("not_found", "Not a member")
-    await svc.deleteTenantMembers([existing.id])
-    result = { tenant_id: t.id, user_id: user.id, removed: true }
-  } else if (existing) {
-    await svc.updateTenantMembers({ id: existing.id, role: b.role })
-    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: existing.role }
-  } else {
-    await svc.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: b.role })
-    result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
-  }
+  // Under the ownership lock: the owner count and the change are one step (lib/foulad/ownership.ts).
+  const { existing, previousRole, result } = await withOwnershipLock(s, [t.id], async () => {
+    const [existing] = await svc.listTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id }, { take: 1 })
+    const losingOwner = isGenuineOwner(existing) && (b.remove || b.role !== "owner")
+    if (losingOwner && (await genuineOwners(s, t.id)).length <= 1) throw new FouladError("conflict", "A business must keep at least one owner", { reason: "last_owner" })
+    if (existing?.vendor_id && !b.remove) throw new FouladError("conflict", "Vendor seats are managed through the marketplace")
+    // QA scope (qa-scope.ts): a test identity is seated only on a permanent QA business, even by a platform administrator.
+    if (!b.remove) await assertTestIdentitySeat(req.scope, ctx!.actor, user.id, t, "admin.memberships.set")
+    const previousRole = existing?.role ?? null
+    let result: any
+    if (b.remove) {
+      if (!existing) throw new FouladError("not_found", "Not a member")
+      await svc.deleteTenantMembers([existing.id])
+      result = { tenant_id: t.id, user_id: user.id, removed: true }
+    } else if (existing) {
+      await svc.updateTenantMembers({ id: existing.id, role: b.role })
+      result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: existing.role }
+    } else {
+      await svc.createTenantMembers({ tenant_id: t.id, actor_type: "user", actor_id: user.id, role: b.role })
+      result = { tenant_id: t.id, user_id: user.id, role: b.role, previous_role: null }
+    }
+    return { existing, previousRole, result }
+  })
   if (existing && losesAuthorizerRight(previousRole, { removed: !!b.remove, role: b.role })) {
     // AI connections this person authorized for the business stop with their owner access.
     await revokeConnectionsAuthorizedBy(req.scope, t.id, user.id, b.remove ? "member_removed" : "owner_role_removed", ctx!.actor)

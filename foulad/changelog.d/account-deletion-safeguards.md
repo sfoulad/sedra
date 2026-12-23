@@ -1,0 +1,5 @@
+account deletion: vendor seats are not owners; personal data is fully removed
+
+- Deleting a Sedra account (`POST /sedra/app/me/delete-request`) counts only genuine owners: a marketplace vendor seat no longer satisfies "another owner", and holding only a vendor seat no longer blocks deletion. The refusal stays 409 `sole_owner`; its message no longer suggests closing the business (there is no closure flow).
+- A business can no longer lose its only genuine owner through `team.members.remove`, `team.members.set_role`, an invitation (including one that turns the owner into a vendor seat), the platform membership route, or two such changes at once. Refused with 409 `last_owner` (`team.members.remove` and the platform route now send this reason). The platform route can now remove a vendor seat of a business with one owner.
+- Deletion now also removes the profile name, phone, preferences and proven email from user metadata (they survived before), device names on sessions, the username (held 30 days), the email on accepted invitations and Medusa sign-in records, and revokes the active phone verification. Business, financial and audit records are unchanged.

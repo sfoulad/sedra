@@ -3,10 +3,14 @@ import { endActAsGrantsForSessions, endActAsGrantsForUser } from "./act-as-end"
 import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { ONBOARDING_MODULE } from "../../modules/onboarding"
+import { genuineOwners, isGenuineOwner, withOwnershipLock } from "./ownership"
+import { TEST_IDENTITY_FLAG } from "./production-metrics"
+import { USERNAME_HOLD_MS } from "./usernames"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
 import { ingestImage } from "./media-library"
@@ -308,27 +312,62 @@ export async function exportMyData(c: C, actor: Actor) {
   }
 }
 
+/** Internal flags and ids (no personal data) that outlive the account. */
+const KEPT_USER_METADATA = [TEST_IDENTITY_FLAG, "sedra_customer_id"]
+
+/**
+ * Personal data that exists only for the account, beyond the identities, sessions and push tokens handled by the
+ * caller. Business, financial and audit records are not touched.
+ */
+async function eraseAccountTraces(c: C, userId: string) {
+  const access = c.resolve(APP_ACCESS_MODULE)
+  // Device names ("Nora's iPhone") on every session, revoked ones included.
+  const sessions = (await access.listAppSessions({ user_id: userId }, { take: 5000 })).filter((s: any) => s.device_name)
+  if (sessions.length) await access.updateAppSessions(sessions.map((s: any) => ({ id: s.id, device_name: null })))
+  // The username is released and held, as on a username change.
+  const names = await access.listUsernames({ owner_type: "person", owner_id: userId }, { take: 10 })
+  if (names.length) await access.updateUsernames(names.map((n: any) => ({ id: n.id, owner_id: null, previous_owner_id: userId, held_until: new Date(Date.now() + USERNAME_HOLD_MS) })))
+  const invitations = await access.listInvitations({ accepted_by: userId }, { take: 500 })
+  if (invitations.length) await access.updateInvitations(invitations.map((i: any) => ({ id: i.id, email: null })))
+  // Frees the number for another account; the verification history itself is kept.
+  const onboarding = c.resolve(ONBOARDING_MODULE)
+  const phones = await onboarding.listPhoneVerifications({ user_id: userId, status: "active" }, { take: 50 })
+  if (phones.length) await onboarding.updatePhoneVerifications(phones.map((p: any) => ({ id: p.id, status: "revoked", reason: "account_deleted" })))
+  // Medusa sign-in records that serve only this user (one also used by a shopper account is left alone).
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select id from auth_identity where deleted_at is null and app_metadata->>'user_id' = ? and app_metadata->>'customer_id' is null`, [userId])
+  if (rows.length) await c.resolve(Modules.AUTH).deleteAuthIdentities(rows.map((r: any) => r.id))
+}
+
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
  * personal fields erased (the user id stays so audit history remains consistent). Refused for platform
- * administrators and for a business's only owner (transfer ownership first). Irreversible; audited.
+ * administrators and for a business's only owner (add another owner first; vendor seats do not count). Irreversible; audited.
  */
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
   const tenants = c.resolve(TENANT_MODULE)
-  const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
-  const soleOwner: string[] = []
-  for (const m of mine.filter((x: any) => x.role === "owner")) {
-    const owners = await tenants.listTenantMembers({ tenant_id: m.tenant_id, actor_type: "user", role: "owner" }, { take: 5 })
-    if (owners.length <= 1) soleOwner.push(m.tenant_id)
+  const myMemberships = () => tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  // A marketplace vendor seat is not business ownership: it neither blocks deletion nor counts as "another owner".
+  const refuseSoleOwner = async (memberships: any[]) => {
+    const soleOwner: string[] = []
+    for (const m of memberships.filter(isGenuineOwner)) if ((await genuineOwners(c, m.tenant_id)).length <= 1) soleOwner.push(m.tenant_id)
+    // There is no business closure flow, so the only way forward offered is another owner.
+    if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner before deleting your account.", { reason: "sole_owner", tenant_ids: soleOwner })
   }
-  if (soleOwner.length) throw new FouladError("conflict", "You are the only owner of a business. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: soleOwner })
+  const before = await myMemberships()
+  await refuseSoleOwner(before)
   await requireRecentAuth(c, actor, sessionId, reauth)
   const access = c.resolve(APP_ACCESS_MODULE)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
-  if (mine.length) await tenants.deleteTenantMembers(mine.map((m: any) => m.id))
+  // Checked again under the lock: another owner may have left or been demoted since the first check.
+  const mine = await withOwnershipLock(c, before.map((m: any) => m.tenant_id), async () => {
+    const rows = await myMemberships()
+    await refuseSoleOwner(rows)
+    if (rows.length) await tenants.deleteTenantMembers(rows.map((m: any) => m.id))
+    return rows
+  })
   // AI connections this person authorized stop with the account.
   const { revokeConnectionsAuthorizedBy } = require("./ai-connections")
   for (const m of mine) await revokeConnectionsAuthorizedBy(c, m.tenant_id, actor.id, "account_deleted", actor)
@@ -346,7 +385,10 @@ export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, con
     if (!gone) break
   }
   await dropObject(u.avatar_url)
-  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { sedra_deleted_at: new Date().toISOString() } }] } as any })
+  await eraseAccountTraces(c, actor.id)
+  // Metadata updates merge: a key is only removed by sending "" for it (name, phone, preferences, proven email).
+  const cleared = Object.fromEntries(Object.keys(u.metadata ?? {}).filter((k) => !KEPT_USER_METADATA.includes(k)).map((k) => [k, ""]))
+  await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, email: `deleted.${crypto.randomBytes(8).toString("hex")}@users.sedra.invalid`, first_name: null, last_name: null, avatar_url: null, metadata: { ...cleared, sedra_deleted_at: new Date().toISOString() } }] } as any })
   await audit(c, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: mine.length, identities_removed: ids.length, sessions_revoked: sessions.length })
   return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: ids.length, sessions_revoked: sessions.length }
 }

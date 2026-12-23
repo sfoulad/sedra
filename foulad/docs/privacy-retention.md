@@ -12,3 +12,11 @@ Constants live in `apps/backend/src/lib/foulad/customer-lifecycle.ts`.
 | Hold | `SEDRA_RETENTION_HOLD=1` pauses closures and purge platform-wide; `metadata.sedra_retention_hold=true` on a customer exempts that customer. Record the legal or security reason and the owner approval in the hold's ticket before setting either. |
 | Marketing | No consent by default (`marketing_consent` false); sign-in never sets it; opt-in is a separate, explicit act. |
 | Rights | Access/export `GET /sedra/customer/account/export`, correction `POST .../profile`, deletion `POST .../account/delete`, with a strong sign-in within 10 minutes. |
+
+## Sedra app account deletion (`POST /sedra/app/me/delete-request`)
+
+- Refused with 409 `sole_owner` (`tenant_ids`) while the person is a business's only owner. A marketplace vendor seat (`vendor_id` set) is not business ownership. There is no business closure flow: the way forward is to add another owner. Platform administrators are refused (`platform_admin`).
+- Owner changes (team removal and role change, invitation acceptance, platform membership route, account deletion) run under a per-business lock and never leave a business without an owner (409 `last_owner`).
+- Removed or anonymised: name, email (placeholder), avatar, profile metadata (display name, phone, preferences, proven email), sign-in methods, Medusa sign-in records that serve only this user, memberships, push tokens, session device names, username (released, held 30 days), email on accepted invitations. The active phone verification is revoked, which frees the number.
+- Kept unchanged: orders, invoices, payment and payout records, audit entries and other business records, including the person's user id and any recorded actor name on them.
+- Kept, pending an owner decision: phone numbers in verification history, business verification applications, seller applications (email, phone), booking staff profiles, pending invitations addressed to the email, the app notification inbox, helpdesk messages, and the person's shopper (customer) account, which has its own deletion path.

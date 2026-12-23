@@ -236,6 +236,8 @@ describe("AI connections on an invitation demotion by a QA session (acceptInvita
         listPlatformAdmins: async () => [],
       },
       [Modules.USER]: { listUsers: async (f: any) => ([] as string[]).concat(f.id).map((id) => ({ id, email: USERS[id] })).filter((u) => u.email) },
+      // The catch-all fake below would swallow the ownership lock's job: run it.
+      [Modules.LOCKING]: { execute: async (_keys: string[], job: () => Promise<unknown>) => job() },
       [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (a: any) => { audits.push(a); return a } },
     }
     return { c: { resolve: (k: string) => services[k] ?? new Proxy({}, { get: () => async () => [] }) }, audits, revoked, roleChanges, accepted }

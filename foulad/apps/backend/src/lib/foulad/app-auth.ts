@@ -1,3 +1,4 @@
+import { genuineOwners, isGenuineOwner, withOwnershipLock } from "./ownership"
 import crypto from "crypto"
 import { disablePushForSessions } from "./push-devices"
 import { endActAsGrantsForSessions } from "./act-as-end"
@@ -374,25 +375,28 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     await access.updateInvitations({ id: inv.id, status: "expired" })
     throw new FouladError("conflict", "Invitation expired", { reason: "invitation_expired" })
   }
-  const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
-  if (!existing && !inv.vendor_id) {
-    // Plan limit at acceptance too (this invitation is already counted as pending, so check members only).
-    const u = await staffUsage(container, inv.tenant_id)
-    await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
-  }
-  if (existing) {
-    const previousRole = existing.role
-    // Every other role change keeps one owner; an invitation must not demote the last one either.
-    if (previousRole === "owner" && inv.role !== "owner") {
-      const owners = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", role: "owner" }, { take: 2 })
-      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+  // Under the ownership lock: the last-owner check and the write are one step.
+  await withOwnershipLock(container, [inv.tenant_id], async () => {
+    const [existing] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
+    if (!existing && !inv.vendor_id) {
+      // Plan limit at acceptance too (this invitation is already counted as pending, so check members only).
+      const u = await staffUsage(container, inv.tenant_id)
+      await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
     }
-    await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
-    // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
-    const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
-    if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
-  }
-  else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
+    if (existing) {
+      const previousRole = existing.role
+      // Every other role change keeps one owner; an invitation must not demote the last one either, nor turn it into a
+      // vendor seat.
+      if (isGenuineOwner(existing) && (inv.role !== "owner" || inv.vendor_id)) {
+        if ((await genuineOwners(container, inv.tenant_id)).length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      }
+      await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+      // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
+      const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
+      if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
+    }
+    else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
+  })
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
 }
