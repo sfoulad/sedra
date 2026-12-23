@@ -1,0 +1,4 @@
+erp: credit-note hold release decides inside the protected transaction
+
+- Release of an `erp_credit_note_open` hold (`accounting.release_held`, still behind the allowlist, the previewed digest and approval; all activation flags stay off): the related-refund assessment now runs on the release transaction, after the order credit lock and the bound rows, with the related `payment.refunded` rows locked `FOR SHARE` (same lock order, no new lock), and the guarded UPDATE carries the assessment as a database predicate. A refund that moves or appears concurrently can no longer let a hold be released on stale state: the release is serialised after the writer or refused with `release_set_changed`.
+- Additive: no event id, payload, contract or schema change; the sweep revalidation is unchanged; a released credit-note hold is still due now, other schedules are never moved earlier.

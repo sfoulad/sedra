@@ -1,0 +1,340 @@
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { TENANT_MODULE } from "../../src/modules/tenant"
+import { ERP_MODULE } from "../../src/modules/erp"
+import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { buildCancelledEvent, buildRefundedEvent } from "../../src/lib/foulad/erp/events"
+import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
+import { withCreditLock } from "../../src/lib/foulad/erp/credit-lock"
+
+jest.setTimeout(480 * 1000)
+
+/**
+ * Release of a credit_note_open hold: the assessment (related payment.refunded rows) is part of the protected release transaction and of the
+ * final guarded write. Real PostgreSQL; the release runs through a container whose connection pauses at an exact statement (a barrier), while
+ * a second connection changes the related refunds. Nothing is delivered to a gateway.
+ *
+ * Oracle independent of the release code: a DEFERRED constraint trigger (fires at commit, fresh snapshot) records every held -> pending move of
+ * a credit-note hold that commits while a related refund still waits / is dead-lettered / none is applied, into cnh_violation.
+ */
+medusaIntegrationTestRunner({
+  dbName: process.env.SEDRA_IT_DB_NAME,
+  env: {},
+  testSuite: ({ getContainer }) => {
+    describe("credit_note_open release: assessment inside the protected transaction (real PostgreSQL)", () => {
+      const HELD = "erp_credit_note_open"
+      const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "", SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD}:order.cancelled` } as NodeJS.ProcessEnv
+      const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
+      const c = () => getContainer()
+      const erp = () => c().resolve(ERP_MODULE) as any
+      const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+      const t: Record<string, any> = {}
+      let seq = 0
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      const WAITING = ["pending", "sent", "held", "failed_permanent"]
+
+      // Seeded generator: a failing interleaving can be replayed with the same seed.
+      const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+
+      const refundEvent = (refundId: string, orderId: string) => { const b: any = buildRefundedEvent({ id: refundId, amount: 5, created_at: new Date() }, orderId, "bhd", {}); expect(b.ok).toBe(true); return b.event }
+      const cancelEvent = (orderId: string) => { const b: any = buildCancelledEvent({ id: orderId, currency_code: "bhd", canceled_at: new Date() }, {}); expect(b.ok).toBe(true); return b.event }
+
+      type RefundSpec = { id: string; status: string }
+      /** A credit-note hold of a fresh order with its related refund rows (status as given). */
+      const scenario = async (refunds: RefundSpec[] = [{ id: "r1", status: "applied" }], opts: { nextAttemptAt?: Date; tenant?: string } = {}) => {
+        const tenant = opts.tenant ?? t.A.tenant.id
+        const orderId = `order_cnh_${++seq}_${Math.random().toString(36).slice(2, 7)}`
+        const biz = await ensureErpBusiness(c(), tenant, { booksStartAt: new Date(Date.now() - 864e5 * 90) })
+        const cn = cancelEvent(orderId)
+        const base = { tenant_id: tenant, erp_business_id: biz.erp_business_id, depends_on: [], attempts: 0 }
+        const [hold] = await erp().createErpOutboxEvents([{
+          ...base, event_id: cn.event_id, type: "order.cancelled", source_id: orderId, payload: cn, status: "held", last_error_reason: HELD, next_attempt_at: opts.nextAttemptAt ?? new Date(),
+          meta: { erp_code: "credit_note_open", erp_hold: { code: "credit_note_open", reason: HELD, episode: 1, since: new Date().toISOString(), original_event_id: cn.event_id, blocking: { kind: "related_refund", order_id: orderId, resolved_by_type: "payment.refunded", named_by_erp: false }, applied_at_hold: [], waiting_on: [], eligible: false, revalidated_at: null, resolved_by: [] } },
+        }])
+        const rrows: any[] = []
+        for (const r of refunds) rrows.push(await addRefund(tenant, orderId, `${orderId}_${r.id}`, r.status, biz.erp_business_id))
+        return { tenant, orderId, cn, hold, refunds: rrows, biz }
+      }
+      const addRefund = async (tenant: string, orderId: string, refundId: string, status: string, erpBusinessId: string) => {
+        const ev = refundEvent(refundId, orderId)
+        const [row] = await erp().createErpOutboxEvents([{ tenant_id: tenant, erp_business_id: erpBusinessId, depends_on: [], attempts: 0, event_id: ev.event_id, type: "payment.refunded", source_id: refundId, payload: ev, status, next_attempt_at: new Date(), meta: {} }])
+        return row
+      }
+      const cleanup = async (orderId: string) => { await pg().raw("update foulad_erp_outbox set deleted_at = now() where payload->>'order_id' = ?", [orderId]) }
+      const row = async (eventId: string) => (await pg().raw("select id, status, last_error_reason, next_attempt_at from foulad_erp_outbox where event_id = ? and deleted_at is null", [eventId])).rows[0]
+      const setStatus = (id: string, status: string) => pg().raw("update foulad_erp_outbox set status = ?, updated_at = now() where id = ?", [status, id])
+      const reasonOf = async (p: Promise<unknown>) => { try { await p; return null } catch (e: any) { return e?.details?.reason ?? e?.reason ?? e?.code ?? e?.message } }
+
+      const preview = (tenant: string, o: any = {}) => releaseHeldEvents(c(), { tenantId: tenant, reasons: [HELD], env: ON, dryRun: true, ...o })
+
+      type Stmt = { via: "trx" | "pool"; sql: string }
+      /**
+       * A container whose connection reports every statement of the release to `hook` before running it (a barrier or jitter point), on the
+       * release transaction ("trx") and on the shared pool ("pool"). Everything else resolves to the real container.
+       */
+      const hooked = (hook: (s: Stmt) => Promise<void>) => {
+        const real = c(), rpg = pg()
+        const wrap = (target: any, via: "trx" | "pool") => new Proxy(target, {
+          get: (o, k) => (k === "raw" ? async (sql: string, ...a: any[]) => { await hook({ via, sql: String(sql) }); return o.raw(sql, ...a) }
+            : k === "transaction" ? (fn: any, ...r: any[]) => o.transaction((trx: any) => fn(wrap(trx, "trx")), ...r)
+            : typeof o[k] === "function" ? o[k].bind(o) : o[k]),
+        })
+        const wpg = wrap(rpg, "pool")
+        return { resolve: (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? wpg : real.resolve(k)) } as any
+      }
+      const WRITE = /^\s*update foulad_erp_outbox set status = 'pending'/
+      /** Pauses the release just before its guarded UPDATE: `reached` resolves when it is there, `open()` lets it continue. */
+      const barrier = () => {
+        let reach!: () => void, openIt!: () => void
+        const reached = new Promise<void>((r) => (reach = r)), opened = new Promise<void>((r) => (openIt = r))
+        const log: Stmt[] = []
+        return { reached, open: openIt, log, hook: async (s: Stmt) => { log.push(s); if (WRITE.test(s.sql)) { reach(); await opened } } }
+      }
+      const runRelease = (cont: any, tenant: string, ids: string[], digest: string, extra: any = {}) => releaseHeldEvents(cont, { tenantId: tenant, reasons: [HELD], env: ON, eventIds: ids, digest, now: new Date(), ...extra })
+
+      beforeAll(async () => {
+        await pg().raw(`create table if not exists cnh_violation (id serial primary key, event_id text, waiting int, applied int)`)
+        await pg().raw(`create or replace function cnh_check() returns trigger language plpgsql as $f$
+          declare w int; a int;
+          begin
+            if old.status = 'held' and new.status = 'pending' and old.type = 'order.cancelled' and old.last_error_reason = 'erp_credit_note_open' then
+              select count(*) filter (where r.status in ('pending','sent','held','failed_permanent')), count(*) filter (where r.status = 'applied') into w, a
+                from foulad_erp_outbox r where r.tenant_id = new.tenant_id and r.deleted_at is null and r.type = 'payment.refunded' and r.payload->>'order_id' = new.payload->>'order_id';
+              if w > 0 or a = 0 then insert into cnh_violation (event_id, waiting, applied) values (new.event_id, w, a); end if;
+            end if;
+            return null;
+          end $f$`)
+        await pg().raw(`create constraint trigger cnh_check_t after update on foulad_erp_outbox deferrable initially deferred for each row execute function cnh_check()`)
+      })
+
+      beforeEach(async () => {
+        const tenants: any = c().resolve(TENANT_MODULE)
+        const mk = async (handle: string) => {
+          const r = await provisionTenant(c(), { handle, name: handle })
+          await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true } })
+          await ensureErpBusiness(c(), r.tenant.id, { booksStartAt: new Date(Date.now() - 864e5 * 90) })
+          await setErpProvisioningState(c(), r.tenant.id, "ready")
+          return r
+        }
+        t.A = await mk("erp-cnh-a")
+        await pg().raw("truncate cnh_violation")
+      })
+
+      const violations = async () => (await pg().raw("select event_id, waiting, applied from cnh_violation")).rows
+
+      it("oracle self-check: the deferred trigger records a hold that commits while a related refund waits (so a clean run proves something)", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "pending" }])
+        await pg().raw("update foulad_erp_outbox set status = 'pending' where id = ?", [s.hold.id])   // not through the release: a stale move
+        expect((await violations()).map((v: any) => v.event_id)).toEqual([s.cn.event_id])
+        await cleanup(s.orderId)
+      })
+
+      it("baseline: a hold whose related refund was applied is released, the schedule becomes due now, the payload is untouched", async () => {
+        const later = new Date(Date.now() + 3600e3)
+        const s = await scenario([{ id: "r1", status: "applied" }], { nextAttemptAt: later })
+        const p = await preview(s.tenant)
+        expect(p.event_ids).toEqual([s.cn.event_id])
+        const now = new Date()
+        const out = await runRelease(c(), s.tenant, p.event_ids, p.digest, { now })
+        expect(out.released).toBe(1)
+        const r = await row(s.cn.event_id)
+        expect(r.status).toBe("pending")
+        expect(new Date(r.next_attempt_at).getTime()).toBe(now.getTime())   // credit-note-open hold: due now, never the stale stored backoff
+        expect((await violations())).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("lock order: order credit lock, then the bound rows by id, then the related refund rows by id FOR SHARE, then the assessment on the SAME transaction, then the guarded write", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "skipped" }])
+        const p = await preview(s.tenant)
+        const b = barrier()
+        const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
+        await b.reached
+        b.open()
+        expect((await run).released).toBe(1)
+        const seen = b.log.filter((x) => x.via === "trx").map((x) => x.sql.replace(/\s+/g, " ").trim())
+        const idx = (re: RegExp) => seen.findIndex((x) => re.test(x))
+        const iAdvisory = idx(/pg_advisory_xact_lock/), iBound = idx(/event_id in .* order by id for update/), iShare = idx(/type = 'payment.refunded'.* order by id for share/), iAssess = idx(/select event_id, status from foulad_erp_outbox/), iWrite = idx(/^update foulad_erp_outbox set status = 'pending'/)
+        expect([iAdvisory, iBound, iShare, iAssess, iWrite].every((i) => i >= 0)).toBe(true)
+        expect(iAdvisory).toBeLessThan(iBound)
+        expect(iBound).toBeLessThan(iShare)
+        expect(iShare).toBeLessThan(iAssess)
+        expect(iAssess).toBeLessThan(iWrite)
+        // The assessment never ran on the shared pool connection in the handler.
+        expect(b.log.filter((x) => x.via === "pool" && /select event_id, status from foulad_erp_outbox/.test(x.sql))).toEqual([])
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("a related refund NEWLY ENQUEUED (by a writer holding no lock) between the assessment and the write voids the release: release_set_changed, nothing released", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }])
+        const p = await preview(s.tenant)
+        const b = barrier()
+        const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
+        await b.reached
+        await addRefund(s.tenant, s.orderId, `${s.orderId}_late`, "pending", s.biz.erp_business_id)   // committed on another connection, no order credit lock
+        b.open()
+        expect(await reasonOf(run)).toBe("release_set_changed")
+        expect((await row(s.cn.event_id)).status).toBe("held")
+        expect((await row(s.cn.event_id)).last_error_reason).toBe(HELD)
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      for (const to of ["pending", "failed_permanent", "held", "sent"] as const) {
+        it(`a related refund moving to ${to} (writer takes no order lock) waits for the release: serialised after it, never a stale release`, async () => {
+          const s = await scenario([{ id: "r1", status: "applied" }])
+          const p = await preview(s.tenant)
+          const b = barrier()
+          const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
+          await b.reached
+          let writerDone = false
+          const writer = setStatus(s.refunds[0].id, to).then(() => { writerDone = true })
+          await sleep(500)
+          expect(writerDone).toBe(false)             // blocked by the row lock held for the release decision
+          b.open()
+          expect((await run).released).toBe(1)
+          await writer
+          expect(writerDone).toBe(true)
+          expect((await row(s.cn.event_id)).status).toBe("pending")   // the decision was made on the state before the writer; the writer came after
+          expect(await violations()).toEqual([])
+          await cleanup(s.orderId)
+        })
+      }
+
+      it("the opposite interleaving: a refund that moved BEFORE the release locked it is seen by the assessment (hold stays, release_set_changed)", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }])
+        const p = await preview(s.tenant)
+        await setStatus(s.refunds[0].id, "pending")
+        expect(await reasonOf(runRelease(c(), s.tenant, p.event_ids, p.digest))).toBe("release_set_changed")
+        expect((await row(s.cn.event_id)).status).toBe("held")
+        await cleanup(s.orderId)
+      })
+
+      it("the delivery worker's transition path (claim pending -> sent -> applied) running while a release is paused neither deadlocks nor lets a stale release through", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "skipped" }])
+        await setStatus(s.refunds[1].id, "pending")       // a second refund is waiting: the hold is not eligible; the worker applies it
+        let p = await preview(s.tenant)
+        expect(p.event_ids).toEqual([])
+        const send: Sender = async (_cfg, _b, req) => ({ kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false })
+        await deliverDue(c(), { env: ON, config: CFG, send })
+        expect((await row(s.refunds[1].event_id)).status).toBe("applied")
+        p = await preview(s.tenant)
+        expect(p.event_ids).toEqual([s.cn.event_id])
+        const b = barrier()
+        const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
+        await b.reached
+        const revive = setStatus(s.refunds[1].id, "pending")   // a revived refund while paused: blocked by the row lock until the release committed
+        const pass = deliverDue(c(), { env: ON, config: CFG, send })   // the worker's claim skips locked rows: no wait, no deadlock
+        await pass
+        await sleep(300)
+        b.open()
+        expect((await run).released).toBe(1)
+        await revive
+        expect((await row(s.refunds[1].event_id)).status).toBe("pending")   // the revival landed after the release; delivery keeps it behind the released cancellation
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("both lock orders: a writer that takes the order credit lock then the refund row (the emitters' order) and one that takes the row first then asks for the lock never hang or release stale", async () => {
+        // Same order as the release (advisory lock, then rows): serialised, no deadlock.
+        const a = await scenario([{ id: "r1", status: "applied" }])
+        const pa = await preview(a.tenant)
+        const ba = barrier()
+        const runA = runRelease(hooked(ba.hook), a.tenant, pa.event_ids, pa.digest)
+        await ba.reached
+        let emitterDone = false
+        const emitter = withCreditLock(c(), a.tenant, a.orderId, async () => { await setStatus(a.refunds[0].id, "pending") }, 20000).then(() => { emitterDone = true })
+        await sleep(400)
+        expect(emitterDone).toBe(false)   // waits on the order lock the release holds
+        ba.open()
+        expect((await runA).released).toBe(1)
+        await emitter
+        expect(emitterDone).toBe(true)
+        await cleanup(a.orderId)
+
+        // Opposite order (row first, then the order lock): a genuine lock cycle. Postgres resolves it (deadlock or the bounded wait): the release either
+        // commits on a consistent state or refuses with a retryable error, within a bounded time; it never releases on a stale read.
+        const s = await scenario([{ id: "r1", status: "applied" }])
+        const ps = await preview(s.tenant)
+        const bs = barrier()
+        const started = Date.now()
+        const runS = runRelease(hooked(bs.hook), s.tenant, ps.event_ids, ps.digest)
+        await bs.reached
+        const k = pg()
+        const inverse = k.transaction(async (trx: any) => {
+          await trx.raw("update foulad_erp_outbox set updated_at = now() where id = ?", [s.refunds[0].id])   // row first
+          await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:order-credit:${s.tenant}:${s.orderId}`])   // then the lock the release holds
+        }).then(() => "inverse-done", (e: any) => `inverse-error:${e?.code}`)
+        await sleep(300)
+        bs.open()
+        const out = await Promise.allSettled([runS, inverse])
+        expect(Date.now() - started).toBeLessThan(30000)
+        const rel = out[0]
+        if (rel.status === "fulfilled") expect(rel.value.released).toBe(1)
+        else expect(["refund_in_progress", "release_set_changed"]).toContain(await reasonOf(Promise.reject((rel as any).reason).catch((e) => { throw e })))
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("randomised interleavings: parallel releases, refund status flips, delivery passes and locked emitters never produce a stale release, a double release or a deadlock", async () => {
+        const ITER = Number(process.env.SEDRA_CNH_ITER ?? 40)
+        const seed = Number(process.env.SEDRA_CNH_SEED ?? Date.now() % 1e6)
+        const rand = rng(seed)
+        const send: Sender = async (_cfg, _b, req) => ({ kind: "applied", document: `ACC-${String(req.event.event_id).length}`, status: 200, duplicate: false })
+        const errors: string[] = []
+        let released = 0, refused = 0
+        for (let i = 0; i < ITER; i++) {
+          const nRef = 1 + Math.floor(rand() * 3)
+          const s = await scenario(Array.from({ length: nRef }, (_, j) => ({ id: `r${j}`, status: j === 0 || rand() < 0.4 ? "applied" : (["pending", "sent", "skipped"] as const)[Math.floor(rand() * 3)] })))
+          const s2 = await scenario([{ id: "r1", status: "applied" }])      // a second order in the same bound set: lock order over two orders
+          // Both holds of the tenant that are eligible now form the bound set (two orders: the lock order over several orders).
+          const bound = await preview(s.tenant)
+          const jitter = async () => { await sleep(Math.floor(rand() * 12)) }
+          const hook = async (st: Stmt) => { await jitter(); if (WRITE.test(st.sql)) await sleep(Math.floor(rand() * 40)) }   // widest at the decisive point: between the assessment and the write
+          const K = 2 + Math.floor(rand() * 3)
+          const rels = Array.from({ length: K }, (_, j) => (async () => {
+            await sleep(Math.floor(rand() * 25))
+            const order = j % 2 ? [...bound.event_ids].reverse() : bound.event_ids   // opposite id orders in parallel
+            return runRelease(hooked(hook), s.tenant, order, bound.digest, { now: new Date() })
+          })())
+          const writers: Promise<unknown>[] = []
+          const nW = 2 + Math.floor(rand() * 4)
+          for (let w = 0; w < nW; w++) {
+            const kind = rand() < 0.7 ? 0 : 1 + Math.floor(rand() * 2)
+            const target = rand() < 0.5 ? s.refunds[0] : [...s.refunds, ...s2.refunds][Math.floor(rand() * (s.refunds.length + s2.refunds.length))]
+            const to = (["pending", "sent", "failed_permanent", "held", "applied"] as const)[Math.floor(rand() * 5)]
+            writers.push((async () => {
+              await sleep(Math.floor(rand() * 60))
+              if (kind === 0) await setStatus(target.id, to)
+              else if (kind === 1) await deliverDue(c(), { env: ON, config: CFG, send })
+              else await withCreditLock(c(), s.tenant, s.orderId, async () => { await addRefund(s.tenant, s.orderId, `${s.orderId}_e${w}`, "pending", s.biz.erp_business_id) }, 20000)
+            })())
+          }
+          const res = await Promise.allSettled([...rels, ...writers])
+          for (const r of res.slice(0, K)) {
+            if (r.status === "fulfilled") released += (r.value as any).released
+            else {
+              refused++
+              const reason = await reasonOf(Promise.reject((r as any).reason))
+              if (!["release_set_changed", "refund_in_progress"].includes(String(reason))) errors.push(`release: ${reason}`)
+            }
+          }
+          for (const r of res.slice(K)) if (r.status === "rejected") errors.push(`writer: ${(r as any).reason?.code ?? (r as any).reason?.message}`)
+          for (const x of [s, s2]) {
+            const h = await row(x.cn.event_id)
+            expect(["held", "pending", "sent", "applied", "failed_permanent"]).toContain(h.status)
+            await cleanup(x.orderId)
+          }
+        }
+        expect({ errors, seed }).toEqual({ errors: [], seed })
+        expect({ violations: await violations(), seed }).toEqual({ violations: [], seed })
+        if (process.env.SEDRA_CNH_DEBUG) console.error(`CNH_STATS ${JSON.stringify({ seed, released, refused, violations: (await violations()).length })}`)
+        expect(released).toBeGreaterThan(0)
+        expect(refused).toBeGreaterThan(0)
+      })
+    })
+  },
+})

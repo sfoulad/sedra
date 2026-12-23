@@ -72,6 +72,23 @@ cap queries while held (status is not `failed_permanent`/`skipped`), and the rel
 alone does not raise the credited total. The lock still matters there because the release plan and writes now cannot interleave with an
 emitter's check-and-write of the same order, and it is the place PMO's revalidation (PR 394) must run under.
 
+## Credit-note hold release: the assessment inside the protected transaction
+
+One lock order, one lock type. The release of an `erp_credit_note_open` hold (`releaseHeldEvents` execute) takes, on the release transaction:
+
+1. the order credit lock(s) of the bound rows' orders (sorted; the only advisory lock);
+2. the bound rows `FOR UPDATE`, by id;
+3. the related `payment.refunded` rows of those orders (same tenant) `FOR SHARE`, by id, in one statement (`lockRelatedRefunds`, `credit-note-hold.ts`;
+   bounded by `lock_timeout`, a timeout or a deadlock is the retryable `refund_in_progress`).
+
+The assessment (`assessCreditNoteHold`) then runs on that transaction, never on the pool, and the guarded UPDATE that moves the hold to `pending`
+repeats it in the statement (`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold
+opened). A writer that moves a related refund without the order lock (delivery worker, sweep, `retry_failed`, a dead letter) waits for the release
+at step 3 and is serialised after it; a writer that inserts a new related refund without any lock cannot be waited for, so the statement guard
+voids the release (`release_set_changed`, nothing released, all or none). The sweep revalidation (`revalidateCreditNoteHolds`) still reads on the
+pool and only writes display meta; the release never trusts it. Dependency, original and procurement-dependency reads of the plan stay on the
+pool: they can only make a release more conservative, and delivery itself waits for every dependency to be applied.
+
 ## What did not change
 
 Event payload bytes, the release plan digest and its `event_ids` binding, `depends_on` ordering, tenant filters, error reasons

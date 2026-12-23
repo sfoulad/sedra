@@ -8,7 +8,7 @@ import { erpContractViolation } from "./events"
 import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
-import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold } from "./credit-note-hold"
+import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold, creditNoteReleaseGuard, lockRelatedRefunds } from "./credit-note-hold"
 import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
@@ -156,7 +156,7 @@ type Plan = { ordered: any[]; digest: string; blocked: ReleaseHeldResult["blocke
  * The bound rows are locked FOR UPDATE by the handler before this runs; dependency and original rows are read through the module
  * service, outside that transaction, so they are only as fresh as the read. That is safe because a dependency can only move out of
  * `held` by this same capability (approval-gated, one at a time) and the digest covers every released row. */
-async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv, limit: number): Promise<Plan> {
+async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv, limit: number, trx?: any): Promise<Plan> {
   const tenantId = input.tenantId
   const by_reason: Plan["by_reason"] = {}
   const counts = (r: string) => (by_reason[r] ??= { held: 0, released: 0, blocked_contract: 0, blocked_dependency: 0, blocked_tenant: 0, blocked_not_releasable: 0, blocked_not_allowlisted: 0 })
@@ -214,9 +214,11 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
 
   // (e2) a credit-note hold is released only while the live state still says its related refund was applied and nothing related waits (checked again under the lock).
   const afterAssessment: any[] = []
+  // In the handler (trx): the related refund rows are locked (step 3 of the lock order) and assessed on the release transaction.
+  if (trx) await lockRelatedRefunds(trx, tenantId, passing.filter((r) => holdReasonOf(r) === HELD_CREDIT_NOTE_OPEN))
   for (const row of passing) {
     if (holdReasonOf(row) !== HELD_CREDIT_NOTE_OPEN) { afterAssessment.push(row); continue }
-    const a = await assessCreditNoteHold(c, row)
+    const a = await assessCreditNoteHold(trx ?? c, row)
     if (!a.eligible) { counts(HELD_CREDIT_NOTE_OPEN).blocked_dependency++; block(row, HELD_CREDIT_NOTE_OPEN, `credit_note:${a.detail}`); continue }
     afterAssessment.push(Object.assign(row, { __resolved_by: a.resolved_by }))
   }
@@ -311,7 +313,7 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
     const orderIds = owners.map((r: any) => r.order_id).filter((x: unknown): x is string => typeof x === "string" && !!x)
     return withOrderCreditLock(trx, input.tenantId, orderIds, async () => {
       await trx.raw(`select id from foulad_erp_outbox where tenant_id = ? and event_id in (${eventIds!.map(() => "?").join(", ")}) and deleted_at is null order by id for update`, [input.tenantId, ...eventIds!])
-      const p = await planRelease(c, base, allow, env, limit)
+      const p = await planRelease(c, base, allow, env, limit, trx)
       verify(p)
       const done: string[] = []
       for (const row of p.ordered) {
@@ -320,11 +322,12 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
         // A refund's stored settle delay is never shortened by a release. A credit-note-open hold has no such delay: its stored time is only the
         // delivery backoff that led to the hold, and an approved release is due now.
         const laterOf = reason === HELD_CREDIT_NOTE_OPEN ? "greatest(?::timestamptz, ?::timestamptz)" : "greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz)"
+        const guard = reason === HELD_CREDIT_NOTE_OPEN ? creditNoteReleaseGuard(row) : { sql: "", params: [] }   // the assessment again, in the writing statement
         // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
         const { rows: out } = await trx.raw(
           `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ${laterOf}, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null${guard.sql} returning event_id`,
+          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload), ...guard.params])
         if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
         done.push(row.event_id)
       }

@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { REFUND_LOCK_WAIT_MS, isLockTimeout, refundInProgress } from "../refund-lock"
 
 /**
  * Recoverable hold for ERP's 422 `credit_note_open` (owner directive 2026-12-22, item 1).
@@ -24,6 +25,8 @@ export const HELD_CREDIT_NOTE_OPEN = "erp_credit_note_open"
 const DELIVERY_CAPABILITY = "accounting.erp_delivery"
 const svc = (c: any) => c.resolve(ERP_MODULE)
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+/** The executor of a read: a knex transaction (has raw, no resolve: the release transaction) or the container (its shared connection). */
+const exec = (x: any) => (typeof x?.raw === "function" && typeof x?.resolve !== "function" ? x : pg(x))
 
 export const isCreditNoteHold = (row: any): boolean => row?.status === "held" && row?.last_error_reason === HELD_CREDIT_NOTE_OPEN
 
@@ -40,22 +43,64 @@ export type CreditNoteAssessment = {
 
 const orderIdOf = (row: any): string | null => (typeof row?.payload?.order_id === "string" && row.payload.order_id ? row.payload.order_id : null)
 
-/** The refunds of the same tenant and order (payment.refunded rows with an ERP event; skipped rows are not ledger facts). Read-only. */
-async function relatedRefunds(c: any, row: any): Promise<any[]> {
+/** The refunds of the same tenant and order (payment.refunded rows with an ERP event; skipped rows are not ledger facts). Read-only; on `x` (a transaction or the container). */
+async function relatedRefunds(x: any, row: any): Promise<any[]> {
   const orderId = orderIdOf(row)
   if (!orderId) return []
-  const { rows } = await pg(c).raw(
+  const { rows } = await exec(x).raw(
     `select event_id, status from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status <> 'skipped'
       order by created_at asc, id asc limit 200`, [row.tenant_id, orderId])
   return rows
 }
 
-/** Live, read-only assessment of one credit-note hold. Used by the sweep revalidation and again, under the release lock, at release time. */
-export async function assessCreditNoteHold(c: any, row: any): Promise<CreditNoteAssessment> {
+/**
+ * Release step 3 of the one lock order (docs/contracts/order-credit-lock.md): after the order credit lock(s) and the bound rows (by id), lock the
+ * related `payment.refunded` rows of the held rows' orders FOR SHARE, by id, in ONE statement, on the release transaction. A writer that moves one
+ * of them (delivery worker, sweep, retry_failed, a dead letter) without taking the order credit lock then waits until the release commits, so the
+ * assessment that follows cannot be invalidated by a status change. Bounded by lock_timeout; a timeout or a deadlock is the retryable
+ * `refund_in_progress` (nothing was written). A row inserted later is not lockable: creditNoteReleaseGuard covers it at the write.
+ */
+export async function lockRelatedRefunds(trx: any, tenantId: string, holds: any[], waitMs: number = REFUND_LOCK_WAIT_MS): Promise<void> {
+  const orderIds = [...new Set(holds.map(orderIdOf).filter((x): x is string => !!x))]
+  if (!orderIds.length) return
+  const prev = (await trx.raw("select current_setting('lock_timeout') as v")).rows?.[0]?.v ?? "0"
+  await trx.raw("select set_config('lock_timeout', ?, true)", [`${Math.max(1, waitMs)}ms`])
+  try {
+    await trx.raw(
+      `select id from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' in (${orderIds.map(() => "?").join(", ")}) order by id for share`,
+      [tenantId, ...orderIds])
+  } catch (e: any) {
+    if (isLockTimeout(e) || e?.code === "40P01") throw refundInProgress()
+    throw e
+  } finally {
+    try { await trx.raw("select set_config('lock_timeout', ?, true)", [String(prev)]) } catch { /* aborted transaction */ }
+  }
+}
+
+/**
+ * The assessment as a database-level guard for the release UPDATE (appended to its WHERE, the params after the statement's own): no related refund
+ * of the same tenant and order is pending, sent, held or dead-lettered, and one was applied after the hold opened. The same predicate as
+ * assessCreditNoteHold, evaluated by the statement that writes, so a writer that bypassed every lock between the check and the write still voids the release
+ * (zero rows -> `release_set_changed`, all or none).
+ */
+export function creditNoteReleaseGuard(row: any): { sql: string; params: unknown[] } {
+  const orderId = orderIdOf(row)
+  if (!orderId) return { sql: " and false", params: [] }
+  const atHold = JSON.stringify(Array.isArray(row.meta?.erp_hold?.applied_at_hold) ? row.meta.erp_hold.applied_at_hold : [])
+  const related = "from foulad_erp_outbox r where r.tenant_id = ? and r.deleted_at is null and r.type = 'payment.refunded' and r.payload->>'order_id' = ?"
+  return {
+    sql: ` and not exists (select 1 ${related} and r.status in ('pending', 'sent', 'held', 'failed_permanent'))`
+      + ` and exists (select 1 ${related} and r.status = 'applied' and r.event_id not in (select jsonb_array_elements_text(?::jsonb)))`,
+    params: [row.tenant_id, orderId, row.tenant_id, orderId, atHold],
+  }
+}
+
+/** Live, read-only assessment of one credit-note hold, on `x` (the release transaction, or the container for the sweep). Used by the sweep revalidation and again, under the release locks, at release time. */
+export async function assessCreditNoteHold(x: any, row: any): Promise<CreditNoteAssessment> {
   if (!orderIdOf(row)) return { eligible: false, resolved_by: [], waiting_on: [], dead_lettered: [], detail: "no_order" }
   const atHold: string[] = Array.isArray(row.meta?.erp_hold?.applied_at_hold) ? row.meta.erp_hold.applied_at_hold : []
-  const refunds = await relatedRefunds(c, row)
+  const refunds = await relatedRefunds(x, row)
   const resolved_by = refunds.filter((r) => r.status === "applied" && !atHold.includes(r.event_id)).map((r) => r.event_id as string)
   const waiting_on = refunds.filter((r) => ["pending", "sent", "held"].includes(r.status)).map((r) => r.event_id as string)
   const dead_lettered = refunds.filter((r) => r.status === "failed_permanent").map((r) => r.event_id as string)
