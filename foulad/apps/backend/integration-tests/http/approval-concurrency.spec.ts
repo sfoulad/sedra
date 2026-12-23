@@ -3,7 +3,9 @@ import { z } from "zod"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { FouladError } from "../../src/lib/foulad/errors"
 import { defineCapability } from "../../src/lib/foulad/registry"
-import { claimRejectHookReplay, decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals } from "../../src/lib/foulad/pipeline"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { reviseProposal } from "../../src/lib/foulad/approval-revisions"
+import { claimRejectHookReplay, decideApproval, markExecutionStarted, releaseApprovalClaim, sweepInterruptedApprovals, sweepLapsedRevisions } from "../../src/lib/foulad/pipeline"
 import expireApprovals from "../../src/jobs/expire-approvals"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import "../../src/lib/foulad/capabilities"
@@ -135,6 +137,50 @@ medusaIntegrationTestRunner({
         expect(d.status).toBe("failed")
         expect(await statusOf(id)).toMatchObject({ status: "failed", decided_by: "user_a", result: { execution: "failed" } })
         expect(executions).toEqual([])
+      })
+
+      const client = () => ({ type: "api_client" as const, id: "apic_it", scopes: "*" as const, platformAdmin: false, memberships: { [biz.tenant.id]: "manager" as const } })
+      const reviseAs = (id: string, marker: string) => reviseProposal(c(), client(), { tenantId: biz.tenant.id, tenantRef: biz.tenant.id, approvalId: id, input: { marker } })
+
+      it("request changes + request changes at the same moment: one decision; nothing runs; approve afterwards is refused", async () => {
+        const { id } = await proposal()
+        const res = await Promise.allSettled([decideApproval(c(), person("user_a"), id, "request_changes", "one"), decideApproval(c(), person("user_b"), id, "request_changes", "two")])
+        expect(res.filter((r) => r.status === "fulfilled" && !(r.value as any).replayed)).toHaveLength(1)
+        expect(executions).toEqual([])
+        await expect(decideApproval(c(), person("user_a"), id, "approve")).rejects.toMatchObject({ details: { reason: "approval_already_decided" } })
+        expect(executions).toEqual([])
+      })
+
+      it("revise + revise at the same moment: one new proposal, linked once; the other is a conflict", async () => {
+        const { id } = await proposal()
+        await decideApproval(c(), person("user_a"), id, "request_changes", "change")
+        const res = await Promise.allSettled([reviseAs(id, "rev-a"), reviseAs(id, "rev-b")])
+        expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+        expect(res.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "conflict" } })
+        const pg = c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+        expect((await pg.raw(`select count(*)::int as n from foulad_approval_request where preview->>'revision_of' = ? and status = 'pending'`, [id])).rows[0].n).toBe(1)
+        expect((await statusOf(id)).result.revised_by).toBeTruthy()
+        expect(executions).toEqual([])
+      })
+
+      it("revise + lapse sweep at the same moment: exactly one of them acts and the reject hook never runs for a revised request", async () => {
+        const { id, marker } = await proposal()
+        await decideApproval(c(), person("user_a"), id, "request_changes", "change")
+        const pg = c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+        await pg.raw(`update foulad_approval_request set decided_at = now() - interval '23 hours 59 minutes 59 seconds' where id = ?`, [id])
+        // Just inside the window: the sweep claims nothing, the revision wins.
+        await Promise.allSettled([reviseAs(id, "rev-w"), sweepLapsedRevisions(c())])
+        expect((await statusOf(id)).result.revision_state).toBe("revised")
+        expect(rejectHook).toEqual([])
+        // Past the window: the sweep wins, runs the hook once, and a revision is refused.
+        const second = await proposal()
+        await decideApproval(c(), person("user_a"), second.id, "request_changes", "change")
+        await pg.raw(`update foulad_approval_request set decided_at = now() - interval '25 hours' where id = ?`, [second.id])
+        const res = await Promise.allSettled([reviseAs(second.id, "rev-x"), sweepLapsedRevisions(c())])
+        expect((res[0] as any).status).toBe("rejected")
+        expect(rejectHook).toEqual([second.marker])
+        expect((await statusOf(second.id)).result.revision_state).toBe("lapsed")
+        expect(marker).toBeTruthy()
       })
 
       it("approve + approve at the same moment: one wins and runs the capability, the other gets a conflict", async () => {
