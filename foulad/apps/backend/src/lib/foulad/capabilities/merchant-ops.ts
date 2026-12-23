@@ -15,7 +15,7 @@ import { applyToMarketplace, setParticipationStatus, submitListing, unpublishLis
 import { isTestBusiness } from "../test-business"
 import { entitlementsOf, moduleStates } from "../business-modules"
 import { businessRoles, channelsFor, operatorOf } from "../architecture"
-import { addDomain, checkDomain, instructionsWithProvider } from "../website"
+import { addDomain, checkDomain, instructionsWithProvider, servingContext, servingFor } from "../website"
 import { isApex, normalizeHostname, wwwOf } from "../custom-domain-policy"
 import { domainView } from "../domain-status"
 import { findOrderIds } from "../order-queries"
@@ -407,14 +407,14 @@ defineCapability({
 defineCapability({
   name: "domains.add",
   title: "Add a website domain",
-  description: "Adds a custom domain the business owns on top of its free address sedra.one/<address> and returns the DNS instructions (EN and AR, tailored to the DNS provider when it can be detected). The default is www.<domain> (a CNAME to sites.sedra.one plus an ownership TXT record); a root domain is connected as www unless connect_apex is true, and the instructions say how to redirect the root to www at the provider. Verification, SSL and activation then run automatically (every 10 to 15 minutes); domains.check forces a re-check. The response carries step: dns_required, verifying, ssl_pending, active or error, with step_message and readable errors (en, ar). Needs the custom_domains plan feature. name.sedra.one subdomains are no longer offered. Refuses at Sedra's included custom domain capacity (owner approval needed). Owners only. Supports dry_run.",
+  description: "Adds a custom domain the business owns on top of its free address sedra.one/<address> and returns the DNS instructions (EN and AR, tailored to the DNS provider when it can be detected). The default is www.<domain> (a CNAME to sites.sedra.one plus an ownership TXT record); a root domain is connected as www unless connect_apex is true, and the instructions say how to redirect the root to www at the provider. Verification, SSL and activation then run automatically (every 10 to 15 minutes); domains.check forces a re-check. The response carries step: dns_required, verifying, ssl_pending, active or error, with step_message and readable errors (en, ar). Additive: serving and serving_blockers say whether the website is really served through the domain (a verified domain on an unpublished or offline website is not). replaces_domain_id replaces an existing custom domain once the new one is live. Needs the custom_domains plan feature. name.sedra.one subdomains are no longer offered. Refuses at Sedra's included custom domain capacity (owner approval needed). Owners only. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "owner", tenantScoped: true,
-  input: z.object({ hostname: z.string().min(4).max(253), connect_apex: z.boolean().optional().describe("true connects a root domain directly (best effort, needs ALIAS or CNAME flattening); default connects www.<domain>") }).strict(),
+  input: z.object({ hostname: z.string().min(4).max(253), connect_apex: z.boolean().optional().describe("true connects a root domain directly (best effort, needs ALIAS or CNAME flattening); default connects www.<domain>"), replaces_domain_id: z.string().optional().describe("id of a custom domain of this business to replace: when the new domain is live it becomes primary and the old one is released") }).strict(),
   preview: async (_ctx, i) => ({ will_add: (isApex(normalizeHostname(i.hostname)) && !i.connect_apex ? wwwOf(normalizeHostname(i.hostname)) : normalizeHostname(i.hostname)) }),
   handler: async (ctx, i) => {
-    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname, { connect_apex: i.connect_apex })
+    const d = await addDomain(ctx.container, ctx.tenantId!, i.hostname, { connect_apex: i.connect_apex, replaces_domain_id: i.replaces_domain_id })
     const v = domainView(d)
-    return { domain: { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, ...(d.normalized_to_www ? { requested_hostname: d.requested_hostname, normalized_to_www: true } : {}) }, instructions: await instructionsWithProvider(d) }
+    return { domain: { ...servingFor(d, await servingContext(ctx.container, ctx.tenantId!)), id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, ...(d.normalized_to_www ? { requested_hostname: d.requested_hostname, normalized_to_www: true } : {}) }, instructions: await instructionsWithProvider(d) }
   },
 })
 
@@ -427,7 +427,7 @@ defineCapability({
   handler: async (ctx, i) => {
     const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
     const v = domainView(r.domain)
-    return { domain: { id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status, step: v.step, step_message: v.step_message, errors: v.errors }, instructions: r.instructions, provisioning: r.provisioning, note: r.note }
+    return { domain: { ...servingFor(r.domain, await servingContext(ctx.container, ctx.tenantId!)), id: r.domain.id, hostname: r.domain.hostname, status: r.domain.status, ssl_status: r.domain.ssl_status, step: v.step, step_message: v.step_message, errors: v.errors }, instructions: r.instructions, provisioning: r.provisioning, note: r.note }
   },
 })
 

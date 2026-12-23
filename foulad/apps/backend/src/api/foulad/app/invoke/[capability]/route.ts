@@ -16,8 +16,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     // Platform powers only for platform-only capabilities (audited by the pipeline); every business capability runs in
     // the merchant context, by membership, for platform administrators too.
     const platform = getCapability(String(req.params.capability))?.platformOnly === true
-    let actor = withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any, { platform })
-    if (!platform) actor = await applyActAs(req.scope, actor, req.headers as any)
+    const session = await appActor(req.scope, req.headers.authorization)
+    let actor = withRequestContext(session.actor, req.headers as any, req.query as any, { platform })
+    if (!platform) actor = await applyActAs(req.scope, actor, req.headers as any, session.sessionId)
     const b = (req.body ?? {}) as any
     const r = await invoke(req.scope, actor, { capability: req.params.capability, tenant: b.tenant, input: b.input, idempotency_key: b.idempotency_key ?? (req.headers["idempotency-key"] as string), dry_run: b.dry_run, reason: b.reason }, { channel: "app" })
     res.setHeader("Cache-Control", "no-store")

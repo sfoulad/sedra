@@ -113,3 +113,41 @@ export function domainView(d: any) {
     : STEP_MESSAGE[step]
   return { ...d, verification_token: undefined, step, step_message: message, errors }
 }
+
+/* ------------------------------------------------------------------ serving (a verified domain is not complete until the website is served through it) */
+
+export type ServingBlocker = { code: "domain_not_active" | "website_not_published" | "website_offline" | "business_inactive" | "test_business"; en: string; ar: string }
+const BLOCKERS: Record<ServingBlocker["code"], Bilingual> = {
+  domain_not_active: { en: "The domain is not active yet, so visitors cannot open the website through it.", ar: "النطاق غير مفعّل بعد، لذلك لا يستطيع الزوار فتح الموقع من خلاله." },
+  website_not_published: { en: "The domain is ready, but your website is not published yet. Publish the website and it will open on this domain.", ar: "النطاق جاهز لكن موقعك لم يُنشر بعد. انشر الموقع وسيعمل على هذا النطاق." },
+  website_offline: { en: "The domain is ready, but your website is taken offline, so visitors see the temporarily closed page. Bring it back online to serve customers.", ar: "النطاق جاهز لكن موقعك متوقف مؤقتًا، لذلك يرى الزوار صفحة الإغلاق المؤقت. أعده للعمل لخدمة العملاء." },
+  business_inactive: { en: "This business is not active, so its website is not served.", ar: "هذا النشاط غير مفعّل، لذلك لا يُعرض موقعه." },
+  test_business: { en: "This is a test business; its website is never served to the public.", ar: "هذا نشاط تجريبي ولا يُعرض موقعه للعامة." },
+}
+const blocker = (code: ServingBlocker["code"]): ServingBlocker => ({ code, ...BLOCKERS[code] })
+
+/** What the business-level facts mean for serving. `site` is the website row, `business` the tenant status facts. */
+export type ServingContext = { published: boolean; offline: boolean; business_active: boolean; test_business: boolean }
+
+/** Whether the website is really served through this domain right now (the same conditions the sites resolver and the website read apply). */
+export function servingOf(d: { kind?: string; status?: string }, ctx: ServingContext): { serving: boolean; serving_blockers: ServingBlocker[] } {
+  const b: ServingBlocker[] = []
+  const servable = d.kind === "custom" ? d.status === "active" : d.kind === "sedra_subdomain" ? ["verified", "provisioning", "active"].includes(String(d.status)) : false
+  if (!servable) b.push(blocker("domain_not_active"))
+  if (!ctx.business_active) b.push(blocker("business_inactive"))
+  if (ctx.test_business) b.push(blocker("test_business"))
+  if (!ctx.published) b.push(blocker("website_not_published"))
+  else if (ctx.offline) b.push(blocker("website_offline"))
+  return { serving: b.length === 0, serving_blockers: b }
+}
+
+export type CustomDomainState = "none" | "setting_up" | "needs_attention" | "ready_not_serving" | "serving"
+/** One status for Website Studio: the best state across the business's domains (serving beats ready beats setting up beats attention). */
+export function domainSummary(rows: Array<{ hostname: string; kind?: string; status?: string; ssl_status?: string | null; dns_status?: any; is_primary?: boolean }>, ctx: ServingContext) {
+  const items = rows.map((d) => { const v = domainView(d); return { hostname: d.hostname, is_primary: !!d.is_primary, step: v.step, ...servingOf(d, ctx) } })
+  const customs = items.filter((x, i) => rows[i].kind === "custom")
+  const best = (pred: (x: (typeof items)[number]) => boolean) => customs.find(pred)
+  const servingItem = customs.filter((x) => x.serving).sort((a, b) => Number(b.is_primary) - Number(a.is_primary))[0]
+  const state: CustomDomainState = servingItem ? "serving" : best((x) => x.step === "active") ? "ready_not_serving" : best((x) => x.step === "ssl_pending" || x.step === "verifying" || x.step === "dns_required") ? "setting_up" : customs.length ? "needs_attention" : "none"
+  return { state, serving_host: servingItem?.hostname ?? null, domains: customs }
+}
