@@ -1,6 +1,6 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
-import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderWorkflow, createShippingOptionsWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { OFFLINE_PROVIDER_ID, recordPayment, recordRefund } from "../../src/lib/foulad/offline-payments"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
@@ -95,6 +95,30 @@ medusaIntegrationTestRunner({
         return res
       }
 
+      /** A placed order of 2 delivered units of one line (so a plain public return request is valid), and everything a return request writes to it. */
+      let returnOptionId = ""
+      const storeHeaders = (tenant: any) => ({ headers: { "x-publishable-api-key": tenant.publishable_key }, validateStatus: () => true }) as any
+      const returnable = async (tenant: any) => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "om@example.com", items: [{ title: "Widget", quantity: 2, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
+        const o: any = result
+        const raw = JSON.stringify({ value: "2", precision: 20 })
+        await pg().raw(`update order_item set fulfilled_quantity = 2, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = 2, raw_shipped_quantity = ?::jsonb, delivered_quantity = 2, raw_delivered_quantity = ?::jsonb where item_id = ?`, [raw, raw, raw, o.items[0].id])
+        return { id: o.id as string, item: o.items[0].id as string }
+      }
+      const returnBody = (o: { id: string; item: string }, quantity = 1) => ({ order_id: o.id, items: [{ id: o.item, quantity }], return_shipping: { option_id: returnOptionId } })
+      const orderState = async (orderId: string) => {
+        const n = async (sql: string) => Number((await pg().raw(sql, [orderId])).rows[0].n)
+        const { data: [ord] } = await (c().resolve(ContainerRegistrationKeys.QUERY) as any).graph({ entity: "order", fields: ["id", "total", "items.id", "shipping_methods.id"], filters: { id: orderId } })
+        return {
+          total: String(ord.total),
+          items: ord.items.length,
+          shipping_methods: ord.shipping_methods.length,
+          returns: await n(`select count(*) as n from "return" where order_id = ? and deleted_at is null`),
+          changes: await n(`select count(*) as n from order_change where order_id = ? and deleted_at is null`),
+          change_actions: await n(`select count(*) as n from order_change_action where order_id = ? and deleted_at is null`),
+        }
+      }
+
       beforeAll(async () => {
         setRootContainer(c())
         for (const h of ["a", "b"]) {
@@ -102,6 +126,11 @@ medusaIntegrationTestRunner({
           await ensureErpBusiness(c(), t[h].tenant.id, { booksStartAt: new Date(Date.now() - 864e5) })
           await setErpProvisioningState(c(), t[h].tenant.id, "ready")
         }
+        const { rows: [so] } = await pg().raw(`select service_zone_id, shipping_profile_id from shipping_option where deleted_at is null and shipping_option_type_id in (select id from shipping_option_type where code like 'order-mut-a-%') limit 1`)
+        const { result: opts } = await createShippingOptionsWorkflow(c()).run({
+          input: [{ name: "Return", price_type: "flat", provider_id: "manual_manual", service_zone_id: so.service_zone_id, shipping_profile_id: so.shipping_profile_id, type: { label: "Return", description: "Return", code: "order-mut-a-return" }, prices: [{ currency_code: "bhd", amount: 1 }, { region_id: t.a.region_id, amount: 1 }], rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "true", operator: "eq" }] }] as any,
+        })
+        returnOptionId = (opts as any)[0].id
         const [u] = await c().resolve(Modules.USER).createUsers([{ email: `om-admin-${Date.now()}@example.com` }])
         await (c().resolve(TENANT_MODULE) as any).createPlatformAdmins({ user_id: u.id })
         const { http } = (c().resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig
@@ -220,6 +249,96 @@ medusaIntegrationTestRunner({
         expect(await refundedOn("pay_b_timeout")).toBe(0)
         await h.release()
         expect((await post(`/admin/orders/${o.id}/cancel`)).status).toBe(200)
+      })
+
+      it("baseline: a plain POST /store/returns without a holder works and writes one return request", async () => {
+        const o = await returnable(t.a)
+        const before = await orderState(o.id)
+        const r = await api.post("/store/returns", returnBody(o), storeHeaders(t.a))
+        expect([r.status, r.data?.message]).toEqual([200, undefined])
+        const after = await orderState(o.id)
+        expect([after.returns, after.changes]).toEqual([before.returns + 1, before.changes + 1])
+      })
+
+      it("barrier: a PLAIN POST /store/returns (no receive_now) waits for the order's credit lock, writes nothing meanwhile, then commits once", async () => {
+        const o = await returnable(t.a)
+        const before = await orderState(o.id)
+        const h = await hold(t.a, o.id)
+        const req = api.post("/store/returns", returnBody(o), storeHeaders(t.a))
+        expect(await settledWithin(req, BARRIER_MS)).toBe(PENDING)
+        expect(await orderState(o.id)).toEqual(before) // nothing written (order, total, items, shipping methods, change, actions) while the key is held
+        await h.release()
+        const r = await req
+        expect([r.status, r.data?.message]).toEqual([200, undefined])
+        const after = await orderState(o.id)
+        expect([after.returns, after.changes]).toEqual([before.returns + 1, before.changes + 1])
+      })
+
+      it("a plain POST /store/returns that waits over the 4 s bound is a retryable 409 refund_in_progress and changed nothing", async () => {
+        const o = await returnable(t.a)
+        const before = await orderState(o.id)
+        const h = await hold(t.a, o.id)
+        const r = await api.post("/store/returns", returnBody(o), storeHeaders(t.a))
+        expect([r.status, r.data?.error?.details?.reason, r.data?.error?.details?.retryable]).toEqual([409, "refund_in_progress", true])
+        expect(await orderState(o.id)).toEqual(before)
+        await h.release()
+        expect((await api.post("/store/returns", returnBody(o), storeHeaders(t.a))).status).toBe(200)
+      })
+
+      it("receive_now stays refused first (403 receive_not_allowed, before the lock): it does not even wait for a held key", async () => {
+        const o = await returnable(t.a)
+        const h = await hold(t.a, o.id)
+        const r = await settledWithin(api.post("/store/returns", { ...returnBody(o, 2), receive_now: true }, storeHeaders(t.a)), 3000)
+        await h.release()
+        expect(r).not.toBe(PENDING)
+        expect([(r as any).status, (r as any).data?.error?.details?.reason]).toEqual([403, "receive_not_allowed"])
+      })
+
+      it("concurrency (Guardian's finding): 3 concurrent plain return requests on ONE order are serialised by the lock: exactly one commits (one return, one order change, no duplicated items)", async () => {
+        for (let k = 0; k < RUNS; k++) {
+          const o = await returnable(t.a)
+          const before = await orderState(o.id)
+          const results = await Promise.all([0, 1, 2].map(() => api.post("/store/returns", returnBody(o, 2), storeHeaders(t.a))))
+          const ok = results.filter((r) => r.status === 200)
+          const after = await orderState(o.id)
+          // One request returns the whole line (2 of 2); the others are refused by Medusa once the first is committed (never a 5xx), or by the wait bound (409).
+          expect(results.map((r) => r.status).filter((s) => s !== 200 && s !== 400 && s !== 409 && s !== 404)).toEqual([])
+          expect(ok).toHaveLength(1)
+          expect([after.items, after.returns, after.changes]).toEqual([before.items, before.returns + 1, before.changes + 1])
+          // Not asserted here: Medusa adds the return shipping method BEFORE it validates the quantities, so a REFUSED request still leaves a shipping
+          // method on the order (and moves its total). That is blocker 4 of the store-return security PR (#423), which validates before any write and
+          // asserts the totals; this PR is only the serialisation: one winner, one return, one order change.
+        }
+      })
+
+      it("barrier: POST /admin/workflows-executions/cancel-order/run is REFUSED (403 workflow_execution_not_allowed) with the order key held, and after it: the order is never cancelled", async () => {
+        const o = await order(t.a)
+        await pay(o.id, "pay_wf_cancel", 11)
+        const h = await hold(t.a, o.id)
+        for (const [path, body] of [
+          [`/admin/workflows-executions/cancel-order/run`, { input: { order_id: o.id } }],
+          [`/admin/workflows-executions/cancel-order/run`, { transaction_id: "tx_om_1", input: { order_id: o.id } }],
+          [`/admin/workflows-executions/capture-payment-workflow/run`, { input: { payment_id: "pay_wf_cancel", amount: 1 } }],
+          [`/admin/workflows-executions/cancel-order/steps/success`, { transaction_id: "tx_om_1", step_id: "x", response: {} }],
+          [`/admin/workflows-executions/cancel-order/steps/failure`, { transaction_id: "tx_om_1", step_id: "x", response: {} }],
+        ] as Array<[string, any]>) {
+          const r = await settledWithin(post(path, body), 3000)
+          expect([path, r]).not.toEqual([path, PENDING]) // answered at once: refused, not queued behind the lock
+          expect([path, (r as any).status, (r as any).data?.error?.details?.reason]).toEqual([path, 403, "workflow_execution_not_allowed"])
+        }
+        expect(await statusOf(o.id)).toBe("pending")
+        expect(await refundedOn("pay_wf_cancel")).toBe(0)
+        await h.release()
+        // Released: still refused (the refusal is not a lock wait), and still nothing changed.
+        const again = await post(`/admin/workflows-executions/cancel-order/run`, { input: { order_id: o.id } })
+        expect([again.status, again.data?.error?.details?.reason]).toEqual([403, "workflow_execution_not_allowed"])
+        expect(await statusOf(o.id)).toBe("pending")
+        expect(await refundedOn("pay_wf_cancel")).toBe(0)
+      })
+
+      it("the workflow execution READ routes are untouched (GET lists answer 200)", async () => {
+        const r = await api.get("/admin/workflows-executions", H() as any)
+        expect(r.status).toBe(200)
       })
 
       it("another order of the same business and the same order id's namesake in another business are never blocked", async () => {
