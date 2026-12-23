@@ -101,7 +101,7 @@ legitimately use them and nothing here changes what they answer.
 
 Exposure: every `/admin*` route is behind `platformAdminGuard` (`api/middlewares.ts`: platform administrators only; the dashboard shell
 allow-list is `GET` only). `/store*` routes are public with a publishable key; of the order routes only `POST /store/returns` mutates an
-order and it is unauthenticated by Medusa's design. Nothing blocks or redirects any of them to a Sedra capability.
+order; Medusa leaves it unauthenticated by design, and this application now closes it (see the finding below). Nothing blocks or redirects any of them to a Sedra capability.
 
 | Route / path | Moves money or commits a change | Before | Now |
 | --- | --- | --- | --- |
@@ -114,16 +114,20 @@ order and it is unauthenticated by Medusa's design. Nothing blocks or redirects 
 | `POST /admin/order-edits/:id/confirm` | commits an edit (totals, payment collection) | reachable, unlocked | order key |
 | `POST /admin/returns/:id/receive/confirm` | receives a return (`order.return_received`, the ERP credit event) | reachable, unlocked | order key (via the return) |
 | `POST /admin/returns/:id/request`, `POST /admin/claims/:id/request`, `POST /admin/exchanges/:id/request` | commits an order change and its payment collection | reachable, unlocked | order key (via the change) |
-| `POST /store/returns` with `receive_now: true` | creates AND receives a return in one unauthenticated call (raises `order.return_received`) | reachable, unlocked | order key (only when `receive_now` is true) |
+| `POST /store/returns` with `receive_now` | creates AND receives a return in one call (raises `order.return_received`) | reachable, unauthenticated, unlocked | refused 403 for everyone before any lookup or lock (`store-return-guard.ts`); not a lock target any more |
 | `orders.refund`, `orders.cancel`, `payments.reverse`, offline refunds, external refund record/confirm, device failure cancel, ERP emitters, held release | yes | locked (#409) | unchanged |
 | `payments.record` (offline capture of an order), device `confirmDispensed` capture | money in | reachable, unlocked | order key + payment key |
 | Sedra customer requests (`orders.customer_requests.*`), `/sedra/customer/account/orders/:id/request` | no: a request row only | not a credit path | unchanged |
 | Order edits/returns/claims/exchanges BUILDING steps (items, shipping methods, dismiss/receive items, begin, cancel), draft orders, order update/archive/complete/transfer, fulfillments and fulfillment cancel (stock, not money), payment-collection create/delete/sessions, store transfer and checkout payment routes | no (nothing is committed or moved until the confirm routes above; checkout has no order yet) | reachable, not a credit path | unchanged, classified in `NOT_LOCKED` of the unit spec |
 | Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, not lockable here (the order is unknown until the provider payload is parsed inside Medusa) | unchanged: capture at checkout, before any credit can exist |
 
-`POST /store/returns` finding for the owner (not changed here): the route is unauthenticated and accepts `receive_now`, so anyone holding a
-publishable key and an order id can mark items of that order received, which raises the ERP credit event. The lock makes it safe to run
-beside a refund; whether to refuse `receive_now` on the store route is a separate decision.
+`POST /store/returns` (owner decision 2026-12-23, `lib/foulad/store-return-guard.ts`): `receive_now` is refused on the public route (403
+`receive_not_allowed`, before authentication, lookup or lock), so no public route can mark items received. A return REQUEST needs a signed-in
+customer who owns the order, at the business of the request's publishable key; another customer's order, another business's order and a
+missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
+platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
+(`order.return_received`; `emitOrderReturned` also skips a return that has no `received_at`). Merchant STAFF (non-platform-administrators)
+have no receipt path today: that is a gap for the owner, not built here.
 
 Outside the lock and why: a provider portal refund, a direct database write and another service cannot be reached from this code (the portal
 refund is recorded through `external-refunds.ts`, which takes the lock); the payment webhook above; and a Medusa route added by a later upgrade
