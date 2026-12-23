@@ -118,19 +118,19 @@ Totals: 325 merchant capabilities; 286 available to AI (60 only as approvals or 
 | finance | `finance.bank_statements.import` | yes (`POST finance/bank-statements`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.bank.clear` | yes (`POST finance/bank-clearances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Beta; needs an active ERP binding | http:commercial-entitlements, http:erp-purchasing, http:living-workforce |
 | finance | `finance.bank.clearable` | yes (`GET finance/bank-clearances/clearable`) | yes | yes | manager | - | Beta; empty state without an ERP binding; party names are untrusted content | http:erp-purchasing |
-| finance | `finance.bank.reconciliation_movements` | yes (`GET finance/bank-reconciliation/movements`) | yes | yes | manager | - | Beta; Core records of unposted movements, no ERP call; empty without any | http:erp-reconciliation-movements |
+| finance | `finance.bank.reconciliation_movements` | yes (`GET finance/bank-reconciliation/movements`) | yes | yes | manager | - | Beta; Core records of unposted movements, no ERP call; empty without any | http:act-as-business, http:erp-reconciliation-movements |
 | finance | `finance.budgets.set` | yes (`POST finance/budgets`) | yes | proposal | viewer + budgets.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.cost_centers.upsert` | yes (`POST finance/cost-centers`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.departments.upsert` | yes (`POST finance/departments`) | yes | proposal | viewer + departments.manage (default manager) | AI: approval, runs as the approving person | - | - |
-| finance | `finance.erp_report` | yes (`GET finance/reports/[report]`) | yes | yes | manager | - | - | - |
+| finance | `finance.erp_report` | yes (`GET finance/reports/[report]`) | yes | yes | manager | - | - | http:act-as-business |
 | finance | `finance.expenses.create` | yes (`POST finance/expenses`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | http:act-as-business, http:commercial-entitlements, http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.expenses.delete` | yes (`DELETE finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | http:commercial-entitlements, http:merchant-expenses |
 | finance | `finance.expenses.get` | yes (`GET finance/expenses/[id]`) | yes | yes | manager | - | - | http:merchant-expenses |
 | finance | `finance.expenses.list` | yes (`GET finance/expenses`) | yes | yes | manager | - | - | http:commercial-entitlements, http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.expenses.summary` | yes (`GET finance/expenses/summary`) | yes | yes | manager | - | - | http:merchant-expenses, http:vendor-seat-isolation |
 | finance | `finance.expenses.update` | yes (`PATCH finance/expenses/[id]`, `POST finance/expenses/[id]`) | yes | proposal | viewer + expenses.record (default manager) | AI: approval, runs as the approving person | - | http:merchant-expenses |
-| finance | `finance.installments.outstanding` | yes (`GET finance/installments/outstanding`) | yes | yes | manager | - | - | - |
-| finance | `finance.invoices.document_link` | yes (`GET finance/invoices/[id]/document`) | yes | yes | manager | - | - | - |
+| finance | `finance.installments.outstanding` | yes (`GET finance/installments/outstanding`) | yes | yes | manager | - | - | http:act-as-business |
+| finance | `finance.invoices.document_link` | yes (`GET finance/invoices/[id]/document`) | yes | yes | manager | - | - | http:act-as-business |
 | finance | `finance.invoices.get` | yes (`GET finance/invoices/[id]`) | yes | yes | manager | - | - | - |
 | finance | `finance.invoices.list` | yes (`GET finance/invoices`) | yes | yes | manager | - | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai, http:vendor-seat-isolation |
@@ -149,7 +149,7 @@ Totals: 325 merchant capabilities; 286 available to AI (60 only as approvals or 
 | finance | `finance.quotations.get` | yes (`GET finance/quotations/[id]`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.list` | yes (`GET finance/quotations`) | yes | yes | operator | - | - | - |
 | finance | `finance.quotations.lost` | yes (`POST finance/quotations/[id]/lost`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
-| finance | `finance.quotations.pdf` | yes (`GET finance/quotations/[id]/pdf`) | yes | yes | operator | - | Assistants read the download link; the PDF download route itself needs manager or owner. | - |
+| finance | `finance.quotations.pdf` | yes (`GET finance/quotations/[id]/pdf`) | yes | yes | operator | - | Assistants read the download link; the PDF download route itself needs manager or owner. | http:act-as-business |
 | finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
 | finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai, http:app-order-totals-paging, http:external-refund-record, http:vendor-seat-isolation |
