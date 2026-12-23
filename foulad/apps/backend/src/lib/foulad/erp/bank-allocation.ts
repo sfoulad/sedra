@@ -338,6 +338,8 @@ export async function recordAllocation(ctx: Ctx, kind: Kind, input: any, env: No
       return { b, row, duplicate: true, hashMismatch: !!row?.meta?.request_hash && row.meta.idem === idem && row.meta.request_hash !== requestHash }
     }
     const e = await enqueueErpEvent(ctx.container, { tenantId, type: b.type as any, eventId: String(b.event.event_id), sourceId: b.allocationId, event: b.event, actor, dependsOn: b.dependsOn, meta: { request_hash: requestHash, idem } }, env)
+    // The event id is derived for this allocation and version; the same id with other content is a reused key: never rewritten, refused.
+    if (e.status === "refused") throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
     if (e.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: e.reason })
     // Held by the outbox (a period filed between the check and the enqueue): refuse, which rolls the held row back, rather than store capacity nobody can see.
     if (e.status === "created" && ["held", "skipped"].includes(e.row.status)) throw unprocessable(e.row.last_error_reason === "closed_period" ? "period_closed" : "allocation_held", "The event was held by accounting and nothing was recorded", { why: e.row.last_error_reason ?? null })

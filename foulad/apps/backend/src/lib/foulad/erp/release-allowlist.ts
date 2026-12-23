@@ -35,6 +35,9 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Amount-aware cancellation (#389, cancel-correction.ts): the row is `held` with the exact order.cancelled (credit_amount + tax_lines) in its payload.
   // Released only after the ERP confirms those fields (the release module refuses while CANCEL_AMOUNT_WIRE_CONFIRMED is false).
   erp_amount_cancel_unconfirmed: ["order.cancelled"],
+  // ERP 422 credit_note_open on an amount-aware order.cancelled (credit-note-hold.ts). The row keeps the event as built; release re-checks live that a
+  // related refund was applied and nothing related is still waiting (the release module). Default OFF like every entry: the env allowlist names it or nothing is released.
+  erp_credit_note_open: ["order.cancelled"],
   // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
   erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
   // erp_booking_unconfirmed (booking lifecycle rows, #390) is deliberately NOT here: it is not releasable until the booking
