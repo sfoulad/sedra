@@ -27,6 +27,8 @@ import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptio
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { storeReturnOwnerGuard, storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 import { storeReturnRequestGuard } from "../lib/foulad/store-return-request-guard"
+import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
+import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -275,12 +277,17 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Medusa's generic "run / resume any workflow" API would run cancel-order, refund-payment... without the order lock: refused (lib/foulad/workflow-execution-guard.ts).
+    { matcher: WORKFLOW_EXECUTION_MATCHER, methods: WORKFLOW_EXECUTION_REFUSED_METHODS as any, middlewares: [refuseWorkflowExecution] },
     // Storefront return requests (lib/foulad/store-return-guard.ts, owner decision 2026-12-23): receive_now is refused first (no read, no write), then the
     // caller must be a signed-in customer (a revoked token is refused) who owns the order, at this storefront's business. Receipt stays with the merchant (/admin/returns/:id/receive/confirm,
     // platform administrators only). Before the phone-session gate below, so that gate only ever sees the caller's own orders.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow, authenticate("customer", ["session", "bearer"]), storeCustomerTokenGuard, storeReturnOwnerGuard()] },
     // The request itself (lib/foulad/store-return-request-guard.ts): the order's own business's return option and location, no caller price, returnable quantities re-read inside the canonical per-order credit lock, which is held until the response is written.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestGuard()] },
+    // Medusa's own order mutation routes take the canonical per-order credit lock (lib/foulad/order-mutation-lock.ts, same helper, key and
+    // order as the Sedra capabilities). After the administrator guard: authentication and the stock validators are untouched.
+    ...ORDER_MUTATION_LOCKS.map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderMutationLock(r.target)] })) as any[],
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
