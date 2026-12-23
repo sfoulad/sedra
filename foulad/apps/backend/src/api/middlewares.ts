@@ -26,6 +26,7 @@ import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
+import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -272,6 +273,9 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Medusa's own order mutation routes take the canonical per-order credit lock (lib/foulad/order-mutation-lock.ts, same helper, key and
+    // order as the Sedra capabilities). After the administrator guard: authentication and the stock validators are untouched.
+    ...ORDER_MUTATION_LOCKS.map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderMutationLock(r.target)] })) as any[],
     // Medusa's own capture paths run through the capture guard (the `*` middleware above wraps the payment module's capturePayment once per process); these only name the
     // entry point on the intent row (lib/foulad/payment-capture-guard.ts).
     { matcher: "/admin/payments/:id/capture", methods: ["POST"], middlewares: [(_req: any, _res: any, next: any) => withCaptureContext({ entryPoint: "admin_route" }, async () => next())] },
