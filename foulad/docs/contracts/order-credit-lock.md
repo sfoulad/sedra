@@ -114,7 +114,7 @@ order; Medusa leaves it unauthenticated by design, and this application now clos
 | `POST /admin/order-edits/:id/confirm` | commits an edit (totals, payment collection) | reachable, unlocked | order key |
 | `POST /admin/returns/:id/receive/confirm` | receives a return (`order.return_received`, the ERP credit event) | reachable, unlocked | order key (via the return) |
 | `POST /admin/returns/:id/request`, `POST /admin/claims/:id/request`, `POST /admin/exchanges/:id/request` | commits an order change and its payment collection | reachable, unlocked | order key (via the change) |
-| `POST /store/returns` with `receive_now` | creates AND receives a return in one call (raises `order.return_received`) | reachable, unauthenticated, unlocked | refused 403 for everyone before any lookup or lock (`store-return-guard.ts`); not a lock target any more |
+| `POST /store/returns` with `receive_now` | creates AND receives a return in one unauthenticated call (raises `order.return_received`) | reachable, unlocked | refused 403 before any lookup or lock (`store-return-guard.ts`, #433); not a lock target |
 | `orders.refund`, `orders.cancel`, `payments.reverse`, offline refunds, external refund record/confirm, device failure cancel, ERP emitters, held release | yes | locked (#409) | unchanged |
 | `payments.record` (offline capture of an order), device `confirmDispensed` capture | money in | reachable, unlocked | order key + payment key |
 | Sedra customer requests (`orders.customer_requests.*`), `/sedra/customer/account/orders/:id/request` | no: a request row only | not a credit path | unchanged |
@@ -122,7 +122,7 @@ order; Medusa leaves it unauthenticated by design, and this application now clos
 | Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, unlocked | order key, then payment key, after the signature is validated (#424, see Payment webhooks below) |
 
 `POST /store/returns` (owner decision 2026-12-23, `lib/foulad/store-return-guard.ts`): `receive_now` is refused on the public route (403
-`receive_not_allowed`, before authentication, lookup or lock), so no public route can mark items received. A return REQUEST needs a signed-in
+`receive_not_allowed`, before authentication, lookup or lock; #433 took this refusal from here and its lock entry was removed, 11 routes), so no public route can mark items received. A return REQUEST needs a signed-in
 customer who owns the order, at the business of the request's publishable key; another customer's order, another business's order and a
 missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
 platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
@@ -133,7 +133,7 @@ Outside the lock and why: a provider portal refund, a direct database write and 
 refund is recorded through `external-refunds.ts`, which takes the lock); and a Medusa route added by a later upgrade
 (the unit spec fails until it is locked or classified).
 
-Paths for #417 (the conformance spec of the unified lock): the twelve `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
+Paths for #417 (the conformance spec of the unified lock): the eleven `ORDER_MUTATION_LOCKS` routes above (export `ORDER_MUTATION_LOCKS`
 from `order-mutation-lock.ts` and iterate it), plus `payments.record` and the device `confirmDispensed` capture.
 
 ## Payment webhooks (inbound provider notifications)

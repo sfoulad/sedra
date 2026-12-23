@@ -19,16 +19,22 @@ const res = () => {
 }
 const ORDER: StoreOrderRow = { customer_id: "cus_1", sales_channel_id: "sc_a", status: "pending", is_draft_order: false, canceled_at: null }
 
-describe("receive_now is refused on the public route", () => {
-  it("any value other than absent, null or false asks to receive", () => {
-    for (const v of [true, "true", 1, "false", 0, "", {}, []]) expect([v, asksToReceive({ receive_now: v })]).toEqual([v, true])
-    for (const body of [undefined, null, {}, { receive_now: false }, { receive_now: null }]) expect([body, asksToReceive(body)]).toEqual([body, false])
+describe("receive_now is refused on the public route (main's #433 cases and this PR's)", () => {
+  it.each([true, "true", "false", "", 1, 0, [], [true], [false], {}])("refuses receive_now = %p", (v) => {
+    expect(asksToReceive({ receive_now: v })).toBe(true)
   })
-  it("answers 403 receive_not_allowed and never calls next", () => {
+
+  it.each([{}, { receive_now: false }, { receive_now: null }, { receive_now: undefined }, undefined, null, "receive_now=true"])("leaves %p to Medusa", (body) => {
+    expect(asksToReceive(body)).toBe(false)
+  })
+
+  it("answers 403 receive_not_allowed without calling the next handler or resolving anything", () => {
     const r = res()
     const next = jest.fn()
-    storeReturnRefuseReceiveNow({ body: { order_id: "order_1", receive_now: true } } as any, r, next)
+    const scope = { resolve: jest.fn() }
+    storeReturnRefuseReceiveNow({ body: { order_id: "order_1", receive_now: true }, scope } as any, r, next)
     expect([r.statusCode, r.body.error.details.reason, next.mock.calls.length]).toEqual([403, "receive_not_allowed", 0])
+    expect(scope.resolve).not.toHaveBeenCalled()
   })
   it("a request without receive_now goes on", () => {
     const next = jest.fn()
@@ -95,14 +101,17 @@ describe("storeReturnOwnerGuard (fakes)", () => {
 
 describe("registration and route coverage", () => {
   const routes: any[] = (middlewares as any).routes
-  it("POST /store/returns: refuse receive_now, authenticate, revoked-token guard, owner guard, in that order, before the phone-session gate", () => {
-    const i = routes.findIndex((r) => r.matcher === "/store/returns" && r.methods?.includes("POST") && r.middlewares?.some((m: any) => m.name === "storeReturnRefuseReceiveNow"))
-    expect(i).toBeGreaterThanOrEqual(0)
+  it("POST /store/returns: refuse receive_now (main, #433), then authenticate, revoked-token guard, owner guard, in that order, before the phone-session gate", () => {
+    const refuse = routes.findIndex((r) => r.matcher === "/store/returns" && r.methods?.includes("POST") && r.middlewares?.some((m: any) => m.name === "storeReturnRefuseReceiveNow"))
+    expect(refuse).toBeGreaterThanOrEqual(0)
+    expect(routes[refuse].middlewares.map((m: any) => m.name)).toEqual(["storeReturnRefuseReceiveNow"]) // one refusal, one entry
+    expect(routes.filter((r) => r.middlewares?.some((m: any) => m.name === "storeReturnRefuseReceiveNow"))).toHaveLength(1)
+    const i = routes.findIndex((r) => r.matcher === "/store/returns" && r.methods?.includes("POST") && r.middlewares?.some((m: any) => m.name === "storeReturnOwnerGuardMiddleware"))
+    expect(i).toBeGreaterThan(refuse) // the refusal runs before authentication
     const names = routes[i].middlewares.map((m: any) => m.name)
-    expect(names[0]).toBe("storeReturnRefuseReceiveNow")
     expect(names[names.length - 1]).toBe("storeReturnOwnerGuardMiddleware")
-    expect(names).toHaveLength(4)
-    const others = routes.map((r, j) => (j !== i && r.matcher === "/store/returns" ? j : -1)).filter((j) => j >= 0)
+    expect(names).toHaveLength(3)
+    const others = routes.map((r, j) => (j !== i && j !== refuse && r.matcher === "/store/returns" ? j : -1)).filter((j) => j >= 0)
     expect(others.length).toBeGreaterThan(0) // the phone-session gate entry
     expect(others.every((j) => j > i)).toBe(true)
     expect(PHONE_GATED.some(([m, methods]) => m === "/store/returns" && methods.includes("POST"))).toBe(true)

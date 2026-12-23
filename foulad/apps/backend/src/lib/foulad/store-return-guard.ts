@@ -27,7 +27,10 @@ export function asksToReceive(body: unknown): boolean {
   return !(v === undefined || v === null || v === false)
 }
 
-/** First middleware of `POST /store/returns`: no way to mark items received from a public route. Runs before anything is read or locked. */
+/**
+ * First middleware of `POST /store/returns`: no way to mark items received from a public route (#433 took this refusal from here). Runs before anything is
+ * read or locked. Medusa's body validator runs first and answers 400 to a `receive_now` that is not a boolean.
+ */
 export function storeReturnRefuseReceiveNow(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   if (!asksToReceive(req.body)) return next()
   return sendError(res, new FouladError("forbidden", "A return cannot be marked as received from the storefront. Receipt is confirmed by the store.", { reason: "receive_not_allowed" }))

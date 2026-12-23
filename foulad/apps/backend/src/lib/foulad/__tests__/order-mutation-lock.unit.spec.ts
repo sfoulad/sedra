@@ -39,7 +39,7 @@ const NOT_LOCKED: Array<[RegExp, string]> = [
   [/^\/admin\/payment-collections\/:id$/, "deletes a pending payment collection that holds no payment"],
   [/^\/admin\/payment-collections\/:id\/payment-sessions$/, "creates a payment session (no money until authorized or captured, both locked or at checkout)"],
   [/^\/store\/orders\/:id\/transfer\//, "changes the owning customer; no money"],
-  [/^\/store\/returns$/, "creates a return REQUEST only: receive_now is refused on the public route (store-return-guard.ts) and receipt is the locked admin confirm route"],
+  [/^\/store\/returns$/, "receive_now refused before any write (store-return-guard.ts, #433); a plain request is a request row only"],
   [/^\/store\/payment-collections(\/.*)?$/, "cart checkout payment sessions: no order exists yet (the order is created by the cart completion)"],
 ]
 
