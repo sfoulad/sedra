@@ -7,7 +7,8 @@ MCP tool name = capability name with dots replaced by underscores. `*` = require
 | --- | --- | --- | --- | --- | --- |
 | `select_business` | session | – | – | `tenant`* | Sets the default business for the MCP session (validated against your memberships). |
 | `current_business` | session | – | – | none | Shows the selected business. |
-| `approvals_list` | read | `operations:read` | viewer | `status`, `limit`* | Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Sedra Admin. |
+| `approvals_list` | read | `operations:read` | viewer | `status`, `outcome`, `id`, `limit`* | Lists sensitive operations awaiting or after human approval for a business. Agents cannot approve; a human must decide in Sedra Admin. Shows changes a person requested (`outcome: changes_requested`, `requested_changes`). |
+| `approvals_revise` | write | `operations:read` | viewer | `approval_id`*, `input`*, `reason` | Answers a request for changes with the complete corrected input; proposed anew, a person approves it again. Only the proposing assistant, once per request. |
 | `catalog_categories_create` | write | `catalog:write` | operator | `name`*, `name_ar`, `handle`, `parent_category_id` | Creates a product category in the selected business (optionally under a parent category of the same business). |
 | `catalog_categories_list` | read | `catalog:read` | viewer | none | Lists the selected business's product categories. |
 | `catalog_prices_bulk_update` | **sensitive (approval)** | `catalog:write` | manager | `changes`* | Changes prices of many variants in the business currency. Sensitive: returns a before/after preview and requires human approval before applying. |
