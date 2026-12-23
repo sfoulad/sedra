@@ -1,0 +1,3 @@
+auth: Act as Business grants end when the administrator signs out
+
+- Signing out, revoking the calling session, sign out everywhere (`keep_current: false`) or an administrator revoking the person's sessions now ends the person's open act-as grants (`end_reason` `signed_out` or `sessions_revoked`, audited as `platform.act_as.end`). Before, a grant outlived the sign-out for up to 30 minutes and a new sign-in could pick it up. Additive; act-as stays off unless `SEDRA_ACT_AS_ENABLED=1`. Tests also lock recent-sign-in on start, loss of platform-administrator status, and refusal of payment receipt downloads while acting.
