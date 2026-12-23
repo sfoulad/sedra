@@ -132,7 +132,13 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   contact_sales_required: { en: "This package is arranged with Sedra. Contact us to get it", ar: "هذه الباقة يتم الاتفاق عليها مع سيدرا. تواصل معنا للحصول عليها" },
   plan_not_available: { en: "This package is not available", ar: "هذه الباقة غير متاحة" },
   nothing_to_cancel: { en: "There is no paid subscription or trial to cancel", ar: "لا يوجد اشتراك مدفوع أو فترة تجريبية لإلغائها" },
-  email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },
+  email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },  // Approvals: request changes (docs/contracts/approvals-request-changes.md).
+  changes_required: { en: "Say what should change", ar: "اذكر ما الذي يجب تغييره" },
+  changes_not_applicable: { en: "Only a proposal from an AI assistant can be sent back for changes", ar: "يمكن إعادة الاقتراح للتعديل فقط إذا كان من مساعد ذكاء اصطناعي" },
+  changes_not_requested: { en: "No changes were requested on this proposal", ar: "لم يُطلب أي تعديل على هذا الاقتراح" },
+  already_revised: { en: "This proposal was already revised", ar: "تم تعديل هذا الاقتراح مسبقًا" },
+  revision_window_closed: { en: "The time to revise this proposal has passed. Propose it again", ar: "انتهى وقت تعديل هذا الاقتراح. اقترحه من جديد" },
+  revision_limit_reached: { en: "This proposal was revised too many times. Ask for a new request", ar: "تم تعديل هذا الاقتراح مرات كثيرة. اطلب طلبًا جديدًا" },
 }
 
 /** Predictable, machine-readable error used across REST, MCP and devices. */
