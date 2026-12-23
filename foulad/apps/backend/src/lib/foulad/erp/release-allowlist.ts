@@ -3,7 +3,7 @@
  *
  * SEDRA_ERP_RELEASE_HELD_ALLOWLIST maps each HOLD REASON to the explicit set of EVENT TYPES that may be released under it:
  *
- *   erp_not_deployed:inventory.adjusted|inventory.counted
+ *   erp_not_deployed:inventory.adjusted|inventory.counted|payment.refunded
  *
  * Reasons are separated by `;`, types by `|`. Unset, empty or malformed releases nothing. A reason named without types, a type that
  * is not in the code-side catalogue of that reason, an unknown reason and a wildcard are all dropped (never widened), so the

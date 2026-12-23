@@ -1,4 +1,3 @@
-import "../../src/lib/foulad/__tests__/support/synthetic-hold"
 import fs from "node:fs"
 import path from "node:path"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
@@ -14,7 +13,7 @@ import { heldInventoryRow } from "../../src/lib/foulad/erp/inventory-wire"
 jest.setTimeout(240 * 1000)
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "../../src/lib/foulad/__tests__/fixtures/erp-contract-events.json"), "utf8"))
-const BOOKING = "erp_synthetic_hold"
+const BOOKING = "erp_booking_unconfirmed"
 const NOT_DEPLOYED = "erp_not_deployed"
 const ALLOW = `${BOOKING}:order.invoiced|payment.captured;${NOT_DEPLOYED}:inventory.adjusted|payment.refunded`
 const ENV_KEYS = ["SEDRA_DISABLE_ERP_SYNC", "SEDRA_ERP_RELEASE_HELD_ALLOWLIST", "SEDRA_ERP_INVENTORY_EMITTER", "SEDRA_ERP_STANDALONE_REFUND"] as const
@@ -60,14 +59,14 @@ medusaIntegrationTestRunner({
         const out: any = await invoke(c(), platform, { capability: "accounting.release_held", tenant, input, dry_run: dry, idempotency_key: `it-release-${++n}-${Math.random()}` }, { channel: "rest" })
         return out
       }
-      const base = (o: any = {}) => ({ tenantId: t.A.tenant.id, reasons: [BOOKING, NOT_DEPLOYED], env: process.env, ...o })
+      const base = (o: any = {}) => ({ tenantId: t.A.tenant.id, reasons: [NOT_DEPLOYED], env: process.env, ...o })
 
       beforeEach(async () => {
         for (const k of ENV_KEYS) saved[k] = process.env[k]
         process.env.SEDRA_DISABLE_ERP_SYNC = ""
         process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = ALLOW
         process.env.SEDRA_ERP_INVENTORY_EMITTER = "1"
-        delete process.env.SEDRA_ERP_STANDALONE_REFUND
+        process.env.SEDRA_ERP_STANDALONE_REFUND = "1"
         const tenants: any = c().resolve(TENANT_MODULE)
         const mk = async (handle: string) => {
           const r = await provisionTenant(c(), { handle, name: handle })
@@ -79,8 +78,9 @@ medusaIntegrationTestRunner({
         platform = { ...platform, id: `user_it_platform_${++n}_${Math.random().toString(36).slice(2, 8)}` }
         await tenants.createPlatformAdmins([{ user_id: platform.id }])
         const A = t.A.tenant.id, B = t.B.tenant.id
-        // Tenant A: a booking chain (invoice, receipt), a booking reversal (type not allowlisted), an unreleasable booking row,
-        // a releasable inventory row, an inventory row the ERP has no event for, and a standalone refund hold.
+        // Tenant A: held #390 booking rows (invoice, receipt, reversal, one flagged unreleasable): never releasable, whatever the allowlist says
+        // (ALLOW below names the booking reason on purpose), a releasable inventory row, an inventory row the ERP has no event for,
+        // and a chain of two standalone refund holds.
         await put(A, inv("a1"))
         await put(A, cap("a1"), { depends_on: [inv("a1").event_id] })
         await put(A, reversal("a1", cap("a1").event_id), { depends_on: [cap("a1").event_id] })
@@ -89,6 +89,7 @@ medusaIntegrationTestRunner({
         await put(A, h.payload, { type: h.type, last_error_reason: NOT_DEPLOYED, meta: { releasable: true, inventory_movement: { movement_id: "mov_it_00000001" } } })
         await put(A, { event_id: "mov_it_00000002", type: "inventory.movement", source_id: "x", held: "erp_no_event_for_movement" }, { last_error_reason: "erp_no_event_for_movement", meta: { releasable: false, inventory_movement: {} } })
         await put(A, refund("a1"), { last_error_reason: NOT_DEPLOYED, meta: { held_reason: NOT_DEPLOYED } })
+        await put(A, refund("a2"), { last_error_reason: NOT_DEPLOYED, meta: { held_reason: NOT_DEPLOYED }, depends_on: [refund("a1").event_id] })
         // Tenant B: the same shapes under other event ids.
         await put(B, inv("b1"))
         await put(B, cap("b1"), { depends_on: [inv("b1").event_id] })
@@ -96,25 +97,25 @@ medusaIntegrationTestRunner({
       })
       afterEach(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] } })
 
-      const WANT = ["inv_a1:invoiced", "pay_a1:captured", "mov_it_00000001"]
+      const WANT = ["ref_a1:refunded", "ref_a2:refunded", "mov_it_00000001"]
 
       it("is OFF by default: with the allowlist unset the preview and the handler refuse and no row moves", async () => {
         delete process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST
         const before = await state()
-        expect(await call({ reasons: [BOOKING] }, true)).toMatchObject({ ok: false, error: { details: { reason: "release_allowlist_empty" } } })
-        expect(await call({ reasons: [BOOKING] })).toMatchObject({ ok: false, error: { details: { reason: "release_allowlist_empty" } } })
-        await expect(releaseHeldEvents(c(), base({ eventIds: ["inv_a1:invoiced"], digest: "a".repeat(64) }))).rejects.toMatchObject({ details: { reason: "release_allowlist_empty" } })
+        expect(await call({ reasons: [NOT_DEPLOYED] }, true)).toMatchObject({ ok: false, error: { details: { reason: "release_allowlist_empty" } } })
+        expect(await call({ reasons: [NOT_DEPLOYED] })).toMatchObject({ ok: false, error: { details: { reason: "release_allowlist_empty" } } })
+        await expect(releaseHeldEvents(c(), base({ eventIds: ["ref_a1:refunded"], digest: "a".repeat(64) }))).rejects.toMatchObject({ details: { reason: "release_allowlist_empty" } })
         expect(await state()).toEqual(before)
       })
 
       it("preview lists only allowlisted, releasable, tenant-A ids in dependency order; approval releases exactly those; the rest and tenant B stay held; payload bytes are identical", async () => {
         const before = await state()
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
         expect(d.data.preview.event_ids).toEqual(expect.arrayContaining(WANT))
         expect([...d.data.preview.event_ids].sort()).toEqual([...WANT].sort())
-        expect(d.data.preview.event_ids.indexOf("inv_a1:invoiced")).toBeLessThan(d.data.preview.event_ids.indexOf("pay_a1:captured"))
+        expect(d.data.preview.event_ids.indexOf("ref_a1:refunded")).toBeLessThan(d.data.preview.event_ids.indexOf("ref_a2:refunded"))
         expect(await state()).toEqual(before)                                           // a dry run writes nothing
-        const p: any = await call({ reasons: [BOOKING, NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest })
+        const p: any = await call({ reasons: [NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest })
         expect(p).toMatchObject({ ok: true, status: "pending_approval" })
         expect(await state()).toEqual(before)                                           // asking releases nothing
         const done: any = await decideApproval(c(), owner(), p.approval_id, "approve")
@@ -129,57 +130,81 @@ medusaIntegrationTestRunner({
           else expect(row).toEqual(was)                                                 // everything else (other reasons, types, tenant B) untouched
         }
         expect(after).toHaveLength(before.length)                                       // no row created
-        const released = after.find((r) => r.event_id === "pay_a1:captured")!
-        expect(JSON.parse(released.meta_text).released).toMatchObject({ from: BOOKING, from_status: "held", by: platform.id, digest: d.data.preview.digest })
+        const released = after.find((r) => r.event_id === "ref_a2:refunded")!
+        expect(JSON.parse(released.meta_text).released).toMatchObject({ from: NOT_DEPLOYED, from_status: "held", by: platform.id, digest: d.data.preview.digest })
       })
 
       it("refuses what is not allowlisted or not releasable even when its id is bound explicitly", async () => {
         const before = await state()
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
-        for (const bad of ["rev_a1:reversed", "pay_a2:captured", "mov_it_00000002", "ref_a1:refunded", "inv_b1:invoiced"]) {
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
+        for (const bad of ["rev_a1:reversed", "pay_a2:captured", "inv_a1:invoiced", "pay_a1:captured", "mov_it_00000002", "ref_b1:refunded"]) {
           await expect(releaseHeldEvents(c(), base({ eventIds: [...d.data.preview.event_ids, bad], digest: d.data.preview.digest }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
         }
         // Reasons outside the catalogue are not even valid input.
         expect(await call({ reasons: ["erp_no_event_for_movement"] }, true)).toMatchObject({ ok: false, error: { code: "invalid_input" } })
         // Narrowing the allowlist to one type leaves the others out of the preview.
-        process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = `${BOOKING}:payment.captured`
-        expect((await call({ reasons: [BOOKING] }, true) as any).data.preview.event_ids).toEqual([])   // the receipt waits for its invoice, which is not allowlisted
+        process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = `${NOT_DEPLOYED}:inventory.adjusted`
+        expect((await call({ reasons: [NOT_DEPLOYED] }, true) as any).data.preview.event_ids).toEqual(["mov_it_00000001"])   // the refund chain is outside the named types
         expect(await state()).toEqual(before)
       })
 
       it("a standalone refund hold is released only when its type is allowlisted AND SEDRA_ERP_STANDALONE_REFUND is on", async () => {
+        delete process.env.SEDRA_ERP_STANDALONE_REFUND
         const only = async () => {
           const d: any = await call({ reasons: [NOT_DEPLOYED], types: ["payment.refunded"] }, true)
           return d.data.preview
         }
         expect((await only()).event_ids).toEqual([])
-        expect((await only()).blocked).toEqual([expect.objectContaining({ event_id: "ref_a1:refunded", detail: "standalone_refund_flag_off" })])
+        expect((await only()).blocked).toEqual(expect.arrayContaining([expect.objectContaining({ event_id: "ref_a1:refunded", detail: "standalone_refund_flag_off" })]))
         process.env.SEDRA_ERP_STANDALONE_REFUND = "1"
         const pv = await only()
-        expect(pv.event_ids).toEqual(["ref_a1:refunded"])
+        expect(pv.event_ids).toEqual(["ref_a1:refunded", "ref_a2:refunded"])
         const r = await releaseHeldEvents(c(), base({ reasons: [NOT_DEPLOYED], eventIds: pv.event_ids, digest: pv.digest }))
-        expect(r.event_ids).toEqual(["ref_a1:refunded"])
+        expect(r.event_ids).toEqual(["ref_a1:refunded", "ref_a2:refunded"])
         expect(await statusOf("ref_a1:refunded")).toBe("pending")
         expect(await statusOf("ref_b1:refunded")).toBe("held")                          // tenant B's refund hold is another tenant's
       })
 
+      it("held #390 booking rows are never released: an allowlist naming the booking reason is refused (preview and handler) and every row stays byte-identical", async () => {
+        const before = await state()
+        const bookingIds = ["inv_a1:invoiced", "pay_a1:captured", "rev_a1:reversed", "pay_a2:captured"]
+        for (const id of bookingIds) expect(await statusOf(id)).toBe("held")
+        // The booking reason is not a valid reason for the capability at all.
+        expect(await call({ reasons: [BOOKING] }, true)).toMatchObject({ ok: false, error: { code: "invalid_input" } })
+        expect(await call({ reasons: [BOOKING] })).toMatchObject({ ok: false, error: { code: "invalid_input" } })
+        // Naming only the booking reason on the allowlist leaves it empty (dropped as outside the catalogue): refused in preview and handler.
+        process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = `${BOOKING}:deposit.received|order.invoiced|order.cancelled|payment.captured|payment.refunded|payment.reversed`
+        expect(await call({ reasons: [NOT_DEPLOYED] }, true)).toMatchObject({ ok: false, error: { details: { reason: "release_allowlist_empty" } } })
+        for (const reasons of [[BOOKING], [NOT_DEPLOYED]]) {
+          await expect(releaseHeldEvents(c(), base({ reasons, dryRun: true }))).rejects.toMatchObject({ details: { reason: "release_allowlist_empty" } })
+          await expect(releaseHeldEvents(c(), base({ reasons, eventIds: bookingIds, digest: "b".repeat(64) }))).rejects.toMatchObject({ details: { reason: "release_allowlist_empty" } })
+        }
+        // A valid allowlist for the releasable reason does not pull booking rows in, even when their ids are bound or the reason is named directly.
+        process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = ALLOW
+        await expect(releaseHeldEvents(c(), base({ reasons: [BOOKING], dryRun: true }))).rejects.toMatchObject({ details: { reason: "release_not_allowlisted" } })
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
+        expect(d.data.preview.event_ids.filter((id: string) => bookingIds.includes(id))).toEqual([])
+        await expect(releaseHeldEvents(c(), base({ eventIds: [...d.data.preview.event_ids, ...bookingIds], digest: d.data.preview.digest }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
+        expect(await state()).toEqual(before)                                           // md5 and text of every row unchanged
+      })
+
       it("rows that became held after the preview are not released by it", async () => {
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
-        await put(t.A.tenant.id, inv("late"))
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
+        await put(t.A.tenant.id, refund("late"), { last_error_reason: NOT_DEPLOYED, meta: { held_reason: NOT_DEPLOYED } })
         const r = await releaseHeldEvents(c(), base({ eventIds: d.data.preview.event_ids, digest: d.data.preview.digest }))
         expect([...r.event_ids].sort()).toEqual([...WANT].sort())
-        expect(await statusOf("inv_late:invoiced")).toBe("held")
+        expect(await statusOf("ref_late:refunded")).toBe("held")
       })
 
       it("refuses on drift and writes nothing: a changed stored event, a changed status, a wrong digest", async () => {
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
         const ids = d.data.preview.event_ids
         await expect(releaseHeldEvents(c(), base({ eventIds: ids, digest: "f".repeat(64) }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
-        await pg().raw(`update foulad_erp_outbox set payload = jsonb_set(payload, '{amount}', '"9.999"') where event_id = 'pay_a1:captured'`)
+        await pg().raw(`update foulad_erp_outbox set payload = jsonb_set(payload, '{amount}', '"9.999"') where event_id = 'ref_a2:refunded'`)
         const before = await state()
         await expect(releaseHeldEvents(c(), base({ eventIds: ids, digest: d.data.preview.digest }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
         expect(await state()).toEqual(before)
-        await pg().raw(`update foulad_erp_outbox set status = 'pending' where event_id = 'inv_a1:invoiced'`)
+        await pg().raw(`update foulad_erp_outbox set status = 'pending' where event_id = 'ref_a1:refunded'`)
         const before2 = await state()
         await expect(releaseHeldEvents(c(), base({ eventIds: ids, digest: d.data.preview.digest }))).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
         expect(await state()).toEqual(before2)
@@ -188,14 +213,14 @@ medusaIntegrationTestRunner({
       it("a request without the bound ids and digest is never executed", async () => {
         const before = await state()
         await expect(releaseHeldEvents(c(), base())).rejects.toMatchObject({ details: { reason: "release_not_bound_to_preview" } })
-        const p: any = await call({ reasons: [BOOKING] })
+        const p: any = await call({ reasons: [NOT_DEPLOYED] })
         const done: any = await decideApproval(c(), owner(), p.approval_id, "approve").catch((e) => e)
         expect(JSON.stringify(done)).toMatch(/release_not_bound_to_preview/)
         expect(await state()).toEqual(before)
       })
 
       it("two simultaneous releases of the same approved ids move each row once: one succeeds, the other is refused, and a replay adds nothing", async () => {
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
         const input = base({ eventIds: d.data.preview.event_ids, digest: d.data.preview.digest })
         const res = await Promise.allSettled([releaseHeldEvents(c(), input), releaseHeldEvents(c(), input)])
         expect(res.filter((x) => x.status === "fulfilled")).toHaveLength(1)
@@ -203,29 +228,29 @@ medusaIntegrationTestRunner({
         expect(lost.reason.details.reason).toBe("release_set_changed")
         const after = await state()
         expect(after.filter((r) => WANT.includes(r.event_id)).every((r) => r.status === "pending")).toBe(true)
-        expect(after).toHaveLength(10)
+        expect(after).toHaveLength(11)
         await expect(releaseHeldEvents(c(), input)).rejects.toMatchObject({ details: { reason: "release_set_changed" } })
         expect(await state()).toEqual(after)
       })
 
       it("two simultaneous approvals bound to the same ids execute the release once", async () => {
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true)
-        const body = { reasons: [BOOKING, NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest }
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
+        const body = { reasons: [NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest }
         const p1: any = await call(body), p2: any = await call(body)
         const res = await Promise.allSettled([decideApproval(c(), owner("user_it_o1"), p1.approval_id, "approve"), decideApproval(c(), owner("user_it_o2"), p2.approval_id, "approve")])
         const executed = res.filter((x: any) => x.status === "fulfilled" && x.value?.status === "executed")
         expect(executed.length).toBeLessThanOrEqual(2)
         const after = await state()
         expect(after.filter((r) => r.status === "pending")).toHaveLength(3)
-        expect(after).toHaveLength(10)
+        expect(after).toHaveLength(11)
       })
 
       it("tenant B's own call releases B's rows only, and A's remain held", async () => {
-        const d: any = await call({ reasons: [BOOKING, NOT_DEPLOYED] }, true, t.B.tenant.id)
-        expect([...d.data.preview.event_ids].sort()).toEqual(["inv_b1:invoiced", "pay_b1:captured"])
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true, t.B.tenant.id)
+        expect([...d.data.preview.event_ids].sort()).toEqual(["ref_b1:refunded"])
         const r = await releaseHeldEvents(c(), base({ tenantId: t.B.tenant.id, eventIds: d.data.preview.event_ids, digest: d.data.preview.digest }))
-        expect(r.released).toBe(2)
-        expect(await statusOf("inv_a1:invoiced")).toBe("held")
+        expect(r.released).toBe(1)
+        expect(await statusOf("ref_a1:refunded")).toBe("held")
       })
     })
   },

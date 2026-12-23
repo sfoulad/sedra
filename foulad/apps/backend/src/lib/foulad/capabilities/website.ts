@@ -3,7 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
 import { domainView } from "../domain-status"
-import { getSite, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
@@ -104,10 +104,13 @@ defineCapability({
 })
 
 defineCapability({
-  name: "domains.list", title: "List website domains", description: "The business's custom domains with status, the merchant step (dns_required, verifying, ssl_pending, active, error), step_message and readable errors (en, ar), and the DNS records needed (verification secrets are never returned). The free address sedra.one/<address> is always on and is not listed here.",
+  name: "domains.list", title: "List website domains", description: "The business's custom domains with status, the merchant step (dns_required, verifying, ssl_pending, active, error), step_message and readable errors (en, ar), and the DNS records needed (verification secrets are never returned). Additive: serving (true only when the website is really served through the domain: domain active, website published and online) and serving_blockers (en, ar). The free address sedra.one/<address> is always on and is not listed here.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, input: z.object({}).strict(),
-  handler: async (ctx) => (await ctx.container.resolve(WEBSITE_MODULE).listDomains({ tenant_id: ctx.tenantId, status: { $ne: "removed" } }, { take: 50 }))
-    .map((d: any) => { const v = domainView(d); return { id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose, purpose_ar: r.purpose_ar })) } }),
+  handler: async (ctx) => {
+    const sctx = await servingContext(ctx.container, ctx.tenantId!)
+    return (await ctx.container.resolve(WEBSITE_MODULE).listDomains({ tenant_id: ctx.tenantId, status: { $ne: "removed" } }, { take: 50 }))
+    .map((d: any) => { const v = domainView(d); return { ...servingFor(d, sctx), id: d.id, hostname: d.hostname, kind: d.kind, status: d.status, step: v.step, step_message: v.step_message, errors: v.errors, is_primary: d.is_primary, ssl_status: d.ssl_status, last_checked_at: d.last_checked_at, records: instructionsFor(d).records.map((r: any) => ({ type: r.type, name: r.name, purpose: r.purpose, purpose_ar: r.purpose_ar })) } })
+  },
 })
 
 const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }

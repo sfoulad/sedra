@@ -24,7 +24,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       throw new FouladError("rate_limited", "Too many requests", { retry_after_ms: rl.retryAfterMs ?? 60_000, limit: 30, window_seconds: 60, per: "ip_and_endpoint" })
     }
     if (looksLikeApiCredential(req.headers.authorization)) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
-    const actor = await applyActAs(req.scope, withRequestContext((await appActor(req.scope, req.headers.authorization)).actor, req.headers as any, req.query as any), req.headers as any)
+    const session = await appActor(req.scope, req.headers.authorization)
+    const actor = await applyActAs(req.scope, withRequestContext(session.actor, req.headers as any, req.query as any), req.headers as any, session.sessionId)
     const q = req.query as Record<string, unknown>
     const input: Record<string, string> = {}
     for (const k of ["product_id", "location_id"]) if (typeof q[k] === "string" && q[k]) input[k] = q[k] as string
