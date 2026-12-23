@@ -181,9 +181,17 @@ INSIDE the per-order credit lock at dry run and again at execute:
 - **Lock.** `erp/credit-lock.ts` takes `pg_advisory_xact_lock(hashtextextended('sedra:order-credit:<tenant>:<order>', 0))`, the key of PR #409 (`withOrderCreditLock`, not merged here); swap its
   body for that helper when it lands. Until then refund paths do not take the lock, so the lock serialises corrections with each other and with anything that uses it; a credit written by a path that does not
   take it can land between the read and the write, and ERP's cumulative cap (`refund_exceeds_invoice`) stays the final backstop.
-- **Duplicates.** The original is claimed by ONE guarded update (`meta.superseded_by` set only while null), so two corrections can never both post; the same correction twice returns the same replacement;
-  a superseded original cannot be superseded again (`already_superseded`); only a dead letter with `meta.erp_code = period_closed` qualifies (an applied or replacement row is `not_period_blocked`); the new row is created through `enqueueErpEvent`
-  (contract mirror, filed-period check, same-id-different-content refusal). A superseded original is out of retry and dependants that named it wait for the replacement.
+- **Atomic and durable (crash safe).** The claim of the original (`superseded_by`, `superseded_at`, `superseded_by_actor`, `supersede_reason`), the replacement row and BOTH audit rows are written in ONE
+  database transaction that also takes the order credit lock on that transaction (`withOrderCreditLock(trx, ...)`; one shared lock mechanism, order lock first, then rows), so the lock and the writes die together on a crash,
+  a throw or a lost connection. A failure at any point leaves nothing or everything: the original is never superseded without its replacement and never twice, and a committed supersession always has its audit rows.
+  There is no undo step. A period filed while the correction is made is refused (`superseding_date_in_closed_period`) and no skipped row survives. The transaction holds one of the process's lock-holder slots (at most pool - 3).
+- **Duplicates and replays.** The replacement id is deterministic and its unique index refuses a second row, even if the lock were bypassed; the claim is a guarded update (`superseded_by` set only while null), so two corrections can never both post; a superseded
+  original cannot be superseded again (`already_superseded`); only a dead letter with `meta.erp_code = period_closed` qualifies (an applied or replacement row is `not_period_blocked`). The same correction again returns `already: true` only after the replacement
+  row was read and matches (tenant, `supersedes`, content); an original whose recorded replacement does not exist (damage from before the atomic flow) is refused with `supersede_replacement_missing`, nothing changed. The replacement is created through `enqueueErpEvent`
+  on the transaction (contract mirror, filed-period check, same-id-different-content refusal).
+- **Damage already in the data.** `erp/supersede-recovery.ts`: `supersedeIntegrity` (read-only; the sweep job logs the counts) reports originals claimed without a replacement, replacements whose original lacks the metadata, and supersessions missing an audit row;
+  `unclaimLostSupersessions` (dry run by default) removes ONLY the claim keys of an original whose replacement id has no row at all (live or soft-deleted), under the credit lock, with its audit row in the same transaction; payload, event id and status are never touched. Such an
+  original counts as `correction_required` again (`period_blocked_items`, `dead_period_closed`) until corrected.
 - **Audit.** Two audit rows (`accounting.supersede_blocked`): `role: original` with `superseded_by`, and `role: replacement` with `supersedes`, each with actor, reason, old and new date and the amount; no payload and no secret.
   The replacement row's `meta` holds `supersedes`, `corrects_event_id` and `correction` (kind, dates, amount, remaining before, reason, by, at); the original's `meta` gains `superseded_by`, `superseded_at`, `superseded_by_actor`, `supersede_reason`; its payload is byte-identical.
 

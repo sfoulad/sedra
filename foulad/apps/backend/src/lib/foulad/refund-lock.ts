@@ -37,6 +37,20 @@ const slot = (ms: number): Promise<boolean> => {
 }
 const release = () => { active -= 1; waiters.shift()?.() }
 
+/**
+ * Runs `fn` while holding one of the process's lock-holder slots (at most `pool - 3`), so callers that take the credit lock ON THEIR OWN
+ * transaction (and therefore keep a pooled connection while they wait) can never use up the pool. Waiting for a slot counts against `waitMs`;
+ * a timeout is the retryable `refund_in_progress` (nothing was changed).
+ */
+export async function withHolderSlot<T>(fn: () => Promise<T>, waitMs = REFUND_LOCK_WAIT_MS): Promise<T> {
+  if (!(await slot(waitMs))) throw refundInProgress()
+  try {
+    return await fn()
+  } finally {
+    release()
+  }
+}
+
 export const refundInProgress = () =>
   new FouladError("conflict", "Another refund of this payment is in progress. Try again in a moment", { reason: "refund_in_progress", retryable: true })
 

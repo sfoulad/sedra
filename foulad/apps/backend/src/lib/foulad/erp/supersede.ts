@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { generateEntityId } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
-import { enqueueErpEvent, filedPeriodOf, findByEventId, sameFinancialContent, type EnqueueResult } from "./outbox"
+import { enqueueErpEvent, filedPeriodOf, findByEventId, findByEventIdOn, sameFinancialContent } from "./outbox"
 import { erpContractViolation, invoicedEventId } from "./events"
 import { withCreditLock } from "./credit-lock"
+import { withOrderCreditLock } from "../order-credit-lock"
+import { withHolderSlot } from "../refund-lock"
 
 /**
  * The only resolution of an event blocked by a closed accounting period: a NEW, audited event under a NEW event id that references the original
@@ -23,8 +25,13 @@ import { withCreditLock } from "./credit-lock"
  *  - Amount cap: the replacement carries the original amount; it must fit what is still eligible on the order (invoice total less every live credit or
  *    receipt of the same kind, re-read inside the lock): `superseding_amount_exceeds_remaining`. Only payment.refunded and payment.captured can be superseded; a live
  *    return or cancellation on the order has no stored amount, so the basis is unknown and the call is refused (`superseding_amount_basis_unknown`).
- *  - Race safety: the original is claimed with ONE guarded update (superseded_by set only while null) before the new row is written; the claim is
- *    undone if the new row cannot be created, so two concurrent corrections can never both post.
+ *  - Atomic and durable (owner directive 2026-12-23): the claim of the original (superseded_by, who, when, why), the replacement row and BOTH audit rows are
+ *    written on ONE database transaction that also holds the order credit lock (`withOrderCreditLock` on that transaction, so the lock and the writes
+ *    die together on a crash or a lost connection). A kill, a throw or a lost connection at any point leaves nothing or everything: the original is never
+ *    superseded without its replacement and never twice. There is no undo step to lose. The replacement id is deterministic (`correctionEventId`) and
+ *    its unique index refuses a duplicate even if the lock were bypassed; the claim is a guarded update (superseded_by set only while null). A replay
+ *    answers `already: true` only after reading the replacement and checking tenant, `supersedes` and content; an original whose recorded replacement does not
+ *    exist (damage from before this change) is refused with `supersede_replacement_missing` and handled by supersede-recovery.ts.
  *  - Only an ERP-refused original (full payload stored) can be superseded. A fact Core itself skipped for a filed period stores only ids: it is refused
  *    with `payload_not_stored` until Core can rebuild it.
  */
@@ -40,6 +47,8 @@ export type SupersedeInput = {
   dryRun?: boolean; correlationId?: string | null; env?: NodeJS.ProcessEnv; now?: Date
   /** Closed periods ERP reports for the business (default: the `closed_periods` report). null = could not be read. Injected by tests. */
   closedPeriods?: (c: any, tenantId: string, date: string) => Promise<{ from: string; to: string }[] | null>
+  /** Test seam only (crash-safety tests): not an input of the capability. Called with the transaction at each write point of the execute. */
+  fault?: (point: SupersedeFaultPoint, trx: any) => Promise<void> | void
 }
 export type SupersedeResult = { dry_run: boolean; original_event_id: string; new_event_id: string; type: string; from_date: string; to_date: string; amount: string; remaining_eligible: string; already?: true }
 
@@ -100,6 +109,21 @@ async function remainingEligible(c: any, tenantId: string, orig: any): Promise<{
   return { remaining: total - taken, amount }
 }
 
+/** Test seam (never reachable from the capability): called with the transaction at each point of the execute, so a test can throw or kill the connection there. */
+export type SupersedeFaultPoint = "after_lock" | "after_claim" | "after_insert" | "after_audit_original" | "after_audit_replacement" | "before_commit"
+
+/** A container whose PG connection is the transaction: every read inside the lock sees the same snapshot and uses no other pooled connection. */
+const onTrx = (c: any, trx: any) => ({ resolve: (k: string) => (k === ContainerRegistrationKeys.PG_CONNECTION ? trx : c.resolve(k)) })
+
+/** Audit row on the transaction, same table and columns as createAuditLogs; once per (capability, idempotency key). Never swallows an error: the transaction must fail with it. */
+async function insertAudit(trx: any, row: { actor_id: string; tenant_id: string; idempotency_key: string; request_id: string | null; input_redacted: Record<string, unknown>; result_summary: Record<string, unknown> }) {
+  await trx.raw(
+    `insert into foulad_audit_log (id, actor_type, actor_id, tenant_id, capability, action_class, status, channel, input_redacted, result_summary, request_id, idempotency_key, duration_ms)
+     select ?, 'user', ?, ?, 'accounting.supersede_blocked', 'write', 'success', 'app', ?::jsonb, ?::jsonb, ?, ?, 0
+      where not exists (select 1 from foulad_audit_log where tenant_id = ? and capability = 'accounting.supersede_blocked' and idempotency_key = ? and deleted_at is null)`,
+    [generateEntityId(undefined, "aud"), row.actor_id, row.tenant_id, JSON.stringify(row.input_redacted), JSON.stringify(row.result_summary), row.request_id, row.idempotency_key, row.tenant_id, row.idempotency_key])
+}
+
 export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Promise<SupersedeResult> {
   if (!input.tenantId) throw refuse("invalid_input", "supersede_tenant_required", "supersede is tenant-scoped")
   if (!input.by) throw refuse("invalid_input", "supersede_actor_required", "a correction is made by a person")
@@ -114,8 +138,8 @@ export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Prom
   if (!orderId) throw refuse("unprocessable", "payload_not_stored", "The refused event has no stored payload with an order")
 
   // Everything that decides the outcome is read again INSIDE the lock, at dry run and at execute alike.
-  return withCreditLock(c, input.tenantId, orderId, async () => {
-    const orig = await findByEventId(c, input.originalEventId)
+  const decide = async (ct: any, read: (id: string) => Promise<any>): Promise<{ done: SupersedeResult } | { done?: undefined; orig: any; newId: string; event: any; fromDate: string; cap: { remaining: number; amount: number }; result: SupersedeResult }> => {
+    const orig = await read(input.originalEventId)
     if (!orig || orig.tenant_id !== input.tenantId) throw refuse("not_found", "supersede_original_not_found", "No such event for this business")
     const payload = orig.payload
     const fromDate = typeof payload?.date === "string" ? payload.date.slice(0, 10) : ""
@@ -125,67 +149,72 @@ export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Prom
     const newId = correctionEventId(orig.event_id, input.newDate)
     if (newId.length > 96) throw refuse("invalid_input", "supersede_event_id_too_long", "The correction event id would exceed 96 characters")
     const base = { dry_run: !!input.dryRun, original_event_id: orig.event_id, new_event_id: newId, type: orig.type as string, from_date: fromDate, to_date: input.newDate }
-    if (orig.meta?.superseded_by) {
-      if (orig.meta.superseded_by === newId) return { ...base, amount: money(mil(payload.amount)), remaining_eligible: "unchanged", already: true as const }
-      throw refuse("conflict", "already_superseded", "This event was already superseded by another correction", { superseded_by: orig.meta.superseded_by })
-    }
-    await assertOpenPeriod(c, input, orig, fromDate)
-    const cap = await remainingEligible(c, input.tenantId, orig)
-    if (cap.amount > cap.remaining) throw refuse("conflict", "superseding_amount_exceeds_remaining", "The correction would exceed what is still eligible on this order", { amount: money(cap.amount), remaining_eligible: money(Math.max(0, cap.remaining)) })
     const event = { ...payload, event_id: newId, date: input.newDate }
+    const recorded = typeof orig.meta?.superseded_by === "string" ? orig.meta.superseded_by : null
+    if (recorded) {
+      // Success only when the recorded replacement really exists and is this correction (tenant, reference and content all match).
+      const rep = await read(recorded)
+      const intact = !!rep && rep.tenant_id === input.tenantId && rep.meta?.supersedes === orig.event_id && rep.payload?.event_id === recorded
+      if (!intact) throw refuse("conflict", "supersede_replacement_missing", "This event is marked as superseded but its replacement does not exist; it needs recovery and nothing was changed", { superseded_by: recorded })
+      if (recorded === newId) {
+        if (!sameFinancialContent(rep.payload, event)) throw refuse("conflict", "supersede_replacement_missing", "The stored replacement does not match this correction; nothing was changed", { superseded_by: recorded })
+        return { done: { ...base, amount: money(mil(payload.amount)), remaining_eligible: "unchanged", already: true as const } as SupersedeResult }
+      }
+      throw refuse("conflict", "already_superseded", "This event was already superseded by another correction", { superseded_by: recorded })
+    }
+    await assertOpenPeriod(ct, input, orig, fromDate)
+    const cap = await remainingEligible(ct, input.tenantId, orig)
+    if (cap.amount > cap.remaining) throw refuse("conflict", "superseding_amount_exceeds_remaining", "The correction would exceed what is still eligible on this order", { amount: money(cap.amount), remaining_eligible: money(Math.max(0, cap.remaining)) })
     const violation = erpContractViolation(event)
     if (violation) throw refuse("unprocessable", "correction_invalid", `The corrected event would not pass the contract: ${violation}`)
-    const result: SupersedeResult = { ...base, amount: money(cap.amount), remaining_eligible: money(cap.remaining) }
-    if (input.dryRun) return result
+    return { orig, newId, event, fromDate, cap, result: { ...base, amount: money(cap.amount), remaining_eligible: money(cap.remaining) } as SupersedeResult }
+  }
 
-    const at = (input.now ?? new Date()).toISOString()
-    // Claim the original (compare-and-set); the loser of a race refuses.
-    const claim = await pg(c).raw(
-      `update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{superseded_by}', to_jsonb(?::text), true), updated_at = now()
+  if (input.dryRun) {
+    // Read-only: the same decision under the same lock, no transaction of its own.
+    const d = await withCreditLock(c, input.tenantId, orderId, () => decide(c, (id) => findByEventId(c, id)))
+    return d.done ?? d.result
+  }
+
+  const at = (input.now ?? new Date()).toISOString()
+  const fault = async (point: SupersedeFaultPoint, trx: any) => { await input.fault?.(point, trx) }
+  // One holder slot (at most pool - 3 per process), then ONE transaction that takes the credit lock, decides, and writes everything.
+  return withHolderSlot(() => pg(c).transaction(async (trx: any) => withOrderCreditLock(trx, input.tenantId, orderId, async () => {
+    const ct = onTrx(c, trx)
+    await fault("after_lock", trx)
+    const d = await decide(ct, (id) => findByEventIdOn(trx, id))
+    if (d.done) return d.done
+    const { orig, newId, event, fromDate, cap, result } = d
+    // The row lock on the original serialises any other writer of it (retry_failed included) until commit.
+    await trx.raw(`select id from foulad_erp_outbox where id = ? and deleted_at is null for update`, [orig.id])
+    // Claim, with everything the original gets, in ONE guarded statement (compare-and-set).
+    const claim = await trx.raw(
+      `update foulad_erp_outbox set meta = coalesce(meta, '{}'::jsonb) || ?::jsonb, updated_at = now()
         where id = ? and tenant_id = ? and status = 'failed_permanent' and meta->>'erp_code' = 'period_closed' and meta->>'superseded_by' is null and deleted_at is null returning id`,
-      [newId, orig.id, input.tenantId])
+      [JSON.stringify({ superseded_by: newId, superseded_at: at, superseded_by_actor: input.by, supersede_reason: reason }), orig.id, input.tenantId])
     if (!claim.rows?.length) throw refuse("conflict", "already_superseded", "This event was just superseded by another correction")
-    const undo = () => pg(c).raw(`update foulad_erp_outbox set meta = meta - 'superseded_by', updated_at = now() where id = ? and tenant_id = ? and meta->>'superseded_by' = ?`, [orig.id, input.tenantId, newId])
-    let created: EnqueueResult
-    try {
-      created = await enqueueErpEvent(c, {
-        tenantId: input.tenantId, type: orig.type, eventId: newId, sourceId: orig.source_id, event,
-        actor: { type: "user", id: input.by, correlation_id: input.correlationId ?? null },
-        dependsOn: Array.isArray(orig.depends_on) ? orig.depends_on : [],
-        meta: { supersedes: orig.event_id, corrects_event_id: orig.event_id, correction: { kind: "accounting_date", from_date: fromDate, to_date: input.newDate, amount: money(cap.amount), remaining_eligible_before: money(cap.remaining), reason, by: input.by, at } },
-      }, input.env ?? process.env)
-    } catch (e) {
-      await undo()
-      throw e
-    }
-    // A period filed since the check turns the new row into a skipped closed_period fact (never pending): the correction is refused.
-    if (created.status === "created" && created.row.status === "skipped" && created.row.last_error_reason === "closed_period") {
-      await undo()
-      throw refuse("conflict", "superseding_date_in_closed_period", "The corrected date fell into a period filed while the correction was being made")
-    }
-    const ok = (created.status === "created" && created.row.status === "pending") || (created.status === "exists" && sameFinancialContent(created.row.payload, event))
-    if (!ok) {
-      await undo()
-      // skipped: not queued; refused: a row with other content already stands under the correction's id (never rewritten).
-      throw refuse("conflict", "correction_not_created", created.status === "skipped" ? `The correction could not be queued: ${created.reason}` : "A different event already uses the correction's event id", { status: created.status })
-    }
-    await pg(c).raw(
-      `update foulad_erp_outbox set meta = meta || ?::jsonb, updated_at = now() where id = ? and tenant_id = ? and meta->>'superseded_by' = ?`,
-      [JSON.stringify({ superseded_at: at, superseded_by_actor: input.by, supersede_reason: reason }), orig.id, input.tenantId, newId])
-    // Two audit rows that name each other: the original (superseded by) and the replacement (supersedes). Actor and reason only; no payload, no secrets.
-    const audit = async (role: "original" | "replacement", outboxId: string, eventId: string, other: Record<string, string>) => {
-      try {
-        await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
-          actor_type: "user", actor_id: input.by, tenant_id: input.tenantId, capability: "accounting.supersede_blocked", action_class: "write", status: "success", channel: "app",
-          input_redacted: { role, event_id: eventId, ...other, from_date: fromDate, to_date: input.newDate, reason },
-          result_summary: { outbox_id: outboxId, type: orig.type, amount: money(cap.amount) }, request_id: input.correlationId ?? null, idempotency_key: `${eventId}:supersede:${role}`, duration_ms: 0,
-        })
-      } catch {
-        c.resolve?.("logger")?.warn?.(`[erp] could not audit supersede of ${orig.id}`)
-      }
-    }
+    await fault("after_claim", trx)
+    const created = await enqueueErpEvent(ct, {
+      tenantId: input.tenantId, type: orig.type, eventId: newId, sourceId: orig.source_id, event,
+      actor: { type: "user", id: input.by, correlation_id: input.correlationId ?? null },
+      dependsOn: Array.isArray(orig.depends_on) ? orig.depends_on : [],
+      meta: { supersedes: orig.event_id, corrects_event_id: orig.event_id, correction: { kind: "accounting_date", from_date: fromDate, to_date: input.newDate, amount: money(cap.amount), remaining_eligible_before: money(cap.remaining), reason, by: input.by, at } },
+    }, input.env ?? process.env, { trx })
+    // A period filed since the check is refused here and nothing of this transaction survives (no skipped row, no claim).
+    if (created.status === "skipped" && created.reason === "closed_period") throw refuse("conflict", "superseding_date_in_closed_period", "The corrected date fell into a period filed while the correction was being made")
+    const ok = created.status === "created" && created.row.status === "pending"
+    if (!ok) throw refuse("conflict", "correction_not_created", created.status === "skipped" ? `The correction could not be queued: ${created.reason}` : created.status === "exists" ? "A row already uses the correction's event id" : "A different event already uses the correction's event id", { status: created.status })
+    await fault("after_insert", trx)
+    // Two audit rows that name each other (actor and reason only; no payload, no secrets), in the same transaction: a committed supersession always has them.
+    const audit = (role: "original" | "replacement", outboxId: string, eventId: string, other: Record<string, string>) => insertAudit(trx, {
+      actor_id: input.by, tenant_id: input.tenantId, idempotency_key: `${eventId}:supersede:${role}`, request_id: input.correlationId ?? null,
+      input_redacted: { role, event_id: eventId, ...other, from_date: fromDate, to_date: input.newDate, reason }, result_summary: { outbox_id: outboxId, type: orig.type, amount: money(cap.amount) },
+    })
     await audit("original", orig.id, orig.event_id, { superseded_by: newId })
-    await audit("replacement", created.status === "created" ? created.row.id : orig.id, newId, { supersedes: orig.event_id })
+    await fault("after_audit_original", trx)
+    await audit("replacement", created.row.id, newId, { supersedes: orig.event_id })
+    await fault("after_audit_replacement", trx)
+    await fault("before_commit", trx)
     return result
-  })
+  })))
 }

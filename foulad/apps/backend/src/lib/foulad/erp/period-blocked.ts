@@ -20,7 +20,9 @@ const obj = (v: any) => (typeof v === "string" ? JSON.parse(v) : v)
 
 export async function periodBlockedItems(c: any, tenantId: string, toDate?: string): Promise<{ items: PeriodBlockedItem[]; count: number; open_count: number; has_more: boolean }> {
   const { rows } = await pg(c).raw(
-    `select event_id, type, source_id, status, payload, meta from foulad_erp_outbox
+    `select event_id, type, source_id, status, payload, meta,
+            (meta->>'superseded_by' is not null and not exists (select 1 from foulad_erp_outbox r where r.event_id = foulad_erp_outbox.meta->>'superseded_by' and r.deleted_at is null and r.tenant_id = foulad_erp_outbox.tenant_id)) as replacement_missing
+       from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null
         and ((status = 'skipped' and last_error_reason = 'closed_period') or (status = 'failed_permanent' and meta->>'erp_code' = 'period_closed'))
       order by created_at asc, id asc`, [tenantId])
@@ -29,7 +31,8 @@ export async function periodBlockedItems(c: any, tenantId: string, toDate?: stri
     const w = meta.closed_period
     const origin = r.status === "skipped" ? "core_filed_period" : "erp_refused"
     const date = typeof payload.date === "string" ? payload.date.slice(0, 10) : typeof w?.date === "string" ? w.date : null
-    const superseded_by = typeof meta.superseded_by === "string" ? meta.superseded_by : null
+    // A claim whose replacement does not exist (damage from before the atomic flow) does not count as superseded: the correction is still required.
+    const superseded_by = typeof meta.superseded_by === "string" && !r.replacement_missing ? meta.superseded_by : null
     return {
       event_id: r.event_id, type: r.type, source_id: r.source_id, origin, status: r.status, date,
       window: w?.period_start && w?.period_end ? { period_start: String(w.period_start), period_end: String(w.period_end) } : null,
