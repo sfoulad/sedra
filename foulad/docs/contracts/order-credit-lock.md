@@ -83,11 +83,19 @@ One lock order, one lock type. The release of an `erp_credit_note_open` hold (`r
 
 The assessment (`assessCreditNoteHold`) then runs on that transaction, never on the pool, and the guarded UPDATE that moves the hold to `pending`
 repeats it in the statement (`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold
-opened). A writer that moves a related refund without the order lock (delivery worker, sweep, `retry_failed`, a dead letter) waits for the release
-at step 3 and is serialised after it; a writer that inserts a new related refund without any lock cannot be waited for, so the statement guard
-voids the release (`release_set_changed`, nothing released, all or none). The sweep revalidation (`revalidateCreditNoteHolds`) still reads on the
-pool and only writes display meta; the release never trusts it. Dependency, original and procurement-dependency reads of the plan stay on the
-pool: they can only make a release more conservative, and delivery itself waits for every dependency to be applied.
+opened). Guarantees and limits:
+
+- A writer that moves an existing related refund without the order lock (delivery worker, sweep, `retry_failed`, a dead letter) waits at step 3
+  until the release commits and is serialised after it; the release decided on the state before it.
+- A related refund INSERTED by a writer that holds no lock cannot be waited for. An insert committed before the guarded UPDATE's snapshot voids the
+  release (`release_set_changed`, nothing released, all or none). One committed between that UPDATE and the COMMIT is serialised after the release
+  (the refund is newer than the decision); the paths that enqueue refunds (`emitPaymentRefunded`) take the order lock and cannot interleave at all.
+- A writer holding a related row while asking for the order lock (the inverse of this order; no production path does it) forms a real cycle:
+  Postgres aborts one side (`40P01`), the release maps its own abort and a `lock_timeout` to the retryable `refund_in_progress`; nothing is written.
+- The sweep revalidation (`revalidateCreditNoteHolds`) still reads on the pool and only writes display meta; the release never trusts it.
+- Dependency, original and procurement-dependency reads of the plan stay on the pool. A dependency can still move between that read and the commit
+  (for example dead-letter), so those reads are not a lock-protected decision; the consequence is bounded because delivery itself waits for every
+  dependency to be `applied` (`claimDue`), so a row released on a stale dependency read is simply not sent until the dependency applies.
 
 ## What did not change
 
