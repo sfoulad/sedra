@@ -199,7 +199,7 @@ describe("no path grants what the plan lacks", () => {
     const gate: Record<string, string> = {
       "finance.expenses.create": "expenses",
       "finance.quotations.save": "quotations", "finance.quotations.send": "quotations", "finance.quotations.lost": "quotations", "finance.quotations.convert": "quotations",
-      "finance.purchases.invoice": "purchasing", "finance.purchases.suppliers.upsert": "purchasing",
+      "finance.purchases.invoice": "purchasing", "finance.purchases.suppliers.upsert": "purchasing", "finance.purchase_orders.create": "purchasing",
       "finance.bank_accounts.upsert": "banking", "finance.bank_statements.import": "banking",
     }
     const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
@@ -211,7 +211,7 @@ describe("no path grants what the plan lacks", () => {
   it("existing obligations, settlements and corrections are NEVER plan-gated: supplier payment, return, refund, bank clearance, VAT period close, expense correction and deletion", () => {
     const caps = new Map(listCapabilities().map((c: any) => [c.name, c]))
     for (const name of [
-      "finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.purchases.advance", "finance.purchases.advance_allocate", "finance.bank.clear", "finance.vat.close_period", "finance.vat.record_payment",
+      "finance.purchases.pay", "finance.purchases.return", "finance.purchases.refund", "finance.purchases.advance", "finance.purchases.advance_allocate", "finance.purchase_orders.update", "finance.purchase_orders.open", "finance.purchase_orders.cancel", "finance.purchase_orders.receive", "finance.bank.clear", "finance.vat.close_period", "finance.vat.record_payment",
       "finance.expenses.update", "finance.expenses.delete", "finance.payments.record", "finance.payments.refund_record", "finance.payments.reverse",
     ]) {
       const c: any = caps.get(name)
