@@ -5,6 +5,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { buildExternalRefundKey } from "../../src/lib/foulad/external-refund-key"
 import { balanceOf } from "../../src/lib/foulad/offline-payments"
 import { invoke } from "../../src/lib/foulad/pipeline"
+import { TENANT_MODULE } from "../../src/modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
@@ -28,9 +29,9 @@ medusaIntegrationTestRunner({
       const c = () => getContainer() as any
       const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
       let n = 0
-      const who = (tenant: string, role: any, type: any = "user") => ({ type, id: `user_ext_${role}_${tenant}`, scopes: "*" as const, platformAdmin: false, memberships: { [tenant]: role } })
-      const run = (tenant: any, capability: string, input: any, role: any = "owner", key?: string, type: any = "user") =>
-        invoke(c(), who(tenant.tenant.id, role, type) as any, { capability, tenant: tenant.tenant.handle, input, idempotency_key: key ?? `it-ext-${++n}-${Date.now()}` } as any, { channel: "test" } as any) as Promise<any>
+      const who = (tenant: string, role: any, type: any = "user", person = "") => ({ type, id: `user_ext_${role}${person}_${tenant}`, scopes: "*" as const, platformAdmin: false, memberships: { [tenant]: role } })
+      const run = (tenant: any, capability: string, input: any, role: any = "owner", key?: string, type: any = "user", person = "") =>
+        invoke(c(), who(tenant.tenant.id, role, type, person) as any, { capability, tenant: tenant.tenant.handle, input, idempotency_key: key ?? `it-ext-${++n}-${Date.now()}` } as any, { channel: "test" } as any) as Promise<any>
 
       const order = async (tenant: any) => {
         const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Widget", quantity: 2, unit_price: 5 }] } as any })
@@ -53,6 +54,8 @@ medusaIntegrationTestRunner({
       beforeAll(async () => {
         t.A = await provisionTenant(c(), { handle: "ext-refund-a", name: "ext-refund-a" })
         t.B = await provisionTenant(c(), { handle: "ext-refund-b", name: "ext-refund-b" })
+        // A second owner of business A confirms what the first recorded (independent confirmation).
+        for (const person of ["", "2"]) await c().resolve(TENANT_MODULE).createTenantMembers({ tenant_id: t.A.tenant.id, actor_type: "user", actor_id: `user_ext_owner${person}_${t.A.tenant.id}`, role: "owner" })
       })
 
       it("stays pending reconciliation until a person confirms: no order change, no provider call, listed in reconciliation; then recorded once", async () => {
@@ -72,7 +75,7 @@ medusaIntegrationTestRunner({
         // Confirm needs the owner permission: a manager is refused.
         expect((await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal" }, "manager")).error?.details?.reason ?? "denied").toMatch(/permission|denied|forbidden/i)
         expect(await refunds("pay_ext_1")).toHaveLength(0)
-        const ok = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal statement" })
+        const ok = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal statement" }, "owner", undefined, "user", "2")
         expect(ok.status).toBe("success")
         expect(ok.data.status).toBe("recorded")
         expect(ok.data.record).toMatchObject({ verification: "person_confirmed", status: "recorded" })
@@ -86,13 +89,13 @@ medusaIntegrationTestRunner({
         const bal = ok.data.balance
         expect(bal.refunded).toBe(4)
         // Confirming twice records nothing more.
-        const twice = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked again" })
+        const twice = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked again" }, "owner", undefined, "user", "2")
         expect(twice.data.already_confirmed).toBe(true)
         expect(await refunds("pay_ext_1")).toHaveLength(1)
         expect((await run(t.A, "finance.reconciliation", {})).data.pending_external_refunds).toHaveLength(0)
         // The audit trail has the record and the actor.
         const [row] = await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ id: r.data.record.id })
-        expect(row).toMatchObject({ source: "external_confirmed", confirmed_by: `user_ext_owner_${t.A.tenant.id}`, recorded_by: `user_ext_owner_${t.A.tenant.id}` })
+        expect(row).toMatchObject({ source: "external_confirmed", confirmed_by: `user_ext_owner2_${t.A.tenant.id}`, recorded_by: `user_ext_owner_${t.A.tenant.id}` })
       })
 
       it("ERP: the credit-note enrichment is emitted only after the refund is confirmed, once, replay safe, and only for external refunds", async () => {
@@ -128,7 +131,7 @@ medusaIntegrationTestRunner({
         expect((await outbox()).filter((x: any) => x.event_id !== "ref_refu_plain_6:refunded").length).toBe(before)
 
         // Confirmed: the Medusa refund exists. The ledger row can lag the refund by a moment: while it still says pending, nothing is sent.
-        const ok = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal statement" })
+        const ok = await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "checked portal statement" }, "owner", undefined, "user", "2")
         expect(ok.data.status).toBe("recorded")
         const [rec] = await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ id: r.data.record.id })
         await c().resolve(MERCHANT_PAYMENTS_MODULE).updatePaymentRecords({ id: rec.id, source: "external_pending" })
@@ -149,7 +152,7 @@ medusaIntegrationTestRunner({
         expect(new Date(ev.payload.external_refund.confirmed_at).getTime()).toBeGreaterThan(0)
         // Replay (subscriber redelivery, the sweep, a second confirm): the same single row.
         expect((await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
-        await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "again" })
+        await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "again" }, "owner", undefined, "user", "2")
         await sweepMissingFacts(c(), { env: ON, skipMaster: true })
         expect(await outbox({ event_id: `ref_${refund.id}:refunded` })).toHaveLength(1)
 
@@ -185,7 +188,7 @@ medusaIntegrationTestRunner({
         expect((await run(t.A, "payments.refund_record_external", body(o.id, { provider: "tap", provider_refund_reference: "TAP-RF-1" }))).error?.details?.reason).toBe("no_matching_payment")
         // Over-refund counts refunds already recorded on the payment (gateway or offline), not only pending ones.
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values ('refu_ext_gw', 3, '{"value":"3","precision":20}'::jsonb, 'pay_ext_2', 'user_x', 'succeeded', now(), now())`)
-        const o2 = await run(t.A, "payments.refund_external_confirm", { record_id: (await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ reference: "BNF-RF-2001" }))[0].id, confirmation_note: "checked portal" })
+        const o2 = await run(t.A, "payments.refund_external_confirm", { record_id: (await c().resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ reference: "BNF-RF-2001" }))[0].id, confirmation_note: "checked portal" }, "owner", undefined, "user", "2")
         expect(o2.error?.details?.reason).toBe("exceeds_refundable")
         expect((await refunds("pay_ext_2")).filter((x: any) => x.idempotency_key)).toHaveLength(0)
       })

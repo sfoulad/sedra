@@ -3,7 +3,7 @@
  *
  * SEDRA_ERP_RELEASE_HELD_ALLOWLIST maps each HOLD REASON to the explicit set of EVENT TYPES that may be released under it:
  *
- *   erp_not_deployed:inventory.adjusted|inventory.counted;erp_booking_unconfirmed:order.invoiced|payment.captured
+ *   erp_not_deployed:inventory.adjusted|inventory.counted|payment.refunded
  *
  * Reasons are separated by `;`, types by `|`. Unset, empty or malformed releases nothing. A reason named without types, a type that
  * is not in the code-side catalogue of that reason, an unknown reason and a wildcard are all dropped (never widened), so the
@@ -23,11 +23,11 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   // Shared reason: inventory rows (#384) and standalone refunds (#386). The per-reason type set keeps them apart; the emitter flag of
   // each family is checked again at release time (the release module).
   erp_not_deployed: [...INVENTORY_RELEASE_TYPES, "payment.refunded"],
-  // Booking lifecycle rows (#390): the same ERP types an order uses, on a booking key.
   // ERP 422 credit_note_open on an amount-aware order.cancelled (credit-note-hold.ts). The row keeps the event as built; release re-checks live that a
   // related refund was applied and nothing related is still waiting (the release module). Default OFF like every entry: the env allowlist names it or nothing is released.
   erp_credit_note_open: ["order.cancelled"],
-  erp_booking_unconfirmed: ["deposit.received", "order.invoiced", "order.cancelled", "payment.captured", "payment.refunded", "payment.reversed"],
+  // erp_booking_unconfirmed (booking lifecycle rows, #390) is deliberately NOT here: it is not releasable until the booking
+  // mapping has its own enable flag. An allowlist entry naming it is dropped as unknown.
 }
 export const RELEASE_REASONS = Object.keys(RELEASE_CATALOGUE) as [string, ...string[]]
 

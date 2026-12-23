@@ -10,7 +10,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 const future = new Date(Date.now() + 600_000)
 const admin = (o: Partial<Actor> = {}): Actor => ({ type: "user", id: "u_admin", scopes: "*", platformAdmin: false, platformRole: true, context: "merchant", memberships: {}, ...o })
 const containerWith = (grant: any) => ({ resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? { listActAsGrants: async () => (grant ? [grant] : []) } : null) })
-const grant = (o: any = {}) => ({ id: "aag_1", user_id: "u_admin", tenant_id: "ten_a", role: "manager", expires_at: future, ended_at: null, ...o })
+const grant = (o: any = {}) => ({ id: "aag_1", user_id: "u_admin", tenant_id: "ten_a", session_id: "aps_1", role: "manager", expires_at: future, ended_at: null, ...o })
+const SID = "aps_1"
 const reasonOf = async (p: Promise<any>) => p.then(() => null, (e) => e.details?.reason)
 
 describe("act as business", () => {
@@ -26,7 +27,7 @@ describe("act as business", () => {
   it("no header leaves the actor unchanged; a valid grant gives manager in that business only", async () => {
     const a = admin({ vendorScopes: { ten_a: "ven_1" } })
     expect(await applyActAs(containerWith(grant()), a, {})).toBe(a)
-    const acting = await applyActAs(containerWith(grant()), a, { "x-sedra-act-as": "aag_1" })
+    const acting = await applyActAs(containerWith(grant()), a, { "x-sedra-act-as": "aag_1" }, SID)
     expect(acting.memberships).toEqual({ ten_a: "manager" })
     expect(acting.actingAs).toEqual({ grantId: "aag_1", tenantId: "ten_a" })
     expect(vendorScopeIn(acting, "ten_a")).toBeNull()
@@ -35,19 +36,29 @@ describe("act as business", () => {
     expect(acting.platformAdmin).toBe(false)
   })
 
+  it("a grant is bound to the session it started from: another session, no session, or no session on record is act_as_invalid", async () => {
+    const h = { "x-sedra-act-as": "aag_1" }
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h, "aps_other"))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin(), h, null))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ session_id: null })), admin(), h, SID))).toBe("act_as_invalid")
+    // State is reported first for the person's own grant.
+    expect(await reasonOf(applyActAs(containerWith(grant({ ended_at: new Date() })), admin(), h, "aps_other"))).toBe("act_as_ended")
+  })
+
   it("keeps a higher existing role", async () => {
-    const acting = await applyActAs(containerWith(grant()), admin({ memberships: { ten_a: "owner" } }), { "x-sedra-act-as": "aag_1" })
+    const acting = await applyActAs(containerWith(grant()), admin({ memberships: { ten_a: "owner" } }), { "x-sedra-act-as": "aag_1" }, SID)
     expect(acting.memberships.ten_a).toBe("owner")
   })
 
   it("refuses with a reason", async () => {
     const h = { "x-sedra-act-as": "aag_1" }
-    expect(await reasonOf(applyActAs(containerWith(null), admin(), h))).toBe("act_as_invalid")
-    expect(await reasonOf(applyActAs(containerWith(grant({ user_id: "someone" })), admin(), h))).toBe("act_as_invalid")
-    expect(await reasonOf(applyActAs(containerWith(grant({ ended_at: new Date() })), admin(), h))).toBe("act_as_ended")
-    expect(await reasonOf(applyActAs(containerWith(grant({ expires_at: new Date(Date.now() - 1) })), admin(), h))).toBe("act_as_expired")
-    expect(await reasonOf(applyActAs(containerWith(grant()), admin({ platformRole: false }), h))).toBe("act_as_not_platform_admin")
-    expect(await reasonOf(applyActAs(containerWith(grant()), { ...admin(), type: "api_client" }, h))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(null), admin(), h, SID))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ user_id: "someone" })), admin(), h, SID))).toBe("act_as_invalid")
+    expect(await reasonOf(applyActAs(containerWith(grant({ ended_at: new Date() })), admin(), h, SID))).toBe("act_as_ended")
+    expect(await reasonOf(applyActAs(containerWith(grant({ expires_at: new Date(Date.now() - 1) })), admin(), h, SID))).toBe("act_as_expired")
+    expect(await reasonOf(applyActAs(containerWith(grant()), admin({ platformRole: false }), h, SID))).toBe("act_as_not_platform_admin")
+    expect(await reasonOf(applyActAs(containerWith(grant()), { ...admin(), type: "api_client" }, h, SID))).toBe("act_as_invalid")
   })
 
   it("audit rows carry the grant: merged result_summary and channel act_as", () => {
@@ -125,7 +136,7 @@ describe("act as business", () => {
         if (v === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
         else process.env.SEDRA_ACT_AS_ENABLED = v
         // Off: an act-as header is ignored (the container is never touched) and the actor comes back unchanged.
-        expect(await applyActAs({ resolve: () => { throw new Error("must not be called") } } as any, a, { "x-sedra-act-as": "aag_1" })).toBe(a)
+        expect(await applyActAs({ resolve: () => { throw new Error("must not be called") } } as any, a, { "x-sedra-act-as": "aag_1" }, SID)).toBe(a)
       }
     } finally {
       if (prev === undefined) delete process.env.SEDRA_ACT_AS_ENABLED
