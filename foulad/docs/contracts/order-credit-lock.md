@@ -96,12 +96,23 @@ The stock subscriber `payment-webhook-handler` stays registered but gets no acti
 fails the guard in the unit spec until the locked path follows it.
 
 Retry: the HTTP answer is always 200 (the stock route acknowledges before processing), so a provider never redelivers because of a lock wait.
-The retry is the event bus: a wait over 4 s throws the retryable `refund_in_progress` out of the subscriber (nothing was changed) and the
-event is re-run (`attempts` 3 with the Redis event bus; the local in-memory bus used without Redis does not retry). Replays are idempotent
-(Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not capture a payment twice).
-If all attempts lose to a holder, the event fails in the queue and is logged; the gateways re-read the provider on the shopper's return and
-on every authorize/capture, so the payment still completes from the provider's own status. Provider calls (the status re-read) happen in the
-provider's validation, BEFORE the lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
+The stock route enqueues the event with `attempts` 3 and no backoff, which is not a retry policy for a holder that lasts longer than seconds, so
+Sedra does not rely on it. A wait over 4 s is the retryable `refund_in_progress`; the subscriber does NOT throw it. Nothing was changed, and it
+RE-EMITS the same `payment.webhook_received` event (same provider payload, raw body, headers and signature; one envelope field
+`sedra_lock_retry: { attempt }` beside them, removed before the payment service sees the data) through the event bus with an increasing delay:
+15 s, 1 min, 5 min, 15 min, 1 h, at most 5 re-emits (code: `lib/foulad/payment-webhook-retry.ts`). The provider validates the signature again
+on every run. Replays are idempotent (Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not
+capture a payment twice), so a re-emit that meets a provider redelivery is harmless. The Redis event bus keeps the delayed job in Redis. The
+in-memory event bus (used without Redis) never retries a failed subscriber by itself but does honour `delay`, so the same re-emit works there;
+its timer is lost if the process restarts before it fires (no Redis, no durability). A failure that is not a lock loss is still rethrown and
+retried by the bus as before.
+If the last re-emit loses to a holder too (about 1 h 21 min after the first delivery), nothing more is scheduled and the webhook is NOT applied:
+the subscriber logs a structured error (`[payment-webhook] LOCK_LOST_FINAL {session_id, order_id, payment_id, provider, reemits, reason}`; ids only,
+never the payload, headers or credentials) and writes an audit row (`payments.webhook.lock_lost`, status `failed`, actor `system:payment-webhook`, the
+business of the order), which `operations.failed` lists, so a person reconciles the payment. The payment also completes later from the provider's
+own status: the gateways re-read the provider on the shopper's return and on every authorize/capture, and a later webhook delivery is applied
+normally. There is no scheduled sweep of failed jobs. Provider calls (the status re-read) happen in the provider's validation, BEFORE the
+lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
 
 Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
 
