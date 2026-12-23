@@ -1,0 +1,228 @@
+{
+  "exchange": "erp-exchange-bank-allocation",
+  "flag": "SEDRA_ERP_BANK_ALLOCATION on (Core); ERP Company.sedra_bank_allocation on",
+  "provenance": "Core builder functions, real amount rule and real dependsOn rules over the real fold; not a dump of a real outbox",
+  "events": {
+    "cus_cus_synth_01:v1": {
+      "expect_state": "applied"
+    },
+    "prd_delivery:v1": {
+      "expect_state": "applied"
+    },
+    "prd_var_SYN-A:v1": {
+      "expect_state": "applied"
+    },
+    "prd_var_SYN-B:v1": {
+      "expect_state": "applied"
+    },
+    "prd_var_SYN-C:v1": {
+      "expect_state": "applied"
+    },
+    "bacc_7148c8c3d347be8675e47a5d:upserted": {
+      "expect_state": "applied"
+    },
+    "ord_order_synth_ba_1:invoiced": {
+      "expect_state": "applied",
+      "amount_fils": 55000
+    },
+    "pay_pay_synth_ba_1:captured": {
+      "expect_state": "applied",
+      "amount_fils": 55000,
+      "provider": "bank_transfer"
+    },
+    "ord_order_synth_ba_2:invoiced": {
+      "expect_state": "applied",
+      "amount_fils": 22000
+    },
+    "pay_pay_synth_ba_2:captured": {
+      "expect_state": "applied",
+      "amount_fils": 22000,
+      "provider": "bank_transfer"
+    },
+    "ord_order_synth_ba_3:invoiced": {
+      "expect_state": "applied",
+      "amount_fils": 33000
+    },
+    "pay_pay_synth_ba_3:captured": {
+      "expect_state": "applied",
+      "amount_fils": 33000,
+      "provider": "bank_transfer"
+    },
+    "stmt_7fad2d117d3aec1e1b0cc1ae:imported": {
+      "expect_state": "applied"
+    },
+    "alloc_alc_29c1583a6aeede8d27895f7e:v1": {
+      "expect_state": "applied",
+      "scenario": "allocate_two_vouchers_line_partly_allocated",
+      "line_allocated": "77.000",
+      "line_remaining": "23.000",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "55.000"
+        },
+        {
+          "event_id": "pay_pay_synth_ba_2:captured",
+          "amount": "22.000"
+        }
+      ]
+    },
+    "alloc_alc_e1824e0b81d8f1b89d701f31:v1": {
+      "expect_state": "applied",
+      "scenario": "allocate_partial_voucher",
+      "line_allocated": "20.000",
+      "line_remaining": "0.000",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_3:captured",
+          "amount": "20.000"
+        }
+      ]
+    },
+    "alloc_alc_35a41a7e483a4e4e90d843be:v1": {
+      "expect_state": "applied",
+      "scenario": "voucher_spread_over_two_lines",
+      "line_allocated": "13.000",
+      "line_remaining": "0.000",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_3:captured",
+          "amount": "13.000"
+        }
+      ]
+    },
+    "alloc_alc_e1824e0b81d8f1b89d701f31:reversed": {
+      "expect_state": "applied",
+      "scenario": "reverse",
+      "line_allocated": "0.000",
+      "line_remaining": "20.000"
+    },
+    "alloc_alc_29c1583a6aeede8d27895f7e:v2": {
+      "expect_state": "applied",
+      "scenario": "atomic_correct",
+      "line_allocated": "55.000",
+      "line_remaining": "45.000",
+      "released": [
+        "pay_pay_synth_ba_2:captured"
+      ],
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "55.000"
+        }
+      ]
+    },
+    "alloc_alc_f7040aec5ae2b0d392f00640:v1": {
+      "expect_state": "applied",
+      "scenario": "allocate_behind_pending_correction",
+      "line_allocated": "20.000",
+      "line_remaining": "0.000",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_2:captured",
+          "amount": "20.000"
+        }
+      ]
+    },
+    "alloc_alc_29c1583a6aeede8d27895f7e:v3": {
+      "expect_state": "applied",
+      "scenario": "atomic_correct_v3",
+      "line_allocated": "57.000",
+      "line_remaining": "43.000",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "55.000"
+        },
+        {
+          "event_id": "pay_pay_synth_ba_2:captured",
+          "amount": "2.000"
+        }
+      ]
+    }
+  },
+  "core_refused": [
+    {
+      "case": "free sub-lesser partial of an open line",
+      "line_id": "stmt_7fad2d117d3aec1e1b0cc1ae:imported#3",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "5.000"
+        }
+      ],
+      "core_code": "amount_not_expressible",
+      "expected_amount": "20.000",
+      "note": "the lesser of line 20.000 and voucher 55.000 is 20.000",
+      "sent_to_erp": false
+    },
+    {
+      "case": "above the voucher's remaining",
+      "line_id": "stmt_7fad2d117d3aec1e1b0cc1ae:imported#3",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_2:captured",
+          "amount": "22.001"
+        }
+      ],
+      "core_code": "item_over_allocated",
+      "sent_to_erp": false
+    },
+    {
+      "case": "above the line's remaining",
+      "line_id": "stmt_7fad2d117d3aec1e1b0cc1ae:imported#3",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "20.001"
+        }
+      ],
+      "core_code": "line_over_allocated",
+      "sent_to_erp": false
+    },
+    {
+      "case": "second item falls below the lesser once the first used the room",
+      "line_id": "stmt_7fad2d117d3aec1e1b0cc1ae:imported#0",
+      "items": [
+        {
+          "event_id": "pay_pay_synth_ba_1:captured",
+          "amount": "55.000"
+        },
+        {
+          "event_id": "pay_pay_synth_ba_2:captured",
+          "amount": "10.000"
+        }
+      ],
+      "core_code": "amount_not_expressible",
+      "expected_amount": "22.000",
+      "note": "after 55.000 the line has 45.000 left and the voucher 22.000: the amount is 22.000",
+      "sent_to_erp": false
+    }
+  ],
+  "backstop_not_emitter_output": [
+    {
+      "emitter_output": false,
+      "why": "Core refuses this amount as amount_not_expressible before enqueueing; it is spelled out only so the ERP bench can see its own backstop answer 422 bank_alloc_amount_mismatch (the voucher PA is fully allocated, so it would be item_over_allocated here: send it on a fresh business where PA is open)",
+      "expect": {
+        "http_status": 422,
+        "code": "bank_alloc_amount_mismatch"
+      },
+      "payload": {
+        "type": "bank.allocated",
+        "event_id": "alloc_alc_39a8545571232fc801d0b6fe:v1",
+        "allocation_id": "alc_39a8545571232fc801d0b6fe",
+        "bank_account_code": "BBK1",
+        "statement_line_id": "stmt_7fad2d117d3aec1e1b0cc1ae:imported#3",
+        "date": "2026-12-21",
+        "items": [
+          {
+            "event_id": "pay_pay_synth_ba_1:captured",
+            "amount": "5.000"
+          }
+        ],
+        "authorized_by_role": "manager"
+      }
+    }
+  ],
+  "notes": []
+}
