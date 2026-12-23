@@ -1,0 +1,4 @@
+erp: booking holds stay out of the held-event release catalogue until the booking mapping has its own enable flag
+
+- `erp_booking_unconfirmed` (booking lifecycle rows, #390) is removed from the code-side release catalogue of `accounting.release_held`. An allowlist entry naming it is dropped as outside the catalogue and the preview and the handler refuse (`release_allowlist_empty` / `release_not_allowlisted`); `reasons` no longer accepts it. The release module also refuses any such row defensively with `booking_release_not_enabled`, even if a future catalogue listed it.
+- No flag is added or changed; all emitter and activation flags stay OFF. Releasable families are unchanged: inventory and standalone refunds under `erp_not_deployed`. Tests: unit specs `erp-release-allowlist`, `erp-release-held`, `erp-release-held-pipeline`; real PostgreSQL `integration-tests/http/erp-release-held.spec.ts` (booking rows unchanged).

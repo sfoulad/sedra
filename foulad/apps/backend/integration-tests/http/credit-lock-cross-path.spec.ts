@@ -42,6 +42,8 @@ const BOUND_MS = 120 * 1000    // a deadlock shows as a path that never finishes
 const INVOICE = 11539          // 2 x 4.995 + 0.5 delivery, + 10% VAT, in thousandths of BHD
 const WIDGET = 5495            // one returned widget, in thousandths
 const dec = (v: unknown) => Math.round(Number(v) * 1000)
+// The confirmer of an external refund must be a person other than the recorder (self confirmation is refused, inside the lock).
+const CONFIRMER = "user_xp_confirmer"
 const lockKey = (tenantId: string, orderId: string) => `sedra:order-credit:${tenantId}:${orderId}`
 
 medusaIntegrationTestRunner({
@@ -55,8 +57,8 @@ medusaIntegrationTestRunner({
       let n = 0
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-      const owner = (tenant: any) => ({ type: "user" as const, id: `user_xp_${tenant.tenant.id}`, scopes: "*" as const, platformAdmin: false, memberships: { [tenant.tenant.id]: "owner" as const } })
-      const ctx = (tenant: any): any => ({ container: c(), actor: owner(tenant), tenantId: tenant.tenant.id, channel: "app", requestId: `req_xp${++n}`, idempotencyKey: `idem-xp-${n}`, approvedExecution: null })
+      const owner = (tenant: any, id = `user_xp_${tenant.tenant.id}`) => ({ type: "user" as const, id, scopes: "*" as const, platformAdmin: false, memberships: { [tenant.tenant.id]: "owner" as const } })
+      const ctx = (tenant: any, actorId?: string): any => ({ container: c(), actor: owner(tenant, actorId), tenantId: tenant.tenant.id, channel: "app", requestId: `req_xp${++n}`, idempotencyKey: `idem-xp-${n}`, approvedExecution: null })
       // A refund_in_progress (lock wait ended) changed nothing and is retryable: retried, never counted as a credit outcome.
       const settle = async <T>(fn: () => Promise<T>): Promise<T> => {
         for (let i = 0; ; i++) {
@@ -167,7 +169,7 @@ medusaIntegrationTestRunner({
           const o = await invoiced(t.a)
           await pay(o.id, `pay_${tag}`, "pp_benefit_sedra", 11.539, { gateway: "benefit", amount: 11.539, tenant_id: t.a.tenant.id, reference: `sess_${tag}` })
           const rec: any = await recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}`, amount: 2, currency_code: "bhd", confirmation_note: "seen in the provider portal" })
-          return { order: o, run: () => confirmExternalRefund(ctx(t.a), rec.record.id, "checked in the portal") }
+          return { order: o, run: () => confirmExternalRefund(ctx(t.a, CONFIRMER), rec.record.id, "checked in the portal") }
         } },
         { name: "offline payment reversal", prep: async (tag) => {
           const o = await invoiced(t.a)
@@ -273,7 +275,7 @@ medusaIntegrationTestRunner({
               ["offline refund 2", () => recordRefund(ctx(t.a), { target: { type: "order", id: o.id }, amount: 7, method: "cash_in_store", note: "cash returned", idempotency_key: `xp-off-${tag}-2` })],
               ["external record 1", () => recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}-a`, amount: 7, currency_code: "bhd", confirmation_note: "seen in the provider portal" })],
               ["external record 2", () => recordExternalRefund(ctx(t.a), { order_id: o.id, provider: "benefit", provider_refund_reference: `BNF-${tag}-b`, amount: 7, currency_code: "bhd", confirmation_note: "seen in the provider portal" })],
-              ["external confirm", () => confirmExternalRefund(ctx(t.a), pendingExt.record.id, "checked in the portal")],
+              ["external confirm", () => confirmExternalRefund(ctx(t.a, CONFIRMER), pendingExt.record.id, "checked in the portal")],
               ["orders.cancel", () => (getCapability("orders.cancel") as any).handler(ctx(t.a), { order_id: o.id, reason: "customer asked" })],
               ["order.cancelled emitter 1", () => emitOrderCancelled(c(), o.id, null, ON)],
               ["order.cancelled emitter 2", () => emitOrderCancelled(c(), o.id, null, ON)],

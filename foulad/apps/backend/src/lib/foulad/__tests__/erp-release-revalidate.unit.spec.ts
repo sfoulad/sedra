@@ -6,6 +6,7 @@ jest.mock("../erp/outbox", () => ({ erpSyncEnabled: () => true, erpEligible: asy
 import { revalidateForRelease } from "../erp/release-revalidate"
 import { releaseHeldEvents } from "../erp/release-held"
 import { remainingCancelCorrection } from "../erp/cancel-correction"
+import { RELEASE_CATALOGUE } from "../erp/release-allowlist"
 
 const afterOf = (sql: string, a: any[]) => (sql.includes("(created_at, id) >") ? { at: new Date(a[a.length - 2]).getTime(), id: String(a[a.length - 1]) } : null)
 const laterHeld = (r: any, after: { at: number; id: string } | null) => !!after && r.status === "held" && (new Date(r.created_at).getTime() > after.at || (new Date(r.created_at).getTime() === after.at && r.id > after.id))
@@ -141,7 +142,11 @@ describe("revalidateForRelease (synthetic)", () => {
 })
 
 describe("revalidation inside releaseHeldEvents / planRelease (synthetic)", () => {
-  const HOLD = "erp_booking_unconfirmed"   // a catalogue reason whose types include the credit-bearing payment.refunded (the revalidation applies to the type, not to the reason)
+  // The revalidation applies to the event TYPE, not to the hold reason. The booking reason is no longer in the release catalogue (it is not releasable until the booking
+  // mapping has its own enable flag), so this spec adds a synthetic carrier reason with the credit-bearing types to the catalogue for its own duration only.
+  const HOLD = "erp_syn_revalidation_carrier"
+  beforeAll(() => { (RELEASE_CATALOGUE as any)[HOLD] = ["payment.refunded", "order.cancelled", "order.invoiced"] })
+  afterAll(() => { delete (RELEASE_CATALOGUE as any)[HOLD] })
   const ALLOW = `${HOLD}:payment.refunded|order.cancelled|order.invoiced`
   const env = { SEDRA_ERP_RELEASE_HELD_ALLOWLIST: ALLOW } as NodeJS.ProcessEnv
   const lifecycle = { booking_lifecycle: { booking_id: "bkg_syn_1" } }

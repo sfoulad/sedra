@@ -6,7 +6,7 @@ import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
-import { tagActAs, actAsBlocksCapability } from "./act-as-audit"
+import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
 import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
@@ -153,6 +153,9 @@ export async function invoke(
       }
       if (actAsBlocksCapability(actor, t.id, cap)) {
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot make financial changes", { reason: "act_as_financial_write" }), "denied")
+      }
+      if (actAsBlocksDownload(actor, t.id, cap, req.input)) {
+        return await fail(new FouladError("forbidden", "Administrators acting as a business cannot download financial documents or party-level reports", { reason: "act_as_financial_download" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
       // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
