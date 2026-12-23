@@ -39,6 +39,12 @@ the new reason is ignored). Audit row: capability `platform.act_as.start`, class
 `result_summary: { grant_id }`. The business's owners get a notification (`data.type: "act_as"`,
 `data.kind: "act_as.started"`, specialist `general`; the title carries no reason text, the reason is in the sessions list).
 
+Signing out ends the administrator's grants (additive, no field changes): `POST /sedra/app/auth/logout`, revoking the calling session, `POST /sedra/app/me/sessions/revoke-all` with `keep_current: false`, and an administrator revoking the person's sessions all set `ended_at` on every open grant of that person (`end_reason: "signed_out"` or `"sessions_revoked"`) and write a `platform.act_as.end` audit row. A later sign-in then gets `act_as_ended` for that grant and starts a new one.
+
+**Session binding (additive).** A grant is bound to the session it was started from and is usable only from that session: presented from any other session of the same administrator it is `403 act_as_invalid`. Starting again from a different session ends the grant bound to the old session (`end_reason: "ended"`) and returns a new grant (`already: false`). A grant also ends (`end_reason: "session_revoked"`) when its session ends by refresh-token reuse, by being revoked from another session, by sign-out everywhere that keeps only another session, or by a phone-number change. Ending is idempotent and audited once. The administrator's revoke of a person's sessions answers `503`, `reason: session_cleanup_incomplete` (retry) if cleanup could not finish.
+
+**Financial downloads are refused while acting (owner decision 2026-12-22).** Invoice and quotation PDFs, expense receipts, payment receipts and attachments, and party-level or ledger-level reports (`finance.erp_report` other than the aggregate reports vat, vat_return, closed_periods, cash_flow, trial_balance, profit_and_loss, balance_sheet, fixed_assets, budget_vs_actual, cost_center_pl, product_profitability) answer `403`, `reason: act_as_financial_download`, before anything is read or issued. Each attempt writes an audit row `act_as.download_denied` (kind and id only). Aggregate reads stay available.
+
 ### `GET /sedra/app/admin/act-as`
 
 `{ "grants": [ { "id", "tenant_id", "business_name", "role", "reason", "started_at", "expires_at" } ] }`: my active grants.
