@@ -11,7 +11,7 @@ Tests: `__tests__/order-credit-lock.unit.spec.ts` (helper) and `integration-test
 | Cap | Where it is read | Unit |
 | --- | --- | --- |
 | Money cap | per payment: captured minus refunded (`refundFitsRemaining`, exact minor units), pending external reservations (`external-refunds.ts`) | a payment |
-| Invoice credit cap | per order: stored credit events of the order in the ERP outbox (`priorCreditedRefunds`, `creditHeld`, `creditWithinInvoice`: standalone refunds with `invoice_ref` + returns + a cancellation against the invoice total) | an order |
+| Invoice credit cap | per order: stored credit events of the order in the ERP outbox (`refundContextOf` and `refundSplit` for a standalone refund, `plainRefundExceedsInvoice` for a plain refund, `priorCredits`/`creditHeld`/`creditWithinInvoice` for returns and `cancelCorrectionOf` for a cancellation: standalone refunds with `invoice_ref` + returns + a cancellation against the invoice total) | an order |
 
 The money cap was already serialised per payment (`refund-lock.ts`, advisory key `sedra:refund:<payment id>`). The invoice credit cap
 was read from the outbox and then written with no lock at all, so two credits of one order (two refunds of two payments, or a refund and a
@@ -59,7 +59,7 @@ covered, but the Medusa write itself is not).
 
 ## Where two operations could each pass the cap (before)
 
-1. `emitPaymentRefunded` for two refunds of one order: each read `priorCreditedRefunds` (outbox rows with `invoice_ref`) before either
+1. `emitPaymentRefunded` for two refunds of one order: each read the credits already stored (`refundContextOf`: outbox rows with `invoice_ref`) before either
    wrote its row; both enqueued as standalone credit notes. Same for the refund against `emitOrderCancelled`/`emitOrderReturned`:
    `isStandaloneRefund` and `creditHeld` read the outbox, then `enqueueErpEvent` wrote.
 2. `recordExternalRefund` (reservation) and `apply` (refund workflow) were serialised only by a process-local map: two backend instances
@@ -76,6 +76,34 @@ emitter's check-and-write of the same order, and it is the place PMO's revalidat
 
 Event payload bytes, the release plan digest and its `event_ids` binding, `depends_on` ordering, tenant filters, error reasons
 (`exceeds_refundable`, `refund_exceeds_remaining`, `invalid_amount` dead letter, `credit_exceeds_invoice` skip). No migration.
+
+## Payment webhooks (inbound provider notifications)
+
+Not a credit path (a notification captures or authorizes; Medusa's refund notification is NOT_SUPPORTED), but a financial state change on an
+order that a refund or cancel can race, so it takes the same locks after the signature is validated. Code: `payment-webhook-lock.ts`,
+`subscribers/payment-webhook-locked.ts`. Tests: `__tests__/payment-webhook-lock.unit.spec.ts`, `integration-tests/http/payment-webhook-lock.spec.ts`.
+
+| Step | Where | Lock |
+| --- | --- | --- |
+| `POST /hooks/payment/<provider>` | Medusa's stock route: enqueues `payment.webhook_received` (5 s delay, 3 attempts), answers 200; parses and validates nothing | none (nothing is changed) |
+| Signature validation | the provider's `getWebhookActionAndData` (sandbox HMAC `x-foulad-sandbox-signature`; Tap `hashstring`; CrediMax `x-notification-secret`; BENEFIT has none), unchanged | none; an invalid or unknown notification has no session id and stops here |
+| Resolution | payment session -> payment collection -> order -> business (reads) | none |
+| State change | `processPaymentWorkflow` (capture, authorize) | order key, then `sedra:refund:<payment id>` (same helper, same order as `orders.refund`) |
+| No order yet (the authorize that creates the order from the cart) or an order of no business | the workflow runs as before | none (no credit can exist) |
+
+The stock subscriber `payment-webhook-handler` stays registered but gets no action from Sedra's providers (they answer only inside
+`asSedraWebhook`, used by Sedra's subscriber), so exactly one handler changes state. A Medusa upgrade that changes the stock route or subscriber
+fails the guard in the unit spec until the locked path follows it.
+
+Retry: the HTTP answer is always 200 (the stock route acknowledges before processing), so a provider never redelivers because of a lock wait.
+The retry is the event bus: a wait over 4 s throws the retryable `refund_in_progress` out of the subscriber (nothing was changed) and the
+event is re-run (`attempts` 3 with the Redis event bus; the local in-memory bus used without Redis does not retry). Replays are idempotent
+(Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not capture a payment twice).
+If all attempts lose to a holder, the event fails in the queue and is logged; the gateways re-read the provider on the shopper's return and
+on every authorize/capture, so the payment still completes from the provider's own status. Provider calls (the status re-read) happen in the
+provider's validation, BEFORE the lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
+
+Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
 
 ## Guarantee and limits
 

@@ -175,7 +175,7 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
         // The return is shaped from the ledger by tax class; Sedra does not submit it. Record the filing with finance.vat.close_period.
         ...(input.report === "vat_return" ? { notes: { computed_from: "ledger", submission_to_authority: false, record_filing_with: "finance.vat.close_period" } } : {}),
         // R1: money Core kept as reconciliation_required is listed beside the ledger's figures, never hidden.
-        ...(input.report === "bank_reconciliation" ? { unposted_reconciling_items: await require("./outbox").reconcilingItems(c, tenantId, dates.to) } : {}),
+        ...(input.report === "bank_reconciliation" ? { unposted_reconciling_items: await require("./outbox").reconcilingItems(c, tenantId, dates.to), period_blocked_items: await require("./period-blocked").periodBlockedItems(c, tenantId, dates.to) } : {}),
       }
     }
     case "invalid":

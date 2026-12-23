@@ -283,7 +283,7 @@ medusaIntegrationTestRunner({
         expect(all.data.items.map((i: any) => i.event_id)).toEqual([pay.data.event_id, "dep_it_clr_2:received", "pay_it_clr_1:captured"])
         expect(all.data.items[0]).toEqual({
           event_id: pay.data.event_id, type: "purchase.paid", amount: "1.250", currency: "BHD", date: "2026-12-06", party: "Gulf Supplies WLL", state: "pending",
-          cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null,
+          cleared: false, cleared_on: null, cleared_by_event_id: null, clearable: true, reason: null, allocated: "0.000", remaining: "1.250",
         })
         expect(all.data.items[1]).toMatchObject({ party: "Aisha Ali", amount: "3.000" })
         expect(all.data.items[2]).toMatchObject({ party: null, amount: "12.500", currency: "BHD" })

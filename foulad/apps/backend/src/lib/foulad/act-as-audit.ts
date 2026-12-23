@@ -17,7 +17,7 @@ export const isActingIn = (actor: Actor, tenantId: string) => actor.actingAs?.te
  * details.reason act_as_financial_write): payments, refunds, expenses, invoices, banking, purchasing, VAT, accounting,
  * subscription changes and manual orders. Reads, including reports, stay available.
  */
-export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "payments.complete_paid_session", "expenses.record", "invoices.issue", "banking.manage", "purchasing.manage", "vat.manage", "finance.documents.download"] as const
+export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "payments.complete_paid_session", "expenses.record", "invoices.issue", "banking.manage", "banking.reconcile", "purchasing.manage", "vat.manage", "finance.documents.download"] as const
 const FINANCIAL_CAPABILITY = /^(payments|finance|accounting|subscription)\./
 /** Money writes whose names do not start with a financial domain. Everything here is refused while acting. */
 export const ACT_AS_FINANCIAL_EXTRA = [
@@ -40,7 +40,7 @@ export const ACT_AS_MONEY_WORDS = /payment|refund|payout|commission|invoice|expe
  * direct routes (act-as-downloads.ts); the two lists below guard the capability channel (the pipeline, reason
  * act_as_financial_download). Aggregate report reads stay available.
  */
-export const ACT_AS_DENIED_READ_CAPABILITIES = ["finance.quotations.pdf", "finance.invoices.document_link", "finance.bank.reconciliation_movements", "finance.installments.outstanding"] as const
+export const ACT_AS_DENIED_READ_CAPABILITIES = ["finance.quotations.pdf", "finance.invoices.document_link", "finance.bank.reconciliation_movements", "finance.bank.statement_lines", "finance.installments.outstanding"] as const
 /** finance.erp_report reports an acting administrator may read (aggregates). Every other report, including any added later, is party-level or document-level and is refused. */
 export const ACT_AS_ALLOWED_REPORTS = ["vat", "vat_return", "closed_periods", "cash_flow", "trial_balance", "profit_and_loss", "balance_sheet", "fixed_assets", "budget_vs_actual", "cost_center_pl", "product_profitability"] as const
 export function actAsBlocksDownload(actor: Actor, tenantId: string, cap: { name: string }, input?: any) {

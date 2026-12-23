@@ -177,6 +177,8 @@ describe("standalone refund gate and holds (SYNTHETIC data)", () => {
     for (const r of ["invoice_amended", "invoice_unverified", "closed_period", "wire_unconfirmed", ...REFUND_HOLD_REASONS]) expect(isReleasableHold({ status: "held", last_error_reason: r })).toBe(false)
     for (const r of REFUND_HOLD_REASONS) for (const types of Object.values(RELEASE_CATALOGUE)) expect(types).not.toContain(r)
     expect(Object.keys(RELEASE_CATALOGUE).filter((k) => (REFUND_HOLD_REASONS as readonly string[]).includes(k))).toEqual([])
+    // The older automatic path (outbox.releaseHeld, run when an emitter re-enqueues the same id) can never release an amount-aware cancellation: only approved release (accounting.release_held) may.
+    for (const r of ["invoice_amended", "invoice_unverified", "closed_period", "wire_unconfirmed", "erp_amount_cancel_unconfirmed", "erp_booking_unconfirmed"]) expect(isReleasableHold({ status: "held", last_error_reason: r })).toBe(false)
     expect(isReleasableHold({ status: "pending", last_error_reason: "erp_not_deployed" })).toBe(false)
     expect(isReleasableHold({ status: "sent", last_error_reason: "erp_not_deployed" })).toBe(false)
   })

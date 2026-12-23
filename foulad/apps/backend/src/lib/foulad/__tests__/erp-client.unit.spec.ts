@@ -102,6 +102,16 @@ describe("ERP outcome classification (PR #9 status contract)", () => {
   it("a duplicate answer is applied and says so", () => {
     expect(classifyResponse(200, ok({ duplicate: true }))).toEqual({ kind: "applied", document: "ACC-SINV-2026-00001", status: 200, duplicate: true })
   })
+  it("keeps ERP's machine code on a permanent answer whatever its error value is, and never on free text", () => {
+    expect(classifyResponse(422, { message: { ok: false, error: "invalid", code: "line_over_allocated" } })).toEqual({ kind: "permanent", reason: "http_422:invalid", status: 422, code: "line_over_allocated" })
+    expect((classifyResponse(422, { message: { ok: false, error: "rejected", code: "item_over_allocated" } }) as any).code).toBe("item_over_allocated")
+    expect((classifyResponse(409, { message: { ok: false, error: "conflict", code: "event_id_reused" } }) as any).code).toBe("event_id_reused")
+    expect((classifyResponse(422, { message: { ok: false, error: "invalid", code: "Customer Jane Doe" } }) as any).code).toBeUndefined()
+    expect((classifyResponse(422, { message: { ok: false, error: "invalid" } }) as any).code).toBeUndefined()
+  })
+  it("a retryable answer stays retryable and keeps its reason when it carries a code", () => {
+    expect(classifyResponse(503, { message: { ok: false, error: "busy, retry", code: "allocation_not_latest" } }, null)).toEqual({ kind: "retryable", reason: "http_503", status: 503 })
+  })
   it("keeps only reason words, never ERP's free text", () => {
     const o = classifyResponse(422, { message: { ok: false, error: "rejected", detail: "Customer Jane Doe 3333 not found" } }) as any
     expect(o.reason).toBe("http_422:rejected")
