@@ -13,6 +13,7 @@ import { revalidateCreditNoteHolds } from "../../src/lib/foulad/erp/credit-note-
 import { periodBlockedItems } from "../../src/lib/foulad/erp/period-blocked"
 import { correctionEventId, supersedeBlockedEvent } from "../../src/lib/foulad/erp/supersede"
 import { withCreditLock } from "../../src/lib/foulad/erp/credit-lock"
+import { invoke } from "../../src/lib/foulad/pipeline"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import type { ErpOutcome } from "../../src/lib/foulad/erp/client"
 
@@ -317,6 +318,20 @@ medusaIntegrationTestRunner({
 
       const sup = (rfId: string, over: any = {}) => ({ tenantId: t.A.tenant.id, originalEventId: rfId, newDate: "2026-11-02", reason: "Period reopened by the accountant", by: "user_accountant", env: ON, closedPeriods: erpPeriods([{ from: "2026-10-01", to: "2026-10-31" }]), ...over })
       const audits = async (tenantId: string) => (await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: tenantId, capability: "accounting.supersede_blocked" }, { take: 50 }))
+
+      it("the capability is unavailable through the pipeline, for the owner too: dry run and execute are refused and the blocked event is untouched", async () => {
+        const { rf } = await periodScenario(t.A.tenant.id, "order_off_1", "ref_off_1")
+        const before = await byId(rf.event_id)
+        const count = (await rows({ tenant_id: t.A.tenant.id })).length
+        for (const channel of ["app", "admin"] as const)
+          for (const dry_run of [true, false]) {
+            const r = await invoke(c(), { type: "user", id: "user_owner", platformAdmin: false, memberships: { [t.A.tenant.id]: "owner" }, scopes: "*" } as any,
+              { capability: "accounting.supersede_blocked", tenant: t.A.tenant.id, channel, input: { event_id: rf.event_id, new_date: "2026-11-02", reason: "Corrected by the accountant" }, dry_run, idempotency_key: `off-${channel}-${dry_run}` } as any)
+            expect(r).toMatchObject({ ok: false, error: { code: "unavailable", details: { reason: "supersede_blocked_unavailable" } } })
+          }
+        expect((await rows({ tenant_id: t.A.tenant.id })).length).toBe(count)
+        expect((await byId(rf.event_id)).meta).toEqual(before.meta)
+      })
 
       it("closed-period controls: the date is never adjusted and never lands in a closed or filed period, at dry run and at execute", async () => {
         const { rf } = await periodScenario(t.A.tenant.id, "order_cp_1", "ref_cp_1")
