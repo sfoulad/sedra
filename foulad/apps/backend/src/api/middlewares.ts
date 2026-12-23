@@ -25,6 +25,7 @@ import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
+import { storeReturnOwnerGuard, storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -243,6 +244,8 @@ export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGat
   ["/store/orders/:id/transfer/accept", ["POST"], "phone_strong"],
   ["/store/orders/:id/transfer/decline", ["POST"], "phone_strong"],
   ["/store/orders/:id/transfer/cancel", ["POST"], "phone_strong"],
+  // A return request on an order created before the phone session (the order is the caller's own: store-return-guard.ts runs first).
+  ["/store/returns", ["POST"], { table: "order", body: "order_id" }],
   ["/store/customers/me", ["GET"], "history"],
   ["/store/customers/me", ["POST"], profileChange],
   ["/store/customers/me/addresses", ["GET", "POST"], "history"],
@@ -271,6 +274,10 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Storefront return requests (lib/foulad/store-return-guard.ts, owner decision 2026-12-23): receive_now is refused first (no read, no write), then the
+    // caller must be a signed-in customer (a revoked token is refused) who owns the order, at this storefront's business. Receipt stays with the merchant (/admin/returns/:id/receive/confirm,
+    // platform administrators only). Before the phone-session gate below, so that gate only ever sees the caller's own orders.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow, authenticate("customer", ["session", "bearer"]), storeCustomerTokenGuard, storeReturnOwnerGuard()] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).

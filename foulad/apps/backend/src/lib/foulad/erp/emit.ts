@@ -274,6 +274,8 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
   const { data: [ret] } = await query.graph({ entity: "return", fields: ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"], filters: { id: returnId } })
   if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
+  // A credit note follows the merchant's confirmed receipt only: a return that was merely REQUESTED (by a customer or staff) has no received_at and never credits the invoice.
+  if (!ret.received_at) return { status: "skipped", reason: "return_not_received" }
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
   const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
   // A return after standalone refunds that already credited the invoice must not credit it again: held here, never sent.
