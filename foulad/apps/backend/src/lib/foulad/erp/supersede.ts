@@ -155,6 +155,7 @@ export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Prom
     const ok = (created.status === "created" && created.row.status === "pending") || (created.status === "exists" && sameFinancialContent(created.row.payload, event))
     if (!ok) {
       await undo()
+      // skipped: not queued; refused: a row with other content already stands under the correction's id (never rewritten).
       throw refuse("conflict", "correction_not_created", created.status === "skipped" ? `The correction could not be queued: ${created.reason}` : "A different event already uses the correction's event id", { status: created.status })
     }
     await pg(c).raw(

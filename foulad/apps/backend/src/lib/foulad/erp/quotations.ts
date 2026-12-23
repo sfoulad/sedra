@@ -377,6 +377,8 @@ export async function saveQuotation(ctx: QuoteCtx, input: QuoteInput, deps: Quot
     const violation = quotationContractViolation(event)
     if (violation) throw new FouladError("invalid_input", `Invalid quotation: ${violation}`, { reason: "invalid_quotation", detail: violation.split(":")[0] })
     const r = await enqueueErpEvent(c, { tenantId: ctx.tenantId, type: "quotation.upserted", eventId: event.event_id, sourceId: id, event, actor: quoteActor(ctx), dependsOn: [...new Set([...masterDeps, ...(prev ? [prev.event_id] : [])])] }, env)
+    // This version is already held, sent or applied with other content: take the next version, never rewrite it.
+    if (r.status === "refused") continue
     if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business", { reason: "erp_not_active" })
     if (r.status === "exists") continue
     return { available: true as const, status: QUOTE_STATUS, quotation: viewOf(id, [...rows, r.row], null, false), event_id: event.event_id }
@@ -397,9 +399,13 @@ export async function sendQuotation(ctx: QuoteCtx, id: string, deps: QuoteDeps =
   const version = Number(upsert.payload.version)
   const event = { type: "quotation.sent", event_id: sentEventId(id, version), quotation_id: id, version }
   const r = await enqueueErpEvent(c, { tenantId: ctx.tenantId, type: "quotation.sent", eventId: event.event_id, sourceId: id, event, actor: quoteActor(ctx), dependsOn: [upsert.event_id] }, env)
+  if (r.status === "refused") throw reusedEventId()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business", { reason: "erp_not_active" })
   return { available: true as const, status: QUOTE_STATUS, quotation: viewOf(id, [...rows.filter((x) => x.event_id !== r.row.event_id), r.row], null, false), event_id: event.event_id, idempotent_replay: r.status === "exists" }
 }
+
+/** The event id of this quotation step already stands with other content (a different reason or order): the stored row is never rewritten. */
+const reusedEventId = () => new FouladError("idempotency_conflict", "This quotation step was already recorded with different content", { reason: "event_id_reused_with_different_payload" })
 
 export async function markQuotationLost(ctx: QuoteCtx, id: string, reason: string | null | undefined, deps: QuoteDeps = {}) {
   const c = ctx.container, env = deps.env ?? process.env
@@ -411,6 +417,7 @@ export async function markQuotationLost(ctx: QuoteCtx, id: string, reason: strin
   if (rows.some((r) => r.type === "quotation.converted" && r.status !== "failed_permanent") || (erp && erp.status === "converted")) throw new FouladError("conflict", "A converted quotation cannot be marked lost", { reason: "quotation_converted", quotation_id: id })
   const event: Record<string, unknown> = { type: "quotation.lost", event_id: lostEventId(id), quotation_id: id, ...(reason ? { reason: String(reason).trim().slice(0, 140) } : {}) }
   const r = await enqueueErpEvent(c, { tenantId: ctx.tenantId, type: "quotation.lost", eventId: String(event.event_id), sourceId: id, event, actor: quoteActor(ctx), dependsOn: [sent[sent.length - 1].event_id] }, env)
+  if (r.status === "refused") throw reusedEventId()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business", { reason: "erp_not_active" })
   return { available: true as const, status: QUOTE_STATUS, quotation: viewOf(id, [...rows.filter((x) => x.event_id !== r.row.event_id), r.row], null, false), event_id: String(event.event_id), idempotent_replay: r.status === "exists" }
 }
@@ -437,6 +444,7 @@ export async function convertQuotation(ctx: QuoteCtx, id: string, orderId: strin
   if (draft?.customer_id && order.customer_id && draft.customer_id !== order.customer_id) throw new FouladError("conflict", "The order belongs to a different customer than the quotation", { reason: "customer_mismatch", quotation_id: id })
   const event = { type: "quotation.converted", event_id: convertedEventId(id), quotation_id: id, order_id: orderId, date: localDate(deps.now?.() ?? new Date(), tenant?.timezone ?? "Asia/Bahrain") }
   const r = await enqueueErpEvent(c, { tenantId: ctx.tenantId, type: "quotation.converted", eventId: event.event_id, sourceId: id, event, actor: quoteActor(ctx), dependsOn: [sent[sent.length - 1].event_id] }, env)
+  if (r.status === "refused") throw reusedEventId()
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business", { reason: "erp_not_active" })
   return { available: true as const, status: QUOTE_STATUS, quotation: viewOf(id, [...rows.filter((x) => x.event_id !== r.row.event_id), r.row], null, false), event_id: event.event_id, idempotent_replay: r.status === "exists" }
 }

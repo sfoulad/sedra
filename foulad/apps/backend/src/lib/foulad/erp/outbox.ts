@@ -171,7 +171,7 @@ export type PreLedgerMovement = { amount: string; currency: string; at: string |
  * never reused with changed content (owner directive 2026-12-22): the stored row is untouched and nothing is written. A change needs a NEW event id
  * (supersede.ts).
  */
-export type EnqueueResult = { status: "skipped"; reason: string } | { status: "created" | "exists"; row: any } | { status: "refused"; reason: "event_id_reused_with_different_payload"; row: any }
+export type EnqueueResult = { status: "skipped"; reason: string } | { status: "created" | "exists"; row: any } | { status: "refused"; reason: "event_id_reused_with_different_payload"; existing: any }
 
 /** Fields ERP does not count when it compares a replay with the stored event (it fingerprints the event, not the envelope). */
 const ENVELOPE_FIELDS = new Set(["actor", "correlation_id"])
@@ -188,7 +188,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   if (existing) {
     // A fact held only because its wire shape was not deployed is released (same row, same event id) once it is built without a hold.
     if (input.event && PAYLOAD_LOCKED.has(existing.status) && existing.payload?.event_id === input.eventId && !isReleasableHold(existing) && !sameFinancialContent(existing.payload, input.event))
-      return { status: "refused", reason: "event_id_reused_with_different_payload", row: existing }
+      return { status: "refused", reason: "event_id_reused_with_different_payload", existing }
     if (!input.heldRow && input.event && isReleasableHold(existing)) return releaseHeld(c, existing, input)
     return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
   }

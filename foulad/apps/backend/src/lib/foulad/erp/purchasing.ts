@@ -621,11 +621,9 @@ export async function recordPurchasing(ctx: Ctx, kind: PurchasingEventType, inpu
       return enqueue()
     })
   } else r = await enqueue()
+  // The same key (same event id) with different content: the stored row is never rewritten (enqueue refuses a held, sent or applied row whose event differs).
+  if (r.status === "refused") throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
   if (r.status === "skipped") throw new FouladError("conflict", "Accounting (ERP) is not active for this business, so nothing was recorded", { reason: "erp_not_active", why: r.reason })
-  // The same key (same event id) with different content: the stored row is never rewritten (enqueue refuses a held, sent or applied row whose event differs).
-  if (r.status === "refused") throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
-  // The same key (same event id) with different content: the stored row is never rewritten (enqueue refuses a held, sent or applied row whose event differs).
-  if (r.status === "refused") throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
   if (r.status === "exists" && r.row.meta?.request_hash && r.row.meta.request_hash !== requestHash) {
     throw new FouladError("idempotency_conflict", "idempotency_key was already used with a different request")
   }
