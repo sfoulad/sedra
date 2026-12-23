@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { asSedraWebhook } from "../payment-webhook-lock"
 
 /**
  * Payment runtime (Medusa provider) behaviour that must hold for every gateway: refunds are idempotent, webhook
@@ -146,7 +147,7 @@ describe("refunds", () => {
 })
 
 describe("webhooks", () => {
-  const hook = (b: any, headers: any = { hashstring: sign(b) }) => provider().getWebhookActionAndData({ data: b, rawData: "", headers })
+  const hook = (b: any, headers: any = { hashstring: sign(b) }) => asSedraWebhook<any>(() => provider().getWebhookActionAndData({ data: b, rawData: "", headers }))
   it("a genuine notification is recorded once; redeliveries are processed until Sedra holds the capture (R3)", async () => {
     expect((await hook(charge)).action).toBe("captured")
     // Medusa has not finished yet (no captured payment): a redelivery may finish the job.
@@ -154,6 +155,10 @@ describe("webhooks", () => {
     payments.push({ id: "pay_1", captured_at: new Date() })
     expect((await hook(charge)).action).toBe("not_supported")
     expect(events.filter((e) => e.kind === "webhook_received")).toHaveLength(1)
+  })
+  it("outside Sedra's locked subscriber (Medusa's stock one) a valid notification yields no action and records nothing", async () => {
+    expect((await provider().getWebhookActionAndData({ data: charge, rawData: "", headers: { hashstring: sign(charge) } })).action).toBe("not_supported")
+    expect(events).toHaveLength(0)
   })
   it("nothing happens when the payment is already captured in Sedra", async () => {
     payments.push({ id: "pay_1", captured_at: new Date() })
