@@ -156,7 +156,7 @@ medusaIntegrationTestRunner({
         const calls: string[] = []
         let fail = true
         global.fetch = (async (url: any, init: any) => {
-          if (String(url).startsWith("http://ingest.invalid")) { calls.push(`${init?.method} ${url}`); return fail ? ({ ok: false, status: 503 } as any) : ({ ok: true, status: 200 } as any) }
+          if (new URL(String(url)).host === "ingest.invalid") { calls.push(`${init?.method} ${url}`); return fail ? ({ ok: false, status: 503 } as any) : ({ ok: true, status: 200 } as any) }
           return realFetch(url, init)
         }) as any
         try {
