@@ -28,6 +28,8 @@ const DAY = 86_400_000
 const T0 = new Date("2026-12-10T09:00:00Z")
 const fmt = (n: number) => n.toFixed(3)
 const at = (days: number, from = T0) => new Date(from.getTime() + days * DAY)
+// Upper bound of the report windows. Payments and refunds are stamped with the real clock, so a bound near "now" (it was 2027-12-31) goes red on that date.
+const REPORT_TO = new Date("2099-12-31T00:00:00Z")
 
 /**
  * A stateful in-memory Tap with refunds (never the network). Hosted charges stay INITIATED until the test pays them;
@@ -371,7 +373,7 @@ medusaIntegrationTestRunner({
       it("revenue nets the refund and reports it by provider; the live path and unsupported invoices are refused", async () => {
         const { inv } = await subscribePro()
         await refund(inv.id, { amount: "3.000" })
-        const rev = await platformRevenue(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z") })
+        const rev = await platformRevenue(c(), { from: new Date("2026-01-01T00:00:00Z"), to: REPORT_TO })
         const row = rev.sandbox_test.find((x: any) => x.currency_code === "bhd")!
         expect(row.amount).toBe((Number(inv.total) - 3).toFixed(3))
         expect(rev.by_provider.sandbox_test.find((x: any) => x.provider === "tap")).toMatchObject({ currency_code: "bhd", entries: 2, amount: row.amount })
@@ -852,8 +854,8 @@ medusaIntegrationTestRunner({
          */
         const BOOKING_ORDER = ["invoice_paid", "overpayment", "refund"]
         const book = async (invId: string) => (await ledger()).filter((e: any) => e.invoice_id === invId).sort((a: any, b: any) => BOOKING_ORDER.indexOf(a.kind) - BOOKING_ORDER.indexOf(b.kind) || +new Date(a.occurred_at) - +new Date(b.occurred_at)).map((e: any) => [e.kind, e.amount, e.reference])
-        const reportCollected = async () => ((await subscriptionsReport(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).revenue.collected.find((x: any) => x.currency_code === "bhd")?.amount
-        const overviewRefunds = async () => ((await platformOverview(c(), { from: new Date("2026-01-01T00:00:00Z"), to: new Date("2027-12-31T00:00:00Z"), timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).by_currency.find((x: any) => x.currency_code === "bhd")
+        const reportCollected = async () => ((await subscriptionsReport(c(), { from: new Date("2026-01-01T00:00:00Z"), to: REPORT_TO, timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).revenue.collected.find((x: any) => x.currency_code === "bhd")?.amount
+        const overviewRefunds = async () => ((await platformOverview(c(), { from: new Date("2026-01-01T00:00:00Z"), to: REPORT_TO, timezone: "UTC", interval: "day", environment: "sandbox", limit: 50, offset: 0 } as any)) as any).by_currency.find((x: any) => x.currency_code === "bhd")
         /** A second successful charge for an invoice that is already paid, whose automatic refund Tap declines (so it is still unreturned). */
         const unreturnedDuplicate = async () => {
           const { inv, ch } = await subscribePro()
@@ -987,18 +989,22 @@ medusaIntegrationTestRunner({
           await billing().updateBillingAccounts({ id: a.id, trials_used: { ...(a.trials_used ?? {}), pro: "2026-01-01T00:00:00.000Z" } })
           const r = await changeSubscription(c(), shop.tenant.id, { plan_code: "pro", cycle: "monthly" }, { key: `buy-void-${++n}`, now: T0 })
           const [open] = await invoices({ status: "open" })
-          expect(await reconcileHostedCharges(c(), at(20))).toMatchObject({ voided: 1 })
+          // The invoice's created_at is stamped by the database (real clock) while T0 is fixed, and a hosted invoice is voided once it
+          // is older than a week by that created_at. Anchor the whole later timeline to it so the test holds on any real date
+          // (it went red on 2026-12-23T09:00Z, when real "now" passed T0 + 13 days, i.e. at(20) - 7 days).
+          const afterCreated = (days: number) => at(days, new Date(open.created_at))
+          expect(await reconcileHostedCharges(c(), afterCreated(8))).toMatchObject({ voided: 1 })
           expect((await invoices({ id: open.id }))[0].status).toBe("void")
           const chg = tap.pay((r.change.instruction as any).charge_id)
           const w = tap.chargeHook(chg)
-          expect(await handleTapWebhook(c(), w.headers, w.body, at(21))).toMatchObject({ result: "invoice_not_open", refund: "issued" })
+          expect(await handleTapWebhook(c(), w.headers, w.body, afterCreated(9))).toMatchObject({ result: "invoice_not_open", refund: "issued" })
           expect(await creditNotes()).toHaveLength(0)
           expect(await refundLedger(open.id)).toEqual([expect.objectContaining({ amount: `-${open.total}`, currency_code: "bhd" })])
           const net = (await ledger()).filter((e: any) => e.invoice_id === open.id).reduce((x: number, e: any) => x + Number(e.amount), 0)
           expect(net).toBeCloseTo(0, 6)
           expect((await ledger()).filter((e: any) => e.invoice_id === open.id).map((e: any) => e.kind).sort()).toEqual(["overpayment", "refund"])
           expect((await invoices({ id: open.id }))[0]).toMatchObject({ status: "void", number: open.number, total: open.total })
-          await handleTapWebhook(c(), w.headers, w.body, at(22))
+          await handleTapWebhook(c(), w.headers, w.body, afterCreated(10))
           expect(await refundLedger(open.id)).toHaveLength(1)
           expect(await creditNotes()).toHaveLength(0)
           expect((await refundRows()).filter((x: any) => x.idempotency_key === `stray:${chg.id}`)).toEqual([expect.objectContaining({ status: "succeeded", credit_note_id: null })])
