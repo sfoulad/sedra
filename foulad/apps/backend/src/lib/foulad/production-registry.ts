@@ -17,6 +17,7 @@ import { inventoryEmitterEnabled } from "./erp/inventory-movement"
 import { standaloneRefundEnabled } from "./erp/external-refund-event"
 import { parseReleaseAllowlist } from "./erp/release-allowlist"
 import { lineTaxClassEnabled } from "./erp/line-tax-treatment"
+import { procurementEnabled } from "./erp/purchase-order-contract"
 import { erpGatewayConfig } from "./erp/client"
 import { liveBusinessAllowed } from "./live-payments"
 import { customerAuthStatus } from "./customer-auth-status"
@@ -92,6 +93,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ERP_STANDALONE_REFUND: () => onOff(standaloneRefundEnabled(PROD)),
   SEDRA_ERP_BANK_ALLOCATION: () => onOff(bankAllocationEnabled(PROD)),
   SEDRA_ERP_LINE_TAX_CLASS: () => onOff(lineTaxClassEnabled(PROD)),
+  SEDRA_ERP_PROCUREMENT: () => onOff(procurementEnabled(PROD)),
   SEDRA_ERP_RELEASE_HELD_ALLOWLIST: () => { const a = parseReleaseAllowlist(PROD).allow; const n = Object.values(a).reduce((t, x) => t + x.length, 0); return n ? `on (${Object.keys(a).length} reason(s), ${n} type(s))` : "off (nothing releasable)" },
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
   SEDRA_TAX_REGISTRATION_HISTORY: () => onOff(taxHistoryEnabled(PROD)),

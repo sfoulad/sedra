@@ -134,6 +134,18 @@ medusaIntegrationTestRunner({
         expect(JSON.parse(released.meta_text).released).toMatchObject({ from: NOT_DEPLOYED, from_status: "held", by: platform.id, digest: d.data.preview.digest })
       })
 
+      it("keeps the later stored next_attempt_at on release (a refund settle delay is never shortened) and never moves it backwards in time", async () => {
+        const later = new Date(Date.now() + 3_600_000)
+        await pg().raw("update foulad_erp_outbox set next_attempt_at = ? where event_id = ?", [later, "ref_a1:refunded"])
+        await pg().raw("update foulad_erp_outbox set next_attempt_at = ? where event_id = ?", [new Date(Date.now() - 3_600_000), "ref_a2:refunded"])
+        const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)
+        const p: any = await call({ reasons: [NOT_DEPLOYED], event_ids: d.data.preview.event_ids, digest: d.data.preview.digest })
+        await decideApproval(c(), owner(), p.approval_id, "approve")
+        const at = async (id: string) => new Date((await pg().raw("select next_attempt_at from foulad_erp_outbox where event_id = ?", [id])).rows[0].next_attempt_at).getTime()
+        expect(await at("ref_a1:refunded")).toBe(later.getTime())
+        expect(await at("ref_a2:refunded")).toBeGreaterThan(Date.now() - 600_000)   // an overdue row is due now, not an hour ago
+      })
+
       it("refuses what is not allowlisted or not releasable even when its id is bound explicitly", async () => {
         const before = await state()
         const d: any = await call({ reasons: [NOT_DEPLOYED] }, true)

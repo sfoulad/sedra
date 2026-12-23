@@ -51,10 +51,10 @@ function world(tenantId = "ten_a") {
   const outboxRaw = async (sql: string, args: any[] = []) => {
     sqls.push(sql)
     if (/for update/.test(sql)) return { rows: [] }
-    const [now, meta, id, tenant, reason, type, payload] = args
+    const [now, , meta, id, tenant, reason, type, payload] = args
     const r = rows.find((x) => x.id === id && x.tenant_id === tenant && x.status === "held" && x.last_error_reason === reason && x.type === type && JSON.stringify(x.payload) === payload)
     if (!r) return { rows: [] }
-    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })   // payload is never written
+    Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: new Date(Math.max(+new Date(r.next_attempt_at ?? now), +now)), last_error_reason: null, meta: JSON.parse(meta) })   // payload is never written
     return { rows: [{ event_id: r.event_id }] }
   }
   let chain: Promise<unknown> = Promise.resolve()
