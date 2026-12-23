@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { withOrderCreditLock } from "../order-credit-lock"
+import { REFUND_LOCK_WAIT_MS, isLockTimeout, refundInProgress } from "../refund-lock"
 
 /**
  * Recoverable hold for ERP's 422 `credit_note_open` (owner directive 2026-12-22, item 1).
@@ -49,11 +50,42 @@ const orderIdOf = (row: any): string | null => (typeof row?.payload?.order_id ==
 async function relatedRefunds(c: any, row: any, trx?: any): Promise<any[]> {
   const orderId = orderIdOf(row)
   if (!orderId) return []
-  const { rows } = await (trx ?? pg(c)).raw(
+  const read = () => (trx ?? pg(c)).raw(
     `select event_id, status from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status <> 'skipped'
       order by created_at asc, id asc limit 200${trx ? " for share" : ""}`, [row.tenant_id, orderId])
-  return rows
+  if (!trx) return (await read()).rows
+  // On the release transaction the share locks wait for a writer that holds a row, bounded like the order lock (lock_timeout for this statement only);
+  // a timeout or a deadlock with such a writer is the retryable `refund_in_progress` and nothing was written.
+  const prev = (await trx.raw("select current_setting('lock_timeout') as v")).rows?.[0]?.v ?? "0"
+  await trx.raw("select set_config('lock_timeout', ?, true)", [`${REFUND_LOCK_WAIT_MS}ms`])
+  try {
+    return (await read()).rows
+  } catch (e: any) {
+    if (isLockTimeout(e) || e?.code === "40P01") throw refundInProgress()
+    throw e
+  } finally {
+    try { await trx.raw("select set_config('lock_timeout', ?, true)", [String(prev)]) } catch { /* aborted transaction */ }
+  }
+}
+
+/**
+ * The assessment as a database predicate for the release UPDATE (appended to its WHERE, params after the statement's own): no related refund of the same
+ * tenant and order is pending, sent, held or dead-lettered, and one was applied after the hold opened (the predicate of assessCreditNoteHold). The re-check
+ * before the writes and the FOR SHARE locks cover writers that move an existing refund; a refund INSERTED by a writer that holds no lock after that re-check
+ * cannot be waited for, and this predicate, evaluated by the writing statement itself, voids the release (zero rows -> `release_set_changed`, all or none).
+ * A refund committed after the UPDATE's snapshot is newer than the decision and serialises after it.
+ */
+export function creditNoteReleaseGuard(row: any): { sql: string; params: unknown[] } {
+  const orderId = orderIdOf(row)
+  if (!orderId) return { sql: " and false", params: [] }
+  const atHold = JSON.stringify(Array.isArray(row.meta?.erp_hold?.applied_at_hold) ? row.meta.erp_hold.applied_at_hold : [])
+  const related = "from foulad_erp_outbox r where r.tenant_id = ? and r.deleted_at is null and r.type = 'payment.refunded' and r.payload->>'order_id' = ?"
+  return {
+    sql: ` and not exists (select 1 ${related} and r.status in ('pending', 'sent', 'held', 'failed_permanent'))`
+      + ` and exists (select 1 ${related} and r.status = 'applied' and r.event_id not in (select jsonb_array_elements_text(?::jsonb)))`,
+    params: [row.tenant_id, orderId, row.tenant_id, orderId, atHold],
+  }
 }
 
 /**

@@ -74,34 +74,6 @@ async function recordedGrossOf(c: any, tenantId: string, orderId: string): Promi
   return basis.ok ? basis.gross : exactFils(inv.expected_invoice_total)
 }
 
-const trimZeros = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "")
-
-/**
- * The cap of a PLAIN refund (one that pays a return's, a cancellation's or an amount-aware cancellation's credit note, so it carries no invoice_ref and
- * no tax split): the money paid back on the order, across every payment, can never exceed the invoice the ledger holds. true = this refund would take the
- * total above it, so the caller HOLDS it (held_refund_exceeds_invoice), exactly like a standalone refund above what remains.
- * What counts against this refund: every other refund of the order that was created before it, and every refund that already has a live outbox row
- * (pending, held for another reason, sent, applied), whenever it was created; never a refund whose own row is held_refund_exceeds_invoice (it credits
- * nothing), a dead letter or a skipped row. So two refunds that together pass the invoice never both stand, whichever is emitted first. With no recorded
- * invoice (or an inexact figure) there is no cap to apply here and the refund is built as it always was. An inexact refund amount cannot be verified and is held.
- */
-export async function plainRefundExceedsInvoice(c: any, tenantId: string, orderId: string, refund: { id: string; amount: unknown }): Promise<boolean> {
-  const gross = await recordedGrossOf(c, tenantId, orderId)
-  if (gross === null) return false
-  const now = exactFils(typeof refund.amount === "number" ? refund.amount : trimZeros(String(refund.amount)))
-  if (now === null) return true
-  const { rows } = await pg(c).raw(
-    `select coalesce(sum(r.amount), 0)::text as total from refund r join payment p on p.id = r.payment_id
-       join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id and opc.deleted_at is null
-       left join foulad_erp_outbox o on o.deleted_at is null and o.tenant_id = ? and o.type = 'payment.refunded' and o.source_id = r.id
-      where opc.order_id = ? and r.id <> ? and r.deleted_at is null and r.status <> 'failed' and ${notAReversalRefund("r")}
-        and not (o.status = 'held' and o.last_error_reason = 'held_refund_exceeds_invoice')
-        and ((r.created_at, r.id) < (select r2.created_at, r2.id from refund r2 where r2.id = ?) or (o.id is not null and o.status not in ('failed_permanent', 'skipped')))`, [tenantId, orderId, refund.id, refund.id])
-  const already = exactFils(trimZeros(String(rows[0]?.total ?? "0")))
-  if (already === null) return true
-  return already + now > gross
-}
-
 /**
  * The money side of the refund basis (owner decision 2026-12-22): every refund of an order, summed across all of its payments, can never exceed
  * the invoice the ledger holds, so a customer is never paid back money the ERP would refuse to credit (permanent 422 refund_exceeds_invoice).

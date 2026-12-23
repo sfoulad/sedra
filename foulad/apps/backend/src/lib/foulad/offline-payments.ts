@@ -363,7 +363,9 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     let medusa: { payment_id?: string; capture_id?: string } = {}
     if (i.target.type === "order") {
       const paymentId = await offlinePaymentFor(ctx, b, i.amount, i.method)
-      const { result: p } = await capturePaymentWorkflow(c).run({ input: { payment_id: paymentId, amount: i.amount, captured_by: ctx.actor.id } })
+      // A capture is money in, but it moves the totals a refund or a cancellation of the same order reads: it takes the order's credit lock and the
+      // payment key like `orders.refund` does (order-credit-lock.ts), so a cancellation or Medusa's own capture route cannot interleave with it.
+      const { result: p } = await withOrderCreditLock(c, ctx.tenantId, i.target.id, () => capturePaymentWorkflow(c).run({ input: { payment_id: paymentId, amount: i.amount, captured_by: ctx.actor.id } }), { extraKeys: [refundLockKey(paymentId)] })
       const captures = ((p as any).captures ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
       medusa = { payment_id: paymentId, capture_id: captures[0]?.id }
     } else {

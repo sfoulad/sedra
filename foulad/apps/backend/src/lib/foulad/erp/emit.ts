@@ -7,12 +7,12 @@ import {
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
 import type { RefundBasisInput } from "./events"
-import { HELD_NOT_DEPLOYED, creditWithinInvoice, standaloneRefundEnabled } from "./external-refund-event"
+import { HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceBasisTotal, standaloneRefundEnabled } from "./external-refund-event"
 import { HELD_INVOICE_AMENDED, isRefundHoldReason } from "./refund-basis"
-import { notAReversalRefund, plainRefundExceedsInvoice, recordedInvoiceOf, refundContextOf } from "./refund-ledger"
+import { notAReversalRefund, recordedInvoiceOf, refundContextOf } from "./refund-ledger"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
-import { addMoney } from "../finance/money"
+import { addMoney, compareMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
@@ -246,6 +246,25 @@ async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise
   return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
 }
 
+/**
+ * Every refund of the order that is bound for the ledger, across ALL its payments and every stored row (pending, held, sent or applied;
+ * never a dead letter or a skipped row), except the event being built: refunds that carry invoice_ref (they issue their own credit) AND
+ * plain refunds (they pay a return's or cancellation's credit note). This is the cumulative cap's input. Plain refunds must count: once any
+ * credit note exists a refund is classified plain, and it would otherwise pass the invoice total unchecked.
+ */
+export async function priorCreditedRefunds(c: any, tenantId: string, orderId: string, excludeEventId: string): Promise<string> {
+  const { rows } = await pg(c).raw(
+    `select payload->>'amount' as amount from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'payment.refunded' and payload->>'order_id' = ?
+        and status not in ('failed_permanent', 'skipped') and event_id <> ?`, [tenantId, orderId, excludeEventId])
+  return rows.reduce((sum: string, r: any) => addMoney(sum, r.amount ?? 0), "0.000")
+}
+
+/** The total of the invoice as posted (Core's figure on the order.invoiced row); the order's own lines while no invoice row carries one. */
+async function invoicedTotalOf(c: any, tenantId: string, order: any): Promise<string> {
+  const { rows } = await pg(c).raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? and status <> 'skipped' limit 1`, [tenantId, invoicedEventId(order.id)])
+  return rows[0]?.total ? addMoney("0.000", rows[0].total) : invoiceBasisTotal(order, DELIVERY_SKU)
+}
+
 /** order.cancelled: a full credit note after the invoice. */
 export async function emitOrderCancelled(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
@@ -345,17 +364,24 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
         const taxOrder = await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
         basis = { invoice: recorded.invoice, credits: await refundContextOf(c, g.tenantId, orderId, refundedEventId(r.id)), live: liveTaxOf(taxOrder, DELIVERY_SKU) }
       }
-      const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
+      let built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
         timeZone: g.tenant.timezone,
         ...(ext && basis ? { external: { basis, info: ext.info! } } : isStandalone && basis ? { standalone: { basis } } : {}),
       })
+      // A plain refund is held to the same invoice-level cap: all ledger-bound refunds of the order never pass its invoice. Beyond it
+      // (money returned from a double or over-capture, for example) nothing is sent: a dead letter a person decides on.
+      if (built.ok && !ext && !isStandalone && !pre) {
+        const invoiced = await invoicedTotalOf(c, g.tenantId, await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]))
+        const total = addMoney(await priorCreditedRefunds(c, g.tenantId, orderId, refundedEventId(r.id)), built.event.amount)
+        if (compareMoney(total, invoiced) > 0) built = { ok: false, reason: "invalid_amount" }
+      }
+      // A refund ABOVE what the posted invoice allows (standalone, plain or external, #442 and owner directive h(1)) is refused: a stable dead letter
+      // (invalid_amount), never sent, never a second credit note. refundSplit reports it as held_refund_exceeds_invoice; here it becomes that refusal.
+      if (!built.ok && built.reason === "held_refund_exceeds_invoice") built = { ok: false, reason: "invalid_amount" }
       // A refund Core cannot split exactly over the original invoice (no recorded invoice, an inexact figure, a credit it cannot place, an order amended after
-      // invoicing, a refund above what remains) is HELD with its reason for a person: never sent, never dead-lettered, never adjusted. None of these is released automatically.
+      // invoicing) is HELD with its reason for a person: never sent, never dead-lettered, never adjusted. None of these is released automatically.
       let hold: string | undefined
       if (!built.ok && (isRefundHoldReason(built.reason) || built.reason === HELD_INVOICE_AMENDED)) hold = built.reason
-      // A PLAIN refund (it pays a return's, a cancellation's or an amount-aware cancellation's credit note: no invoice_ref, no split) fits only while the money paid back on the
-      // order stays within the original invoice, the same cap a standalone refund has (refundSplit). Above it the refund is HELD for a person, never sent and never dead-lettered.
-      if (!hold && built.ok && !ext && !isStandalone && !pre && (await plainRefundExceedsInvoice(c, g.tenantId, orderId, { id: r.id, amount: r.amount }))) hold = "held_refund_exceeds_invoice"
       // The standalone path is gated OFF (fail-closed) until ERP accepts invoice_ref + tax_lines without external_refund.
       if (!hold && built.ok && isStandalone && !standaloneRefundEnabled(env)) hold = HELD_NOT_DEPLOYED
       // A refund held while it was standalone stays as it is once a cancellation or return credit exists (it is no longer standalone, so it is not released as one).

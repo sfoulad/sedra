@@ -108,9 +108,11 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string,
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
-  if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
+  if (!lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
+  // The cap comes before the tax-data check: an order without VAT is capped at its invoice total too.
   if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
+  if (!hasTaxData) return { ok: true, tax_lines: [] }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))

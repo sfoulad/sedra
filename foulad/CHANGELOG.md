@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (refund events never pass the invoice)
+
+- Core: a refund that pays a return's or cancellation's credit note now counts against the same invoice-level cap as a standalone refund. All ledger-bound `payment.refunded` events of an order stay within its invoice total; one beyond it is a dead letter (`invalid_amount`) for a person, and a replay no longer turns it into a pending event. Orders without VAT are capped too. No wire change, no flag change; money refunds in Core are unchanged.
+
 ## Unreleased (staff-assisted bookings: interim rules, option A, owner decision 2026-12-04)
 
 - Core: staff-assisted bookings are not a workaround for the prohibition of online guest checkout. `bookings.hold` from an API credential, AI connection or device accepts `customer_id` of a customer already linked to the business only (`contact` and `guest`: 403 `staff_only`; missing or unlinked: 409 `customer_identification_required`). Signed-in staff may send `contact` (or the deprecated `guest`, which the shipped Sedra app sends and which keeps working; a phone or an email is required): a verified contact of a customer already linked to the business links the booking, anything else records it as `staff_recorded` with the typed contact and an identical response. No customer and no business-customer link is created.

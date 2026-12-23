@@ -184,6 +184,7 @@ INSIDE the per-order credit lock at dry run and again at execute:
   (`meta.superseded_by`) that names no existing replacement does not count: the item stays `correction_required` and the next correction takes it over (`correction.recovered_claim`). A replacement
   whose claim was lost gets the claim restored, and a different date is refused (`already_superseded`). Only a dead letter with `meta.erp_code = period_closed` qualifies (an applied row is
   `not_period_blocked`). `retry_failed` requeues in one guarded statement, so it never requeues an original that has, or has just received, a correction.
+- **Integrity check (read-only).** `supersedeIntegrity` (`erp/supersede-integrity.ts`) lists supersessions that are not whole: `claim_without_replacement`, `replacement_without_claim`, `link_missing` (the unique `supersedes` column is empty) and `audit_missing`. The ERP sweep logs the counts; it changes nothing. The next correction of the same original restores a lost claim or link and never makes a second replacement.
 - **Audit.** Two audit rows (`accounting.supersede_blocked`): `role: original` with `superseded_by`, and `role: replacement` with `supersedes`, each with actor, reason, old and new date and the amount; no payload and no secret. They are part of the
   correction's transaction. The replacement row's `meta` holds `supersedes`, `corrects_event_id` and `correction` (kind, dates, amount, remaining before, reason, by, at); the original's `meta` gains `superseded_by`, `superseded_at`, `superseded_by_actor`, `supersede_reason`; its payload is byte-identical.
 
@@ -234,7 +235,7 @@ float decides a figure (`erp/refund-basis.ts`, pure; `erp/refund-ledger.ts`, dat
   released automatically: not in `RELEASABLE_HOLDS`, not in the release catalogue) and the detail in `meta.hold_detail`: `held_refund_basis_unrecorded` (no
   posted invoice row with a body, or no exact totals; a refund whose invoice row does not exist yet is skipped and the sweep retries), `held_refund_basis_unresolved`
   (an inexact figure, a credit that is not a line of the invoice, an earlier refund that is itself held, a mixed or unplaceable treatment), `held_refund_exceeds_invoice`
-  (the refund is above what remains) and `invoice_amended` (the order's persisted lines are no longer the invoice). The ERP keeps `refund_exceeds_invoice` and the
+  (the refund is above what remains: reported by the exact split, refused as a dead letter `invalid_amount` by the emitter) and `invoice_amended` (the order's persisted lines are no longer the invoice). The ERP keeps `refund_exceeds_invoice` and the
   credit-note total rule as the backstop.
 - **Money side.** Before a refund is made (approved order refund, offline refund, external refund record and confirmation), the order's refunds across all of its
   payments plus this one may not exceed the posted invoice (`refund_exceeds_invoice`, 409), so a customer is never paid back what the ledger would refuse to
@@ -303,15 +304,14 @@ emits no inventory event.
 still invalid) is not merged or deployed. Until it is, the standalone path is closed by the fail-closed flag `SEDRA_ERP_STANDALONE_REFUND` (default
 OFF): a standalone refund is recorded in the outbox as `held` with reason `erp_not_deployed` (the event as built, inspectable, counted against the
 invoice cap, never delivered). Setting the flag after ERP deploys releases those rows in place under the same event id. Also held, never sent: a
-refund Core cannot split exactly over the original invoice (`invoice_amended`, `held_refund_basis_unrecorded`, `held_refund_basis_unresolved`,
-`held_refund_exceeds_invoice`; `invoice_unverified` is now `held_refund_basis_unrecorded`). The cap is cumulative over every
+refund Core cannot split exactly over the original invoice (`invoice_amended`, `held_refund_basis_unrecorded`, `held_refund_basis_unresolved`; `invoice_unverified` is now `held_refund_basis_unrecorded`). The cap is cumulative over every
 refund of the order that carried `tax_lines`, earlier returns and a cancellation, and one refund id is one event id (`ref_<refund id>:refunded`), so a second credit note for the same
 refund cannot be created. Refunds recorded outside Sedra (all three fields) are not affected.
 
-A PLAIN refund (it pays the credit note of a return, a cancellation or an amount-aware cancellation, so it has no `invoice_ref` and no `tax_lines`) keeps
-its five fields while the money paid back on the order, in creation order (`created_at`, then id) and across every payment, stays within the original
-invoice (`plainRefundExceedsInvoice`). The refund that would take the total above the invoice is held with `held_refund_exceeds_invoice`, exactly as a standalone
-refund above what remains is: never sent, never dead-lettered, never released automatically. What counts against a refund is every other refund of the order created before it and every refund that already has a live outbox row; a refund held for exceeding the invoice credits nothing and counts for nobody.
+A refund ABOVE what the posted invoice allows is refused, whatever its shape (standalone, plain or recorded outside Sedra): it is a stable dead letter
+(`failed_permanent`, `invalid_amount`), never sent, never a second credit note, and a replay adds no row and rewrites none (#442; owner directive h(1)).
+Core's exact split reports it as `held_refund_exceeds_invoice` internally; the emitter turns that into this refusal. What the refund basis adds is held,
+not refused: a refund Core cannot place exactly (see the holds above).
 
 ### payment.reversed (additive, same gates as `payment.refunded`)
 

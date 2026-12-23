@@ -194,7 +194,7 @@ medusaIntegrationTestRunner({
       const refundOut = async (id: string) => (await (c().resolve(ERP_MODULE) as any).listErpOutboxEvents({ event_id: `ref_${id}:refunded` }, { take: 2 }))[0]
       const filsOf = (v: string) => Math.round(Number(v) * 1000)
 
-      it("flag on, half-fil invoice: the refunds of the ORIGINAL invoice (recorded lines + the ERP VAT model) add up to its net, VAT and gross; one fil more is HELD, never sent or adjusted", async () => {
+      it("flag on, half-fil invoice: the refunds of the ORIGINAL invoice (recorded lines + the ERP VAT model) add up to its net, VAT and gross; one fil more is REFUSED (dead letter), never sent or adjusted", async () => {
         await ensureReady(t.A.tenant.id)
         const order = await standardZeroOrder()
         await emitOrderInvoiced(c(), order.id, "req_basis_1", ON)
@@ -218,23 +218,23 @@ medusaIntegrationTestRunner({
         }
         expect(taken.reduce((sum, l) => sum + filsOf(l.taxable_amount), 0)).toBe(3505)
         expect(taken.reduce((sum, l) => sum + filsOf(l.tax_amount), 0)).toBe(101)
-        // The invoice is used up: one fil more is held for a person (no event body, reason and detail recorded), never delivered, never released by a rerun.
+        // The invoice is used up: one fil more is REFUSED (#442 and owner directive h(1), changed from #408's hold): a stable dead letter (invalid_amount), never delivered, never adjusted, never rebuilt by a rerun.
         await refundRow(`refu_basis_${order.id.slice(-6)}_x`, pay, 0.001)
         expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")).toHaveLength(1)
         const held = await refundOut(`refu_basis_${order.id.slice(-6)}_x`)
-        expect(held).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice", type: "payment.refunded" })
+        expect(held).toMatchObject({ status: "failed_permanent", type: "payment.refunded" })
+        expect(String(held.last_error_reason)).toMatch(/invalid_amount/)
         expect(held.payload.tax_lines).toBeUndefined()
-        expect(held.meta.hold_detail).toMatch(/above what remains/)
         expect(isReleasableHold(held)).toBe(false)
         expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")).toHaveLength(0)
-        expect((await refundOut(`refu_basis_${order.id.slice(-6)}_x`)).status).toBe("held")
+        expect((await refundOut(`refu_basis_${order.id.slice(-6)}_x`)).status).toBe("failed_permanent")
         const sent: string[] = []
         const send: Sender = async (_c, _b, req) => { sent.push(String(req.event.event_id)); return { kind: "applied", document: "D", status: 200, duplicate: false } as any }
         await deliverDue(c(), { env: STANDALONE, config: { url: "http://erp-gateway.invalid", keyId: "k", secret: "not-a-real-secret", timeoutMs: 2000 }, send })
         expect(sent).not.toContain(`ref_refu_basis_${order.id.slice(-6)}_x:refunded`)
-        // The held refund is itself an earlier credit nobody split: a later refund of the order is held too (a person decides the first one).
+        // The refused refund (dead letter, #442) credits nothing and is not a prior credit: it blocks no later refund (changed from #408, where the held refund was an unsplit prior).
         const ctx = await refundContextOf(c(), t.A.tenant.id, order.id, "ref_none:refunded")
-        expect(ctx.priorUnsplit).toBe(true)
+        expect(ctx.priorUnsplit).toBe(false)
         expect(ctx.priors.length).toBeGreaterThan(0)
       })
 
@@ -274,7 +274,7 @@ medusaIntegrationTestRunner({
         expect(await refundOut(`refu_amend_${order2.id.slice(-6)}`)).toMatchObject({ status: "held", last_error_reason: "invoice_amended" })
       })
 
-      it("an invoice with no tax data: two refunds are built with an explicit empty tax_lines, the one above what remains is held", async () => {
+      it("an invoice with no tax data: two refunds are built with an explicit empty tax_lines, the one above what remains is refused", async () => {
         await ensureReady(t.A.tenant.id)
         const order = await orderOf([{ title: "Untaxed item", quantity: 1, unit_price: 10 }], [])
         await emitOrderInvoiced(c(), order.id, "req_untaxed", OFF)
@@ -283,7 +283,8 @@ medusaIntegrationTestRunner({
         for (const [i, amount] of [4, 6, 0.001].entries()) await refundRow(`refu_unt_${sfx}_${i}`, pay, amount)
         await emitPaymentRefunded(c(), pay, null, STANDALONE_OFF)
         for (const i of [0, 1]) { const r = await refundOut(`refu_unt_${sfx}_${i}`); expect(r.status).toBe("pending"); expect(r.payload.tax_lines).toEqual([]) }
-        expect(await refundOut(`refu_unt_${sfx}_2`)).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
+        expect(await refundOut(`refu_unt_${sfx}_2`)).toMatchObject({ status: "failed_permanent" })   // #442 / owner directive h(1): refused, was held in #408
+        expect(String((await refundOut(`refu_unt_${sfx}_2`)).last_error_reason)).toMatch(/invalid_amount/)
       })
 
       it("money side: a refund can never take the order's refunds above the invoice the ledger holds (reason refund_exceeds_invoice); nothing changes when ERP sync is off or no invoice is posted", async () => {
