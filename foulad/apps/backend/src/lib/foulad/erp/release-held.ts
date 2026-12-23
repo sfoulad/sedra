@@ -114,11 +114,15 @@ function effectiveAllowlist(input: ReleaseHeldInput, env: NodeJS.ProcessEnv): Re
   return out
 }
 
+const BOOKING_HOLD_REASON = "erp_booking_unconfirmed"
+
 /** Row-level rules that need no other row. Returns the blocking detail, or null. */
 function rowRefusal(row: any, allow: ReleaseAllowlist, env: NodeJS.ProcessEnv): { detail: string; kind: "allowlist" | "releasable" } | null {
   if (!isHoldRow(row)) return { detail: "not_held", kind: "allowlist" }
   const reason = holdReasonOf(row)
   if (!reason) return { detail: "no_hold_reason", kind: "allowlist" }
+  // Booking holds are never released until the booking mapping has its own enable flag, even if a future catalogue lists the reason.
+  if (reason === BOOKING_HOLD_REASON) return { detail: "booking_release_not_enabled", kind: "releasable" }
   if (!allow[reason]) return { detail: "reason_not_allowlisted", kind: "allowlist" }
   if (!allow[reason].includes(row.type)) return { detail: "type_not_allowlisted", kind: "allowlist" }
   if (row.meta?.releasable === false) return { detail: "not_releasable", kind: "releasable" }

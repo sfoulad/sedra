@@ -2,7 +2,6 @@
 // approved execution) against in-memory fakes: nothing calls the ERP, a database or any provider, and no flag is changed.
 jest.mock("../scope", () => ({ TenantScope: { stockLocationIds: async () => ["sloc_1"] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../rate-limit", () => ({ rateLimit: () => ({ allowed: true, remaining: 99 }) }))   // the tests make many calls as one actor
-import "./support/synthetic-hold"
 import fs from "node:fs"
 import path from "node:path"
 import { Modules } from "@medusajs/framework/utils"
@@ -16,16 +15,16 @@ import { fakeApprovalPg } from "./fake-approval-pg"
 import { NO_PLANS } from "./plan-fakes"
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "erp-contract-events.json"), "utf8"))
-const HOLD = "erp_synthetic_hold"
-const inv = { ...fx["order.invoiced"], event_id: "inv_bkg_syn_1:invoiced", order_id: "bkg_syn_1" }
-const cap = { ...fx["payment.captured"], event_id: "pay_rec_syn_1:captured", order_id: "bkg_syn_1" }
+const HOLD = "erp_not_deployed"   // standalone refund holds (#386): the releasable family besides inventory
+const inv = { ...fx["payment.refunded"], event_id: "ref_syn_1:refunded" }
+const cap = { ...fx["payment.refunded"], event_id: "ref_syn_2:refunded" }
 
 function world(tenantId = "ten_a") {
   const approvals: any[] = []
   const rows: any[] = [
-    { id: "erpo_1", deleted_at: null, tenant_id: tenantId, event_id: cap.event_id, type: cap.type, payload: cap, status: "held", last_error_reason: HOLD, depends_on: [inv.event_id], meta: { booking_lifecycle: {} }, created_at: new Date(2026, 11, 1, 0, 2) },
-    { id: "erpo_2", deleted_at: null, tenant_id: tenantId, event_id: inv.event_id, type: inv.type, payload: inv, status: "held", last_error_reason: HOLD, depends_on: [], meta: { booking_lifecycle: {} }, created_at: new Date(2026, 11, 1, 0, 1) },
-    { id: "erpo_3", deleted_at: null, tenant_id: "ten_b", event_id: "pay_rec_syn_9:captured", type: cap.type, payload: { ...cap, event_id: "pay_rec_syn_9:captured" }, status: "held", last_error_reason: HOLD, depends_on: [], meta: { booking_lifecycle: {} }, created_at: new Date(2026, 11, 1, 0, 3) },
+    { id: "erpo_1", deleted_at: null, tenant_id: tenantId, event_id: cap.event_id, type: cap.type, payload: cap, status: "held", last_error_reason: HOLD, depends_on: [inv.event_id], meta: { held_reason: HOLD }, created_at: new Date(2026, 11, 1, 0, 2) },
+    { id: "erpo_2", deleted_at: null, tenant_id: tenantId, event_id: inv.event_id, type: inv.type, payload: inv, status: "held", last_error_reason: HOLD, depends_on: [], meta: { held_reason: HOLD }, created_at: new Date(2026, 11, 1, 0, 1) },
+    { id: "erpo_3", deleted_at: null, tenant_id: "ten_b", event_id: "ref_syn_9:refunded", type: cap.type, payload: { ...cap, event_id: "ref_syn_9:refunded" }, status: "held", last_error_reason: HOLD, depends_on: [], meta: { held_reason: HOLD }, created_at: new Date(2026, 11, 1, 0, 3) },
   ]
   const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
   const gov = {
@@ -71,7 +70,7 @@ const platform: Actor = { type: "user", id: "user_platform", scopes: "*", platfo
 const owner: Actor = { type: "user", id: "user_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
 const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["platform:write"], platformAdmin: true, memberships: { ten_a: "owner" } }
 let n = 0
-const ALLOW = "erp_synthetic_hold:order.invoiced|payment.captured"
+const ALLOW = "erp_not_deployed:payment.refunded"
 const propose = (c: any, actor: Actor, channel: any = "rest", tenant: string = "ten_a", input: any = { reasons: [HOLD] }, dry = false) =>
   invoke(c, actor, { capability: "accounting.release_held", tenant, input, dry_run: dry, idempotency_key: `rel-key-${++n}` }, { channel })
 /** Step 1 (dry run) then the request bound to what it returned: what a person approves. */
@@ -82,10 +81,10 @@ const previewThenPropose = async (c: any, actor: Actor = platform) => {
 }
 
 describe("accounting.release_held through the real pipeline (synthetic)", () => {
-  const keep = { sync: process.env.SEDRA_DISABLE_ERP_SYNC, allow: process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST }
-  beforeEach(() => { process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = ALLOW })
+  const keep = { sync: process.env.SEDRA_DISABLE_ERP_SYNC, allow: process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST, refund: process.env.SEDRA_ERP_STANDALONE_REFUND }
+  beforeEach(() => { process.env.SEDRA_ERP_RELEASE_HELD_ALLOWLIST = ALLOW; process.env.SEDRA_ERP_STANDALONE_REFUND = "1" })
   afterEach(() => {
-    for (const [k, v] of [["SEDRA_DISABLE_ERP_SYNC", keep.sync], ["SEDRA_ERP_RELEASE_HELD_ALLOWLIST", keep.allow]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    for (const [k, v] of [["SEDRA_DISABLE_ERP_SYNC", keep.sync], ["SEDRA_ERP_RELEASE_HELD_ALLOWLIST", keep.allow], ["SEDRA_ERP_STANDALONE_REFUND", keep.refund]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   })
 
   it("is registered platform-only, tenant-scoped, sensitive, behind erp_sync", () => {
@@ -131,10 +130,10 @@ describe("accounting.release_held through the real pipeline (synthetic)", () => 
   it("rows that became held after the preview are not released by the approval; a changed set refuses the approved run", async () => {
     const w = world()
     const { p } = await previewThenPropose(w.c)
-    w.rows.push({ id: "erpo_late", deleted_at: null, tenant_id: "ten_a", event_id: "pay_rec_syn_5:captured", type: cap.type, payload: { ...cap, event_id: "pay_rec_syn_5:captured" }, status: "held", last_error_reason: HOLD, depends_on: [], meta: { booking_lifecycle: {} }, created_at: new Date(2026, 11, 3) })
+    w.rows.push({ id: "erpo_late", deleted_at: null, tenant_id: "ten_a", event_id: "ref_syn_5:refunded", type: cap.type, payload: { ...cap, event_id: "ref_syn_5:refunded" }, status: "held", last_error_reason: HOLD, depends_on: [], meta: { held_reason: HOLD }, created_at: new Date(2026, 11, 3) })
     const d: any = await decideApproval(w.c, owner, p.approval_id!, "approve")
     expect(d.result.data.event_ids).toEqual([inv.event_id, cap.event_id])
-    expect(w.rows.find((r) => r.event_id === "pay_rec_syn_5:captured")!.status).toBe("held")
+    expect(w.rows.find((r) => r.event_id === "ref_syn_5:refunded")!.status).toBe("held")
     // Second approval, then one of its rows changes before it runs: refused, nothing moves.
     const w2 = world()
     const { p: p2 } = await previewThenPropose(w2.c)
