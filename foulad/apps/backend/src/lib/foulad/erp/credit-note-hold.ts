@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { withOrderCreditLock } from "../order-credit-lock"
-import { REFUND_LOCK_WAIT_MS, isLockTimeout, refundInProgress } from "../refund-lock"
+import { REFUND_LOCK_WAIT_MS, isDeadlock, isLockTimeout, refundInProgress } from "../refund-lock"
 
 /**
  * Recoverable hold for ERP's 422 `credit_note_open` (owner directive 2026-12-22, item 1).
@@ -42,10 +42,16 @@ export type CreditNoteAssessment = {
 
 const orderIdOf = (row: any): string | null => (typeof row?.payload?.order_id === "string" && row.payload.order_id ? row.payload.order_id : null)
 
+/** One deadline per release transaction for ALL related-row waits (set when the first one starts), whatever the number of orders. */
+const shareDeadline = new WeakMap<object, number>()
+
 /**
  * The refunds of the same tenant and order (payment.refunded rows with an ERP event; skipped rows are not ledger facts). Read-only.
- * With `trx` the rows are read on that transaction and locked FOR SHARE until it ends: a writer that does not take the order credit lock
- * (the reconciliation requeue, the delivery worker, a retry) cannot change a refund's status between a decision made from it and the commit.
+ * With `trx` (the release) EVERY payment.refunded row of the order is first locked FOR SHARE until the transaction ends, in id order (the order the
+ * multi-row updaters of the outbox use), without a row limit (the preview and the sweep read all rows too, so the three judge the same set); then the rows are read on the same transaction. A writer that does not take the order
+ * credit lock (the reconciliation requeue, the delivery worker, a retry) cannot change a refund's status between a decision made from it and the commit.
+ * The wait for a writer that holds one of these rows is bounded by ONE deadline for the whole release (REFUND_LOCK_WAIT_MS from the first wait, all orders
+ * together, on top of the order lock wait of the same length): a timeout or a deadlock is the retryable `refund_in_progress`, nothing was written.
  */
 async function relatedRefunds(c: any, row: any, trx?: any): Promise<any[]> {
   const orderId = orderIdOf(row)
@@ -53,16 +59,20 @@ async function relatedRefunds(c: any, row: any, trx?: any): Promise<any[]> {
   const read = () => (trx ?? pg(c)).raw(
     `select event_id, status from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status <> 'skipped'
-      order by created_at asc, id asc limit 200${trx ? " for share" : ""}`, [row.tenant_id, orderId])
+      order by created_at asc, id asc`, [row.tenant_id, orderId])
   if (!trx) return (await read()).rows
-  // On the release transaction the share locks wait for a writer that holds a row, bounded like the order lock (lock_timeout for this statement only);
-  // a timeout or a deadlock with such a writer is the retryable `refund_in_progress` and nothing was written.
+  const deadline = shareDeadline.get(trx) ?? Date.now() + REFUND_LOCK_WAIT_MS
+  shareDeadline.set(trx, deadline)
+  const left = deadline - Date.now()
+  if (left <= 0) throw refundInProgress()
   const prev = (await trx.raw("select current_setting('lock_timeout') as v")).rows?.[0]?.v ?? "0"
-  await trx.raw("select set_config('lock_timeout', ?, true)", [`${REFUND_LOCK_WAIT_MS}ms`])
+  await trx.raw("select set_config('lock_timeout', ?, true)", [`${Math.max(1, left)}ms`])
   try {
+    await trx.raw(
+      `select id from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? order by id for share`, [row.tenant_id, orderId])
     return (await read()).rows
   } catch (e: any) {
-    if (isLockTimeout(e) || e?.code === "40P01") throw refundInProgress()
+    if (isLockTimeout(e) || isDeadlock(e)) throw refundInProgress()
     throw e
   } finally {
     try { await trx.raw("select set_config('lock_timeout', ?, true)", [String(prev)]) } catch { /* aborted transaction */ }
@@ -74,7 +84,9 @@ async function relatedRefunds(c: any, row: any, trx?: any): Promise<any[]> {
  * tenant and order is pending, sent, held or dead-lettered, and one was applied after the hold opened (the predicate of assessCreditNoteHold). The re-check
  * before the writes and the FOR SHARE locks cover writers that move an existing refund; a refund INSERTED by a writer that holds no lock after that re-check
  * cannot be waited for, and this predicate, evaluated by the writing statement itself, voids the release (zero rows -> `release_set_changed`, all or none).
- * A refund committed after the UPDATE's snapshot is newer than the decision and serialises after it.
+ * Known limit: a refund inserted by a writer that holds no order credit lock and commits after the UPDATE's snapshot but before the release commits is not
+ * seen (it commits BEFORE the release; FOR SHARE cannot block an INSERT). No production inserter does this (all take the order lock); the consequence is
+ * bounded: ERP answers credit_note_open again and the cancellation is held again for a new approval.
  */
 export function creditNoteReleaseGuard(row: any): { sql: string; params: unknown[] } {
   const orderId = orderIdOf(row)
