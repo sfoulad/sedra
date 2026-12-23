@@ -1,5 +1,6 @@
 import { buildInvoicedEvent, erpContractViolation, ORDER_FIELDS } from "../erp/events"
-import { refundTaxLines } from "../erp/external-refund-event"
+import { invoiceBasis, refundSplit } from "../erp/refund-basis"
+import { basisInputOf } from "./erp-mixed-tax-helpers"
 import { LINE_TAX_CLASS_ENV, LINE_TAX_ORDER_FIELDS_EXTRA, lineTaxClassEnabled, lineTaxTreatment, lineTaxViolation } from "../erp/line-tax-treatment"
 
 const DEL = "SEDRA-DELIVERY"
@@ -13,6 +14,12 @@ const ship = (net: number, tax: number, tax_lines?: any[]) => ({ amount: net, su
 const order = (items: any[], shipping: any[] = []) => ({ id: "order_01TAX", currency_code: "bhd", created_at: "2026-12-20T09:00:00Z", customer_id: "cus_1", customer: { first_name: "A", last_name: "B" }, total: 0, items, shipping_methods: shipping })
 const build = (o: any, lineTaxClass = true) => buildInvoicedEvent(o, { vatRegistered: true, lineTaxClass }) as any
 const fils = (v: string | number) => Math.round(Number(v) * 1000)
+/** The split of a refund of `amount` over the ORIGINAL invoice (recorded by the real invoice builder, flag on), as the emitter does. */
+const refundTaxLines = (o: any, amount: string, _deliverySku?: string) => {
+  const input = basisInputOf(o, { lineTaxClass: true })!
+  const b = invoiceBasis(input.invoice, input.live)
+  return b.ok ? refundSplit(b, input.credits, fils(amount)) : b
+}
 
 // The six invoices of the brief.
 const standardOnly = () => order([item("i1", "A-STD", 2, 10, 1, std), item("i2", "B-STD", 1, 5, 0.5, std)], [ship(1, 0.1, std)])
@@ -214,8 +221,10 @@ describe.each(Object.keys(ALL))("refunds of the %s invoice", (name) => {
     for (const l of r.tax_lines) {
       expect(l.rate).toBe(rates.get(l.sku))
       expect(fils(l.taxable_amount)).toBe(netBySku(inv).get(l.sku))
-      expect(fils(l.tax_amount)).toBe(tax.get(l.sku))
+      expect(Math.abs(fils(l.tax_amount) - tax.get(l.sku)!)).toBeLessThanOrEqual(1)   // the VAT is the invoice's (ERP model) placed on the standard lines; Medusa's own per-line figure may differ by a rounding fil
+      if (l.rate === "0.00") expect(l.tax_amount).toBe("0.000")
     }
+    expect(r.tax_lines.reduce((t: number, l: any) => t + fils(l.tax_amount), 0)).toBe([...tax.values()].reduce((t, v) => t + v, 0))
     expect(r.tax_lines.length).toBe(3)
   })
 
@@ -237,7 +246,7 @@ describe.each(Object.keys(ALL))("refunds of the %s invoice", (name) => {
 
   // An order without any tax data returns the explicit empty list before the total is checked (existing behaviour, unchanged).
   ;(taxed ? it : it.skip)("refuses a refund above the invoice", () => {
-    expect((refundTaxLines(o(), ((invoiceTotal() + 1) / 1000).toFixed(3), DEL) as any).ok).toBe(false)
+    expect(refundTaxLines(o(), ((invoiceTotal() + 1) / 1000).toFixed(3), DEL)).toMatchObject({ ok: false, reason: "held_refund_exceeds_invoice" })
   })
 })
 

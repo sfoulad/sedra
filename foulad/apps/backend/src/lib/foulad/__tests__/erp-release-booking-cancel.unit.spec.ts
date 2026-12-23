@@ -9,6 +9,7 @@
 // database/query layer (the real PostgreSQL run is integration-tests/http/erp-release-revalidate.spec.ts and erp-cancel-held-release.spec.ts).
 // Skipped rows (pre_ledger, reconciliation_required, closed_period, the old #389 stub shape) are never releasable here.
 import { ERP_MODULE } from "../../../modules/erp"
+import { basisInputOf } from "./erp-mixed-tax-helpers"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
@@ -124,7 +125,7 @@ async function seedCredits(m: any, c: any) {
   const inv = m.events.buildInvoicedEvent(o, { timeZone: "Asia/Bahrain", vatRegistered: true })
   expect(inv.ok).toBe(true)
   await m.outbox.enqueueErpEvent(c, { tenantId: TEN, type: "order.invoiced", eventId: INVOICE_ID, sourceId: ORDER_ID, event: inv.event, actor: { type: "system", id: null, correlation_id: null } })
-  const ref = m.events.buildRefundedEvent({ id: "refund_syn_1", amount: "4.400", created_at: "2026-12-01T09:00:00.000Z" }, ORDER_ID, "bhd", { timeZone: "Asia/Bahrain", standalone: { order: o, priorRefunded: "0.000" } })
+  const ref = m.events.buildRefundedEvent({ id: "refund_syn_1", amount: "4.400", created_at: "2026-12-01T09:00:00.000Z" }, ORDER_ID, "bhd", { timeZone: "Asia/Bahrain", standalone: { basis: basisInputOf(o)! } })  // #408: the refund basis is the recorded invoice (the API took the live order before)
   expect(ref.ok).toBe(true)
   await m.outbox.enqueueErpEvent(c, { tenantId: TEN, type: "payment.refunded", eventId: ref.event.event_id, sourceId: "refund_syn_1", event: ref.event, dependsOn: [INVOICE_ID], actor: { type: "system", id: null, correlation_id: null } })
 }

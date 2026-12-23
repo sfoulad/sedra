@@ -11,7 +11,7 @@
  *
  * The catalogue below is the ceiling. It lists only holds whose row carries the exact ERP event in `payload` (nothing here ever
  * writes a payload). Not listed, hence never releasable: wire_unconfirmed, erp_no_event_for_movement (no ERP event exists),
- * invoice_amended, invoice_unverified,
+ * invoice_amended, invoice_unverified (now held_refund_basis_unrecorded), the refund-basis holds (held_refund_basis_unrecorded, held_refund_basis_unresolved, held_refund_exceeds_invoice),
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
 import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"

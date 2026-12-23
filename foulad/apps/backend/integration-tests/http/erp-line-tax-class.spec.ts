@@ -10,7 +10,11 @@ import { classifyResponse, ERP_TAX_TREATMENT_PERMANENT_CODES } from "../../src/l
 import { emitOrderInvoiced } from "../../src/lib/foulad/erp/emit"
 import { LINE_TAX_CLASS_ENV } from "../../src/lib/foulad/erp/line-tax-treatment"
 import { erpContractViolation, ORDER_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, DELIVERY_SKU } from "../../src/lib/foulad/erp/events"
-import { refundTaxLines } from "../../src/lib/foulad/erp/external-refund-event"
+import { emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { assertRefundWithinInvoice, recordedInvoiceOf, refundContextOf } from "../../src/lib/foulad/erp/refund-ledger"
+import { invoiceBasis, refundSplit, REFUND_HOLD_REASONS } from "../../src/lib/foulad/erp/refund-basis"
+import { isReleasableHold } from "../../src/lib/foulad/erp/outbox"
+import { Modules } from "@medusajs/framework/utils"
 
 jest.setTimeout(240 * 1000)
 
@@ -71,20 +75,15 @@ medusaIntegrationTestRunner({
         const invoicedRate = new Map<string, string>(lines.map((l: any) => [l.sku, l.rate ?? "0.00"]))
         expect(erpContractViolation(stored.payload)).toBeNull()
 
-        // Refund of the same persisted order: rates equal the invoiced rates and taxable + tax equals the refund exactly.
-        const query = c().resolve(ContainerRegistrationKeys.QUERY) as any
-        const { data: [full] } = await query.graph({ entity: "order", fields: [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA], filters: { id: order.id } })
-        const fils = (v: string) => Math.round(Number(v) * 1000)
-        // Invoice: net 8 + 5 + 3 + 2 + 1 = 19.000, VAT 0.800 + 0.100: total 19.900.
-        for (const amount of ["3.333", "10.000", "19.900"]) {
-          const split = refundTaxLines(full, amount, DELIVERY_SKU) as any
-          expect(split.ok).toBe(true)
-          expect(split.tax_lines.reduce((s: number, l: any) => s + fils(l.taxable_amount) + fils(l.tax_amount), 0)).toBe(fils(amount))
-          expect(split.tax_lines).toHaveLength(5)
-          for (const l of split.tax_lines) expect(l.rate).toBe(invoicedRate.get(l.sku))
-          if (amount === "19.900") for (const l of split.tax_lines) expect(l.tax_amount).toBe(invoicedRate.get(l.sku) === "10.00" ? (l.sku === DELIVERY_SKU ? "0.100" : "0.800") : "0.000")
-        }
+        // The invoice states a class on four lines and none on the untaxed one: the ERP then takes that line's class from the item master, which Core does not know, so the
+        // VAT of the invoice is not known to Core and a refund of it is HELD (never guessed, never sent): a person decides.
+        const recorded = await recordedInvoiceOf(c(), t.A.tenant.id, `ord_${order.id}:invoiced`)
+        expect(recorded.seen).toBe(true)
+        expect(invoiceBasis(recorded.invoice)).toMatchObject({ ok: false, reason: "held_refund_basis_unresolved" })
+        expect(invoicedRate.get(lines[0].sku)).toBe("0.00")
       })
+
+      const standardZeroOrder = () => orderOf([{ title: "Half fil item", quantity: 1, unit_price: 1.005, tax_lines: std }, { title: "Zero item", quantity: 1, unit_price: 2.5, tax_lines: zero }], [])
 
 
       const orderOf = async (items: any[], shipping: any[]) => {
@@ -170,6 +169,143 @@ medusaIntegrationTestRunner({
           await deliverDue(c(), { env: ON, config: { url: "http://erp-gateway.invalid", keyId: "k", secret: "not-a-real-secret", timeoutMs: 2000 }, send, now: new Date(Date.now() + 7 * 864e5) })
           expect(calls).toBe(1)
         }
+      })
+
+      // ------------------------------------------------------------------------------------------------ refund basis (owner decision 2026-12-22)
+      const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+      let nPay = 0
+      /** A captured payment of `amount` linked to the order through the real payment tables. */
+      const payment = async (orderId: string, amount: number) => {
+        const id = `pay_basis_${++nPay}_${orderId.slice(-6)}`
+        const paymentSvc: any = c().resolve(Modules.PAYMENT)
+        const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+        const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount }])
+        await link.create({ [Modules.ORDER]: { order_id: orderId }, [Modules.PAYMENT]: { payment_collection_id: pc.id } })
+        const raw = JSON.stringify({ value: String(amount), precision: 20 })
+        await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at) values (?, 'bhd', ?, ?::jsonb, 'pp_system_default', '{}', '{}', 'authorized', ?, now(), now())`, [`ps_${id}`, amount, raw, pc.id])
+        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values (?, ?, ?::jsonb, 'bhd', 'pp_system_default', '{}'::jsonb, ?, ?, now(), now(), now())`, [id, amount, raw, pc.id, `ps_${id}`])
+        await pg().raw(`insert into capture (id, amount, raw_amount, payment_id, created_by, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_x', now(), now())`, [`capt_${id}`, amount, raw, id])
+        return id
+      }
+      const refundRow = (id: string, paymentId: string, amount: number) =>
+        pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_x', 'succeeded', now(), now())`, [id, amount, JSON.stringify({ value: String(amount), precision: 20 }), paymentId])
+      const STANDALONE = { ...ON, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
+      const STANDALONE_OFF = { ...OFF, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv
+      const refundOut = async (id: string) => (await (c().resolve(ERP_MODULE) as any).listErpOutboxEvents({ event_id: `ref_${id}:refunded` }, { take: 2 }))[0]
+      const filsOf = (v: string) => Math.round(Number(v) * 1000)
+
+      it("flag on, half-fil invoice: the refunds of the ORIGINAL invoice (recorded lines + the ERP VAT model) add up to its net, VAT and gross; one fil more is HELD, never sent or adjusted", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await standardZeroOrder()
+        await emitOrderInvoiced(c(), order.id, "req_basis_1", ON)
+        const inv = await row(order.id)
+        expect(inv.status).toBe("pending")
+        // net 1.005 + 2.500 = 3.505; the ERP model rounds the VAT row once, half up: 0.1005 -> 0.101; gross 3.606 (the unproven assumption, B1)
+        const basis: any = invoiceBasis((await recordedInvoiceOf(c(), t.A.tenant.id, `ord_${order.id}:invoiced`)).invoice)
+        expect(basis).toMatchObject({ ok: true, net: 3505, tax: 101, gross: 3606, classed: true })
+        const pay = await payment(order.id, 3.606)
+        const taken: any[] = []
+        for (const [i, amount] of [1.0, 1.505, 1.101].entries()) {
+          await refundRow(`refu_basis_${order.id.slice(-6)}_${i}`, pay, amount)
+          const out = (await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")
+          expect(out).toHaveLength(1)
+          const stored = await refundOut(`refu_basis_${order.id.slice(-6)}_${i}`)
+          expect(stored.status).toBe("pending")
+          expect(erpContractViolation(stored.payload)).toBeNull()
+          expect(stored.payload.tax_lines.reduce((sum: number, l: any) => sum + filsOf(l.taxable_amount) + filsOf(l.tax_amount), 0)).toBe(filsOf(String(amount)))
+          for (const l of stored.payload.tax_lines) if (l.rate === "0.00") expect(l.tax_amount).toBe("0.000")   // never VAT on a line the invoice did not tax
+          taken.push(...stored.payload.tax_lines)
+        }
+        expect(taken.reduce((sum, l) => sum + filsOf(l.taxable_amount), 0)).toBe(3505)
+        expect(taken.reduce((sum, l) => sum + filsOf(l.tax_amount), 0)).toBe(101)
+        // The invoice is used up: one fil more is held for a person (no event body, reason and detail recorded), never delivered, never released by a rerun.
+        await refundRow(`refu_basis_${order.id.slice(-6)}_x`, pay, 0.001)
+        expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")).toHaveLength(1)
+        const held = await refundOut(`refu_basis_${order.id.slice(-6)}_x`)
+        expect(held).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice", type: "payment.refunded" })
+        expect(held.payload.tax_lines).toBeUndefined()
+        expect(held.meta.hold_detail).toMatch(/above what remains/)
+        expect(isReleasableHold(held)).toBe(false)
+        expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")).toHaveLength(0)
+        expect((await refundOut(`refu_basis_${order.id.slice(-6)}_x`)).status).toBe("held")
+        const sent: string[] = []
+        const send: Sender = async (_c, _b, req) => { sent.push(String(req.event.event_id)); return { kind: "applied", document: "D", status: 200, duplicate: false } as any }
+        await deliverDue(c(), { env: STANDALONE, config: { url: "http://erp-gateway.invalid", keyId: "k", secret: "not-a-real-secret", timeoutMs: 2000 }, send })
+        expect(sent).not.toContain(`ref_refu_basis_${order.id.slice(-6)}_x:refunded`)
+        // The held refund is itself an earlier credit nobody split: a later refund of the order is held too (a person decides the first one).
+        const ctx = await refundContextOf(c(), t.A.tenant.id, order.id, "ref_none:refunded")
+        expect(ctx.priorUnsplit).toBe(true)
+        expect(ctx.priors.length).toBeGreaterThan(0)
+      })
+
+      it("an invoice that is itself held (or not enqueued yet) has no basis: the refund waits (skipped) or is held, never split against the live order", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await orderOf([{ title: "Standard item", quantity: 1, unit_price: 4, tax_lines: std }], [{ name: "Standard", amount: 1, tax_lines: std }, { name: "Zero rated", amount: 2, tax_lines: zero }])
+        const pay = await payment(order.id, 7)
+        await refundRow(`refu_nobasis_${order.id.slice(-6)}`, pay, 1)
+        // no invoice row yet: nothing is created, the sweep retries
+        expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).map((x: any) => x.reason)).toEqual(["invoice_not_recorded_yet"])
+        await emitOrderInvoiced(c(), order.id, "req_basis_held", ON)   // held_mixed_delivery_tax: a stub, no lines
+        expect((await emitPaymentRefunded(c(), pay, null, STANDALONE)).filter((x: any) => x.status === "created")).toHaveLength(1)
+        expect(await refundOut(`refu_nobasis_${order.id.slice(-6)}`)).toMatchObject({ status: "held", last_error_reason: "held_refund_basis_unrecorded" })
+      })
+
+      it("flag off (no class recorded): the split uses the recorded totals and the persisted tax lines, reconciles to the invoice, and an order amended after invoicing is held (invoice_amended)", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await orderOf([{ title: "Standard item", quantity: 2, unit_price: 4, tax_lines: std }, { title: "Zero item", quantity: 1, unit_price: 5, tax_lines: zero }], [{ name: "Standard", amount: 1, tax_lines: std }])
+        await emitOrderInvoiced(c(), order.id, "req_basis_off", OFF)
+        const pay = await payment(order.id, 14.9)   // net 8 + 5 + 1, VAT 0.9
+        await refundRow(`refu_off_${order.id.slice(-6)}_1`, pay, 4.9)
+        await refundRow(`refu_off_${order.id.slice(-6)}_2`, pay, 10.0)
+        await emitPaymentRefunded(c(), pay, null, STANDALONE_OFF)
+        const a = await refundOut(`refu_off_${order.id.slice(-6)}_1`), b = await refundOut(`refu_off_${order.id.slice(-6)}_2`)
+        expect(a.status).toBe("pending"); expect(b.status).toBe("pending")
+        const all = [...a.payload.tax_lines, ...b.payload.tax_lines]
+        expect(all.reduce((sum: number, l: any) => sum + filsOf(l.taxable_amount), 0)).toBe(14000)
+        expect(all.reduce((sum: number, l: any) => sum + filsOf(l.tax_amount), 0)).toBe(900)
+        expect(all.every((l: any) => (l.rate === "10.00") === (l.sku !== all.find((x: any) => x.rate === "0.00")?.sku))).toBe(true)
+        // An order changed after it was invoiced no longer matches the recorded invoice.
+        const order2 = await orderOf([{ title: "Standard item", quantity: 1, unit_price: 4, tax_lines: std }], [])
+        await emitOrderInvoiced(c(), order2.id, "req_basis_amend", OFF)
+        const pay2 = await payment(order2.id, 4.4)
+        await pg().raw(`update order_line_item set unit_price = 5, raw_unit_price = '{"value":"5","precision":20}'::jsonb where id in (select item_id from order_item where order_id = ?)`, [order2.id])
+        await refundRow(`refu_amend_${order2.id.slice(-6)}`, pay2, 1)
+        await emitPaymentRefunded(c(), pay2, null, STANDALONE_OFF)
+        expect(await refundOut(`refu_amend_${order2.id.slice(-6)}`)).toMatchObject({ status: "held", last_error_reason: "invoice_amended" })
+      })
+
+      it("an invoice with no tax data: two refunds are built with an explicit empty tax_lines, the one above what remains is held", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await orderOf([{ title: "Untaxed item", quantity: 1, unit_price: 10 }], [])
+        await emitOrderInvoiced(c(), order.id, "req_untaxed", OFF)
+        const pay = await payment(order.id, 10)
+        const sfx = order.id.slice(-6)
+        for (const [i, amount] of [4, 6, 0.001].entries()) await refundRow(`refu_unt_${sfx}_${i}`, pay, amount)
+        await emitPaymentRefunded(c(), pay, null, STANDALONE_OFF)
+        for (const i of [0, 1]) { const r = await refundOut(`refu_unt_${sfx}_${i}`); expect(r.status).toBe("pending"); expect(r.payload.tax_lines).toEqual([]) }
+        expect(await refundOut(`refu_unt_${sfx}_2`)).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
+      })
+
+      it("money side: a refund can never take the order's refunds above the invoice the ledger holds (reason refund_exceeds_invoice); nothing changes when ERP sync is off or no invoice is posted", async () => {
+        await ensureReady(t.A.tenant.id)
+        const order = await standardZeroOrder()
+        await emitOrderInvoiced(c(), order.id, "req_basis_guard", ON)
+        const pay = await payment(order.id, 3.606)
+        await refundRow(`refu_guard_${order.id.slice(-6)}`, pay, 3.0)
+        await expect(assertRefundWithinInvoice(c(), t.A.tenant.id, order.id, 0.606, { env: ON })).resolves.toBeUndefined()
+        await expect(assertRefundWithinInvoice(c(), t.A.tenant.id, order.id, "0.607", { env: ON })).rejects.toMatchObject({ details: { reason: "refund_exceeds_invoice" } })
+        // The refund being replayed under its own key is not counted twice.
+        await pg().raw(`update refund set idempotency_key = 'k_replay' where id = ?`, [`refu_guard_${order.id.slice(-6)}`])
+        await expect(assertRefundWithinInvoice(c(), t.A.tenant.id, order.id, 3.606, { env: ON, replayKey: "k_replay" })).resolves.toBeUndefined()
+        // ERP sync off: not checked at all. No posted invoice: not checked.
+        await expect(assertRefundWithinInvoice(c(), t.A.tenant.id, order.id, 99, { env: { ...process.env, SEDRA_DISABLE_ERP_SYNC: "1" } as NodeJS.ProcessEnv })).resolves.toBeUndefined()
+        const bare = await standardZeroOrder()
+        await expect(assertRefundWithinInvoice(c(), t.A.tenant.id, bare.id, 99, { env: ON })).resolves.toBeUndefined()
+      })
+
+      it("every refund-basis hold reason is a held row that is never released by a rerun or by the allowlist", () => {
+        for (const r of REFUND_HOLD_REASONS) expect(isReleasableHold({ status: "held", last_error_reason: r })).toBe(false)
+        expect(refundSplit).toBeDefined()
       })
 
       it("flag off: no line carries tax_class or rate, whatever tax lines the order has", async () => {
