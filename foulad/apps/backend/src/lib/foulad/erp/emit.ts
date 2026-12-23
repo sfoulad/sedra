@@ -15,6 +15,7 @@ import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type EnqueueResult, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { withOrderCreditLock } from "../order-credit-lock"
+import { recordedInvoiceOf, withinRecordedInvoice } from "./credit-cap"
 
 /**
  * Emitters called by the subscribers right after the commerce event, and by the catch-up sweep (ADR 0021). The tenant is
@@ -232,7 +233,22 @@ export async function creditHeld(c: any, tenantId: string, order: any, thisRetur
   const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, order.id, excludeEventId)
   const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
   const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
-  return !creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn }).ok
+  const within = creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn })
+  // Also inside the RECORDED invoice (credit-cap.ts): the live order is not a stable basis (an amendment raises it, a received return lowers it).
+  return !within.ok || (thisReturn !== null && !(await fitsRecordedInvoice(c, tenantId, order.id, excludeEventId, { returnLines: thisReturn })))
+}
+
+/** Would this credit (a return's lines, or a cancellation's credit_amount) on top of every stored credit stay inside the invoice that was recorded? Called inside the order credit lock. */
+async function fitsRecordedInvoice(c: any, tenantId: string, orderId: string, excludeEventId: string, credit: { amount?: string; returnLines?: { sku: string; qty: number }[] }): Promise<boolean> {
+  const inv = await recordedInvoiceOf(c, tenantId, orderId)
+  if (!inv) return true
+  const { standalone, returns } = await priorCredits(c, tenantId, orderId, excludeEventId)
+  const priorAmounts = standalone.map((r: any) => (r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount))
+  // A stored FULL cancellation (no credit_amount) is a credit note for the whole invoice: nothing else may credit it afterwards. priorCredits does not list it.
+  const { rows: full } = await pg(c).raw(
+    `select 1 from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'order.cancelled' and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and not jsonb_exists(payload, 'credit_amount') and event_id <> ? limit 1`, [tenantId, orderId, excludeEventId])
+  if (full.length) priorAmounts.push(inv.total)
+  return withinRecordedInvoice(inv, { priorAmounts, priorReturns: returns, ...credit })
 }
 
 /** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */
@@ -280,6 +296,8 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
     const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
     if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult   // already fully credited: nothing left to credit
     const partial = correction.kind === "partial" ? correction : undefined
+    // The remainder is computed from the order as it stands; it must also fit what was recorded (an order amended after invoicing): nothing is sent then.
+    if (partial && !pre && !(await fitsRecordedInvoice(c, g.tenantId, order.id, cancelledEventId(order.id), { amount: partial.credit_amount }))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
     const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
     return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })
   })
@@ -292,13 +310,19 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return g
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [ret] } = await query.graph({ entity: "return", fields: ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"], filters: { id: returnId } })
-  if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
+  const returnFields = ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"]
+  const { data: [ret0] } = await query.graph({ entity: "return", fields: returnFields, filters: { id: returnId } })
+  if (!ret0 || ret0.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
-  const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
   // A return after standalone refunds that already credited the invoice must not credit it again: held here, never sent.
-  // The check and the write run under the order's credit lock (order-credit-lock.ts).
+  // The order, the return, the check and the write all run INSIDE the order's credit lock (order-credit-lock.ts): an order amendment (an order
+  // edit, an exchange) is committed under the same lock, so the event is built from the committed order the cap is judged against.
   return withOrderCreditLock(c, g.tenantId, order.id, async () => {
+    const lockedOrder = (await orderOf(c, orderId)) ?? order
+    const { data: [lockedReturn] } = await query.graph({ entity: "return", fields: returnFields, filters: { id: returnId } })
+    if (!lockedReturn || lockedReturn.order_id !== lockedOrder.id) return { status: "skipped", reason: "return_not_found" } as EnqueueResult
+    const built = buildReturnedEvent(lockedOrder, lockedReturn, { timeZone: g.tenant.timezone })
+    const ret = lockedReturn
     if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
     return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
   })

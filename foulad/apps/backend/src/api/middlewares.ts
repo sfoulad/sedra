@@ -25,6 +25,7 @@ import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
+import { ORDER_AMENDMENT_ROUTES, orderAmendmentCreditLock } from "../lib/foulad/order-amendment-lock"
 
 /**
  * Core Medusa Admin routes are NOT tenant-aware, so they are reserved for
@@ -271,6 +272,9 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    // Medusa Admin order mutations (order edits, exchanges, claims, returns, credit lines, payment capture/refund, cancel) run under the canonical
+    // order credit lock (order-amendment-lock.ts, docs/contracts/order-credit-lock.md): after the platform-admin check, before the route handler.
+    ...ORDER_AMENDMENT_ROUTES.map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderAmendmentCreditLock(r.target)] })) as any[],
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
