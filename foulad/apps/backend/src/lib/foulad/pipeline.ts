@@ -17,6 +17,7 @@ import { stableHash } from "./keys"
 import { policyGate } from "./business-policy-gate"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
+import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
 
 export type InvokeRequest = {
   capability: string
@@ -75,7 +76,7 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string } } = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
@@ -256,6 +257,11 @@ export async function invoke(
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
     const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    // A revision (approvals.revise) answers a proposal a person sent back: it must again be a proposal that waits for a person. If
+    // the revised input would not need approval (part-gated capability whose gate is now false), refuse instead of running it.
+    if (opts.mustPropose && !(cap.action === "sensitive" || asProposal || partGated)) {
+      return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
+    }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
@@ -264,7 +270,11 @@ export async function invoke(
         capability: cap.name,
         input: input as any,
         // Policy warnings are shown to the approver next to the preview (people and approved runs are warned, not refused).
-        preview: redactDeep(gate?.warnings.length ? { ...(preview ?? {}), policy_warnings: gate.warnings } : preview),
+        // A revision records its link in the same create, so the chain can never lose it between two writes.
+        preview: redactDeep((() => {
+          const p = gate?.warnings.length ? { ...(preview ?? {}), policy_warnings: gate.warnings } : preview
+          return opts.mustPropose ? { ...(p ?? {}), revision_of: opts.mustPropose.revisionOf, revision: opts.mustPropose.round } : p
+        })()),
         reason: req.reason ?? null,
         // Confined requesters stay confined when the approved action runs (see decideApproval).
         requested_by_type: actor.type === "user" && actor.qaSession ? "user.qa" : actor.type === "user" && actor.testConfined ? "user.test" : actor.type === "user" && actor.actingAs ? "user.act_as" : actor.type,
@@ -331,7 +341,7 @@ export async function decideApproval(
   container: Container,
   approverIn: Actor,
   approvalId: string,
-  decision: "approve" | "reject"
+  decision: "approve" | "reject" | "request_changes"
 , reason?: string) {
   // "Act as Business": an administrator acting in a business may propose, never decide: the business's own owners and managers decide.
   if (approverIn.actingAs) throw new FouladError("forbidden", "An act-as session cannot decide approvals", { reason: "act_as_cannot_decide" })
@@ -359,6 +369,23 @@ export async function decideApproval(
   }
   if (new Date(apr.expires_at).getTime() < Date.now()) return expiredConflict(container, apr, approver, decision, resolved)
   const decided = { decided_by: approver.id, decided_at: new Date() }
+  if (decision === "request_changes") {
+    // Third decision (docs/contracts/approvals-request-changes.md): the proposal is not executed and not refused; the proposing client
+    // is told what to change and revises it. Only AI or integration proposals can be sent back (a person's own request is theirs to redo).
+    const changes = typeof reason === "string" ? reason.trim().slice(0, REQUESTED_CHANGES_MAX) : ""
+    if (!changes) throw new FouladError("invalid_input", "Say what should change", { reason: "changes_required" })
+    if (apr.requested_by_type !== "api_client") throw new FouladError("conflict", "Changes can only be requested on a proposal made by an AI assistant or integration", { reason: "changes_not_applicable" })
+    // Same single conditional update as approve and reject: of simultaneous decisions exactly one wins.
+    if (!(await claimChangesRequested(container, apr.id, decided, changes))) {
+      const [latest] = await gov.listApprovalRequests({ id: apr.id }, { take: 1 })
+      if (latest?.status === "pending") return expiredConflict(container, latest, approver, decision, resolved)
+      await resolved()
+      return replayDecision(container, latest ?? apr, approver, decision)
+    }
+    await resolved()
+    await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision: "request_changes", outcome: CHANGES_REQUESTED, comment_excerpt: redactDeep(changes.slice(0, 120)), comment_sha256: crypto.createHash("sha256").update(changes).digest("hex") } })
+    return { id: apr.id, status: "rejected", outcome: CHANGES_REQUESTED, requested_changes: changes }
+  }
   // Single conditional update: of two simultaneous decisions exactly one wins the claim; the loser gets a conflict
   // (or, for an identical retry by the same approver, the stored outcome) and nothing runs twice.
   const claimed = await claimApproval(container, apr.id, decidedStatus, decided)
@@ -452,7 +479,7 @@ export async function releaseNoEffectApproval(container: Container, id: string, 
 }
 
 /** Expires a pending approval (only while it is still pending) and reports the conflict; if it was decided meanwhile, the stored outcome wins. */
-async function expiredConflict(container: Container, apr: any, approver: Actor, decision: "approve" | "reject", resolved: () => Promise<unknown>) {
+async function expiredConflict(container: Container, apr: any, approver: Actor, decision: "approve" | "reject" | "request_changes", resolved: () => Promise<unknown>) {
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
   const res = await pg.raw("update foulad_approval_request set status = 'expired', updated_at = now() where id = ? and status = 'pending' and deleted_at is null returning id", [apr.id])
   await resolved()
@@ -544,7 +571,7 @@ export async function claimRejectHookReplay(container: Container, id: string): P
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
   const res = await pg.raw(
     `update foulad_approval_request set result = coalesce(result, '{}'::jsonb) || jsonb_build_object('reject_hook_replay_at', now()::text), updated_at = now()
-     where id = ? and status = 'rejected' and deleted_at is null and coalesce(result->>'reject_hook', '') <> 'done'
+     where id = ? and status = 'rejected' and deleted_at is null and coalesce(result->>'decision', '') <> 'changes_requested' and coalesce(result->>'reject_hook', '') <> 'done'
      and (result->>'reject_hook_replay_at' is null or (result->>'reject_hook_replay_at')::timestamptz < now() - (? * interval '1 millisecond')) returning id`,
     [id, REJECT_HOOK_GRACE_MS]
   )
@@ -558,8 +585,8 @@ const REJECT_HOOK_GRACE_MS = 60_000
  * A retry of a decision. For a rejection by the same approver whose reject hook never finished (a crash between the
  * rejected claim and the hook), the hook runs again: reject hooks must be idempotent (they check the current state).
  */
-async function replayDecision(container: Container, apr: any, approver: Actor, decision: "approve" | "reject") {
-  if (decision === "reject" && apr.status === "rejected" && apr.decided_by === approver.id && apr.result?.reject_hook !== "done" && Date.now() - new Date(apr.decided_at ?? 0).getTime() > REJECT_HOOK_GRACE_MS) {
+async function replayDecision(container: Container, apr: any, approver: Actor, decision: "approve" | "reject" | "request_changes") {
+  if (decision === "reject" && apr.status === "rejected" && apr.result?.decision !== CHANGES_REQUESTED && apr.decided_by === approver.id && apr.result?.reject_hook !== "done" && Date.now() - new Date(apr.decided_at ?? 0).getTime() > REJECT_HOOK_GRACE_MS) {
     const onReject = getCapability(apr.capability)?.onReject
     // Conditional claim: of several simultaneous retries exactly one runs the hook (the others fall through to the stored outcome).
     if (onReject && (await claimRejectHookReplay(container, apr.id))) {
@@ -579,11 +606,12 @@ function storedOutcome(result: any) {
 }
 
 /** A retry of the same decision by the same approver returns the stored outcome (nothing re-runs); anything else is a conflict. */
-function replayOrConflict(apr: any, approverId: string, decision: "approve" | "reject") {
+function replayOrConflict(apr: any, approverId: string, decision: "approve" | "reject" | "request_changes") {
   if (apr.status === "approved") throw new FouladError("conflict", "Approval is being executed", { reason: "approval_in_progress" })
   if (apr.decided_by === approverId) {
     if (decision === "approve" && (apr.status === "executed" || apr.status === "failed")) return { id: apr.id, status: apr.status, result: storedOutcome(apr.result), replayed: true }
-    if (decision === "reject" && apr.status === "rejected") return { id: apr.id, status: "rejected", replayed: true }
+    if (decision === "reject" && apr.status === "rejected" && apr.result?.decision !== CHANGES_REQUESTED) return { id: apr.id, status: "rejected", replayed: true }
+    if (decision === "request_changes" && apr.status === "rejected" && apr.result?.decision === CHANGES_REQUESTED) return { id: apr.id, status: "rejected", outcome: CHANGES_REQUESTED, requested_changes: apr.result?.requested_changes ?? null, replayed: true }
   }
   throw new FouladError("conflict", `Approval is already ${apr.status}`, { reason: "approval_already_decided", status: apr.status })
 }
@@ -617,4 +645,30 @@ export async function rebuildRequester(container: Container, apr: any, approver:
     }
   }
   return requester
+}
+
+/**
+ * Requests for changes that nobody revised within the window (sweep). The proposal was never refused while it waited, so its reject
+ * hook (a side effect such as a pending marketplace application) runs now, as the person who sent it back, and the row ends
+ * `revision_state: "lapsed"`. A failed hook is retried by the next sweep. A revision that took the slot first is never overtaken.
+ */
+export async function sweepLapsedRevisions(container: Container) {
+  const claimed = await claimLapsedRevisions(container)
+  let lapsed = 0
+  for (const r of claimed) {
+    try {
+      const onReject = getCapability(r.capability)?.onReject
+      if (onReject) {
+        const approver = await actorFromUser(container, r.decided_by as string)
+        await onReject(container, approver, r.input, r.requested_changes ? r.requested_changes.slice(0, 500) : null)
+      }
+      await finishLapsed(container, r.id, true, !!onReject)
+      await resolveNotificationActions(container, [`approval:${r.id}`])
+      lapsed++
+    } catch (e) {
+      container.resolve("logger")?.error?.(`[foulad] lapsed revision ${r.id}: ${(e as Error).message}`)
+      await finishLapsed(container, r.id, false, false)
+    }
+  }
+  return { lapsed_revisions: lapsed }
 }

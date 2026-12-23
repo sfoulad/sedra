@@ -4,6 +4,7 @@ import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
+import { withOrderCreditLock } from "./order-credit-lock"
 import { neutralizeMarker, provenanceOf, refusalError, refusalFor, withProvenance, type ConfirmRefusalReason, type RefundProvenance } from "./external-refund-guard"
 import { hasPermission } from "./permissions"
 import { buildExternalRefundKey, verifyExternalRefundKey } from "./external-refund-key"
@@ -90,12 +91,29 @@ async function proposerOf(ctx: any): Promise<RefundProvenance | null> {
 export async function recordExternalRefund(ctx: any, i: { order_id: string; provider: ExternalProvider; provider_refund_reference: string; amount: number; currency_code: string; confirmation_note: string; refunded_at?: string | null; idempotency_key?: string | null }) {
   const c = ctx.container
   const reference = i.provider_refund_reference.trim()
-  return withLock(`order:${i.order_id}`, async () => {
+  const replayOf = async () => {
     const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: keyOf(i.provider, reference) }, { take: 1 })
-    if (prev) {
-      if (prev.target_id === i.order_id && Math.abs(Number(prev.amount) - i.amount) < EPS) return { record: recordView(prev), replayed: true }
-      throw new FouladError("conflict", "A refund with this provider reference is already recorded", { reason: "duplicate_reference", record_id: prev.id })
-    }
+    if (!prev) return null
+    if (prev.target_id === i.order_id && Math.abs(Number(prev.amount) - i.amount) < EPS) return { record: recordView(prev), replayed: true }
+    throw new FouladError("conflict", "A refund with this provider reference is already recorded", { reason: "duplicate_reference", record_id: prev.id })
+  }
+  // The provider lookup is a network call: it runs BEFORE the order credit lock (a slow provider must not hold a lock holder slot and a
+  // connection). It is read-only and only judges the provider's own record, never the cap. The payment it was made for is remembered; if
+  // the payment chosen under the lock differs (another credit moved first), the lookup is repeated for that payment under the lock.
+  const pre = await (async () => {
+    try {
+      if (await replayOf()) return null
+      const b = await balanceOf(ctx, { type: "order", id: i.order_id })
+      const pending = await pendingRows(c, ctx.tenantId, i.order_id)
+      const pay = b.payments.filter((p: OrderPayment) => !p.canceled && providerOfPayment(p) === i.provider && p.captured > EPS).find((p: OrderPayment) => refundable(p, pending) >= i.amount - EPS)
+      if (!pay) return null
+      const [full] = await paymentRows(c, [pay.id])
+      return { payId: pay.id, check: await verifyAtProvider(c, ctx.tenantId, full, reference, i.amount, i.currency_code) }
+    } catch { return null } // every refusal is raised again, in order, under the lock
+  })()
+  return withLock(`order:${i.order_id}`, () => withOrderCreditLock(c, ctx.tenantId, i.order_id, async () => {
+    const again = await replayOf()
+    if (again) return again
     const b = await balanceOf(ctx, { type: "order", id: i.order_id }) // not_found for an order of another business
     assertAmount(i.amount, b.currency_code)
     if (i.currency_code.toLowerCase() !== String(b.currency_code).toLowerCase()) throw new FouladError("invalid_input", "The refund currency does not match the order", { reason: "currency_mismatch" })
@@ -105,8 +123,7 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
     const pay = mine.find((p: OrderPayment) => refundable(p, pending) >= i.amount - EPS)
     if (!pay) throw new FouladError("conflict", "The refund is more than what is still refundable on the payment (captured minus all refunds, including pending ones)", { reason: "exceeds_refundable" })
     await assertRefundWithinInvoice(c, ctx.tenantId, i.order_id, i.amount)   // never above the invoice the ledger holds (owner decision 2026-12-22)
-    const [full] = await paymentRows(c, [pay.id])
-    const check = await verifyAtProvider(c, ctx.tenantId, full, reference, i.amount, i.currency_code)
+    const check = pre && pre.payId === pay.id ? pre.check : await verifyAtProvider(c, ctx.tenantId, (await paymentRows(c, [pay.id]))[0], reference, i.amount, i.currency_code)
     if (check.result === "mismatch") throw new FouladError("conflict", "The provider reports a different refund for this reference", { reason: "provider_mismatch", detail: check.detail })
     const row = await svc(c).createPaymentRecords({
       tenant_id: ctx.tenantId, target_type: "order", target_id: i.order_id, kind: "refund", method: i.provider, amount: i.amount, currency_code: b.currency_code,
@@ -115,7 +132,7 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
     })
     if (check.result === "verified") return apply(ctx, row, "external_verified")
     return { record: recordView(row), status: "pending_reconciliation", balance: balanceView(b) }
-  })
+  }))
 }
 
 /** Whether someone other than the recorder and the proposer is a person who may confirm provider refunds in this business. */
@@ -150,7 +167,7 @@ export async function confirmExternalRefund(ctx: any, recordId: string, note: st
   const c = ctx.container
   const [r] = await svc(c).listPaymentRecords({ id: recordId, tenant_id: ctx.tenantId }, { take: 1 })
   if (!r || r.kind !== "refund" || !String(r.source).startsWith("external_")) throw new FouladError("not_found", "External refund record not found in this business")
-  return withLock(`order:${r.target_id}`, async () => {
+  return withLock(`order:${r.target_id}`, () => withOrderCreditLock(c, ctx.tenantId, r.target_id, async () => {
     const [cur] = await svc(c).listPaymentRecords({ id: recordId, tenant_id: ctx.tenantId }, { take: 1 })
     if (!cur) throw new FouladError("not_found", "External refund record not found in this business")
     if (cur.source !== "external_pending") return { record: recordView(cur), already_confirmed: true }
@@ -160,7 +177,7 @@ export async function confirmExternalRefund(ctx: any, recordId: string, note: st
       throw refusalError(refusal, { record_id: recordId })
     }
     return apply(ctx, { ...cur, note: `${cur.note} | Confirmed: ${neutralizeMarker(note.trim())}`.slice(0, 1000) }, "external_confirmed")
-  })
+  }))
 }
 
 async function apply(ctx: any, row: any, source: "external_verified" | "external_confirmed") {
