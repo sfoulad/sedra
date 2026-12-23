@@ -10,6 +10,7 @@ import { deliverDue, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, REQUEUE_MAX_PER_DAY } from "../../src/lib/foulad/erp/recovery"
 import type { ReconcileResult } from "../../src/lib/foulad/erp/client"
 import { invoke } from "../../src/lib/foulad/pipeline"
+import { supersedeBlockedEvent } from "../../src/lib/foulad/erp/supersede"
 
 jest.setTimeout(240 * 1000)
 
@@ -283,6 +284,34 @@ medusaIntegrationTestRunner({
         const one_: any = await recoveryReport(c(), { tenantId: t.TEST.tenant.id })
         expect(one_.scope).toEqual({ kind: "tenant", tenant_id: t.TEST.tenant.id })
         expect(one_.totals.failed_or_waiting).toBe(2)
+      })
+
+      it("a period_closed original superseded by a correction is never requeued or acknowledged; a missing replacement is its own class", async () => {
+        const r = t.REAL.tenant.id
+        const SUP_ON = { ...ON, SEDRA_ERP_SUPERSEDE_BLOCKED_ENABLED: "1" } as NodeJS.ProcessEnv
+        const blocked = { last_error_reason: "http_422:rejected:period_closed", last_http_status: 422, attempts: 1, meta: { erp_code: "period_closed" } }
+        await seed(r, { type: "order.invoiced", event_id: "ord_order_sp1:invoiced", order_id: "order_sp1", date: "2026-10-01", lines: [] } as any, { status: "applied", attempts: 1, last_error_reason: null, meta: { core: { expected_invoice_total: "10.000" } } })
+        await seed(r, refund("sp1", "order_sp1", 3), blocked)
+        const done = await supersedeBlockedEvent(c(), { tenantId: r, originalEventId: "ref_sp1:refunded", newDate: "2026-12-05", reason: "Period reopened by the accountant", by: "user_accountant", env: SUP_ON, closedPeriods: async () => [] })
+        expect((await one("ref_sp1:refunded")).meta.superseded_by).toBe(done.new_event_id)
+        // Replacement id points to nothing: the crash-lost case.
+        await seed(r, refund("sp2", "order_sp1", 2), { ...blocked, meta: { erp_code: "period_closed", superseded_by: "ref_sp2:refunded:corr0000000000" } })
+        const fp = async (id: string) => (await pg().raw("select md5(payload::text || status || meta::text || attempts::text || coalesce(last_error_reason, '')) as m from foulad_erp_outbox where event_id = ?", [id])).rows[0].m
+        const before = { sp1: await fp("ref_sp1:refunded"), sp2: await fp("ref_sp2:refunded") }
+        for (const mode of ["requeue", "acknowledge_unrecoverable"] as const) {
+          const d = await dry(r, ["ref_sp1:refunded", "ref_sp2:refunded"], { mode })
+          expect(d.items.map((i) => [i.action, i.refusal])).toEqual([["refused", "superseded_by_correction"], ["refused", "superseded_replacement_missing"]])
+          expect(d.actionable).toEqual([])
+          // Executing (with any digest) is refused and names the refusal; nothing is written.
+          const err: any = await exec(r, ["ref_sp1:refunded", "ref_sp2:refunded"], d.digest, { mode }).catch((e) => e)
+          expect(err?.details?.reason).toBe("recovery_set_changed")
+          expect(err.details.refused.map((x: any) => x.refusal)).toEqual(["superseded_by_correction", "superseded_replacement_missing"])
+        }
+        expect({ sp1: await fp("ref_sp1:refunded"), sp2: await fp("ref_sp2:refunded") }).toEqual(before)
+        const rep: any = await recoveryReport(c(), { tenantId: r })
+        expect(rep.by_cause.superseded_by_correction).toMatchObject({ count: 1, nature: "by_design", retryable: false })
+        expect(rep.by_cause.superseded_replacement_missing).toMatchObject({ count: 1, nature: "defect", owner: "core", retryable: false })
+        expect(rep.by_cause.erp_rejected_422).toBeUndefined()
       })
 
       describe("who may call it", () => {

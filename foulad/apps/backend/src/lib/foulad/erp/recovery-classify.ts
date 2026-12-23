@@ -18,7 +18,7 @@ export type CauseKey =
   | "held_erp_not_deployed" | "held_procurement_unconfirmed" | "held_booking_unconfirmed" | "held_no_wire_event" | "held_other"
   | "skipped_closed_period" | "skipped_reconciliation_required" | "skipped_pre_ledger"
   | "waiting_erp_not_ready" | "waiting_registration_hold" | "waiting_provisioning" | "waiting_dependency_dead_letter" | "waiting_retrying" | "waiting_erp_sync_disabled" | "waiting_other"
-  | "acknowledged_unrecoverable" | "already_posted_at_erp"
+  | "acknowledged_unrecoverable" | "already_posted_at_erp" | "superseded_by_correction" | "superseded_replacement_missing"
 
 export type Owner = "core" | "erp" | "owner_decision" | "infrastructure" | "none"
 export type CauseInfo = {
@@ -65,6 +65,8 @@ export const CAUSES: Record<CauseKey, CauseInfo> = {
   waiting_erp_sync_disabled: C("waiting_erp_sync_disabled", "Waiting: erp_sync switched off (rows put back untouched)", "by_design", false, "owner_decision", "Flag stays as the owner decided.", "pending"),
   waiting_other: C("waiting_other", "Waiting: pending or sent, stale or with an error", "transient", false, "core", "Look at the reason; the delivery job owns the retry.", "pending"),
   already_posted_at_erp: C("already_posted_at_erp", "ERP already holds the document (verified by event id); not re-sent", "by_design", false, "core", "Marked by a person with the ERP document reference in meta.recovery; the row status is unchanged.", "dead_letter"),
+  superseded_by_correction: C("superseded_by_correction", "Period-blocked original already replaced by an audited correction event (not a failure; never re-sent)", "by_design", false, "none", "None: the correction event carries the fact. Recovery refuses this row.", "dead_letter"),
+  superseded_replacement_missing: C("superseded_replacement_missing", "Marked superseded but the replacement event does not exist (crash between the claim and the replacement)", "defect", false, "core", "A person decides: the fact is in neither row. Fixed at the source by the atomic supersede change; recovery refuses this row until then.", "dead_letter"),
   acknowledged_unrecoverable: C("acknowledged_unrecoverable", "Acknowledged by a person as unrecoverable (row untouched)", "owner_decision", false, "none", "Recorded in meta.recovery; stays visible.", "dead_letter"),
 }
 
@@ -87,6 +89,9 @@ export type SlimRow = {
   /** meta.recovery.acknowledged is set. */
   acknowledged?: boolean
   posted_at_erp?: boolean
+  /** meta.superseded_by (the correction event id) and whether that event exists as a row of the same business. */
+  superseded_by?: string | null
+  replacement_exists?: boolean
   /** The row waits for a dead-lettered dependency. */
   blocked_by_dead_letter?: boolean
   registration_hold?: boolean
@@ -108,6 +113,7 @@ const exhaustedInner = (reason: string) => (reason.startsWith("retries_exhausted
 export function causeOf(row: SlimRow, now: Date = new Date()): CauseInfo | null {
   const reason = row.last_error_reason ?? ""
   if (row.status === "applied") return null
+  if (row.superseded_by && row.status === "failed_permanent") return row.replacement_exists ? CAUSES.superseded_by_correction : CAUSES.superseded_replacement_missing
   if (row.posted_at_erp && row.status === "failed_permanent") return CAUSES.already_posted_at_erp
   if (row.acknowledged && row.status === "failed_permanent") return CAUSES.acknowledged_unrecoverable
   if (row.status === "failed_permanent") {

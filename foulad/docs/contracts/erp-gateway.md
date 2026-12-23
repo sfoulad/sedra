@@ -369,7 +369,7 @@ and is refused with `recovery_set_changed` if anything differs. At most 25 event
 Refused per event: not `failed_permanent`; cause not retryable (a 422 or other 4xx rejection, `business_mismatch`, `payload_mismatch`, an event
 Core never built, a business that was not eligible, flag off or ERP not deployed: those are `held` and use `accounting.release_held`); payload no longer
 passes the contract mirror; erp_sync off or business not eligible or not `ready`; the posting date inside a filed VAT period (`closed_period`);
-a dependency that is not pending, sent or applied; a refund that with the other open refunds exceeds the invoice total (checked inside the order
+a row already superseded by `accounting.supersede_blocked` (`superseded_by_correction`; if the replacement event does not exist the refusal is `superseded_replacement_missing`, reported as its own cause for a person to decide); a dependency that is not pending, sent or applied; a refund that with the other open refunds exceeds the invoice total (checked inside the order
 credit lock, exact BHD units). Retryable causes: `retries_exhausted:erp_not_ready_7d`, `retries_exhausted:erp_site_missing`, and every other
 `retries_exhausted:<reason>` (network, 5xx, 401, 423, 429).
 

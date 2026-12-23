@@ -24,6 +24,10 @@ describe("accounting recovery classification", () => {
     expect(k({ status: "applied" })).toBeUndefined()
     expect(k({ acknowledged: true, last_error_reason: "http_422:rejected:x" })).toBe("acknowledged_unrecoverable")
     expect(k({ posted_at_erp: true, last_error_reason: "retries_exhausted:http_503" })).toBe("already_posted_at_erp")
+    // Superseded originals have their own causes, not plain "failed".
+    expect(k({ last_error_reason: "http_422:rejected:period_closed", superseded_by: "ref_x:refunded:corr1", replacement_exists: true })).toBe("superseded_by_correction")
+    expect(k({ last_error_reason: "http_422:rejected:period_closed", superseded_by: "ref_x:refunded:corr1", replacement_exists: false })).toBe("superseded_replacement_missing")
+    expect(CAUSES.superseded_by_correction.retryable || CAUSES.superseded_replacement_missing.retryable).toBe(false)
     const retryable = Object.values(CAUSES).filter((c) => c.retryable).map((c) => c.key).sort()
     expect(retryable).toEqual(["erp_not_ready_exhausted", "site_missing_exhausted", "transient_exhausted"])
     // Nothing "by design" or owned by an owner decision may be requeued.
