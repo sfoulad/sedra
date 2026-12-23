@@ -18,17 +18,10 @@ import { basisOf, type CreditLine, type RefundTaxLine } from "./external-refund-
  */
 export const CANCEL_AMOUNT_WIRE_CONFIRMED = false
 export const HELD_CANCEL_AMOUNT = "erp_amount_cancel_unconfirmed"
-/**
- * An earlier standalone refund recorded only its amount (an explicit empty `tax_lines`: the invoice carried no tax data), so what it credited per sku is unknown.
- * Core cannot compute the remainder exactly and must not send a FULL credit note on top of it (invoice 10.000, refund 4.000, full cancellation 10.000 = 14.000
- * credited): the cancellation is HELD with this reason for a person, with no event. Never released automatically (not in the release catalogue).
- */
-export const HELD_CANCEL_UNPLACED = "held_cancel_prior_credit_unplaced"
 
 export type CancelCorrection =
   | { kind: "full" }                                                    // nothing credited before: the plain event, today's wire
   | { kind: "none" }                                                    // the invoice is already fully credited: nothing to send
-  | { kind: "unplaced" }                                                // an earlier standalone refund has no tax split: the remainder cannot be placed exactly (held, see HELD_CANCEL_UNPLACED)
   | { kind: "partial"; credit_amount: string; tax_lines: RefundTaxLine[] }
 
 type Part = { taxable: string; tax: string }
@@ -52,8 +45,6 @@ export function remainingCancelCorrection(
     credited.set(sku, { taxable: addMoney(p.taxable, taxable), tax: addMoney(p.tax, tax) })
   }
   let any = false
-  // A standalone refund of an invoice without tax data carries tax_lines [] (only its amount is known): it credited part of the invoice that no sku can be charged with.
-  if (prior.standaloneTaxLines.some((refund) => refund.length === 0)) return { kind: "unplaced" }
   for (const refund of prior.standaloneTaxLines) for (const t of refund) { add(t.sku, t.taxable_amount, t.tax_amount); any = true }
   for (const ret of prior.returns) for (const r of ret) {
     const i = inv.get(r.sku)

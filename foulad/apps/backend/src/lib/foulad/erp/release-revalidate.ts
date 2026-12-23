@@ -76,7 +76,6 @@ export async function revalidateForRelease(c: any, tenantId: string, event: any,
   const stored = event.credit_amount !== undefined ? addMoney("0.000", event.credit_amount) : base.invoiced   // a plain cancellation credits the whole invoice
   // Money check first (independent of tax lines: a refund without tax data still used part of the invoice), then the exact remaining correction.
   if (compareMoney(stored, outstanding) > 0) return exceeds(stored, outstanding)
-  if (fresh.kind === "unplaced") return { ok: false, reason: "amount_changed", detail: "credit_unplaced", stored, outstanding }   // a prior refund without a tax split: the remainder cannot be verified exactly
   if (compareMoney(stored, live) > 0) return exceeds(stored, live)
   if (event.credit_amount !== undefined && (compareMoney(stored, live) !== 0 || (fresh.kind === "partial" && !sameLines(event.tax_lines ?? [], fresh.tax_lines)))) return { ok: false, reason: "amount_changed", detail: `amount_changed:${stored}!=${live}`, stored, outstanding: live }
   return ok("within_outstanding", { stored, outstanding })

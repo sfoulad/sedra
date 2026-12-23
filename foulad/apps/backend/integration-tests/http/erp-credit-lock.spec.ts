@@ -253,7 +253,6 @@ medusaIntegrationTestRunner({
       it("race: two concurrent standalone refunds that together exceed the invoice are never both credited (repeated)", async () => {
         for (let i = 0; i < 6; i++) {
           const order = await realOrder(t.A)
-          await emitOrderInvoiced(c(), order.id, null, ON)   // #408: a refund's basis is the recorded invoice and it waits for that row; only the setup gains this step, every assertion is unchanged
           await capturedPayment(order.id, `pay_rr_${i}_a`, 6)
           await capturedPayment(order.id, `pay_rr_${i}_b`, 6)
           await refundRow(`pay_rr_${i}_a`, `refund_rr_${i}_a`, 6)

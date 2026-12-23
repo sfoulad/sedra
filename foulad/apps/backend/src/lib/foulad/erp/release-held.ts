@@ -11,6 +11,7 @@ import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
 import { revalidateForRelease, type RevalidateVerdict } from "./release-revalidate"
 import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold } from "./credit-note-hold"
+import { creditNoteReleaseGuard } from "./credit-note-hold"
 import { HELD_PROCUREMENT_UNCONFIRMED, procurementEnabled } from "./purchase-order-contract"
 import { INVENTORY_RELEASE_TYPES, RELEASE_ALLOWLIST_ENV, parseReleaseAllowlist, type ReleaseAllowlist } from "./release-allowlist"
 
@@ -375,11 +376,12 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
         // A refund's stored settle delay is never shortened by a release. A credit-note-open hold has no such delay: its stored time is only the
         // delivery backoff that led to the hold, and an approved release is due now.
         const laterOf = reason === HELD_CREDIT_NOTE_OPEN ? "greatest(?::timestamptz, ?::timestamptz)" : "greatest(coalesce(next_attempt_at, ?::timestamptz), ?::timestamptz)"
+        const guard = reason === HELD_CREDIT_NOTE_OPEN ? creditNoteReleaseGuard(row) : { sql: "", params: [] }   // the assessment again, in the writing statement
         // Guarded and payload-free: only a row still held for this reason, type and exact stored event moves, and the payload is never written.
         const { rows: out } = await trx.raw(
           `update foulad_erp_outbox set status = 'pending', attempts = 0, next_attempt_at = ${laterOf}, last_error_reason = null, meta = ?::jsonb, updated_at = now()
-            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null returning event_id`,
-          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload)])
+            where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and type = ? and payload = ?::jsonb and deleted_at is null${guard.sql} returning event_id`,
+          [input.now ?? new Date(), input.now ?? new Date(), JSON.stringify(meta), row.id, row.tenant_id, reason, row.type, JSON.stringify(row.payload), ...guard.params])
         if (!out?.length) throw drift({ approved: eventIds!.length, lost_row: row.event_id })
         done.push(row.event_id)
       }

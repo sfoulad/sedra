@@ -45,8 +45,8 @@ medusaIntegrationTestRunner({
       }
 
       // An order whose invoice is 11.000 BHD (10.000 net + 10% VAT), with synthetic payments of the given providers and amounts.
-      const order = async (tenant: any) => {
-        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Widget", quantity: 1, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
+      const order = async (tenant: any, vat = true) => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Widget", quantity: 1, unit_price: 10, tax_lines: vat ? [{ code: "VAT", rate: 10, description: "VAT 10%" }] : [] }] } as any })
         return result as any
       }
       const pay = async (orderId: string, id: string, providerId: string, amount: number, data: any = {}) => {
@@ -73,33 +73,16 @@ medusaIntegrationTestRunner({
       /** What the ERP would credit against the invoice: standalone refund credit notes, plus a full cancellation credit note. */
       const credited = (rs: any[], invoice: number) =>
         rs.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref).reduce((s, r) => s + dec(r.payload.amount), 0)
-        + rs.filter((r) => r.type === "order.cancelled" && live(r) && !r.payload?.held).reduce((s, r) => s + (r.payload?.credit_amount !== undefined ? dec(r.payload.credit_amount) : invoice), 0)   // #389: an amount-aware cancellation credits only its credit_amount
+        + rs.filter((r) => r.type === "order.cancelled" && live(r)).reduce((s, r) => s + (r.payload?.credit_amount !== undefined ? dec(r.payload.credit_amount) : invoice), 0)   // #389: an amount-aware cancellation credits only its credit_amount
+      /** Every outbox row of the tenant (any order), so a replay that adds or rewrites a row anywhere is seen. */
+      const snapshot = async (tenant: any) => (await pg().raw(`select event_id, status, last_error_reason, md5(coalesce(payload::text, '')) as md5, updated_at from foulad_erp_outbox where tenant_id = ? order by event_id, id`, [tenant.tenant.id])).rows
       const md5s = (rs: any[]) => Object.fromEntries(rs.map((r) => [r.event_id, r.md5]))
-      const INVOICE_VAT = 1000
-      const taxOf = (r: any) => (r.payload?.tax_lines ?? []).reduce((s: number, l: any) => s + dec(l.tax_amount), 0)
-      /** MONEY the stored events say went back to customers: every payment.refunded that carries an amount and is not dead-lettered or skipped (a held refund that kept its event counts, a refund held for exceeding the invoice kept none). */
-      const moneyBack = (rs: any[]) => rs.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.amount !== undefined).reduce((s, r) => s + dec(r.payload.amount), 0)
-      /** VAT credited by the credit notes the ERP would issue: tax_lines of standalone refunds and of an amount-aware cancellation, the whole invoice VAT of a full cancellation. */
-      const vatCredited = (rs: any[]) => rs.filter((r) => live(r) && !r.payload?.held && ((r.type === "payment.refunded" && r.payload?.invoice_ref) || r.type === "order.cancelled"))
-        .reduce((s, r) => s + (r.type === "order.cancelled" && r.payload?.credit_amount === undefined ? INVOICE_VAT : taxOf(r)), 0)
-      /** The four financial invariants of one order, each on its own: credit, money, VAT and the ledger balances derived from them. */
-      const invariants = (rs: any[]) => {
-        const credit = credited(rs, INVOICE), money = moneyBack(rs), vat = vatCredited(rs)
-        expect(credit).toBeLessThanOrEqual(INVOICE)           // credit: the credit notes never pass the invoice
-        expect(money).toBeLessThanOrEqual(INVOICE)            // money: what the events pay back never passes the invoice
-        expect(vat).toBeLessThanOrEqual(INVOICE_VAT)          // VAT: never more than the invoice's VAT
-        expect(INVOICE - credit).toBeGreaterThanOrEqual(0)    // ledger: the invoice outstanding after the credit notes is never negative
-        expect(credit - money).toBeGreaterThanOrEqual(0)      // ledger: the credit-note balance after the payouts is never negative (money refunded <= credit)
-        return { credit, money, vat }
-      }
 
       const INVOICE = 11000
       const setup = async (tenant: any, tag: string) => {
         const o = await order(tenant)
         await pay(o.id, `pay_${tag}_1`, OFFLINE_PROVIDER_ID, 11)
         await pay(o.id, `pay_${tag}_2`, OFFLINE_PROVIDER_ID, 11)
-        // The refund basis is the invoice as recorded in the outbox (refund-basis.ts): a refund waits until that row exists.
-        await emitOrderInvoiced(c(), o.id, null, ON)
         return o as { id: string }
       }
 
@@ -129,15 +112,14 @@ medusaIntegrationTestRunner({
           const res = await Promise.allSettled([off(6.6), off(6.6), off(6.6), ext(`BNF-W1-${k}-A`, 6.6), ext(`BNF-W1-${k}-B`, 6.6)])
           const ok = res.filter((x) => x.status === "fulfilled").length
           const refused = res.filter((x): x is PromiseRejectedResult => x.status === "rejected")
-          for (const r of refused) expect(["exceeds_refundable", "refund_exceeds_remaining", "refund_exceeds_invoice"]).toContain(r.reason?.details?.reason)
+          for (const r of refused) expect(["exceeds_refundable", "refund_exceeds_remaining"]).toContain(r.reason?.details?.reason)
           // Offline: each request names a payment before the lock; two payments of 11.000 each fit one 6.600, so 1 or 2 succeed (never 3). External: one pending reservation fits 11.000, not two.
           const offOk = res.slice(0, 3).filter((x) => x.status === "fulfilled").length
           const extOk = res.slice(3).filter((x) => x.status === "fulfilled").length
-          // The invoice (11.000) now caps the refunds of the order across payments (assertRefundWithinInvoice): 6.600 + 6.600 never both pass, so exactly one offline refund is made.
-          expect(offOk).toBe(1)
-          // An external record is a pending reservation, not yet a refund: one fits (two never do), and it is refused once the offline refund already used the invoice.
-          expect(extOk).toBeLessThanOrEqual(1)
-          expect(ok).toBe(offOk + extOk)
+          expect(offOk).toBeGreaterThanOrEqual(1)
+          expect(offOk).toBeLessThanOrEqual(2)
+          expect(extOk).toBe(1)
+          expect(ok).toBe(offOk + 1)
           expect((await refundedOn(`pay_w1_${k}_1`)) + (await refundedOn(`pay_w1_${k}_2`))).toBe(offOk * 6600)
           expect(await refundedOn(`pay_w1_${k}_1`)).toBeLessThanOrEqual(11000)
           expect(await refundedOn(`pay_w1_${k}_2`)).toBeLessThanOrEqual(11000)
@@ -160,23 +142,27 @@ medusaIntegrationTestRunner({
           const ids2 = [`refu_w2_${k}_1`, `refu_w2_${k}_2`]
           const stored = await rows(t.a, o.id, ids2)
           expect(credited(stored, INVOICE)).toBeLessThanOrEqual(INVOICE)
-          // Exactly one credit won: a standalone refund of 6.600 (the other refund is refused by the cap) or the cancellation (its refunds are plain payments of the credit note).
+          // Exactly one credit of 6.600 won: a standalone refund or a full cancellation. The one exception to "a cancellation means no standalone
+          // refund" is #389's amount-aware cancellation, which credits only the remainder: it is held, and exactly 11.000 minus the refund.
           const standalone = stored.filter((r) => r.type === "payment.refunded" && live(r) && r.payload?.invoice_ref)
-          const cancel = stored.filter((r) => r.type === "order.cancelled" && live(r))
-          const amountAware = cancel.filter((r) => r.payload?.credit_amount !== undefined)   // #389: a cancellation after a standalone refund credits only the remainder
+          const cancel = stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)
           expect(standalone.length + cancel.length).toBeGreaterThanOrEqual(1)
-          if (cancel.length > amountAware.length) expect(standalone).toHaveLength(0)        // a FULL cancellation is the only credit
-          else expect(standalone).toHaveLength(1)                                           // one standalone refund; an amount-aware cancellation is the remainder of THAT refund's invoice, never a second full credit
-          for (const r of amountAware) expect(dec(r.payload.credit_amount) + dec(standalone[0].payload.amount)).toBe(INVOICE)   // together exactly the invoice, never more
-          // The refused refund is a stable dead letter or a held row, never a second credit note: a dead letter says invalid_amount, a held refund says held_refund_exceeds_invoice, carries no event and no invoice_ref (#408).
-          for (const r of stored.filter((x) => x.type === "payment.refunded" && x.status === "failed_permanent")) expect(String(r.last_error_reason)).toMatch(/invalid_amount/)
-          for (const r of stored.filter((x) => x.type === "payment.refunded" && x.status === "held")) { expect(r.last_error_reason).toBe("held_refund_exceeds_invoice"); expect(r.payload?.invoice_ref).toBeUndefined(); expect(r.payload?.amount).toBeUndefined() }
-          expect(stored.filter((x) => x.type === "payment.refunded" && live(x) && x.status !== "held").length + stored.filter((x) => x.status === "held").length).toBeGreaterThanOrEqual(1)
-          invariants(stored)
-          // Replaying every emit rewrites nothing and adds nothing: the same row ids and the same md5 of every stored row.
-          const before = md5s(stored)
+          if (cancel.length) expect(standalone).toHaveLength(0)
+          else expect(standalone).toHaveLength(1)
+          for (const r of stored.filter((x) => x.type === "order.cancelled" && live(x) && x.payload?.credit_amount !== undefined)) {
+            expect(r).toMatchObject({ status: "held", payload: { credit_amount: "4.400" } })
+            expect(credited(stored, INVOICE)).toBe(INVOICE)
+          }
+          // A refund beyond what the invoice can still take is refused, plain or standalone: one of the two 6.600 refunds, as a stable dead letter.
+          const refunds = stored.filter((x) => x.type === "payment.refunded")
+          expect(refunds.filter(live)).toHaveLength(1)
+          expect(refunds.filter((x) => !live(x))).toHaveLength(1)
+          for (const r of refunds.filter((x) => !live(x))) expect(String(r.last_error_reason)).toMatch(/invalid_amount/)
+          // Replaying every emit adds no row and rewrites none.
+          const before = md5s(stored), state = await snapshot(t.a)
           await Promise.all([emitPaymentRefunded(c(), `pay_w2_${k}_1`, null, ON), emitPaymentRefunded(c(), `pay_w2_${k}_2`, null, ON), emitOrderCancelled(c(), o.id, null, ON)])
           expect(md5s(await rows(t.a, o.id, ids2))).toEqual(before)
+          expect(await snapshot(t.a)).toEqual(state)
         }
       })
 
@@ -212,206 +198,76 @@ medusaIntegrationTestRunner({
           expect(after.status).toBe("pending")
           expect(after.md5).toBe(held.md5)                 // the stored event is never rewritten by the release
           expect(after.payload).toEqual(held.payload)
-          expect(stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)).toHaveLength(0) // the released refund already credits 6.600: a FULL cancellation would pass the invoice
-          // CREDIT (#389: the cancellation after the 6.600 standalone refund is the amount-aware remainder, so "no live cancellation at all" no longer holds by design; the same invariant is exact instead):
-          // the only live cancellation is the remainder of the invoice, 4.400, and the credit notes are exactly the invoice, never more.
-          const cancels = stored.filter((r) => r.type === "order.cancelled" && live(r))
-          expect(cancels).toHaveLength(1)
-          expect(cancels[0].payload.credit_amount).toBe("4.400")
-          expect(credited(stored, INVOICE)).toBe(INVOICE)
-          // The second refund never credits the invoice a second time. Refused by the cap it is HELD for a person (never sent, never a credit note), whichever of the
-          // refund and the cancellation was decided first (#408): standalone, it is above what remains of the invoice; after the amount-aware cancellation it is
-          // a plain refund of that credit note and the same cap holds it. Not failed_permanent as before #408 (the over-cap standalone refund is a hold now), and it keeps no event.
-          const second = stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)
-          expect(second).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
-          expect(second.payload.invoice_ref).toBeUndefined()
-          expect(second.payload.amount).toBeUndefined()
-          expect(second.payload.tax_lines).toBeUndefined()
-          // MONEY: the events pay back 6.600 (the released standalone refund), and never more than the credit note they pay: a 6.600 plain refund against the 4.400 credit note is the case this guards.
-          const plainTotal = stored.filter((r) => r.type === "payment.refunded" && live(r) && !r.payload?.invoice_ref && r.payload?.amount !== undefined).reduce((sum, r) => sum + dec(r.payload.amount), 0)
-          expect(plainTotal).toBeLessThanOrEqual(dec(cancels[0].payload.credit_amount))
-          expect(moneyBack(stored)).toBe(6600)
-          // VAT: 0.600 (the standalone refund) + 0.400 (the remainder) is exactly the invoice VAT.
-          expect(vatCredited(stored)).toBe(INVOICE_VAT)
-          // LEDGER: invoice outstanding 0, credit notes 11.000, payouts 6.600, credit-note balance 4.400 still to be paid (never negative).
-          expect(invariants(stored)).toEqual({ credit: INVOICE, money: 6600, vat: INVOICE_VAT })
-          // The held refund cannot be released by naming its reason: it is outside the release catalogue.
-          const secondMd5 = second.md5
-          await expect(releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: ["held_refund_exceeds_invoice"], env: { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "held_refund_exceeds_invoice:payment.refunded" } as NodeJS.ProcessEnv, dryRun: true })).rejects.toBeDefined()
-          // Replaying every emit creates no row and rewrites none: the full id set and the md5 of every stored row are the same.
-          const snapshot = md5s(stored)
-          await Promise.all([emitPaymentRefunded(c(), `pay_w3_${k}_1`, null, ON), emitPaymentRefunded(c(), `pay_w3_${k}_2`, null, ON), emitOrderCancelled(c(), o.id, null, ON), emitOrderInvoiced(c(), o.id, null, ON)])
-          const replayed = await rows(t.a, o.id, ids3)
-          expect(md5s(replayed)).toEqual(snapshot)
-          expect(replayed.find((r) => r.event_id === second.event_id).md5).toBe(secondMd5)
+          expect(stored.filter((r) => r.type === "order.cancelled" && live(r) && r.payload?.credit_amount === undefined)).toHaveLength(0) // the released refund already credits 6.600: a full cancellation would pass the invoice
+          for (const r of stored.filter((x) => x.type === "order.cancelled" && live(x))) expect(r).toMatchObject({ status: "held", payload: { credit_amount: "4.400" } })   // #389: the remainder only, never sent
+          expect(stored.find((r) => r.event_id === `ref_refu_w3_${k}_2:refunded`)).toMatchObject({ status: "failed_permanent" })
+          const before = md5s(stored), state = await snapshot(t.a)
+          await Promise.all([emitPaymentRefunded(c(), `pay_w3_${k}_1`, null, ON), emitPaymentRefunded(c(), `pay_w3_${k}_2`, null, ON), emitOrderCancelled(c(), o.id, null, ON)])
+          expect(md5s(await rows(t.a, o.id, ids3))).toEqual(before)
+          expect(await snapshot(t.a)).toEqual(state)
         }
       })
 
-      it("a plain refund of an amount-aware cancellation's credit note stays plain while the money paid back fits the invoice, and is held (held_refund_exceeds_invoice) the moment it would not", async () => {
-        const o = await setup(t.a, "plain")
-        await refundRow("refu_plain_1", "pay_plain_1", 6.6)
-        expect((await emitPaymentRefunded(c(), "pay_plain_1", null, ON)).map((x: any) => x.status)).toEqual(["created"])   // standalone: invoice_ref + tax_lines, 6.600 of 11.000
-        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")                                   // #389: only the remaining 4.400, held until ERP confirms the wire
-        await refundRow("refu_plain_2", "pay_plain_2", 4.4)
-        await refundRow("refu_plain_3", "pay_plain_2", 1)
-        expect((await emitPaymentRefunded(c(), "pay_plain_2", null, ON)).map((x: any) => x.status)).toEqual(["created", "created"])
-        const stored = await rows(t.a, o.id, ["refu_plain_1", "refu_plain_2", "refu_plain_3"])
-        const by = (id: string) => stored.find((r) => r.event_id === `ref_${id}:refunded`)
-        expect(by("refu_plain_1")).toMatchObject({ status: "pending" })
-        expect(by("refu_plain_1").payload.invoice_ref).toBeDefined()
-        // 6.600 + 4.400 = 11.000: the refund that pays the cancellation's credit note fits, exactly, and carries no invoice_ref (main's plain shape)
-        expect(by("refu_plain_2")).toMatchObject({ status: "pending" })
-        expect(by("refu_plain_2").payload.invoice_ref).toBeUndefined()
-        // one more fil of money back would credit beyond the original invoice: held for a person, never dead-lettered, never sent
-        expect(by("refu_plain_3")).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
-        expect(by("refu_plain_3").payload.invoice_ref).toBeUndefined()
-        // replaying changes nothing
-        const before = md5s(stored)
-        await emitPaymentRefunded(c(), "pay_plain_2", null, ON)
-        expect(md5s(await rows(t.a, o.id, ["refu_plain_1", "refu_plain_2", "refu_plain_3"]))).toEqual(before)
-      })
-
-      it("the plain-refund cap does not depend on which refund is emitted first: the refund created first can be the one that is held", async () => {
-        const o = await setup(t.a, "plainrev")
-        await refundRow("refu_plainrev_1", "pay_plainrev_1", 6.6)
-        await refundRow("refu_plainrev_2", "pay_plainrev_2", 6.6)
-        expect((await emitPaymentRefunded(c(), "pay_plainrev_2", null, ON)).map((x: any) => x.status)).toEqual(["created"])   // the later refund is emitted first: standalone, credited 6.600
-        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")                                       // the remaining 4.400, held until ERP confirms the wire
-        expect((await emitPaymentRefunded(c(), "pay_plainrev_1", null, ON)).map((x: any) => x.status)).toEqual(["created"])   // now plain: 6.600 + 6.600 would pass the invoice
-        const stored = await rows(t.a, o.id, ["refu_plainrev_1", "refu_plainrev_2"])
-        const by = (id: string) => stored.find((r) => r.event_id === `ref_${id}:refunded`)
-        expect(by("refu_plainrev_2")).toMatchObject({ status: "pending" })
-        expect(by("refu_plainrev_1")).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
-        expect(by("refu_plainrev_1").payload.invoice_ref).toBeUndefined()
-        expect(credited(stored, INVOICE)).toBeLessThanOrEqual(INVOICE)
-      })
-
-      // The 6.600 / 4.400 case on an 11.000 invoice, in BOTH orders of decision, with credit, money, VAT and ledger asserted on their own.
-      for (const first of ["refund", "cancellation"] as const) {
-        it(`6.600 standalone refund + 4.400 amount-aware cancellation + a second 6.600 refund, ${first} decided first: the second refund is refused, credit and VAT stay exactly the invoice, nothing is rewritten on replay`, async () => {
-          const allow = { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD_NOT_DEPLOYED}:payment.refunded` } as NodeJS.ProcessEnv
-          const tag = `six_${first}`
+      // The 6.600 / 4.400 scenario in every ordering, one emit after the other: cumulative credit, money refunded, VAT and the ledger-bound
+      // refunds are each checked on their own. (Two full captures on one 11.000 order is a double payment: the money refunds are legitimate
+      // against the captures, the second one is not against the invoice.)
+      const release = async () => {
+        const input = { tenantId: t.a.tenant.id, reasons: [HELD_NOT_DEPLOYED], env: { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD_NOT_DEPLOYED}:payment.refunded` } as NodeJS.ProcessEnv }
+        const p = await releaseHeldEvents(c(), { ...input, dryRun: true })
+        await releaseHeldEvents(c(), { ...input, eventIds: p.event_ids, digest: p.digest })
+      }
+      for (const [name, steps] of [
+        ["refund, refund, cancel", "R1 R2 C"], ["second refund first", "R2 R1 C"], ["refund, cancel, refund", "R1 C R2"], ["cancel first", "C R1 R2"],
+        ["held refund, cancel, refund, release", "H1 C R2 REL"], ["held refund, refund, cancel, release", "H1 R2 C REL"], ["held refund released first", "H1 REL R2 C"],
+      ] as const) {
+        it(`ordering (${name}): the refund beyond the invoice is refused, credit and VAT stay within it, a replay changes nothing`, async () => {
+          const tag = `ord_${steps.replace(/ /g, "")}`
           const o = await setup(t.a, tag)
+          await emitOrderInvoiced(c(), o.id, null, ON)
+          await refundRow(`refu_${tag}_1`, `pay_${tag}_1`, 6.6)
+          await refundRow(`refu_${tag}_2`, `pay_${tag}_2`, 6.6)
+          const run = (s: string) => s === "C" ? emitOrderCancelled(c(), o.id, null, ON) : emitPaymentRefunded(c(), `pay_${tag}_${s.slice(-1)}`, null, s === "H1" ? OFF : ON)
+          for (const s of steps.split(" ")) s === "REL" ? await release() : await run(s)
           const ids = [`refu_${tag}_1`, `refu_${tag}_2`]
-          await refundRow(ids[0], `pay_${tag}_1`, 6.6)
-          await refundRow(ids[1], `pay_${tag}_2`, 6.6)
-          // The first 6.600 is a standalone refund (flag off: held, then released: pending), the order is then credited for the remainder.
-          await emitPaymentRefunded(c(), `pay_${tag}_1`, null, OFF)
-          await releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: [HELD_NOT_DEPLOYED], env: allow, ...(await (async () => { const pv = await releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: [HELD_NOT_DEPLOYED], env: allow, dryRun: true }); return { eventIds: pv.event_ids, digest: pv.digest } })()) })
-          if (first === "refund") await emitPaymentRefunded(c(), `pay_${tag}_2`, null, ON)
-          expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")
-          if (first === "cancellation") await emitPaymentRefunded(c(), `pay_${tag}_2`, null, ON)
           const stored = await rows(t.a, o.id, ids)
-          const by = (id: string) => stored.find((r) => r.event_id === `ref_${id}:refunded`)
-          const cancel = stored.find((r) => r.type === "order.cancelled")
-
-          // CREDIT: 6.600 standalone + 4.400 amount-aware remainder = exactly the invoice, nothing above it.
-          expect(by(ids[0])).toMatchObject({ status: "pending" })
-          expect(cancel.payload.credit_amount).toBe("4.400")
-          expect(credited(stored, INVOICE)).toBe(INVOICE)
-          // The second refund is refused for a person: held, no event, no invoice_ref; never sent, never a credit note, never a dead letter.
-          expect(by(ids[1])).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
-          expect(by(ids[1]).payload.invoice_ref).toBeUndefined()
-          expect(by(ids[1]).payload.amount).toBeUndefined()
-          // MONEY: what the events pay back is 6.600, never more than the credit note it pays; the Medusa refund rows (the money that left, which Core never edits) stay 13.200 and the 6.600 of the second one is the difference a person decides.
-          expect(moneyBack(stored)).toBe(6600)
-          expect(moneyBack(stored)).toBeLessThanOrEqual(credited(stored, INVOICE))
-          expect((await refundedOn(`pay_${tag}_1`)) + (await refundedOn(`pay_${tag}_2`))).toBe(13200)
-          // VAT: the credit notes reverse 0.600 + 0.400 = the invoice VAT 1.000, per credit note and in total.
-          expect(taxOf(by(ids[0]))).toBe(600)
-          expect(taxOf(cancel)).toBe(400)
-          expect(vatCredited(stored)).toBe(INVOICE_VAT)
-          // LEDGER: invoice outstanding 11.000 - 11.000 = 0; credit-note balance 11.000 - 6.600 = 4.400 stays to be paid; never negative.
-          expect(invariants(stored)).toEqual({ credit: INVOICE, money: 6600, vat: INVOICE_VAT })
-          expect(INVOICE - credited(stored, INVOICE)).toBe(0)
-          expect(credited(stored, INVOICE) - moneyBack(stored)).toBe(4400)
-          // Replay of every emit creates no row and rewrites none (full id set and md5 of every row).
-          const snapshot = md5s(stored)
-          await Promise.all([emitPaymentRefunded(c(), `pay_${tag}_1`, null, ON), emitPaymentRefunded(c(), `pay_${tag}_2`, null, ON), emitOrderCancelled(c(), o.id, null, ON), emitPaymentRefunded(c(), `pay_${tag}_2`, null, ON)])
-          expect(md5s(await rows(t.a, o.id, ids))).toEqual(snapshot)
+          const refunds = stored.filter((r) => r.type === "payment.refunded")
+          const cancel = stored.filter((r) => r.type === "order.cancelled")
+          expect(refunds.filter(live)).toHaveLength(1)
+          expect(refunds.filter((r) => !live(r)).map((r) => [r.status, String(r.last_error_reason).includes("invalid_amount")])).toEqual([["failed_permanent", true]])
+          expect(cancel).toHaveLength(1)                                   // the cancellation is always recorded
+          expect(credited(stored, INVOICE)).toBe(INVOICE)                  // cumulative credit
+          expect([await refundedOn(`pay_${tag}_1`), await refundedOn(`pay_${tag}_2`)]).toEqual([6600, 6600])   // money returned, per payment, within its own capture
+          const tax = stored.filter(live).flatMap((r) => r.payload?.tax_lines ?? []).reduce((s: number, l: any) => s + dec(l.tax_amount), 0)
+          if (steps.startsWith("C")) expect(tax).toBe(0)                   // a full credit note mirrors the invoice (no figures on the wire)
+          else { expect(tax).toBe(1000); expect(cancel[0]).toMatchObject({ status: "held", payload: { credit_amount: "4.400" } }) }   // 0.600 + 0.400 = the invoice's VAT
+          const before = md5s(stored), state = await snapshot(t.a)
+          for (const s of ["R1", "R2", "C", "R2", "R1"]) await run(s)
+          expect(md5s(await rows(t.a, o.id, ids))).toEqual(before)
+          expect(await snapshot(t.a)).toEqual(state)
         })
       }
 
-      it("a FULL cancellation credit note is paid back at most once: of two 6.600 refunds against an 11.000 credit note the second is held, credit, money, VAT and ledger stay within the invoice", async () => {
-        const o = await setup(t.a, "fullcn")
-        const ids = ["refu_fullcn_1", "refu_fullcn_2"]
-        await refundRow(ids[0], "pay_fullcn_1", 6.6)
-        await refundRow(ids[1], "pay_fullcn_2", 6.6)
-        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")      // nothing credited before: the FULL credit note, 11.000
-        await emitPaymentRefunded(c(), "pay_fullcn_2", null, ON)                              // emitted first on purpose: the earlier-created refund still wins
-        await emitPaymentRefunded(c(), "pay_fullcn_1", null, ON)
-        const stored = await rows(t.a, o.id, ids)
-        const by = (id: string) => stored.find((r) => r.event_id === `ref_${id}:refunded`)
-        const cancel = stored.find((r) => r.type === "order.cancelled")
-        expect(cancel.payload.credit_amount).toBeUndefined()
-        expect(by(ids[0])).toMatchObject({ status: "pending" })
-        expect(by(ids[0]).payload.invoice_ref).toBeUndefined()                                // plain: it pays the cancellation's credit note
-        expect(by(ids[1])).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })
-        expect(credited(stored, INVOICE)).toBe(INVOICE)                                       // credit: the full credit note, once
-        expect(moneyBack(stored)).toBe(6600)                                                  // money: 6.600 of the 11.000 credit note, the other 6.600 waits for a person
-        expect(vatCredited(stored)).toBe(INVOICE_VAT)                                         // VAT: the full cancellation reverses the invoice VAT once
-        expect(invariants(stored)).toEqual({ credit: INVOICE, money: 6600, vat: INVOICE_VAT })
-        const snapshot = md5s(stored)
-        await Promise.all([emitPaymentRefunded(c(), "pay_fullcn_1", null, ON), emitPaymentRefunded(c(), "pay_fullcn_2", null, ON), emitOrderCancelled(c(), o.id, null, ON)])
-        expect(md5s(await rows(t.a, o.id, ids))).toEqual(snapshot)
-      })
-
-      it("plain-refund cap is decided by creation order, not by which refund is emitted first: of three refunds (6.600, 4.400, 6.600) of a full credit note the last one is held in every emit order and when all three race", async () => {
-        const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
-        const runs: (number[] | "race")[] = [...perms, ...Array.from({ length: RUNS }, () => "race" as const)]
-        for (const [n2, how] of runs.entries()) {
-          const tag = `perm${n2}`
-          const o = await setup(t.a, tag)
-          await pay(o.id, `pay_${tag}_3`, OFFLINE_PROVIDER_ID, 11)
-          const amounts = [6.6, 4.4, 6.6]
-          for (let i = 0; i < 3; i++) await refundRow(`refu_${tag}_${i + 1}`, `pay_${tag}_${i + 1}`, amounts[i])   // created in this order
-          expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")                              // the FULL credit note: 11.000
-          const emit = (i: number) => settle(() => emitPaymentRefunded(c(), `pay_${tag}_${i + 1}`, null, ON))
-          if (how === "race") await Promise.all([emit(2), emit(0), emit(1)])
-          else for (const i of how) await emit(i)
-          const ids = [1, 2, 3].map((i) => `refu_${tag}_${i}`)
-          const stored = await rows(t.a, o.id, ids)
-          const by = (id: string) => stored.find((r) => r.event_id === `ref_${id}:refunded`)
-          expect(by(ids[0])).toMatchObject({ status: "pending" })     // 6.600 fits
-          expect(by(ids[1])).toMatchObject({ status: "pending" })     // 6.600 + 4.400 = 11.000 fits exactly
-          expect(by(ids[2])).toMatchObject({ status: "held", last_error_reason: "held_refund_exceeds_invoice" })   // 17.600 would pass the invoice
-          expect(moneyBack(stored)).toBe(INVOICE)
-          expect(invariants(stored)).toEqual({ credit: INVOICE, money: INVOICE, vat: INVOICE_VAT })
-          const snapshot = md5s(stored)
-          await Promise.all([emit(0), emit(1), emit(2), settle(() => emitOrderCancelled(c(), o.id, null, ON))])
-          expect(md5s(await rows(t.a, o.id, ids))).toEqual(snapshot)
-        }
-      })
-
-      it("an untaxed invoice (a standalone refund records tax_lines []): the cancellation after it is HELD, never a full credit note on top of the refund; credit never passes the invoice", async () => {
-        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: t.a.region_id, sales_channel_id: t.a.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Plain", quantity: 1, unit_price: 10 }] } as any })
-        const o = result as any
-        await pay(o.id, "pay_untaxed_1", OFFLINE_PROVIDER_ID, 10)
+      it("plain refunds up to the invoice are all accepted after a cancellation (the cap refuses only what passes it)", async () => {
+        const o = await order(t.a)
+        await pay(o.id, "pay_split_1", OFFLINE_PROVIDER_ID, 6.6)
+        await pay(o.id, "pay_split_2", OFFLINE_PROVIDER_ID, 4.4)
         await emitOrderInvoiced(c(), o.id, null, ON)
-        await refundRow("refu_untaxed_1", "pay_untaxed_1", 4)
-        expect((await emitPaymentRefunded(c(), "pay_untaxed_1", null, ON)).map((x: any) => x.status)).toEqual(["created"])
-        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")
-        const stored = await rows(t.a, o.id, ["refu_untaxed_1", o.id])
-        const refund = stored.find((r) => r.type === "payment.refunded")
-        const cancel = stored.find((r) => r.type === "order.cancelled")
-        expect(refund).toMatchObject({ status: "pending" })
-        expect(refund.payload.tax_lines).toEqual([])
-        // CREDIT: the refund credits 4.000; the cancellation is held, with no event: it credits nothing until a person places the remainder.
-        expect(cancel).toMatchObject({ status: "held", last_error_reason: "held_cancel_prior_credit_unplaced" })
-        expect(cancel.payload.credit_amount).toBeUndefined()
-        expect(cancel.payload.date).toBeUndefined()
-        const credit = credited(stored, 10000)
-        expect(credit).toBe(4000)
-        expect(credit).toBeLessThanOrEqual(10000)
-        // MONEY and LEDGER: 4.000 paid back against the 4.000 credit note; invoice outstanding 6.000, credit-note balance 0.
-        expect(moneyBack(stored)).toBe(4000)
-        expect(10000 - credit).toBe(6000)
-        expect(credit - moneyBack(stored)).toBe(0)
-        // The held cancellation cannot be released by naming its reason, and a replay creates no row and rewrites none.
-        await expect(releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: ["held_cancel_prior_credit_unplaced"], env: { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "held_cancel_prior_credit_unplaced:order.cancelled" } as NodeJS.ProcessEnv, dryRun: true })).rejects.toBeDefined()
-        const snapshot = md5s(stored)
-        await Promise.all([emitPaymentRefunded(c(), "pay_untaxed_1", null, ON), emitOrderCancelled(c(), o.id, null, ON), emitOrderCancelled(c(), o.id, null, ON)])
-        expect(md5s(await rows(t.a, o.id, ["refu_untaxed_1", o.id]))).toEqual(snapshot)
+        await emitOrderCancelled(c(), o.id, null, ON)
+        await refundRow("refu_split_1", "pay_split_1", 6.6)
+        await refundRow("refu_split_2", "pay_split_2", 4.4)
+        for (const p of ["pay_split_1", "pay_split_2"]) expect((await emitPaymentRefunded(c(), p, null, ON)).map((x: any) => x.row.status)).toEqual(["pending"])
+      })
+
+      it("an order without VAT is capped at its invoice total as well", async () => {
+        const o = await order(t.a, false)
+        await pay(o.id, "pay_novat_1", OFFLINE_PROVIDER_ID, 10)
+        await pay(o.id, "pay_novat_2", OFFLINE_PROVIDER_ID, 10)
+        await emitOrderInvoiced(c(), o.id, null, ON)
+        await refundRow("refu_novat_1", "pay_novat_1", 6)
+        await refundRow("refu_novat_2", "pay_novat_2", 6)
+        for (const p of ["pay_novat_1", "pay_novat_2"]) await emitPaymentRefunded(c(), p, null, ON)
+        const stored = await rows(t.a, o.id, ["refu_novat_1", "refu_novat_2"])
+        expect(stored.filter((r) => r.type === "payment.refunded").map((r) => r.status).sort()).toEqual(["failed_permanent", "pending"])
       })
 
       it("tenant isolation: the same-looking order of another business, credited at the same moment, is judged on its own", async () => {
@@ -424,7 +280,7 @@ medusaIntegrationTestRunner({
           ])
           for (const [tenant, o] of [[t.a, a], [t.b, b]] as const) {
             const stored = await rows(tenant, o.id, [`refu_${tenant === t.a ? "iso_a" : "iso_b"}_${k}_1`, `refu_${tenant === t.a ? "iso_a" : "iso_b"}_${k}_2`])
-            expect(stored.every((r) => r.payload?.order_id === o.id || r.status === "failed_permanent" || r.last_error_reason === "held_refund_exceeds_invoice")).toBe(true)
+            expect(stored.every((r) => r.payload?.order_id === o.id || r.status === "failed_permanent")).toBe(true)
             expect(credited(stored, INVOICE)).toBe(6600) // each business has exactly one 6.600 credit: the other business's refund neither used nor blocked it
           }
           expect((await erp().listErpOutboxEvents({ tenant_id: t.a.tenant.id, event_id: [`ref_refu_iso_b_${k}_1:refunded`] }, { take: 1 }))).toHaveLength(0)

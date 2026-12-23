@@ -3,7 +3,6 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { recordRefund, reversePayment, OFFLINE_PROVIDER_ID } from "../offline-payments"
 
-jest.mock("../erp/refund-ledger", () => ({ assertRefundWithinInvoice: jest.fn(async () => undefined) }))   // the money-side invoice cap has its own real-database test (erp-line-tax-class)
 jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => ["sc_1"] } }))
 jest.mock("@medusajs/medusa/core-flows", () => ({
   capturePaymentWorkflow: jest.fn(),

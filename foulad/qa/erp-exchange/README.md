@@ -24,7 +24,7 @@ SITE=<site with its OWN database, dedicated or pooled> SEDRA_CORE_EXCHANGE=<exch
 | `purchase.jsonl` | 7 | Bank account, supplier, item, a bill, a payment from the bank, a purchase return and the supplier's refund (2026-12-10 to 12-16) |
 | `settlement.jsonl` | 7 | A card (Tap) sale and capture, the provider's payout (2026-12-21), a chargeback opened (2026-12-22) |
 | `inventory.jsonl` | 6 | One item: a receipt, a write-off, a count, a correction and its reversal (2026-12-15 to 12-19), released from the `erp_not_deployed` hold by the real release path |
-| `line-tax-mixed.jsonl` | 33 | The existing line-tax fixture, copied byte for byte (see below) |
+| `line-tax-mixed.jsonl` | 21 | The existing line-tax fixture, copied byte for byte (see below) |
 | `bank-allocation` | (not here) | `bank.allocated`, `bank.allocation_reversed`, `bank.allocation_corrected` live on `feat/bank-statement-allocation` (#393, being reworked). Its exchange file is `foulad/apps/backend/src/lib/foulad/erp/__tests__/fixtures/erp-exchange-bank-allocation.jsonl` on that branch (20 rows, produced by `erp-bank-allocation-conformance.unit.spec.ts`). This branch has no allocation code; the producer spec holds a skipped, marked stub for the flow |
 
 Prerequisite rows are in each file as the real code emits them (tax registration, customer, items, bank account, supplier), with `depends_on` exactly as stored. No `external` header is used.

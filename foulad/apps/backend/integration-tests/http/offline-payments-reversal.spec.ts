@@ -8,7 +8,7 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { enqueueErpEvent } from "../../src/lib/foulad/erp/outbox"
 import { ensureErpBusiness } from "../../src/lib/foulad/erp/business"
-import { emitOrderInvoiced, emitPaymentRefunded, emitPaymentReversed, rebuildUnbuilt } from "../../src/lib/foulad/erp/emit"
+import { emitPaymentRefunded, emitPaymentReversed, rebuildUnbuilt } from "../../src/lib/foulad/erp/emit"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 import erpPaymentRefunded from "../../src/subscribers/erp-payment-refunded"
 
@@ -249,8 +249,6 @@ medusaIntegrationTestRunner({
         expect(ref.ok).toBe(true)
         await sleep(1500)
         // The standalone path is gated OFF by default (ERP main still requires external_refund): the row is held, never pending.
-        // The refund is split over the ORIGINAL invoice as recorded (owner decision 2026-12-22): the order is invoiced first.
-        await emitOrderInvoiced(c(), order2, null)
         await emitPaymentRefunded(c(), ref.data.record.medusa.payment_id, null)
         expect((await refundedRows(order2)).map((r: any) => [r.status, r.last_error_reason])).toEqual([["held", "erp_not_deployed"]])
         const ON = { ...process.env, SEDRA_ERP_STANDALONE_REFUND: "1" } as NodeJS.ProcessEnv

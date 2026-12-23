@@ -6,7 +6,6 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
-import { assertRefundWithinInvoice } from "./erp/refund-ledger"
 import { provenanceOf, stripProvenance } from "./external-refund-guard"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
@@ -363,7 +362,9 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     let medusa: { payment_id?: string; capture_id?: string } = {}
     if (i.target.type === "order") {
       const paymentId = await offlinePaymentFor(ctx, b, i.amount, i.method)
-      const { result: p } = await capturePaymentWorkflow(c).run({ input: { payment_id: paymentId, amount: i.amount, captured_by: ctx.actor.id } })
+      // A capture is money in, but it moves the totals a refund or a cancellation of the same order reads: it takes the order's credit lock and the
+      // payment key like `orders.refund` does (order-credit-lock.ts), so a cancellation or Medusa's own capture route cannot interleave with it.
+      const { result: p } = await withOrderCreditLock(c, ctx.tenantId, i.target.id, () => capturePaymentWorkflow(c).run({ input: { payment_id: paymentId, amount: i.amount, captured_by: ctx.actor.id } }), { extraKeys: [refundLockKey(paymentId)] })
       const captures = ((p as any).captures ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
       medusa = { payment_id: paymentId, capture_id: captures[0]?.id }
     } else {
@@ -419,7 +420,6 @@ export async function recordRefund(ctx: any, i: { target: Target; amount: number
       if (i.target.type === "order") {
         const pay = b.payments.find((p: OrderPayment) => p.id === candidate!.id)
         if (!pay || !refundFitsRemaining(i.amount, pay.captured, refundedWithout(pay, refundKey), b.currency_code)) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
-        await assertRefundWithinInvoice(c, ctx.tenantId, i.target.id, i.amount, { replayKey: refundKey })   // never above the invoice the ledger holds (owner decision 2026-12-22)
         const { result: p } = await refundPaymentWorkflow(c).run({ input: { payment_id: pay.id, amount: i.amount, created_by: ctx.actor.id, note: `Offline refund (${i.method}): ${i.note}`.slice(0, 500), idempotency_key: refundKey } as any })
         medusa = { payment_id: pay.id, refund_id: refundOfKey((p as any).refunds, refundKey)?.id }
       } else {

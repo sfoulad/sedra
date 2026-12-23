@@ -1,4 +1,3 @@
-import { assertRefundWithinInvoice } from "../erp/refund-ledger"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderFulfillmentWorkflow, getOrdersListWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
@@ -276,8 +275,6 @@ defineCapability({
       if (!refundFitsRemaining(amount ?? Number(pay.amount), captured, refunded, rows[0].currency_code)) {
         throw new FouladError("conflict", "The refund is more than what is left of the captured payment", { reason: "refund_exceeds_remaining" })
       }
-      // Never pay back more than the invoice the ledger holds (owner decision 2026-12-22): the ERP would refuse the credit for good and the books would not match the money.
-      await assertRefundWithinInvoice(ctx.container, ctx.tenantId!, input.order_id, amount ?? Number(pay.amount), { replayKey: key })
       // Server-derived idempotency key, forwarded by Medusa to the provider: a retry of this approval cannot refund twice.
       const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}`, idempotency_key: key } as any })
       return result

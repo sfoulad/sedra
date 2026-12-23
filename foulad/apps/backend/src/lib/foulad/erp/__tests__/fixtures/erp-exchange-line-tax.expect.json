@@ -49,115 +49,6 @@
         "SYN-ZERO-4:zero:0.00"
       ]
     },
-    "ord_order_synth_half_fil_1005:invoiced": {
-      "scenario": "half_fil_1005",
-      "expect_state": "applied",
-      "invoice_total_fils_expected_by_core": 1106,
-      "charged_fils": 1106,
-      "line_classes": [
-        "SYN-HALF-A:standard:10.00"
-      ],
-      "half_fil_bench": {
-        "rounding_assumption": "unproven",
-        "assumption": "whole VAT row rounded once to the fil, half up (UNPROVEN on a real ledger)",
-        "standard_net_fils": 1005,
-        "net_fils": 1005,
-        "vat_fils_by_method": {
-          "whole_row_half_up_core_model": 101,
-          "whole_row_half_even": 100,
-          "per_row_half_up": 101,
-          "per_row_half_even": 100
-        },
-        "core_model_grand_total_fils": 1106,
-        "grand_total_fils_if_assumption_wrong": [
-          1105
-        ],
-        "to_prove": "post this invoice on a real ledger; the ERP grand_total must equal core_model_grand_total_fils"
-      }
-    },
-    "ord_order_synth_half_fil_1025:invoiced": {
-      "scenario": "half_fil_1025",
-      "expect_state": "applied",
-      "invoice_total_fils_expected_by_core": 1128,
-      "charged_fils": 1128,
-      "line_classes": [
-        "SYN-HALF-B:standard:10.00"
-      ],
-      "half_fil_bench": {
-        "rounding_assumption": "unproven",
-        "assumption": "whole VAT row rounded once to the fil, half up (UNPROVEN on a real ledger)",
-        "standard_net_fils": 1025,
-        "net_fils": 1025,
-        "vat_fils_by_method": {
-          "whole_row_half_up_core_model": 103,
-          "whole_row_half_even": 102,
-          "per_row_half_up": 103,
-          "per_row_half_even": 102
-        },
-        "core_model_grand_total_fils": 1128,
-        "grand_total_fils_if_assumption_wrong": [
-          1127
-        ],
-        "to_prove": "post this invoice on a real ledger; the ERP grand_total must equal core_model_grand_total_fils"
-      }
-    },
-    "ord_order_synth_half_fil_two_0005:invoiced": {
-      "scenario": "half_fil_two_0005",
-      "expect_state": "applied",
-      "invoice_total_fils_expected_by_core": 11,
-      "charged_fils": 11,
-      "line_classes": [
-        "SYN-HALF-C:standard:10.00",
-        "SYN-HALF-D:standard:10.00"
-      ],
-      "half_fil_bench": {
-        "rounding_assumption": "unproven",
-        "assumption": "whole VAT row rounded once to the fil, half up (UNPROVEN on a real ledger)",
-        "standard_net_fils": 10,
-        "net_fils": 10,
-        "vat_fils_by_method": {
-          "whole_row_half_up_core_model": 1,
-          "whole_row_half_even": 1,
-          "per_row_half_up": 2,
-          "per_row_half_even": 0
-        },
-        "core_model_grand_total_fils": 11,
-        "grand_total_fils_if_assumption_wrong": [
-          12,
-          10
-        ],
-        "to_prove": "post this invoice on a real ledger; the ERP grand_total must equal core_model_grand_total_fils"
-      }
-    },
-    "ord_order_synth_half_fil_three_0105:invoiced": {
-      "scenario": "half_fil_three_0105",
-      "expect_state": "applied",
-      "invoice_total_fils_expected_by_core": 347,
-      "charged_fils": 347,
-      "line_classes": [
-        "SYN-HALF-E:standard:10.00",
-        "SYN-HALF-F:standard:10.00",
-        "SYN-HALF-G:standard:10.00"
-      ],
-      "half_fil_bench": {
-        "rounding_assumption": "unproven",
-        "assumption": "whole VAT row rounded once to the fil, half up (UNPROVEN on a real ledger)",
-        "standard_net_fils": 315,
-        "net_fils": 315,
-        "vat_fils_by_method": {
-          "whole_row_half_up_core_model": 32,
-          "whole_row_half_even": 32,
-          "per_row_half_up": 33,
-          "per_row_half_even": 30
-        },
-        "core_model_grand_total_fils": 347,
-        "grand_total_fils_if_assumption_wrong": [
-          348,
-          345
-        ],
-        "to_prove": "post this invoice on a real ledger; the ERP grand_total must equal core_model_grand_total_fils"
-      }
-    },
     "pay_pay_synth_01:captured": {
       "expect_state": "applied",
       "amount_fils": 17900
@@ -173,7 +64,7 @@
         {
           "sku": "SYN-STD-1",
           "rate": "10.00",
-          "taxable_amount": "1.341",
+          "taxable_amount": "1.340",
           "tax_amount": "0.134"
         },
         {
@@ -191,7 +82,7 @@
         {
           "sku": "SEDRA-DELIVERY",
           "rate": "10.00",
-          "taxable_amount": "0.167",
+          "taxable_amount": "0.168",
           "tax_amount": "0.017"
         }
       ]
@@ -199,7 +90,7 @@
     "ref_ref_synth_02:refunded": {
       "expect_state": "applied",
       "amount_fils": 33300,
-      "note": "all of the original invoice (its recorded lines and the ERP model of its VAT), which equals the charge; credited net, VAT and gross reconcile to the invoice. A refund above it would be refund_exceeds_invoice",
+      "note": "all of the invoice (the smaller of Core's refundable basis and the charge); a refund above the ERP invoice total would be refund_exceeds_invoice",
       "tax_lines": [
         {
           "sku": "SYN-STD-2",
@@ -222,8 +113,14 @@
         {
           "sku": "SEDRA-DELIVERY",
           "rate": "10.00",
-          "taxable_amount": "3.000",
-          "tax_amount": "0.300"
+          "taxable_amount": "2.000",
+          "tax_amount": "0.200"
+        },
+        {
+          "sku": "SEDRA-DELIVERY",
+          "rate": "10.00",
+          "taxable_amount": "1.000",
+          "tax_amount": "0.100"
         }
       ]
     },
@@ -239,8 +136,6 @@
   "notes": [
     "Per-invoice `invoice_total_fils_expected_by_core` is Core's model of the ERP total (net prices, VAT = 10.00 percent of the standard-rated nets, rounded half up once). The ERP result's grand total should equal it and equal `charged_fils`.",
     "Core sends prices_include_tax false on these invoices: line prices are net of VAT. Core does not use the ERP gross-price mode; the invoices Core cannot make exact with net prices are held (held_total_drift).",
-    "Half-fil cases (`half_fil_bench`): the ERP rounding of the whole VAT row (half up, once) is Core's UNPROVEN model (B1). Post each invoice on a real ledger: the ERP grand total must equal `core_model_grand_total_fils`; if it equals one of `grand_total_fils_if_assumption_wrong`, the assumption is disproven and SEDRA_ERP_LINE_TAX_CLASS must stay OFF. Core's own specs reuse the model and cannot prove it.",
-    "The refund of each invoice is split over the ORIGINAL invoice (recorded lines plus the VAT model above): the credited net, VAT and gross of all refunds sum to the invoice's.",
     "Not covered: amount-aware cancellation (Core #389 unmerged), a business without VAT registration, 503 holds."
   ]
 }

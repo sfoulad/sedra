@@ -71,7 +71,7 @@ export function lineTaxViolation(l: any, at: string): string | null {
  *   held_unsupported_tax_rate  a line was taxed at a standard rate other than the one the ERP accepts (tax_treatment_mismatch)
  *   held_mixed_delivery_tax    delivery (one sku) would carry several treatments, or a classless group beside a classed one (line_tax_class_conflict)
  *   held_sku_tax_conflict      one item sku on several lines with different treatments (line_tax_class_conflict)
- *   held_total_drift           the total the ERP computes from these lines (erpModelTotalFils, rounding UNPROVEN) differs from what the customer was charged
+ *   held_total_drift           the total the ERP computes from these lines differs from what the customer was charged (see invoiceTotalDriftFils)
  */
 export const TAX_HOLD_REASONS = ["held_unsupported_tax_rate", "held_mixed_delivery_tax", "held_sku_tax_conflict", "held_total_drift"] as const
 export type TaxHoldReason = (typeof TAX_HOLD_REASONS)[number]
@@ -93,30 +93,15 @@ export function invoiceTaxHold(lines: TreatedLine[], deliverySku: string): TaxHo
 }
 
 /**
- * UNPROVEN ERP ROUNDING ASSUMPTION (Guardian #398 B1, owner decision 2026-12-22). Core MODELS the VAT the ERP books on an invoice whose every line
- * states its class: the standard-rated nets times the accepted rate, the WHOLE VAT row rounded ONCE to the fil, half up. Nothing in the ERP pins this
- * for exclusive invoices and no rounding-method setting was found, so a half-fil case (a standard net ending in 5 fils at 10 percent, for example
- * 1.005 -> 0.1005) may post one fil different on a real ledger. This model is the single place the assumption lives: the drift check at invoice time
- * (events.ts), the refund basis (refund-basis.ts) and the recorded-exchange expectations (fixtures/erp-exchange-line-tax.expect.json, half-fil cases
- * with `rounding_assumption: "unproven"`) all call it, so the ERP engineer can prove or disprove it on a real ledger by changing this one function.
- * Core's property specs reuse the same model and therefore CANNOT prove it. SEDRA_ERP_LINE_TAX_CLASS stays OFF until that bench run is recorded as evidence.
- */
-export const ERP_VAT_ROUNDING_ASSUMPTION = "whole VAT row rounded once to the fil, half up (UNPROVEN on a real ledger)"
-export function erpModelVatFils(standardNetFils: number): number {
-  const rateHundredths = Math.round(Number(ERP_ACCEPTED_STANDARD_RATE) * 100)
-  return Math.floor((standardNetFils * rateHundredths + 5000) / 10000)
-}
-
-/**
  * The invoice total in fils the ERP computes from these lines, for an invoice whose every line states its class (`null` when one does not:
  * the ERP then uses the item master, which Core does not model). The ERP posts net prices (Core sends no gross price) and computes the VAT
- * itself under the UNPROVEN rounding assumption of `erpModelVatFils`; zero and exempt lines add none.
+ * itself: standard-rated nets times the accepted rate, rounded once to the fil; zero and exempt lines add none.
  *
- * Core holds the invoice unless this equals what the customer was charged, summed from the order's components (item net plus tax, shipping net plus
- * tax), the figure the refund basis must reproduce. It is NOT compared with Medusa's `order.total` or `expected_invoice_total`: for the invoice the ERP
- * will post, the lines and this model are the authority, and the refund basis (refund-basis.ts) is built from them. On tax-inclusive prices the net of a
- * line is an irrational share of the gross, so rounding every line to fils and the VAT once can differ from the charge by a fil or two; a difference
- * would leave a receipt unallocated, or a full refund above the invoice total (permanent 422 `refund_exceeds_invoice`), so it is held.
+ * Core holds the invoice unless this equals BOTH what the customer was charged (Medusa's own total) and the figure Core caps refunds with
+ * (invoiceBasisTotal). On tax-inclusive prices the net of a line is an irrational share of the gross, so rounding every line to fils and the
+ * VAT once can differ from the charge by a fil or two; a difference would leave a receipt unallocated, or a full refund above the invoice
+ * total (permanent 422 `refund_exceeds_invoice`). The ERP rounding (half up on the whole VAT row) is an assumption the recorded exchange
+ * (fixtures/erp-exchange-line-tax.expect.json) lets the ERP engineer confirm on the real ledger.
  */
 export function erpModelTotalFils(lines: { qty: number; price: number; tax_class?: string; rate?: string }[]): number | null {
   if (!lines.length || lines.some((l) => !l.tax_class)) return null
@@ -126,5 +111,6 @@ export function erpModelTotalFils(lines: { qty: number; price: number; tax_class
     net += amount
     if (l.tax_class === "standard") standard += amount
   }
-  return net + erpModelVatFils(standard)
+  const rateHundredths = Math.round(Number(ERP_ACCEPTED_STANDARD_RATE) * 100)
+  return net + Math.floor((standard * rateHundredths + 5000) / 10000)
 }

@@ -1,6 +1,5 @@
 import { BigNumber, getLineItemTotals, getShippingMethodTotals } from "@medusajs/framework/utils"
-import { DELIVERY_SKU, buildInvoicedEvent, liveTaxOf, roundMoney, type RefundBasisInput } from "../erp/events"
-import { NO_CREDITS, type RefundContext } from "../erp/refund-basis"
+import { roundMoney } from "../erp/events"
 
 /**
  * Orders for the property and conformance specs (seeded, reproducible). The orders are NOT hand-written figures: unit prices, quantities, tax lines, adjustments and the inclusive flag go through Medusa's own
@@ -69,19 +68,4 @@ export function shippingThroughMedusa(id: string, amount: number, kind: Kind, in
   const tl = taxLinesOf(kind)
   const t: any = getShippingMethodTotals({ id, amount: new BigNumber(amount), is_tax_inclusive: inclusive, tax_lines: tl as any, adjustments: [] } as any, {})
   return { method: { amount, subtotal: numOf(t.subtotal), discount_subtotal: numOf(t.discount_subtotal), tax_total: numOf(t.tax_total), tax_lines: tl, _net: roundMoney(numOf(t.subtotal) - numOf(t.discount_subtotal), "bhd") }, total: numOf(t.total) }
-}
-
-/**
- * What the refund basis is built from, produced by Core's REAL invoice builder: the stored `order.invoiced` row is its event (lines) and its `core` totals,
- * and the order's persisted tax lines are read for an invoice that recorded no class. `lineTaxClass` is the SEDRA_ERP_LINE_TAX_CLASS flag of the invoice.
- * `null` when the builder holds the invoice (then there is no invoice to refund against).
- */
-export function basisInputOf(order: any, opts: { lineTaxClass?: boolean; credits?: Partial<RefundContext> } = {}): RefundBasisInput | null {
-  const b: any = buildInvoicedEvent(order, { vatRegistered: true, lineTaxClass: !!opts.lineTaxClass })
-  if (!b.ok) return null
-  return {
-    invoice: { lines: b.event.lines, item_tax_total: b.core.item_tax_total, shipping_tax_total: b.core.shipping_tax_total, expected_invoice_total: b.core.expected_invoice_total },
-    credits: { ...NO_CREDITS, ...(opts.credits ?? {}) },
-    live: liveTaxOf(order, DELIVERY_SKU),
-  }
 }

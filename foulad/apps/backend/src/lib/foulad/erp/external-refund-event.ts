@@ -27,7 +27,7 @@ export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
 export const STANDALONE_REFUND_ENV = "SEDRA_ERP_STANDALONE_REFUND"
 export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[STANDALONE_REFUND_ENV] ?? "").trim())
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
-export { HELD_INVOICE_AMENDED } from "./refund-basis"
+export const HELD_INVOICE_AMENDED = "invoice_amended"
 export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
 
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
@@ -108,9 +108,11 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string,
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
-  if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
+  if (!lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
+  // The cap comes before the tax-data check: an order without VAT is capped at its invoice total too.
   if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
+  if (!hasTaxData) return { ok: true, tax_lines: [] }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))

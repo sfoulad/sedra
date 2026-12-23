@@ -1,4 +1,3 @@
-import { assertRefundWithinInvoice } from "./erp/refund-ledger"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
@@ -122,7 +121,6 @@ export async function recordExternalRefund(ctx: any, i: { order_id: string; prov
     if (!mine.length) throw new FouladError("conflict", `The order has no captured ${i.provider} payment`, { reason: "no_matching_payment" })
     const pay = mine.find((p: OrderPayment) => refundable(p, pending) >= i.amount - EPS)
     if (!pay) throw new FouladError("conflict", "The refund is more than what is still refundable on the payment (captured minus all refunds, including pending ones)", { reason: "exceeds_refundable" })
-    await assertRefundWithinInvoice(c, ctx.tenantId, i.order_id, i.amount)   // never above the invoice the ledger holds (owner decision 2026-12-22)
     const check = pre && pre.payId === pay.id ? pre.check : await verifyAtProvider(c, ctx.tenantId, (await paymentRows(c, [pay.id]))[0], reference, i.amount, i.currency_code)
     if (check.result === "mismatch") throw new FouladError("conflict", "The provider reports a different refund for this reference", { reason: "provider_mismatch", detail: check.detail })
     const row = await svc(c).createPaymentRecords({
@@ -186,7 +184,6 @@ async function apply(ctx: any, row: any, source: "external_verified" | "external
   const pay = b.payments.find((p: OrderPayment) => p.id === row.medusa_payment_id && !p.canceled)
   const others = (await pendingRows(c, ctx.tenantId, row.target_id)).filter((x: any) => x.id !== row.id)
   if (!pay || refundable(pay, others) < Number(row.amount) - EPS) throw new FouladError("conflict", "The refund is more than what is still refundable on the payment", { reason: "exceeds_refundable", record_id: row.id })
-  await assertRefundWithinInvoice(c, ctx.tenantId, row.target_id, row.amount)   // the books may have moved since it was recorded
   // The record-only key is signed (HMAC) and bound to the payment session reference: the gateway provider verifies it.
   const [payRow] = await paymentRows(c, [pay.id])
   const paymentRef = String(payRow?.data?.reference ?? "")

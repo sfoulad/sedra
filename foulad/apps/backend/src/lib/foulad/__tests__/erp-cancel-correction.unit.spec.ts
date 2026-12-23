@@ -24,12 +24,6 @@ describe("amount-aware cancellation (synthetic)", () => {
     expect(Object.keys(ev.event).sort()).toEqual(["date", "event_id", "order_id", "type"])
   })
 
-  it("a standalone refund with no tax split (an invoice without tax data: tax_lines []) leaves the remainder unplaceable: never a full credit note on top of it", () => {
-    expect(run({ standaloneTaxLines: [[]] })).toEqual({ kind: "unplaced" })
-    expect(run({ standaloneTaxLines: [refund("4.400"), []] })).toEqual({ kind: "unplaced" })
-    expect(run({ standaloneTaxLines: [refund("4.400")] })).toMatchObject({ kind: "partial" })
-  })
-
   it("refund + cancel never credits more than the invoice: refund and correction add up to 17.600 exactly", () => {
     const r = refund("4.400")
     const c = run({ standaloneTaxLines: [r] }) as any
