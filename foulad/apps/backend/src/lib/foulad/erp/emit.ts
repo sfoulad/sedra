@@ -323,7 +323,7 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
     if (!lockedReturn || lockedReturn.order_id !== lockedOrder.id) return { status: "skipped", reason: "return_not_found" } as EnqueueResult
     const built = buildReturnedEvent(lockedOrder, lockedReturn, { timeZone: g.tenant.timezone })
     const ret = lockedReturn
-    if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
+    if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, lockedOrder, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
     return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
   })
 }

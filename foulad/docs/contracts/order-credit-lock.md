@@ -103,3 +103,45 @@ Wrap with `withOrderCreditLock(c, tenantId, orderId, fn)` (inside the lock, re-r
   its reads on that transaction. Any other caller of `priorCredits` that decides and then writes needs the lock around both.
 - Any new emitter or capability that credits an order (a standalone credit note, a return receipt writer, a chargeback credit) calls the
   helper with the order's owning tenant id and puts its payment key in `extraKeys`.
+
+## Order amendments and other paths that move the credit basis
+
+A credit (a refund, a returned line, a cancellation) is judged against the order as committed and, since this change, also against the
+recorded invoice (`erp/credit-cap.ts`). Anything that rewrites the order's totals, lines, payments or status between the read and the write of a
+credit can therefore make a credit pass that should not. Every path below either takes the canonical lock (same key, same order: order keys sorted,
+then payment extra keys, then outbox row locks) or is argued to need none.
+
+Medusa owns the Admin mutations. The Sedra seam is route middleware (`order-amendment-lock.ts`, registered in `src/api/middlewares.ts` after the
+platform admin guard): it resolves the order from the route id, takes `withOrderCreditLock` and holds it until the response has finished, so the
+whole workflow (all of its transactions) runs inside the lock. A wait over the bound ends in the retryable 409 `refund_in_progress` before the
+handler runs, so nothing is written. Workflow hooks cannot do this: a hook runs between workflow steps and cannot hold a lock across them.
+
+| Path | Where | Locked before | Locked now | Reads or writes | Interleaving without the lock |
+| --- | --- | --- | --- | --- | --- |
+| Order edit request, confirm, cancel (POST `/admin/order-edits/:id/request`, `/confirm`, DELETE `/admin/order-edits/:id`; `:id` is the order id) | `order-amendment-lock.ts` table, `src/api/middlewares.ts` | no | yes (middleware) | writes items, totals, version | credit judged on the pre-amendment total, committed on the post-amendment one: excess credit |
+| Draft order edit request, confirm, convert (`/admin/draft-orders/:id/edit/*`, `/convert-to-order`) | same | no | yes | writes items, totals, order status | same |
+| Exchange and claim request, cancel (`/admin/{exchanges,claims}/:id/request`, `/cancel`; id resolved to the order) | same | no | yes | write items, totals, outbound or inbound lines | same |
+| Return request, receive confirm, cancel (`/admin/returns/:id/request`, `/receive/confirm`, `/cancel`) | same | no | yes | write received quantities (lowers the live item totals) | a return credit judged on totals that move under it |
+| `POST /admin/orders/:id/cancel`, `/credit-lines`, `/payment-sessions/authorize`, `/fulfillments` | same | no | yes | order status, credit lines, payment authorisation, fulfilled state | cancel vs refund double credit; fulfilment changes the state `orders.cancel` refuses on |
+| `POST /admin/payments/:id/capture`, `/refund` (extra key: the refund lock of the payment) | same | no | yes (order lock, then payment key) | captured and refunded sums | refund beyond captured |
+| `POST /admin/payment-collections`, `/:id/mark-as-paid` | same | no | yes | payment totals | payment totals read by a credit change meanwhile |
+| `recordPayment` for an order (`offline-payments.ts`) | `offline-payments.ts` | no (booking only) | yes | captured sum | refund check against a stale captured sum |
+| `orders.fulfillment.create` (`capabilities/orders.ts`) | same | no | yes | fulfilment state | cancel proceeding on a stale fulfilment state |
+| Vending `confirmDispensed`, `reportDispenseFailure` (`devices.ts`) | `devices.ts` | cancel only | yes (status re-read inside) | vend status, capture, cancel | capture and cancel both applying |
+| `orders.cancel`, `orders.refund`, offline refund record and reversal, external refund, `emit*` credits, held release | see the table above | yes | yes | credits | not applicable (already canonical) |
+| Booking refunds | own key `sedra:refund:booking:<id>` | yes | yes | not an order | not an order credit |
+| Customer return or cancel request decisions | `customer-requests.ts` | n/a | n/a | request status in metadata only; the credit goes through a locked path | none |
+| `emitOrderInvoiced` | `erp/emit.ts` | no | no, by design | writes the recorded invoice once | a lock on every order placement would exhaust the holder slots; an amendment racing the invoice build yields a mismatch, so refunds are held (`invoice_amended`), never an excess |
+| `POST /store/returns` | Medusa store route, unauthenticated | no | no, by design | creates a requested return | a lock here is a denial of service on the holder slots; a requested return has no credit effect until it is received through the locked receive confirm |
+| Transfer, archive, complete, order update, fulfilment cancel and shipments, order-change update, GET routes | Medusa admin | no | no | no amount a credit is judged on | none |
+
+Where an interleaving could still reach the database by a route that is not in this table (a script, a migration, a future Medusa route), the
+second line of defence applies: inside the lock, at emit time, `creditHeld` and the cancel correction compare the credits already stored plus this
+one with the recorded invoice total (`order.invoiced` outbox row, written once, never changed) and refuse with the existing reason
+`credit_exceeds_invoice`. A returned unit is valued at its recorded net unit price plus the recorded effective tax rate (one fil of rounding
+allowance per valued line). A stored full cancellation counts as a credit of the whole recorded total. The emitters also re-read the order inside the
+lock (`emitOrderReturned`), so the event is built from committed state. Reason codes, event ids and payloads are unchanged.
+
+Seam limitations. The middleware covers the Admin API only; a Medusa workflow run from a script or a job does not pass through it, which is what
+the recorded-invoice cap is for. The held-release revalidation of #394 judges against the live order and could adopt `credit-cap.ts` the same way.
+The recorded-invoice valuation of a return is exact for a single tax rate and approximate for mixed rates.

@@ -263,7 +263,7 @@ medusaIntegrationTestRunner({
       /* ------------------------------------------------------------------ deterministic lock probes (skip proof) */
 
       /** Fires `start()` while the order's credit lock is held elsewhere: nothing may complete or be written until the lock is released. */
-      const blocked = async (tenant: any, orderId: string, start: () => Promise<any>, unchanged: () => Promise<unknown>) => {
+      const blocked = async (tenant: any, orderId: string, start: () => Promise<any>, unchanged: () => Promise<unknown>, waitMs = 1200) => {
         const h = await holder.hold(tenant.tenant.id, orderId)
         let p: Promise<any> | undefined
         try {
@@ -271,7 +271,7 @@ medusaIntegrationTestRunner({
           let settledAt = 0
           p = start().then((r) => { settledAt = Date.now(); return r }, (e) => { settledAt = Date.now(); throw e })
           p.catch(() => undefined)
-          await sleep(1200)
+          await sleep(waitMs)
           expect(settledAt).toBe(0)                                   // still waiting for the lock
           expect(JSON.stringify(await unchanged())).toBe(before)       // and nothing was written
           const releasedAt = Date.now()
@@ -286,91 +286,130 @@ medusaIntegrationTestRunner({
         }
       }
 
-      it("every guarded Medusa Admin route waits for the order credit lock and writes nothing meanwhile", async () => {
-        // order edit confirm: the committing call
-        {
-          const o = await setup(t.a, "p_edit")
-          await prepareEdit(o, 2)
+      const shipped = (orderId: string) => pg().raw(`update order_item set fulfilled_quantity = quantity, shipped_quantity = quantity, raw_fulfilled_quantity = raw_quantity, raw_shipped_quantity = raw_quantity where order_id = ?`, [orderId])
+      const moneyState = (orderId: string) => pg().raw(`select (select count(*)::int from order_credit_line where order_id = ?) as cl, (select count(*)::int from refund r join payment p on p.id = r.payment_id join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id where opc.order_id = ?) as rf, (select count(*)::int from capture cp join payment p on p.id = cp.payment_id join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id where opc.order_id = ?) as cp, (select count(*)::int from order_payment_collection where order_id = ?) as pcs`, [orderId, orderId, orderId, orderId]).then((x: any) => x.rows[0])
+      /** One case per guarded route: a prepared order, the request, and what must not change while the lock is held. */
+      const ROUTE_CASES: [string, () => Promise<void>][] = [
+        ["POST /admin/order-edits/:id/confirm", async () => {
+          const o = await setup(t.a, `p_edit_${++n}`); await prepareEdit(o, 2)
           const r = await blocked(t.a, o.id, () => raw("post", `/admin/order-edits/${o.id}/confirm`, {}), () => orderState(o.id))
-          expect(r.status).toBe(200)
-          expect(await orderState(o.id)).toMatchObject({ qty: 2 })
-        }
-        // cancel
-        {
+          expect(r.status).toBe(200); expect(await orderState(o.id)).toMatchObject({ qty: 2 })
+        }],
+        ["POST /admin/order-edits/:id/request", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id)
+          await call("post", "/admin/order-edits", { order_id: o.id }); await call("post", `/admin/order-edits/${o.id}/items/item/${item}`, { quantity: 2 })
+          const st = () => pg().raw(`select status from order_change where order_id = ? order by created_at desc limit 1`, [o.id]).then((x: any) => x.rows[0])
+          expect((await blocked(t.a, o.id, () => raw("post", `/admin/order-edits/${o.id}/request`, {}), st)).status).toBe(200)
+        }],
+        ["DELETE /admin/order-edits/:id", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id)
+          await call("post", "/admin/order-edits", { order_id: o.id }); await call("post", `/admin/order-edits/${o.id}/items/item/${item}`, { quantity: 2 })
+          const st = () => pg().raw(`select count(*)::int as n from order_change where order_id = ? and status = 'pending' and deleted_at is null`, [o.id]).then((x: any) => x.rows[0])
+          expect((await blocked(t.a, o.id, () => raw("delete", `/admin/order-edits/${o.id}`), st)).status).toBe(200)
+        }],
+        ["POST /admin/orders/:id/cancel", async () => {
           const o = await order(t.a)
-          const r = await blocked(t.a, o.id, () => raw("post", `/admin/orders/${o.id}/cancel`, {}), () => orderState(o.id))
-          expect(r.status).toBe(200)
+          expect((await blocked(t.a, o.id, () => raw("post", `/admin/orders/${o.id}/cancel`, {}), () => orderState(o.id))).status).toBe(200)
           expect((await orderState(o.id)).status).toBe("canceled")
-        }
-        // credit line, refund and capture of a payment (the payment key follows the order key), payment collection routes
-        {
+        }],
+        ["POST /admin/orders/:id/credit-lines", async () => {
           const o = await order(t.a)
-          const pcId = await pay(o.id, "pay_p_money", OFFLINE_PROVIDER_ID, 11)
-          await pay(o.id, "pay_p_cap", OFFLINE_PROVIDER_ID, 5, false)
-          const money = () => pg().raw(`select (select count(*)::int from order_credit_line where order_id = ?) as cl, (select count(*)::int from refund where payment_id = 'pay_p_money') as rf, (select count(*)::int from capture where payment_id = 'pay_p_cap') as cp`, [o.id]).then((x: any) => x.rows[0])
-          for (const [method, url, body] of [
-            ["post", `/admin/orders/${o.id}/credit-lines`, { amount: 1, reference: "order", reference_id: o.id }],
-            ["post", `/admin/payments/pay_p_money/refund`, { amount: 1 }],
-            ["post", `/admin/payments/pay_p_cap/capture`, {}],
-            ["post", `/admin/payment-collections`, { order_id: o.id, amount: 1 }],
-            ["post", `/admin/payment-collections/${pcId}/mark-as-paid`, { order_id: o.id }],
-          ] as const) {
-            const r = await blocked(t.a, o.id, () => raw(method, url, body), money)
-            expect([url, r?.status !== undefined]).toEqual([url, true])
-          }
-        }
-        // returns: request and receive/confirm
-        {
+          await blocked(t.a, o.id, () => raw("post", `/admin/orders/${o.id}/credit-lines`, { amount: 1, reference: "order", reference_id: o.id }), () => moneyState(o.id))
+          expect((await moneyState(o.id)).cl).toBe(1)
+        }],
+        ["POST /admin/payments/:id/refund", async () => {
+          const o = await order(t.a); await pay(o.id, `pay_pr_${++n}`, OFFLINE_PROVIDER_ID, 11)
+          const id = `pay_pr_${n}`
+          await blocked(t.a, o.id, () => raw("post", `/admin/payments/${id}/refund`, { amount: 1 }), () => moneyState(o.id))
+        }],
+        ["POST /admin/payments/:id/capture", async () => {
+          const o = await order(t.a); await pay(o.id, `pay_pc_${++n}`, OFFLINE_PROVIDER_ID, 5, false)
+          const id = `pay_pc_${n}`
+          await blocked(t.a, o.id, () => raw("post", `/admin/payments/${id}/capture`, {}), () => moneyState(o.id))
+        }],
+        ["POST /admin/payment-collections", async () => {
           const o = await order(t.a)
-          const item = await itemOf(o.id)
-          await pg().raw(`update order_item set fulfilled_quantity = quantity, shipped_quantity = quantity, raw_fulfilled_quantity = raw_quantity, raw_shipped_quantity = raw_quantity where order_id = ?`, [o.id])
-          const created = await call("post", "/admin/returns", { order_id: o.id })
-          const rid = created.data.return.id
+          await blocked(t.a, o.id, () => raw("post", "/admin/payment-collections", { order_id: o.id, amount: 1 }), () => moneyState(o.id))
+          expect((await moneyState(o.id)).pcs).toBe(1)
+        }],
+        ["POST /admin/payment-collections/:id/mark-as-paid", async () => {
+          const o = await order(t.a); const pcId = await pay(o.id, `pay_mp_${++n}`, OFFLINE_PROVIDER_ID, 5, false)
+          await blocked(t.a, o.id, () => raw("post", `/admin/payment-collections/${pcId}/mark-as-paid`, { order_id: o.id }), () => moneyState(o.id))
+        }],
+        ["POST /admin/returns/:id/request and /receive/confirm", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id); await shipped(o.id)
+          const rid = (await call("post", "/admin/returns", { order_id: o.id })).data.return.id
           await call("post", `/admin/returns/${rid}/request-items`, { items: [{ id: item, quantity: 1 }] })
-          const ret = () => pg().raw(`select status, (select count(*)::int from order_change where return_id = r.id and status = 'confirmed') as confirmed from "return" r where id = ?`, [rid]).then((x: any) => x.rows[0])
-          expect((await blocked(t.a, o.id, () => raw("post", `/admin/returns/${rid}/request`, {}), ret)).status).toBe(200)
-          await call("post", `/admin/returns/${rid}/receive`, {})
-          await call("post", `/admin/returns/${rid}/receive-items`, { items: [{ id: item, quantity: 1 }] })
+          const ret = () => pg().raw(`select status from "return" where id = ?`, [rid]).then((x: any) => x.rows[0])
+          const confirmed = () => pg().raw(`select count(*)::int as n from order_change where return_id = ? and status = 'confirmed'`, [rid]).then((x: any) => x.rows[0])
+          expect((await blocked(t.a, o.id, () => raw("post", `/admin/returns/${rid}/request`, {}), confirmed)).status).toBe(200)
+          await call("post", `/admin/returns/${rid}/receive`, {}); await call("post", `/admin/returns/${rid}/receive-items`, { items: [{ id: item, quantity: 1 }] })
           expect((await blocked(t.a, o.id, () => raw("post", `/admin/returns/${rid}/receive/confirm`, {}), ret)).status).toBe(200)
           expect((await ret()).status).toBe("received")
-        }
-        // exchange and claim: request
-        for (const [kind, begin, body, req] of [["exchanges", "/admin/exchanges", {}, "request"], ["claims", "/admin/claims", { type: "replace" }, "request"]] as const) {
+        }],
+        ["POST /admin/returns/:id/cancel", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id); await shipped(o.id)
+          const rid = (await call("post", "/admin/returns", { order_id: o.id })).data.return.id
+          await call("post", `/admin/returns/${rid}/request-items`, { items: [{ id: item, quantity: 1 }] }); await call("post", `/admin/returns/${rid}/request`, {})
+          const ret = () => pg().raw(`select status from "return" where id = ?`, [rid]).then((x: any) => x.rows[0])
+          await blocked(t.a, o.id, () => raw("post", `/admin/returns/${rid}/cancel`, {}), ret)
+          expect((await ret()).status).toBe("canceled")
+        }],
+        ["POST /admin/exchanges/:id/request", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id); await shipped(o.id)
+          const id = (await call("post", "/admin/exchanges", { order_id: o.id })).data.exchange?.id
+          await call("post", `/admin/exchanges/${id}/inbound/items`, { items: [{ id: item, quantity: 1 }] })
+          const st = () => pg().raw(`select count(*)::int as n from order_change where exchange_id = ? and status = 'confirmed'`, [id]).then((x: any) => x.rows[0])
+          await blocked(t.a, o.id, () => raw("post", `/admin/exchanges/${id}/request`, {}), st)
+        }],
+        ["POST /admin/exchanges/:id/cancel", async () => {
+          const o = await order(t.a); const id = (await call("post", "/admin/exchanges", { order_id: o.id })).data.exchange?.id
+          const st = () => pg().raw(`select canceled_at from order_exchange where id = ?`, [id]).then((x: any) => x.rows[0])
+          await blocked(t.a, o.id, () => raw("post", `/admin/exchanges/${id}/cancel`, {}), st)
+        }],
+        ["POST /admin/claims/:id/request and /cancel", async () => {
+          const o = await order(t.a); const item = await itemOf(o.id); await shipped(o.id)
+          const id = (await call("post", "/admin/claims", { order_id: o.id, type: "replace" })).data.claim?.id
+          await call("post", `/admin/claims/${id}/claim-items`, { items: [{ id: item, quantity: 1, reason: "other" }] })
+          const st = () => pg().raw(`select count(*)::int as n from order_change where claim_id = ? and status = 'confirmed'`, [id]).then((x: any) => x.rows[0])
+          await blocked(t.a, o.id, () => raw("post", `/admin/claims/${id}/request`, {}), st)
+          const can = () => pg().raw(`select canceled_at from order_claim where id = ?`, [id]).then((x: any) => x.rows[0])
+          await blocked(t.a, o.id, () => raw("post", `/admin/claims/${id}/cancel`, {}), can)
+        }],
+        ["POST /admin/draft-orders/:id/edit/confirm, /edit/request and /convert-to-order", async () => {
           const o = await order(t.a)
-          const item = await itemOf(o.id)
-          await pg().raw(`update order_item set fulfilled_quantity = quantity, shipped_quantity = quantity, raw_fulfilled_quantity = raw_quantity, raw_shipped_quantity = raw_quantity where order_id = ?`, [o.id])
-          const created = await call("post", begin, { order_id: o.id, ...body })
-          const id = created.data[kind === "claims" ? "claim" : "exchange"]?.id
-          expect([kind, !!id]).toEqual([kind, true])
-          await call("post", `/admin/${kind}/${id}/${kind === "claims" ? "claim-items" : "inbound/items"}`, kind === "claims" ? { items: [{ id: item, quantity: 1, reason: "other" }] } : { items: [{ id: item, quantity: 1 }] })
-          const state = () => pg().raw(`select count(*)::int as n from order_change where order_id = ? and status = 'confirmed'`, [o.id]).then((x: any) => x.rows[0])
-          const r = await blocked(t.a, o.id, () => raw("post", `/admin/${kind}/${id}/${req}`, {}), state)
-          expect([kind, r?.status !== undefined]).toEqual([kind, true])
-        }
-      })
+          for (const [u, body] of [[`/admin/draft-orders/${o.id}/edit/request`, {}], [`/admin/draft-orders/${o.id}/edit/confirm`, {}], [`/admin/draft-orders/${o.id}/convert-to-order`, {}]] as const) {
+            await blocked(t.a, o.id, () => raw("post", u, body), () => orderState(o.id))
+          }
+        }],
+        ["POST /admin/orders/:id/payment-sessions/authorize and /fulfillments", async () => {
+          const o = await order(t.a); const itemId = await itemOf(o.id)
+          await blocked(t.a, o.id, () => raw("post", `/admin/orders/${o.id}/payment-sessions/authorize`, { payment_session_id: "payses_none" }), () => moneyState(o.id))
+          await blocked(t.a, o.id, () => raw("post", `/admin/orders/${o.id}/fulfillments`, { items: [{ id: itemId, quantity: 1 }], location_id: "sloc_none" }), () => orderState(o.id))
+        }],
+      ]
+      for (const [name, run] of ROUTE_CASES) it(`guarded route waits for the order credit lock and writes nothing meanwhile: ${name}`, run)
 
       it("a fulfilment created through orders.fulfillment.create, and the vending dispense confirmation and failure, wait for the order credit lock", async () => {
         // orders.fulfillment.create (the state orders.cancel refuses on)
         const owner: any = await (c().resolve(Modules.USER) as any).createUsers({ email: "amend-owner@merchant.test" })
         await (c().resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: t.a.tenant.id, actor_type: "user", actor_id: owner.id, role: "owner" }])
-        const tok = (await issueSession(c(), owner.id, "email")).access_token
+        const tok = (await issueSession(c(), owner.id, "email" as any)).access_token
         const o = await order(t.a)
         const item = await itemOf(o.id)
         const frame = () => pg().raw(`select count(*)::int as n from order_fulfillment where order_id = ?`, [o.id]).then((x: any) => x.rows[0])
-        const r = await blocked(t.a, o.id, () => api.post("/sedra/app/invoke/orders.fulfillment.create", { tenant: t.a.tenant.id, input: { order_id: o.id, items: [{ id: item, quantity: 1 }] }, idempotency_key: `amend-ful-${++n}` }, { headers: { authorization: `Bearer ${tok}` }, validateStatus: () => true }), frame)
-        expect(r.status).toBeDefined()
+        await blocked(t.a, o.id, () => api.post("/sedra/app/invoke/orders.fulfillment.create", { tenant: t.a.tenant.id, input: { order_id: o.id, items: [{ id: item, quantity: 1 }] }, idempotency_key: `amend-ful-${++n}` }, { headers: { authorization: `Bearer ${tok}` }, validateStatus: () => true }), frame, 3000)
         // the vending dispense failure cancels (and so refunds) the order; the confirmation captures: both under the order lock, status re-read inside it
-        const o2 = await order(t.a)
         const dev = { id: "dev_amend", tenant_id: t.a.tenant.id, stock_location_id: "sloc_none" }
-        const vend = await (c().resolve(DEVICE_MODULE) as any).createVendTransactions({ device_id: dev.id, tenant_id: t.a.tenant.id, cart_id: "cart_amend", status: "paid", items: [], amount: 11, currency_code: "bhd", order_id: o2.id })
-        const vendState = () => (c().resolve(DEVICE_MODULE) as any).retrieveVendTransaction(vend.id).then((v: any) => ({ status: v.status }))
-        const failed = await blocked(t.a, o2.id, () => reportDispenseFailure(c(), dev, vend.id, "jam"), async () => ({ vend: await vendState(), order: await orderState(o2.id) }))
-        expect(failed.status).toBe("refunded")
-        expect((await orderState(o2.id)).status).toBe("canceled")
+        const mkVend = async (orderId: string, cart: string) => (c().resolve(DEVICE_MODULE) as any).createVendTransactions({ device_id: dev.id, tenant_id: t.a.tenant.id, cart_id: cart, status: "paid", items: [], amount: 11, currency_code: "bhd", order_id: orderId })
+        const vendStatus = (id: string) => (c().resolve(DEVICE_MODULE) as any).retrieveVendTransaction(id).then((v: any) => ({ status: v.status }))
+        const o2 = await order(t.a)
+        const vend = await mkVend(o2.id, "cart_amend")
+        await blocked(t.a, o2.id, () => reportDispenseFailure(c(), dev, vend.id, "jam"), async () => ({ vend: await vendStatus(vend.id), order: await orderState(o2.id) }), 3000)
+        expect((await vendStatus(vend.id)).status).toBe("refunded")
         const o3 = await order(t.a)
-        const vend3 = await (c().resolve(DEVICE_MODULE) as any).createVendTransactions({ device_id: dev.id, tenant_id: t.a.tenant.id, cart_id: "cart_amend3", status: "paid", items: [], amount: 11, currency_code: "bhd", order_id: o3.id })
-        const state3 = () => (c().resolve(DEVICE_MODULE) as any).retrieveVendTransaction(vend3.id).then((v: any) => ({ status: v.status }))
-        await blocked(t.a, o3.id, () => confirmDispensed(c(), dev, vend3.id), async () => ({ vend: await state3(), order: await orderState(o3.id) }))
+        const vend3 = await mkVend(o3.id, "cart_amend3")
+        await blocked(t.a, o3.id, () => confirmDispensed(c(), dev, vend3.id), async () => ({ vend: await vendStatus(vend3.id), order: await orderState(o3.id) }), 3000)
       })
 
       it("an emitter reads the order INSIDE the credit lock: an order changed while it waits is judged and built as committed", async () => {

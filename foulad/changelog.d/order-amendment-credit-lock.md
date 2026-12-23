@@ -1,0 +1,4 @@
+payments: order amendments take the order credit lock; credits are capped by the recorded invoice
+
+- Core, payments and orders. Medusa Admin order mutations (order edit, draft order edit, exchange, claim, return, credit line, payment capture and refund, cancel) now run under the canonical order credit lock through a route middleware; a wait over the bound answers the retryable 409 `refund_in_progress` before anything is written. `recordPayment` for orders, `orders.fulfillment.create` and the vending dispense confirmation and failure join the lock.
+- Inside the lock, `order.returned` is built from the re-read order and every credit is also checked against the recorded invoice total (existing reason `credit_exceeds_invoice`). No money semantics, event ids, payloads or retry schedules change. Additive; no flag.

@@ -113,7 +113,7 @@ export async function amendmentScope(c: any, target: AmendmentTarget, ref: strin
 export function holdUntilResponseEnds(res: any, start: () => void, opts: { closeGraceMs?: number; maxHoldMs?: number } = {}): Promise<void> {
   const closeGrace = opts.closeGraceMs ?? AMENDMENT_CLOSE_GRACE_MS
   const maxHold = opts.maxHoldMs ?? AMENDMENT_MAX_HOLD_MS
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const timers: ReturnType<typeof setTimeout>[] = []
     let done = false
     const end = () => { if (done) return; done = true; timers.forEach(clearTimeout); resolve() }
@@ -121,7 +121,7 @@ export function holdUntilResponseEnds(res: any, start: () => void, opts: { close
     res.once("finish", end)
     res.once("close", () => { if (res.writableFinished || res.writableEnded) end(); else later(closeGrace) })
     later(maxHold)
-    try { start() } catch { end(); throw new Error("amendment_chain_failed") }
+    try { start() } catch { if (!done) { done = true; timers.forEach(clearTimeout); reject(new Error("amendment_chain_failed")) } }
   })
 }
 
