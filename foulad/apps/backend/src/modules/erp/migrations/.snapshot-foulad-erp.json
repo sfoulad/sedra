@@ -2020,7 +2020,10 @@
             "purchase_order.received",
             "vat.payment_recorded",
             "opening.payable",
-            "opening.balance"
+            "opening.balance",
+            "bank.allocated",
+            "bank.allocation_reversed",
+            "bank.allocation_corrected"
           ],
           "mappedType": "enum"
         },
