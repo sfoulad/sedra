@@ -172,8 +172,8 @@ INSIDE the per-order credit lock at dry run and again at execute:
 
 - **Closed periods.** The caller supplies the corrected date; Core never adjusts it. Refused with `superseding_date_in_closed_period` when the date is the blocked date, is inside the
   window recorded on the blocked event, inside a VAT period Core filed (`vat.period_closed`), or inside a period ERP reports closed (`closed_periods`, `from <= date <= to`). If ERP's
-  list cannot be read the call is refused (`superseding_period_check_unavailable`, fail closed). A period filed between the check and the write turns the new row into a skipped
-  `closed_period` fact, never a pending one: the correction is refused and un-claimed.
+  list cannot be read the call is refused (`superseding_period_check_unavailable`, fail closed). A period filed between the check and the write refuses the correction (`superseding_date_in_closed_period`) and
+  the transaction rolls back: no claim and no skipped row survive.
 - **Amount cap.** Only `payment.refunded` and `payment.captured` can be superseded (`supersede_type_not_supported` otherwise). The replacement carries the original amount and must fit
   `remaining = invoice total (the order.invoiced row's meta.core.expected_invoice_total) - every other live row of the same type on the order` (pending, sent, held or applied, including earlier
   replacements; dead letters and skipped rows never; no rounding tolerance). Over it: `superseding_amount_exceeds_remaining`. Unknown invoice total, or a live return or cancellation (credit amounts are not stored):
@@ -187,7 +187,7 @@ INSIDE the per-order credit lock at dry run and again at execute:
   There is no undo step. A period filed while the correction is made is refused (`superseding_date_in_closed_period`) and no skipped row survives. The transaction holds one of the process's lock-holder slots (at most pool - 3).
 - **Duplicates and replays.** The replacement id is deterministic and its unique index refuses a second row, even if the lock were bypassed; the claim is a guarded update (`superseded_by` set only while null), so two corrections can never both post; a superseded
   original cannot be superseded again (`already_superseded`); only a dead letter with `meta.erp_code = period_closed` qualifies (an applied or replacement row is `not_period_blocked`). The same correction again returns `already: true` only after the replacement
-  row was read and matches (tenant, `supersedes`, content); an original whose recorded replacement does not exist (damage from before the atomic flow) is refused with `supersede_replacement_missing`, nothing changed. The replacement is created through `enqueueErpEvent`
+  row was read and matches (tenant, `supersedes`, content); an original whose recorded replacement does not exist (damage from before the atomic flow) is refused with `supersede_replacement_missing`, and an unclaimed original that already has a live replacement (the other damaged shape) with `supersede_replacement_exists`, nothing changed. The replacement is created through `enqueueErpEvent`
   on the transaction (contract mirror, filed-period check, same-id-different-content refusal).
 - **Damage already in the data.** `erp/supersede-recovery.ts`: `supersedeIntegrity` (read-only; the sweep job logs the counts) reports originals claimed without a replacement, replacements whose original lacks the metadata, and supersessions missing an audit row;
   `unclaimLostSupersessions` (dry run by default) removes ONLY the claim keys of an original whose replacement id has no row at all (live or soft-deleted), under the credit lock, with its audit row in the same transaction; payload, event id and status are never touched. Such an

@@ -20,8 +20,8 @@ import { withHolderSlot } from "../refund-lock"
  *  - Human-only (the capability), tenant-scoped, audited. The corrected date is supplied by the caller and is NEVER adjusted by Core. It is refused
  *    (`superseding_date_in_closed_period`) when it is the blocked date, inside the blocked event's recorded window, inside a VAT period Core filed, or inside
  *    a period ERP reports closed (`closed_periods`); if ERP's list cannot be read the call is refused (`superseding_period_check_unavailable`, fail closed).
- *    The check runs at dry run and again at execute, inside the per-order credit lock, and once more on the queued row (a period filed in between turns the row
- *    into a skipped `closed_period` fact, never a pending one, and the correction is refused and un-claimed).
+ *    The check runs at dry run and again at execute, inside the per-order credit lock, and once more when the replacement is built (a period filed in between
+ *    refuses the correction and the transaction rolls back: no claim and no skipped row survive).
  *  - Amount cap: the replacement carries the original amount; it must fit what is still eligible on the order (invoice total less every live credit or
  *    receipt of the same kind, re-read inside the lock): `superseding_amount_exceeds_remaining`. Only payment.refunded and payment.captured can be superseded; a live
  *    return or cancellation on the order has no stored amount, so the basis is unknown and the call is refused (`superseding_amount_basis_unknown`).
@@ -162,6 +162,9 @@ export async function supersedeBlockedEvent(c: any, input: SupersedeInput): Prom
       }
       throw refuse("conflict", "already_superseded", "This event was already superseded by another correction", { superseded_by: recorded })
     }
+    // Damage from before the atomic flow can leave a live replacement under an original that does not point at it: never create a second one.
+    const { rows: live } = await pg(ct).raw(`select event_id from foulad_erp_outbox where deleted_at is null and tenant_id = ? and meta->>'supersedes' = ? limit 1`, [input.tenantId, orig.event_id])
+    if (live[0]) throw refuse("conflict", "supersede_replacement_exists", "A replacement of this event already exists although the event does not point at it; it needs recovery and nothing was changed", { replacement: live[0].event_id })
     await assertOpenPeriod(ct, input, orig, fromDate)
     const cap = await remainingEligible(ct, input.tenantId, orig)
     if (cap.amount > cap.remaining) throw refuse("conflict", "superseding_amount_exceeds_remaining", "The correction would exceed what is still eligible on this order", { amount: money(cap.amount), remaining_eligible: money(Math.max(0, cap.remaining)) })

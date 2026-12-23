@@ -184,7 +184,7 @@ const PAYLOAD_LOCKED = new Set(["applied", "sent", "failed_permanent", "held"])
 /**
  * `trx`: write the row on the caller's knex transaction (committed or rolled back with it) instead of through the module service. Used by the
  * correction of a blocked event (supersede.ts), whose claim, replacement and audit must be one atomic unit. Same eligibility, dedup, contract mirror
- * and filed-period rules; differences, all so that NOTHING is written outside the transaction: an existing row is only reported (never healed or
+ * and filed-period rules; differences, so that the FACT's row is written only on the transaction (`ensureErpBusiness` still runs on the container; it only ensures the business row that already exists for this tenant): an existing row is only reported (never healed or
  * released), a pre-ledger fact is not supported, and a fact that would be stored as skipped (filed period) or as a contract dead letter is returned as
  * `skipped` with its reason and not stored.
  */

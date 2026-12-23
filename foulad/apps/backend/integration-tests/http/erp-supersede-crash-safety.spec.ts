@@ -306,6 +306,18 @@ medusaIntegrationTestRunner({
         expect(await replacementsOf(b.id)).toHaveLength(1)
       })
 
+      it("never creates a second replacement: a live replacement under an original that does not point at it (old-flow damage) refuses the same and any other date", async () => {
+        const b = await blocked()
+        const o = await byId(b.id)
+        // The old flow's other crash shape: replacement committed, the original's claim undone or never written.
+        const made = await enq(t.A.tenant.id, "payment.refunded", { ...o.payload, event_id: b.newId, date: DATE }, o.source_id, [], { supersedes: b.id, corrects_event_id: b.id })
+        expect(made.status).toBe("created")
+        for (const date of [DATE, "2026-11-20"]) for (const dryRun of [true, false]) expect(await reasonOf(supersedeBlockedEvent(c(), sup(b.id, { newDate: date, dryRun })))).toBe("supersede_replacement_exists")
+        expect((await replacementsOf(b.id)).map((r: any) => r.event_id)).toEqual([b.newId])
+        expect((await byId(b.id)).meta.superseded_by).toBeUndefined()
+        expect((await supersedeIntegrity(c(), t.A.tenant.id)).counts.replacement_without_metadata).toBe(1)
+      })
+
       it("never un-claims when the replacement id exists in any form (soft-deleted), nor when it exists live", async () => {
         const b = await blocked()
         await supersedeBlockedEvent(c(), sup(b.id))
