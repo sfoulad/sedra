@@ -49,8 +49,8 @@ const SLIM_SQL = `select o.event_id, o.tenant_id, o.type, o.status, o.attempts, 
     coalesce(o.payload->>'currency', o.meta->'movement'->>'currency', o.meta->'core'->>'currency') as currency,
     coalesce((o.meta->'recovery'->'acknowledged') is not null, false) as acknowledged,
     coalesce((o.meta->'recovery'->'posted_at_erp') is not null, false) as posted_at_erp,
-    o.meta->>'superseded_by' as superseded_by,
-    exists (select 1 from foulad_erp_outbox r where r.tenant_id = o.tenant_id and r.deleted_at is null and r.event_id = o.meta->>'superseded_by') as replacement_exists,
+    coalesce(o.meta->>'superseded_by', (select r.event_id from foulad_erp_outbox r where r.tenant_id = o.tenant_id and r.deleted_at is null and r.status <> 'skipped' and (r.supersedes = o.event_id or r.meta->>'supersedes' = o.event_id) limit 1)) as superseded_by,
+    exists (select 1 from foulad_erp_outbox r where r.tenant_id = o.tenant_id and r.deleted_at is null and r.status <> 'skipped' and (r.supersedes = o.event_id or r.meta->>'supersedes' = o.event_id)) as replacement_exists,
     (o.meta->'registration_hold' is not null and o.meta->'registration_hold'->>'resolved_at' is null) as registration_hold,
     exists (select 1 from jsonb_array_elements_text(coalesce(o.depends_on, '[]'::jsonb)) d(event_id)
              join foulad_erp_outbox i on i.tenant_id = o.tenant_id and i.event_id = d.event_id and i.deleted_at is null and i.status = 'failed_permanent') as blocked_by_dead_letter
@@ -171,11 +171,12 @@ async function decide(c: any, input: RecoveryInput, row: any | undefined, eventI
   const no = (refusal: string, detail?: string): RecoveryItem => ({ ...base, refusal, ...(detail ? { detail } : {}) })
   if (row.status !== "failed_permanent") return no("not_failed_permanent")
   // A period-blocked original that accounting.supersede_blocked already replaced is finished: sending it again would post the fact twice.
-  if (row.meta?.superseded_by) {
-    // The replacement is read in the same tenant. A missing one is its own class: never treated as fine, and a human decides.
-    const { rows: rep } = await db.raw(`select 1 from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null limit 1`, [input.tenantId, String(row.meta.superseded_by)])
-    return no(rep.length ? "superseded_by_correction" : "superseded_replacement_missing", String(row.meta.superseded_by))
-  }
+  // Double-posting guard (same rule as supersede.ts replacementOf): a LIVE replacement that names this original (the `supersedes` column, or meta.supersedes
+  // on rows of the earlier code) means the fact is carried by the correction, whether or not the original's claim (meta.superseded_by) survived. A skipped
+  // replacement is never sent, so it is not live. A claim with no live replacement is its own class: the correction must be re-run.
+  const { rows: rep } = await db.raw(`select event_id from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status <> 'skipped' and (supersedes = ? or meta->>'supersedes' = ?) order by created_at asc, id asc limit 1`, [input.tenantId, row.event_id, row.event_id])
+  if (rep.length) return no("superseded_by_correction", String(rep[0].event_id))
+  if (row.meta?.superseded_by) return no("superseded_replacement_missing", "re-run the correction (accounting.supersede_blocked) for this original; a person chooses the date")
   if (row.meta?.recovery?.acknowledged) return no("already_acknowledged")
   if (row.meta?.recovery?.posted_at_erp) return no("already_posted_at_erp")
   if (input.mode === "acknowledge_unrecoverable") {

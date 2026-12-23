@@ -297,6 +297,7 @@ medusaIntegrationTestRunner({
         const enq = await enqueueErpEvent(c(), { tenantId: r, type: "payment.refunded", eventId: newId, sourceId: "order_sp1", event: { ...refund("sp1", "order_sp1", 3), event_id: newId, date: "2026-12-05" }, actor: { type: "user", id: "user_accountant", correlation_id: null } }, ON)
         expect(enq.status).toBe("created")
         await pg().raw(`update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{superseded_by}', to_jsonb(?::text), true) where event_id = ? and tenant_id = ?`, [newId, "ref_sp1:refunded", r])
+        await pg().raw(`update foulad_erp_outbox set supersedes = ? where event_id = ? and tenant_id = ?`, ["ref_sp1:refunded", newId, r])
         expect((await one("ref_sp1:refunded")).meta.superseded_by).toBe(newId)
         // Replacement id points to nothing: the crash-lost case.
         await seed(r, refund("sp2", "order_sp1", 2), { ...blocked, meta: { erp_code: "period_closed", superseded_by: "ref_sp2:refunded:corr0000000000" } })
@@ -316,6 +317,43 @@ medusaIntegrationTestRunner({
         expect(rep.by_cause.superseded_by_correction).toMatchObject({ count: 1, nature: "by_design", retryable: false })
         expect(rep.by_cause.superseded_replacement_missing).toMatchObject({ count: 1, nature: "defect", owner: "core", retryable: false })
         expect(rep.by_cause.erp_rejected_422).toBeUndefined()
+      })
+
+      it("a live replacement blocks recovery even when the original's claim is lost; a skipped replacement is not live", async () => {
+        const r = t.REAL.tenant.id
+        const blocked = { last_error_reason: "http_422:rejected:period_closed", last_http_status: 422, attempts: 1 }
+        const fp = async (id: string) => (await pg().raw("select md5(payload::text || status || coalesce(meta::text, '') || attempts::text || coalesce(last_error_reason, '')) as m from foulad_erp_outbox where event_id = ?", [id])).rows[0].m
+        await seed(r, { type: "order.invoiced", event_id: "ord_order_lc:invoiced", order_id: "order_lc", date: "2026-10-01", lines: [] } as any, { status: "applied", attempts: 1, last_error_reason: null, meta: { core: { expected_invoice_total: "10.000" } } })
+        // (a) Lost claim: the original carries no superseded_by, but a live replacement names it through the `supersedes` column.
+        await seed(r, refund("lc1", "order_lc", 3), { ...blocked, meta: { erp_code: "period_closed" } })
+        await seed(r, { ...refund("lc1", "order_lc", 3), event_id: "ref_lc1:refunded:corrAAAAAAAAAA", date: "2026-12-05" }, { status: "pending", attempts: 0, last_error_reason: null, last_http_status: null, supersedes: "ref_lc1:refunded" })
+        // (b) A legacy replacement that carries the link in meta only counts as well.
+        await seed(r, refund("lc2", "order_lc", 2), { ...blocked, meta: { erp_code: "period_closed" } })
+        await seed(r, { ...refund("lc2", "order_lc", 2), event_id: "ref_lc2:refunded:corrBBBBBBBBBB", date: "2026-12-05" }, { status: "pending", attempts: 0, last_error_reason: null, last_http_status: null, meta: { supersedes: "ref_lc2:refunded" } })
+        // (c) A skipped replacement is never sent: with a claim the original is "replacement missing"; without a claim it is an ordinary 422 dead letter.
+        await seed(r, refund("lc3", "order_lc", 1), { ...blocked, meta: { erp_code: "period_closed", superseded_by: "ref_lc3:refunded:corrCCCCCCCCCC" } })
+        await seed(r, { ...refund("lc3", "order_lc", 1), event_id: "ref_lc3:refunded:corrCCCCCCCCCC", date: "2026-12-05" }, { status: "skipped", attempts: 0, last_error_reason: "closed_period", last_http_status: null, supersedes: "ref_lc3:refunded" })
+        await seed(r, refund("lc4", "order_lc", 1), { ...blocked, meta: { erp_code: "period_closed" } })
+        await seed(r, { ...refund("lc4", "order_lc", 1), event_id: "ref_lc4:refunded:corrDDDDDDDDDD", date: "2026-12-05" }, { status: "skipped", attempts: 0, last_error_reason: "closed_period", last_http_status: null, supersedes: "ref_lc4:refunded" })
+        const ids = ["ref_lc1:refunded", "ref_lc2:refunded", "ref_lc3:refunded"]
+        const before = await Promise.all([...ids, "ref_lc4:refunded"].map(fp))
+        for (const mode of ["requeue", "acknowledge_unrecoverable"] as const) {
+          const d = await dry(r, ids, { mode })
+          expect(d.items.map((i) => i.refusal)).toEqual(["superseded_by_correction", "superseded_by_correction", "superseded_replacement_missing"])
+          expect(d.items[0].detail).toBe("ref_lc1:refunded:corrAAAAAAAAAA")
+          expect(d.items[2].detail).toMatch(/re-run the correction/)
+          expect(d.actionable).toEqual([])
+          const err: any = await exec(r, ids, d.digest, { mode }).catch((e) => e)
+          expect(err?.details?.reason).toBe("recovery_set_changed")
+          expect(err.details.refused.map((x: any) => x.refusal)).toEqual(["superseded_by_correction", "superseded_by_correction", "superseded_replacement_missing"])
+        }
+        // lc4 has only a skipped replacement and no claim: not superseded, an ordinary non-retryable 422.
+        expect((await dry(r, ["ref_lc4:refunded"])).items[0]).toMatchObject({ action: "refused", refusal: "cause_not_retryable", cause: "erp_rejected_422" })
+        expect(await Promise.all([...ids, "ref_lc4:refunded"].map(fp))).toEqual(before)
+        const rep: any = await recoveryReport(c(), { tenantId: r })
+        expect(rep.by_cause.superseded_by_correction.count).toBe(2)
+        expect(rep.by_cause.superseded_replacement_missing.count).toBe(1)
+        expect(rep.by_cause.erp_rejected_422.count).toBe(1)
       })
 
       describe("who may call it", () => {
