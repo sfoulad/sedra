@@ -1,5 +1,6 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../push", () => ({ notifyUsers: jest.fn().mockResolvedValue(undefined) }))
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { losesAuthorizerRight, revokeConnectionsAuthorizedBy } from "../ai-connections"
@@ -21,7 +22,9 @@ function fakeContainer(seed: { members: any[]; clients: any[] }) {
     updateApiClients: jest.fn(async (u: any) => Object.assign(clients.find((c) => c.id === u.id)!, u)),
   }
   const audit = { createAuditLogs: jest.fn().mockResolvedValue({}) }
-  const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : null) }
+  // team.members.remove and set_role now run under the per-business owner lock (an advisory lock on a pg transaction): a stub connection that grants it.
+  const pg = { raw: async () => ({ rows: [] }), transaction: async (fn: any) => fn({ raw: async () => ({ rows: [] }) }) }
+  const container = { resolve: (k: string) => (k === TENANT_MODULE ? tenants : k === AGENT_GOVERNANCE_MODULE ? audit : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : null) }
   return { container, tenants, audit, members, clients }
 }
 
