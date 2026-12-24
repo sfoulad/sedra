@@ -283,11 +283,16 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   if (authIds.length) await auth.deleteAuthIdentities(authIds)
   const addresses = await customers.listCustomerAddresses({ customer_id: customerId }, { take: 100 }).catch(() => [])
   if (addresses.length) await customers.deleteCustomerAddresses(addresses.map((a: any) => a.id))
-  await customers.updateCustomers(customerId, { email: `erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, phone: null, company_name: null, metadata: { sedra_erased_at: new Date().toISOString() } } as any)
+  // Safe to repeat (a retry after a partial failure, a parallel request): an account that is already erased keeps its pseudonym (no second one) and the
+  // erase audit row is written once; the other steps below only converge.
+  const [current] = await customers.listCustomers({ id: customerId }, { take: 1 })
+  const alreadyErased = !!current?.metadata?.sedra_erased_at
+  await customers.updateCustomers(customerId, { email: alreadyErased ? current.email : `erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, phone: null, company_name: null, metadata: { sedra_erased_at: current?.metadata?.sedra_erased_at ?? new Date().toISOString() } } as any)
   const svc = c.resolve(TENANT_MODULE)
   const rels = await svc.listCustomerRelationships({ customer_id: customerId }, { take: 500 })
   if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
-  await audit(c, { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any, null, "customer.account.erase", "sensitive", {}, { auth_identities_removed: authIds.length, addresses_removed: addresses.length })
+  const written = (await pg(c).raw(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ? limit 1`, [customerId])).rows.length > 0
+  if (!written) await audit(c, { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any, null, "customer.account.erase", "sensitive", {}, { auth_identities_removed: authIds.length, addresses_removed: addresses.length })
   return { deleted: true, customer_id: customerId, kept: ["orders", "reservations"], removed: ["name", "email", "phone", "addresses", "sign_in"] }
 }
 

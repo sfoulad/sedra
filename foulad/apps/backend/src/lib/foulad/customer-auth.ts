@@ -460,7 +460,7 @@ export async function customerHasVerifiedContact(c: C, customerId: string) {
   return (await identitiesOf(c, customerId)).some((r) => methodEmailProven(r) || methodPhoneVerified(r))
 }
 
-const RECENT_SIGN_IN_MIN = 10
+export const RECENT_SIGN_IN_MIN = 10
 /**
  * When the shopper actually signed in: the `auth_time` claim Sedra puts in its own customer tokens (mintCustomerToken,
  * carried unchanged through the store handoff). Medusa's stock /auth/token/refresh mints tokens without it, and `iat`

@@ -199,3 +199,12 @@ export function phoneSessionCartRedaction() {
     }
   }
 }
+
+/**
+ * Whether this customer session meets the gate the shopper's OWN deletion route enforces (`POST /sedra/customer/account/delete`,
+ * gate "phone_strong"): the same function, never a weaker rule. Used when a shopper account is linked to a merchant account, so the
+ * link records whether the shopper proved ownership with a strong, recent sign-in (see linkCustomerAccount).
+ */
+export async function meetsShopperDeleteGate(c: C, customerId: string, authorization?: string): Promise<boolean> {
+  try { await requirePhoneGate({ scope: c, headers: { authorization }, customerId } as PhoneCtx, "phone_strong"); return true } catch { return false }
+}
