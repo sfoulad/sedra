@@ -159,6 +159,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_EMAIL_APP_DAILY_BUDGET: e("Email", "config", "Daily app email budget."),
   SEDRA_EMAIL_IP_DAILY_LIMIT: e("Email", "config", "Daily email sign-in code limit per IP."),
   SEDRA_EMAIL_BILLING_DAY: e("Email", "config", "Day of month the email budget period starts."),
+  APNS_TIMEOUT_MS: e("Push notifications", "config", "Upper bound in milliseconds for one APNs delivery (default 10000). Optional."),
   APNS_BUNDLE_ID: e("Push notifications", "credential", "APNs topic (iOS bundle id). Push is on when all four APNS_* variables are set."),
   APNS_KEY_ID: e("Push notifications", "credential", "APNs key id."),
   APNS_PRIVATE_KEY: e("Push notifications", "credential", "APNs auth key (.p8)."),
@@ -211,6 +212,7 @@ export const ENV: Record<string, EnvInfo> = {
   EDGE_API_URL: e("Onboarding", "config", "Edge registry URL."),
   SEDRA_REPORT_MAX_ORDERS: e("Reporting", "config", "Report row ceiling (default 20,000)."),
   SEDRA_REPORT_PAUSE_MS: e("Reporting", "config", "Pause between report pages."),
+  SEDRA_ACCOUNT_DELETION_JOB_ENABLED: e("Retention", "activation", "Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry."),
   SEDRA_RETENTION_HOLD: e("Retention", "activation", "Pauses closures and purge platform-wide (a legal or security hold)."),
   SEDRA_PROBE_URLS: e("Platform", "config", "URLs probed by the platform health check."),
 
@@ -244,6 +246,7 @@ export const ENV: Record<string, EnvInfo> = {
 export const JOB_GATES: Record<string, string> = {
   "foulad-advance-subscriptions": "Always runs; charging is refused by the charging guard while SUBSCRIPTION_CHARGING_LIVE is false.",
   "foulad-catalog-image-repair": "Always runs.",
+  "foulad-complete-account-deletions": "Off by default: runs (at :07 and :37 of every hour) only when SEDRA_ACCOUNT_DELETION_JOB_ENABLED is 1, true, on or yes; otherwise it logs one line and does nothing.",
   "foulad-database-backup": "Runs when the BACKUP_* variables are set.",
   "foulad-expire-approvals": "Always runs.",
   "foulad-expire-test-approvals": "Always runs (test businesses only).",

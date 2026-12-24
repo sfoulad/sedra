@@ -4,7 +4,7 @@ import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
-import { supersedeBlockedEvent } from "../erp/supersede"
+import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -91,7 +91,7 @@ const releaseArgs = (ctx: any, input: z.infer<typeof releaseHeldInput>) => ({ te
 defineCapability({
   name: "accounting.release_held",
   title: "Release held ERP events",
-  description: "Platform administrators only, and OFF unless the platform sets SEDRA_ERP_RELEASE_HELD_ALLOWLIST (reason to event types; unset releases nothing and every call, preview included, is refused). After the ERP has confirmed a wire contract, moves the business's held outbox events back to pending so they are delivered (the ledger never posts an event twice; stored events are never rewritten). Two steps: a dry run (or a request without event_ids) lists the exact event_ids in release order and a digest; the approved request must carry those event_ids and digest, and is refused if the set that would be released is no longer exactly that list. Only held rows whose reason AND type are on the allowlist, whose emitter flag is on (standalone refunds need SEDRA_ERP_STANDALONE_REFUND, inventory needs SEDRA_ERP_INVENTORY_EMITTER), that are not marked unreleasable, whose stored event passes the contract check and whose dependencies are not held are released. Always needs a person's approval in the Sedra app. Never runs on a schedule.",
+  description: "Platform administrators only, and OFF unless the platform sets SEDRA_ERP_RELEASE_HELD_ALLOWLIST (reason to event types; unset releases nothing and every call, preview included, is refused). After the ERP has confirmed a wire contract, moves the business's held outbox events back to pending so they are delivered (the ledger never posts an event twice; stored events are never rewritten). Two steps: a dry run (or a request without event_ids) lists the exact event_ids in release order and a digest; the approved request must carry those event_ids and digest, and is refused if the set that would be released is no longer exactly that list. Only held rows whose reason AND type are on the allowlist, whose emitter flag is on (standalone refunds need SEDRA_ERP_STANDALONE_REFUND, inventory needs SEDRA_ERP_INVENTORY_EMITTER), that are not marked unreleasable, whose stored event passes the contract check and whose dependencies are not held are released. Every such row is then revalidated against live state in the same step (the order and invoice are live, a credit is still within the invoice's outstanding credit given credits recorded since, its date is not in a filed VAT period, a partial cancellation still equals the remaining correction); a row that fails stays held exactly as stored and is listed as blocked (credit_exceeds_outstanding, amount_changed, closed_period, invoice_missing, order_not_found), and the revalidation outcome is part of the digest. Always needs a person's approval in the Sedra app. Never runs on a schedule.",
   action: "sensitive",
   scope: "platform:write",
   minRole: "owner",
@@ -121,8 +121,8 @@ defineCapability({
     reason: z.string().trim().min(3).max(300),
     dry_run: z.boolean().optional(),
   }).strict(),
-  preview: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true }),
-  handler: async (ctx, i) => supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null }),
+  preview: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true })),
+  handler: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null })),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

@@ -40,7 +40,7 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
+export type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
 /** The summed percent rate (2 decimals) of a line's persisted Medusa tax lines; null when none carries a rate. Shared with the invoice line treatment (line-tax-treatment.ts). */
 export function persistedTaxRate(taxLines: any[] | undefined): string | null {
@@ -60,7 +60,7 @@ function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
  * What was invoiced, line by line: items and delivery, net of discounts, with Core's own tax. A line without a positive net or
  * tax is not part of the basis. Returns `hasTaxData: false` when no line carries any tax figure.
  */
-function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
+export function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
   const lines: Basis[] = []
   let hasTaxData = false
   for (const i of order.items ?? []) {
@@ -108,9 +108,11 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string,
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
-  if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
+  if (!lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
+  // The cap comes before the tax-data check: an order without VAT is capped at its invoice total too.
   if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
+  if (!hasTaxData) return { ok: true, tax_lines: [] }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))
