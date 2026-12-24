@@ -7,7 +7,7 @@
  *   BASE_URL=... DEV_AUTH_SECRET=... ALLOW_DEMO_MUTATIONS=1 node account-deletion-acceptance.mjs
  *
  * Environment (credentials come from the environment only and are never printed):
- *   BASE_URL                    default http://localhost:9000
+ *   BASE_URL                    https://api.sedra.one or localhost only; default http://localhost:9000
  *   DEV_AUTH_SECRET             the QA secret on production, the development secret locally (lib/dev-secret.mjs)
  *   ALLOW_DEMO_MUTATIONS=1      required for a non-local target
  *   ALLOW_QA_BUSINESS_CREATE=1  owner approval to create ONE test business (co-owner and sole-owner checks). It is
@@ -28,6 +28,8 @@ import { isLocalBase } from "./qa-allowlist.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const refuse = (m) => { console.error(`Refusing to run: ${m}`); process.exit(2) }
+// Checked before any secret, token or code is read or sent: only production or this machine may receive them.
+if (BASE !== "https://api.sedra.one" && !isLocalBase(BASE)) refuse("BASE_URL must be https://api.sedra.one or localhost")
 if (!isLocalBase(BASE) && process.env.ALLOW_DEMO_MUTATIONS !== "1") refuse("set ALLOW_DEMO_MUTATIONS=1 (synthetic accounts only)")
 let SECRET
 try { SECRET = devSecret(BASE) } catch (e) { refuse(e.message) }
