@@ -166,7 +166,7 @@ medusaIntegrationTestRunner({
           const [u] = await row(`select metadata from "user" where id = ?`, [p.u])
           expect(Object.keys(u.metadata).sort()).toEqual(["sedra_deleted_at"])
           const [a] = await auditRows("me.account.delete", p.u)
-          expect(a.input_redacted).toEqual({ shopper_account_choice: "keep", linked_shopper_account: true })
+          expect(a.input_redacted).toEqual({ shopper_account_choice: "keep", linked_shopper_account: true, shopper_delete_honoured: false })
         })
         it("false behaves like absent", async () => {
           const { p } = await person("sk2")
@@ -182,7 +182,7 @@ medusaIntegrationTestRunner({
           expect(cu.email).toMatch(/^erased\.[0-9a-f]+@customers\.sedra\.invalid$/)
           expect(Object.keys(cu.metadata)).toEqual(["sedra_erased_at"])
           const [a] = await auditRows("me.account.delete", p.u)
-          expect(a.input_redacted).toEqual({ shopper_account_choice: "delete", linked_shopper_account: true })
+          expect(a.input_redacted).toEqual({ shopper_account_choice: "delete", linked_shopper_account: true, shopper_delete_honoured: true })
           expect(await row(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ?`, [p.customerId])).toHaveLength(1)
           // A second finisher (library resume path, session already revoked) never erases again: same pseudonym, one audit row, tombstone kept.
           const emailAfter = cu.email
@@ -222,10 +222,13 @@ medusaIntegrationTestRunner({
           let first: any
           try { first = await delBody(p.session.access, { delete_shopper_account: true }) } finally { spy.mockRestore() }
           expect([first.status, first.reason, first.retryable]).toEqual([409, "shopper_account_delete_failed", true])
-          expect((await customer(p.customerId)).email).toMatch(/shopper@example\.test$/)
+          // The erase is claimed atomically first (the personal email is already replaced by the pseudonym); the repeat finishes the rest and keeps that pseudonym.
+          const pseudonym = (await customer(p.customerId)).email
+          expect(pseudonym).toMatch(/^erased\./)
+          expect(await row(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ?`, [p.customerId])).toHaveLength(0)
           const second = await delBody(p.session.access, { delete_shopper_account: true })
           expect([second.status, second.data.shopper_account]).toEqual([200, "deleted"])
-          expect((await customer(p.customerId)).email).toMatch(/^erased\./)
+          expect((await customer(p.customerId)).email).toBe(pseudonym)
           expect(await row(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ?`, [p.customerId])).toHaveLength(1)
           expect(await row(`select 1 from foulad_audit_log where capability = 'me.account.delete' and actor_id = ?`, [p.u])).toHaveLength(1)
         })
@@ -278,6 +281,9 @@ medusaIntegrationTestRunner({
           const other = await bk.createBookingStaffs({ tenant_id: tid, user_id: null, display_name: `Other staff ${marker}`, bio: "stays", location_ids: [] })
           const doc = await (cx().resolve(ONB) as any).createVerificationDocuments({ verification_id: "bver_x", tenant_id: tid, requirement_key: "cr", content_type: "application/pdf", size: 1, sha256: "a".repeat(64), filename: `Passport ${marker}.pdf`, sealed: "sealed", key_id: "k1", uploaded_by: p.u })
           const vend = await (cx().resolve(MARKETPLACE_MODULE) as any).createVendors([{ tenant_id: tid, handle: `rt${run}${++seq}`, name: "V", contact_email: p.email.toUpperCase(), commission_rate: 10 }, { tenant_id: tid, handle: `rt${run}${++seq}`, name: "V2", contact_email: `shop${run}@example.test`, commission_rate: 10 }])
+          // The person's seat is on the seller shop "V" (the contact email is cleared only on shops they were seated on); another owner keeps that shop active.
+          await row(`update foulad_tenant_member set vendor_id = ? where tenant_id = ? and actor_id = ? and deleted_at is null`, [vend[0].id, tid, p.u])
+          await member(tid, await mkUser(), "owner", vend[0].id)
           const pay = await mp.createPaymentRecords({ tenant_id: tid, target_type: "order", target_id: "order_x", kind: "payment", method: "cash", amount: 7, currency_code: "bhd", received_at: new Date(), recorded_by: p.u, recorded_by_name: `Cashier ${marker}` })
           const payRow = pay.id as string
           const kept: [string, string[]][] = p.tracked.map(([t, ids]: [string, string[]]) => [t, t === "foulad_payment_record" ? [...ids, pay.id] : ids] as [string, string[]]).concat([["foulad_expense_event", [ev.id]]])
