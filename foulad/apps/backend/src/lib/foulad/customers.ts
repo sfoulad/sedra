@@ -298,6 +298,12 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
   // File names the shopper typed on support attachments (they can be a name). The column is required, so it becomes the neutral "file"; the files stay with the conversation.
   await pg(c).raw(`update foulad_helpdesk_attachment set filename = 'file', updated_at = now() where uploaded_by = ? and deleted_at is null and filename <> 'file'`, [customerId])
+  // The name on the shopper's support messages and on the conversation history (no record-keeping reason keeps it; the message text stays).
+  await pg(c).raw(`update foulad_helpdesk_message set sender_name = null, updated_at = now() where sender_type = 'customer' and sender_id = ? and sender_name is not null`, [customerId])
+  await pg(c).raw(
+    `update foulad_helpdesk_conversation set history = (select jsonb_agg(case when e->'actor'->>'type' = 'customer' and e->'actor'->>'id' = ? then jsonb_set(e, '{actor,display_name}', 'null'::jsonb) else e end order by n)
+        from jsonb_array_elements(history) with ordinality as t(e, n)), updated_at = now()
+      where customer_id = ? and jsonb_typeof(history) = 'array' and history @> '[{"actor":{"type":"customer"}}]'::jsonb`, [customerId, customerId])
   // Complete, in ONE statement: the pseudonym, the completion marker and the personal fields. A profile write that landed after the fields were
   // cleared above cannot leave an account marked erased that still carries a name or phone. One pseudonym, from the first finisher only.
   await pg(c).raw(

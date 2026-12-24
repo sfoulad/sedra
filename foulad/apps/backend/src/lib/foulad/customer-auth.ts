@@ -289,6 +289,16 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
 
 export type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null; phone?: string }
 
+/** Whether an erasure of this customer has started or finished (customers.eraseCustomer writes these markers). */
+export async function customerBeingErased(c: C, customerId: string) {
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select 1 from customer where id = ? and jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erase_claimed_at', 'sedra_erased_at'])`, [customerId])
+  return (rows as any[]).length > 0
+}
+export const erasingRefusal = () => new FouladError("conflict", "This account is being deleted, so a sign-in method cannot be added to it", { reason: "account_deletion_in_progress" }, {
+  en: "This account is being deleted, so a sign-in method cannot be added to it.", ar: "يجري حذف هذا الحساب، لذلك لا يمكن إضافة طريقة دخول إليه.",
+})
+
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
   const auth = c.resolve(Modules.AUTH)
@@ -354,9 +364,17 @@ export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {
       }
     }
   }
+  if (linkTo && (await customerBeingErased(c, linkTo))) throw erasingRefusal()
   if (!authIdentityId) {
+    // Never attach to an account that is being erased. Checked before and AGAIN after the write: the erasure records its start before it
+    // lists the sign-in methods, so either it sees this one and removes it, or this check sees the erasure and removes it here.
+    if (await customerBeingErased(c, customerId!)) throw erasingRefusal()
     const created = await auth.createAuthIdentities({ provider_identities: [{ provider: id.provider, entity_id: id.subject, user_metadata: { email: id.email, email_verified: id.emailVerified, email_authoritative: proven, private_relay: id.privateRelay } }], app_metadata: { customer_id: customerId } } as any)
     authIdentityId = (Array.isArray(created) ? created[0] : created).id
+    if (await customerBeingErased(c, customerId!)) {
+      await auth.deleteAuthIdentities([authIdentityId!])
+      throw erasingRefusal()
+    }
   }
   return { ...mintCustomerToken(c, customerId!, authIdentityId!, id.provider), customer_id: customerId, provider: id.provider.replace(/^sedra_/, ""), ...(emailConflictWith ? { email_conflict: true, ...(customerAuthV2() ? { claim_available: true } : {}) } : {}) }
 }
