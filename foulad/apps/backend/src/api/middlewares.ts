@@ -27,6 +27,7 @@ import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptio
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
+import { adminUserDeleteGuard } from "../lib/foulad/admin-user-delete-guard"
 import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
@@ -274,6 +275,7 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    { matcher: "/admin/users/:id", methods: ["DELETE"], middlewares: [adminUserDeleteGuard] },
     // Medusa's generic "run / resume any workflow" API would run cancel-order, refund-payment... without the order lock: refused (lib/foulad/workflow-execution-guard.ts).
     { matcher: WORKFLOW_EXECUTION_MATCHER, methods: WORKFLOW_EXECUTION_REFUSED_METHODS as any, middlewares: [refuseWorkflowExecution] },
     // A public route never marks items as received (lib/foulad/store-return-guard.ts): receive_now is refused before any lookup or write.
