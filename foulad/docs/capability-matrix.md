@@ -219,7 +219,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-937 route files under `src/api`. Counts by prefix first; the full list follows.
+939 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -227,7 +227,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 362 |
+| `/foulad/app` | 363 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -237,7 +237,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 362 |
+| `/sedra/app` | 363 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -595,6 +595,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/me/avatar` DELETE, POST
 - `/foulad/app/me/customer-account` GET, POST
 - `/foulad/app/me/data-export` GET
+- `/foulad/app/me/delete-preview` GET
 - `/foulad/app/me/delete-request` POST
 - `/foulad/app/me/identities` GET
 - `/foulad/app/me/identities/:provider` DELETE
@@ -1028,6 +1029,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/me/avatar` 
 - `/sedra/app/me/customer-account` 
 - `/sedra/app/me/data-export` 
+- `/sedra/app/me/delete-preview` 
 - `/sedra/app/me/delete-request` 
 - `/sedra/app/me/identities` 
 - `/sedra/app/me/identities/:provider` 

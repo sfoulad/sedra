@@ -181,6 +181,13 @@ medusaIntegrationTestRunner({
           const [a] = await auditRows("me.account.delete", p.u)
           expect(a.input_redacted).toEqual({ shopper_account_choice: "delete", linked_shopper_account: true })
           expect(await row(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ?`, [p.customerId])).toHaveLength(1)
+          // A second finisher (library resume path, session already revoked) never erases again: same pseudonym, one audit row, tombstone kept.
+          const emailAfter = cu.email
+          await finishAccountDeletion(cx(), p.u, { type: "user", id: p.u, scopes: "*", platformAdmin: false, memberships: {} } as any, { honourShopperChoice: true })
+          expect((await customer(p.customerId)).email).toBe(emailAfter)
+          expect(await row(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ?`, [p.customerId])).toHaveLength(1)
+          const [u] = await row(`select metadata from "user" where id = ?`, [p.u])
+          expect(Object.keys(u.metadata).sort()).toEqual(["sedra_deleted_at", "sedra_deleted_customer_id", "sedra_deleted_shopper", "sedra_deleted_shopper_outcome"])
         })
         it("no linked shopper account: outcome none, true or not", async () => {
           const tid = await mkTenant("sn"), co = await mkUser(), u = await mkUser()

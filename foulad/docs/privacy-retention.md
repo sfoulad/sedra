@@ -12,3 +12,21 @@ Constants live in `apps/backend/src/lib/foulad/customer-lifecycle.ts`.
 | Hold | `SEDRA_RETENTION_HOLD=1` pauses closures and purge platform-wide; `metadata.sedra_retention_hold=true` on a customer exempts that customer. Record the legal or security reason and the owner approval in the hold's ticket before setting either. |
 | Marketing | No consent by default (`marketing_consent` false); sign-in never sets it; opt-in is a separate, explicit act. |
 | Rights | Access/export `GET /sedra/customer/account/export`, correction `POST .../profile`, deletion `POST .../account/delete`, with a strong sign-in within 10 minutes. |
+
+## Sedra account deletion (merchant app person) and retained records
+
+`POST /sedra/app/me/delete-request` erases a person's profile and sign-in, and keeps the financial, tax and audit history of the businesses they worked for. The wording below is the one shown in `GET /sedra/app/me/delete-preview` (`retained_records`, in English and Arabic); do not describe the deletion as "all personal data removed". Detail, field by field: `account-deletion.md`. App Review note: `app-review-account-deletion.md`.
+
+| Key | What stays and why |
+| --- | --- |
+| `orders_payments_refunds` | Orders, payments and refunds of the businesses (sales and tax books). Opaque internal id only. |
+| `invoices_vat_ledger` | Invoices, VAT records, the ledger and accounting export events (financial and tax records, unchangeable). |
+| `payment_recorder_name` | The name on payments the person recorded and on the history of expenses they changed (financial audit history). |
+| `audit_approvals` | Security audit log, approvals and their decisions, and the record of the deletion (internal ids only). |
+| `session_hashes` | Hashes of revoked sessions, to detect reuse of old tokens (no personal details). |
+| `business_content_ids` | Business records the person created (products, bookings, uploads) keep only the internal id. |
+| `business_text` | Free text written inside a business (notes, business memory) belongs to the business. |
+| `verification_documents` | Business verification documents stay sealed for the legal retention period; the typed file name is removed. |
+| `business_integrations` | Payment gateway, accounting links and business API keys stay active and keep only the internal id; owners are told. |
+
+Erased immediately: name, email, phone, photo, preferences, sign-in methods, sessions, devices and notification tokens, username and phone verification, team memberships, the AI connections the person authorised, invitation and application contact details, and name copies on expense records, helpdesk messages and the person's own booking staff profile (replaced by "Former team member"). The linked shopper account is unlinked and kept, or erased only when the person chooses it in the same request. Deletion is irreversible. The public privacy notice at sedra.one/privacy is not in this repository; it should link or repeat this wording.
