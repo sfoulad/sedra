@@ -6,7 +6,9 @@ import { appActor } from "../../src/lib/foulad/app-auth"
 import { deleteMyAccount } from "../../src/lib/foulad/profile"
 import { linkCustomerAccount } from "../../src/lib/foulad/onboarding/provisioning"
 import { mintCustomerToken, revokeCustomerSessions } from "../../src/lib/foulad/customer-auth"
-import { eraseCustomer } from "../../src/lib/foulad/customers"
+import { eraseCustomer, platformCustomer } from "../../src/lib/foulad/customers"
+import { runCustomerLifecycle, LAST_SIGN_IN_KEY, CLOSURE_NOTICE_KEY } from "../../src/lib/foulad/customer-lifecycle"
+import { meetsShopperDeleteGate } from "../../src/lib/foulad/step-up"
 import { finishAccountDeletion } from "../../src/lib/foulad/profile"
 import { acceptInvitation, issueSession } from "../../src/lib/foulad/app-auth"
 import { provisionTenant } from "../../src/lib/foulad/provision"
@@ -538,6 +540,94 @@ medusaIntegrationTestRunner({
             if (l.status === "rejected") expect((l.reason as any).details?.reason).toBe("account_deleted")
             else expect((await customer(sh.id)).metadata?.sedra_merchant_user_id ?? null).toBeNull()
           }
+        })
+      })
+
+      // ---------------------------------------------------------------- N1: the erased marker means complete
+      describe("eraseCustomer: the erased marker is written only when the personal data is gone, so a failed step is retried", () => {
+        const rich = async (tag: string) => {
+          const sh = await shopper(`n1${tag}-${run}@example.test`)
+          const cu = cx().resolve(Modules.CUSTOMER)
+          await cu.updateCustomers(sh.id, { first_name: "Mona", last_name: "Hassan", phone: "+97336001122" } as any)
+          await cu.createCustomerAddresses({ customer_id: sh.id, address_1: "Road 1", city: "Manama", country_code: "bh" } as any)
+          return sh
+        }
+        const state = async (id: string) => {
+          const [c1] = await cx().resolve(Modules.CUSTOMER).listCustomers({ id }, { take: 1 })
+          const addr = await cx().resolve(Modules.CUSTOMER).listCustomerAddresses({ customer_id: id }, { take: 10 })
+          const idents = await row(`select id from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [id])
+          return { first: c1.first_name, phone: c1.phone, addresses: addr.length, identities: idents.length, claimed: c1.metadata?.sedra_erase_claimed_at ?? null, erased: c1.metadata?.sedra_erased_at ?? null }
+        }
+        const platform = { type: "user", id: "usr_n1", scopes: "*", platformAdmin: true, memberships: {} } as any
+        it("a failed sign-in removal leaves the account unfinished (claimed, not erased); the merchant view does not say erased; the inactivity closure completes it", async () => {
+          const sh = await rich("a")
+          const spy = jest.spyOn(cx().resolve(Modules.AUTH), "deleteAuthIdentities").mockRejectedValueOnce(new Error("injected failure"))
+          try { await expect(eraseCustomer(cx(), sh.id, "DELETE")).rejects.toThrow() } finally { spy.mockRestore() }
+          const mid = await state(sh.id)
+          expect([mid.first, mid.phone, mid.addresses, mid.identities, mid.erased]).toEqual(["Mona", "+97336001122", 1, 1, null])
+          expect(mid.claimed).not.toBeNull()
+          expect((await platformCustomer(cx(), platform, sh.id)).customer.account_status).toBe("active")
+          // due for closure: noticed long ago, inactive for years
+          const old = new Date(Date.now() - 800 * 86400_000).toISOString()
+          await cx().resolve(Modules.CUSTOMER).updateCustomers(sh.id, { metadata: { [CLOSURE_NOTICE_KEY]: old, [LAST_SIGN_IN_KEY]: old } } as any)
+          const r = await runCustomerLifecycle(cx(), { env: { SEDRA_CUSTOMER_AUTH_V2: "1" }, notify: async () => undefined })
+          expect(r.closed).toBeGreaterThanOrEqual(1)
+          const end = await state(sh.id)
+          expect([end.first, end.phone, end.addresses, end.identities, end.claimed]).toEqual([null, null, 0, 0, null])
+          expect(end.erased).not.toBeNull()
+          expect((await platformCustomer(cx(), platform, sh.id)).customer.account_status).toBe("erased")
+        })
+        it("a failure after the sign-in methods are gone (a later step) is still finished by the closure, which does not exempt a started erasure", async () => {
+          const sh = await rich("b")
+          const spy = jest.spyOn(cx().resolve(Modules.CUSTOMER), "updateCustomers").mockRejectedValueOnce(new Error("injected failure"))
+          try { await expect(eraseCustomer(cx(), sh.id, "DELETE")).rejects.toThrow() } finally { spy.mockRestore() }
+          const mid = await state(sh.id)
+          expect([mid.identities, mid.first, mid.erased]).toEqual([0, "Mona", null])
+          const old = new Date(Date.now() - 800 * 86400_000).toISOString()
+          await cx().resolve(Modules.CUSTOMER).updateCustomers(sh.id, { metadata: { [CLOSURE_NOTICE_KEY]: old, [LAST_SIGN_IN_KEY]: old } } as any)
+          await runCustomerLifecycle(cx(), { env: { SEDRA_CUSTOMER_AUTH_V2: "1" }, notify: async () => undefined })
+          const end = await state(sh.id)
+          expect([end.first, end.phone, end.addresses, end.identities, end.claimed]).toEqual([null, null, 0, 0, null])
+          expect(end.erased).not.toBeNull()
+        })
+        it("a repeat after a failed step completes it with the same pseudonym and one audit row", async () => {
+          const sh = await rich("c")
+          const spy = jest.spyOn(cx().resolve(Modules.AUTH), "deleteAuthIdentities").mockRejectedValueOnce(new Error("injected failure"))
+          try { await expect(eraseCustomer(cx(), sh.id, "DELETE")).rejects.toThrow() } finally { spy.mockRestore() }
+          const pseudonym = (await customer(sh.id)).email
+          await eraseCustomer(cx(), sh.id, "DELETE")
+          expect((await customer(sh.id)).email).toBe(pseudonym)
+          expect((await state(sh.id)).erased).not.toBeNull()
+          expect(await erased(sh.id)).toHaveLength(1)
+        })
+      })
+
+      // ---------------------------------------------------------------- N2: invitations are cleared only for addresses Sedra proved
+      describe("invitations: only the person's verified addresses", () => {
+        it("an invitation to an UNVERIFIED identity email in another business stays valid; one to the account email is revoked", async () => {
+          const { tid, p } = await person("n2")
+          const vt = await tenants().createTenants({ handle: `n2${run}${++seq}`, name: "Other business" })
+          const access = cx().resolve(APP_ACCESS_MODULE) as any
+          const hostile = `victim-n2-${run}@example.test`
+          await access.createAppIdentities({ provider: "email", subject: `n2-${run}`, email: hostile, email_verified: false, user_id: p.u })
+          const mk = (email: string, tenant_id: string) => access.createInvitations({ code_hash: crypto.randomBytes(16).toString("hex"), tenant_id, email, role: "manager", status: "pending", invited_by: p.u, expires_at: new Date(Date.now() + 86400_000) })
+          const victim = await mk(hostile, vt.id), mine = await mk(p.email, tid)
+          expect((await delFn(p.session.access, {})).status).toBe(200)
+          const [v] = await row(`select status, email from foulad_invitation where id = ?`, [victim.id])
+          const [m] = await row(`select status, email from foulad_invitation where id = ?`, [mine.id])
+          expect([v.status, v.email]).toEqual(["pending", hostile])
+          expect([m.status, m.email]).toEqual(["revoked", null])
+        })
+      })
+
+      // ---------------------------------------------------------------- N4: the gate itself checks the token is current
+      describe("the shopper gate", () => {
+        it("meetsShopperDeleteGate is false for a revoked token and true for a current one (called directly)", async () => {
+          const sh = await shopper(`n4-${run}@example.test`)
+          const token = sh.token()
+          expect(await meetsShopperDeleteGate(cx(), sh.id, `Bearer ${token}`)).toBe(true)
+          await revokeCustomerSessions(cx(), sh.id, Math.floor(Date.now() / 1000) + 5)
+          expect(await meetsShopperDeleteGate(cx(), sh.id, `Bearer ${token}`)).toBe(false)
         })
       })
     })

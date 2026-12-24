@@ -278,11 +278,12 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
   // Atomic and safe to repeat for EVERY caller (the shopper's own route, the store route, the inactivity closure, the merchant request): ONE conditional UPDATE
-  // decides who erases first (the row without `sedra_erased_at`), writes the pseudonym and the erased marker together, and later or parallel callers never
-  // write a second pseudonym. The erase audit row is written once by whichever caller gets there (see the end).
+  // decides who writes the pseudonym first (the row with neither marker), so parallel or repeated callers never write a second one. That claim is NOT the completion
+  // marker: `sedra_erased_at` (what the inactivity closure, the merchant view and the account-link checks read as "erased") is written only after the personal
+  // fields are gone, so a failed step leaves the account visibly unfinished and the closure retries it. The erase audit row is written once (see the end).
   await pg(c).raw(
-    `update customer set email = ?, metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
-      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at') returning id`,
+    `update customer set email = ?, metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erase_claimed_at', ?::text), updated_at = now()
+      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at') and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erase_claimed_at') returning id`,
     [`erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, new Date().toISOString(), customerId])
   const ids = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { take: 10 }).catch(() => [])
   const { rows } = await pg(c).raw(`select id from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [customerId])
@@ -294,6 +295,10 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   const svc = c.resolve(TENANT_MODULE)
   const rels = await svc.listCustomerRelationships({ customer_id: customerId }, { take: 500 })
   if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
+  // Complete: the personal fields are gone. The first writer's time is kept (never overwritten by a repeat).
+  await pg(c).raw(
+    `update customer set metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
+      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at')`, [new Date().toISOString(), customerId])
   // The erase audit row: exactly one, whichever caller gets there (a short transaction of one lock and one insert, no other work under it; a caller after a crash writes
   // the row the first one did not).
   const actorOf = { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any

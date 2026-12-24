@@ -501,7 +501,8 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor,
   // the completion job never passes it). Runs while the person's links and session still work, before the user row is scrubbed.
   await shopperAccountStep(c, userId, opts.honourShopperChoice === true)
   const ids = await access.listAppIdentities({ user_id: userId }, { take: 50 })
-  const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
+  // Only emails Sedra proved are the person's: the account email and the verified emails of their sign-in identities (an unverified identity email is free text).
+  const emails = [...new Set([u.email, ...ids.filter((i: any) => i.email_verified).map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
   const removed = await erasePersonalRecords(c, userId, emails)
   // The person's booking profile is now unbookable: tell the owners (counts only) what still points at it. Best effort.
   await noticeStaffReassign(c, userId).catch(() => undefined)
