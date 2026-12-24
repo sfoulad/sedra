@@ -383,6 +383,12 @@ Found: the row is marked `meta.recovery.posted_at_erp` (document reference store
 failed lookup, an unconfigured gateway or an id missing from the answer is refused as `posting_status_unknown` (fail closed). The lookup runs before the
 database transaction and its answer is part of the digest.
 
+**`accounting.retry_failed`** (manager, approval) applies the same protections without the ledger lookup (the ledger keys on `event_id`, so a replay never posts twice).
+It leaves, and lists in `excluded`: acknowledged or `posted_at_erp` rows, booking events (`booking_held`; a booking row is stored and healed as `held`, never
+dead-lettered for a contract violation), `business_mismatch`, events that fail the contract (`payload_invalid`), dates inside a filed VAT period
+(`closed_period`; the ledger's own `period_closed` refusals stay retryable) and refunds above the invoice (checked under the order credit lock). Other ledger
+refusals (422) stay retryable once their cause is fixed. Each requeue appends to `meta.recovery.retries` (actor, role, request id, before state) and an audit log row.
+
 **Evidence is never overwritten.** The event id and `payload` are never written. `attempts`, `last_error_reason`, `last_http_status`, `created_at`
 and every earlier `meta` key are kept; a requeue moves only `status` (to `pending`) and `next_attempt_at` (to now), and clears
 `meta.erp_not_ready_since` (its old value is in the history). Each action appends to `meta.recovery.history` (time, mode, action, actor, role,

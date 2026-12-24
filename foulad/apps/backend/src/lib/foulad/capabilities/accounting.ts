@@ -59,7 +59,7 @@ defineCapability({
 defineCapability({
   name: "accounting.retry_failed",
   title: "Retry failed accounting events",
-  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice.",
+  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice. Left as they are and listed in excluded: events a person acknowledged or that are already in the ledger, booking events (held until booking accounting is approved), events that fail the contract, are dated in a filed VAT period or would exceed the refund cap. Each requeue is recorded on the event and in the audit log.",
   action: "sensitive",
   // No accounting write scope exists; re-delivering order and payment events is an orders write.
   scope: "orders:write",
@@ -72,7 +72,7 @@ defineCapability({
     would_request_provisioning: !input.event_ids?.length && (await erpBusinessOf(ctx.container, ctx.tenantId!))?.state === "failed",
   }),
   handler: async (ctx, input) => {
-    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt })
+    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt, by: { id: ctx.actor.id, role: roleIn(ctx.actor, ctx.tenantId!) ?? null, requestId: ctx.requestId ?? null } })
     // A failed ledger setup is requested again only by a call without a list of events (the whole business).
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }

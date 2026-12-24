@@ -7,7 +7,7 @@ import { FouladError } from "../errors"
 import { withOrderCreditLock } from "../order-credit-lock"
 import { erpGatewayConfig, reconcileEvents, type ErpGatewayConfig, type ReconcileResult } from "./client"
 import { erpBusinessOf } from "./business"
-import { erpEligible, erpSyncEnabled, filedPeriodOf } from "./outbox"
+import { erpEligible, erpSyncEnabled, filedPeriodOf, refundCapRefusal } from "./outbox"
 import { erpContractViolation } from "./events"
 import { CAUSES, buildRecoveryReport, causeOf, fromUnits, tenantClassOf, toUnits, type SlimRow, type TenantClass, type CauseInfo } from "./recovery-classify"
 
@@ -147,20 +147,6 @@ async function loadRows(db: any, tenantId: string, ids: string[]): Promise<any[]
   return rows
 }
 
-/** Refund cap: the refunds already pending, sent or applied for the order plus this one may not exceed the invoice total. Exact BHD units, never floats. */
-async function refundCapRefusal(c: any, tenantId: string, row: any, db: any): Promise<string | null> {
-  const orderId = row.payload?.order_id
-  if (typeof orderId !== "string" || !orderId) return "order_unknown"
-  const { rows: inv } = await db.raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null and status <> 'skipped' limit 1`, [tenantId, `ord_${orderId}:invoiced`])
-  const total = toUnits(inv[0]?.total, "BHD")
-  if (total === null) return "invoice_total_unknown"
-  const { rows: others } = await db.raw(`select payload->>'amount' as amount from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status in ('pending','sent','applied') and event_id <> ?`, [tenantId, orderId, row.event_id])
-  let sum = toUnits(row.payload?.amount, "BHD")
-  if (sum === null) return "amount_unreadable"
-  for (const o of others) { const u = toUnits(o.amount, "BHD"); if (u === null) return "amount_unreadable"; sum += u }
-  return sum > total ? "refund_exceeds_invoice" : null
-}
-
 /** Decide one row. Pure with respect to the database except for the reads it needs (all tenant-scoped). Never writes. */
 async function decide(c: any, input: RecoveryInput, row: any | undefined, eventId: string, env: NodeJS.ProcessEnv, db: any): Promise<RecoveryItem> {
   if (!row || row.tenant_id !== input.tenantId) return { event_id: eventId, action: "refused", refusal: "not_found" }
@@ -184,6 +170,7 @@ async function decide(c: any, input: RecoveryInput, row: any | undefined, eventI
     return { ...base, action: "acknowledge_unrecoverable" }
   }
   // requeue
+  if (row.meta?.booking_lifecycle) return no("booking_held")
   const ev = row.payload
   if (!ev || typeof ev !== "object" || ev.event_id !== row.event_id || ev.type !== row.type) return no("payload_invalid")
   const violation = erpContractViolation(ev)
@@ -201,7 +188,7 @@ async function decide(c: any, input: RecoveryInput, row: any | undefined, eventI
     const ok = new Set(rows.filter((r: any) => ["pending", "sent", "applied"].includes(r.status)).map((r: any) => r.event_id))
     if (deps.some((d) => !ok.has(d))) return no("dependency_unavailable")
   }
-  if (row.type === "payment.refunded") { const r = await refundCapRefusal(c, input.tenantId, row, db); if (r) return no(`financial_eligibility:${r}`) }
+  if (row.type === "payment.refunded") { const r = await refundCapRefusal(input.tenantId, row, db); if (r) return no(`financial_eligibility:${r}`) }
   return { ...base, action: "requeue" } // the ERP lookup decides requeue versus mark_posted_at_erp (resolveErp)
 }
 
@@ -285,6 +272,8 @@ export async function recoverEvents(c: any, input: RecoveryInput): Promise<Recov
   // compared with the dry run again under the locks, together with the database state.
   const pre = await plan(c, input, ids, env, pg(c))
   return pg(c).transaction(async (trx: any) => {
+    await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:erp-recovery:${input.tenantId}`])
+    const used = await dailyUsed(c, input.tenantId, now, trx)
     const owners = await loadRows(trx, input.tenantId, ids)
     const orderIds = [...new Set(owners.map((r: any) => r.payload?.order_id).filter((x: unknown): x is string => typeof x === "string" && !!x))]
     return withOrderCreditLock(trx, input.tenantId, orderIds, async () => {

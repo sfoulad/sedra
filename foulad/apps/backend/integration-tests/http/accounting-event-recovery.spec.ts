@@ -6,10 +6,11 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { deliverDue, enqueueErpEvent, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { deliverDue, enqueueErpEvent, previewRetryFailed, retryFailedErpEvents, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, REQUEUE_MAX_PER_DAY } from "../../src/lib/foulad/erp/recovery"
 import type { ReconcileResult } from "../../src/lib/foulad/erp/client"
 import { invoke } from "../../src/lib/foulad/pipeline"
+import { HELD_BOOKING_UNCONFIRMED } from "../../src/lib/foulad/erp/booking-wire"
 import { correctionEventId } from "../../src/lib/foulad/erp/supersede"
 
 jest.setTimeout(240 * 1000)
@@ -354,6 +355,63 @@ medusaIntegrationTestRunner({
         expect(rep.by_cause.superseded_by_correction.count).toBe(2)
         expect(rep.by_cause.superseded_replacement_missing.count).toBe(1)
         expect(rep.by_cause.erp_rejected_422.count).toBe(1)
+      })
+
+      it("retry_failed leaves acknowledged, posted, booking, invalid, filed-period and over-cap rows, and records each requeue", async () => {
+        const r = t.REAL.tenant.id
+        await seed(r, pay("g1", "order_g1"))
+        await seed(r, pay("ak", "order_ak"), { meta: { recovery: { acknowledged: { by: "user_it_mgr" } } } })
+        await seed(r, pay("pe", "order_pe"), { meta: { recovery: { posted_at_erp: { document: "ACC-PAY-1" } } } })
+        await seed(r, pay("bk", "bkg_1"), { meta: { booking_lifecycle: { kind: "receipt" } }, last_error_reason: "contract:amount" })
+        await seed(r, pay("bm", "order_bm"), { last_error_reason: "business_mismatch" })
+        await seed(r, { ...pay("iv", "order_iv"), amount: -1 })
+        await seed(r, pay("vp", "order_vp", "2026-12-10"))
+        await seed(r, { type: "vat.period_closed", event_id: "vat_it_rf:closed", period_start: "2026-12-08", period_end: "2026-12-15" } as any, { status: "pending", attempts: 0, last_error_reason: null })
+        await seed(r, { type: "order.invoiced", event_id: "ord_order_rf:invoiced", order_id: "order_rf", date: "2026-12-04", lines: [] } as any, { status: "applied", attempts: 1, last_error_reason: null, meta: { core: { expected_invoice_total: "5.000" } } })
+        // Each refund fits the invoice alone; together they exceed it, so only one may go.
+        await seed(r, refund("rf1", "order_rf", 3))
+        await seed(r, refund("rf2", "order_rf", 3))
+        const excluded = { "pay_ak:captured": "acknowledged_unrecoverable", "pay_pe:captured": "already_posted_at_erp", "pay_bk:captured": "booking_held", "pay_bm:captured": "business_mismatch", "pay_iv:captured": "payload_invalid", "pay_vp:captured": "closed_period" }
+        const pre: any = await previewRetryFailed(c(), r)
+        expect(Object.fromEntries(pre.excluded.map((e: any) => [e.event_id, e.reason]))).toEqual(excluded)
+        const before = await snap()
+        const out: any = await retryFailedErpEvents(c(), r, undefined, { env: ON, by: { id: "user_it_mgr", role: "manager", requestId: "req_rf" } })
+        const reasons = Object.fromEntries(out.excluded.map((e: any) => [e.event_id, e.reason]))
+        expect(reasons).toMatchObject(excluded)
+        const refunds = ["ref_rf1:refunded", "ref_rf2:refunded"]
+        expect(out.event_ids.filter((i: string) => refunds.includes(i))).toHaveLength(1)
+        expect(Object.values(reasons).filter((x) => x === "refund_exceeds_invoice")).toHaveLength(1)
+        expect(out.event_ids.sort()).toEqual(["pay_g1:captured", out.event_ids.find((i: string) => refunds.includes(i))].sort())
+        for (const id of Object.keys(reasons)) expect(await one(id)).toEqual(before.find((x) => x.event_id === id))
+        const a = await one("pay_g1:captured")
+        expect(a).toMatchObject({ status: "pending", attempts: 0 })
+        expect(a.meta.recovery.retries).toEqual([expect.objectContaining({ actor_id: "user_it_mgr", role: "manager", request_id: "req_rf", before: expect.objectContaining({ attempts: 30, last_error_reason: "retries_exhausted:http_503" }) })])
+        const audit = await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "accounting.retry_failed", tenant_id: r }, { take: 10 })
+        expect(audit).toHaveLength(2)
+      })
+
+      it("a booking row whose event fails the contract stays held: not dead-lettered, not retried, not requeued", async () => {
+        const r = t.REAL.tenant.id
+        await ensureErpBusiness(c(), r, { booksStartAt: new Date(Date.now() - 864e5) })
+        await setErpProvisioningState(c(), r, "ready")
+        const ev = { ...pay("bh", "bkg_2"), amount: -1 }
+        await enqueueErpEvent(c(), { tenantId: r, type: "payment.captured", eventId: ev.event_id, sourceId: "rec_bh", event: ev, actor: { type: "system", id: "system", correlation_id: null }, hold: HELD_BOOKING_UNCONFIRMED, meta: { booking_lifecycle: {} } }, ON)
+        expect(await one(ev.event_id)).toMatchObject({ status: "held", last_error_reason: HELD_BOOKING_UNCONFIRMED })
+        expect((await retryFailedErpEvents(c(), r)).requeued).toBe(0)
+        await seed(r, pay("bx", "bkg_3"), { meta: { booking_lifecycle: {} } })
+        expect((await dry(r, ["pay_bx:captured"])).items[0]).toMatchObject({ action: "refused", refusal: "booking_held" })
+      })
+
+      it("the daily cap holds for two simultaneous calls on different events", async () => {
+        const r = t.REAL.tenant.id
+        const history = Array.from({ length: REQUEUE_MAX_PER_DAY - 1 }, (_, i) => ({ at: new Date().toISOString(), action: "requeue", mode: "requeue", i }))
+        await seed(r, pay("q0", "order_q0"), { status: "applied", meta: { recovery: { history } } })
+        await seed(r, pay("q1", "order_q1"))
+        await seed(r, pay("q2", "order_q2"))
+        const d1 = await dry(r, ["pay_q1:captured"]), d2 = await dry(r, ["pay_q2:captured"])
+        const res = await Promise.allSettled([exec(r, ["pay_q1:captured"], d1.digest), exec(r, ["pay_q2:captured"], d2.digest)])
+        expect(res.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"])
+        expect((await snap()).filter((x) => ["pay_q1:captured", "pay_q2:captured"].includes(x.event_id) && x.status === "pending")).toHaveLength(1)
       })
 
       describe("who may call it", () => {
