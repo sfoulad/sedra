@@ -47,6 +47,13 @@ export function isLockTimeout(e: any, depth = 0): boolean {
   return isLockTimeout(e.cause ?? e.original ?? e.error, depth + 1)
 }
 
+/** Postgres deadlock victim (40P01), also when a workflow wrapped it: retryable, nothing was written by the aborted statement. */
+export function isDeadlock(e: any, depth = 0): boolean {
+  if (!e || depth > 4) return false
+  if (e.code === "40P01") return true
+  return isDeadlock(e.cause ?? e.original ?? e.error, depth + 1)
+}
+
 /** The advisory key of a payment (or of a reservation, which has no payment row: `booking:<id>`). */
 export const refundLockKey = (paymentIdOrTarget: string) => `sedra:refund:${paymentIdOrTarget}`
 
