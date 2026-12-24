@@ -3,7 +3,7 @@ import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDet
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
-  DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
+  DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, depositProviderEnabled, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
 import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
@@ -95,7 +95,7 @@ const ORDER_CUSTOMER_FIELDS = ["id", "sales_channel_id", "created_at", "customer
 async function enqueueAdvance(c: any, g: Gate, payment: any, order: any, cap: { id: string; amount: unknown; created_at?: unknown }, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
   const name = [order.customer?.first_name, order.customer?.last_name].filter(Boolean).join(" ") || null
   const single = cap.amount === null ? payment : { ...payment, captures: [{ amount: cap.amount, created_at: cap.created_at }], captured_at: cap.created_at ?? payment.captured_at }
-  const built = buildDepositEvent(single, { customer_id: order.customer_id ?? null, customer_name: name }, { timeZone: g.tenant.timezone })
+  const built = buildDepositEvent(single, { customer_id: order.customer_id ?? null, customer_name: name }, { timeZone: g.tenant.timezone, withProvider: depositProviderEnabled(env) })
   const eventId = advanceEventId(payment.id, cap.id)
   const ev = built.ok ? { ...built, event: { ...built.event, event_id: eventId } } : built
   return enqueueBuilt(c, g, ev as any, "deposit.received", payment.id, actor, env, { fallbackEventId: eventId })
@@ -193,7 +193,7 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
 }
 
 async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
-  const { rows } = await pg(c).raw(`select tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
+  const { rows } = await pg(c).raw(`select id, tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
   const b = rows[0]
   if (!b) return { status: "skipped", reason: "no_order" }
   const gate = await erpEligible(c, b.tenant_id, env)
@@ -209,7 +209,7 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
     const { data: [cu] } = await query.graph({ entity: "customer", fields: ["first_name", "last_name"], filters: { id: b.customer_id } })
     name = [cu?.first_name, cu?.last_name].filter(Boolean).join(" ") || null
   }
-  const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
+  const built = buildDepositEvent(payment, { id: b.id, customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone, withProvider: depositProviderEnabled(env) })
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 
