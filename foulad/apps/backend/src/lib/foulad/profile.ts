@@ -558,6 +558,7 @@ async function shopperAccountStep(c: C, userId: string, honour: boolean) {
   const peek = await readMeta(pg)
   if (peek.outcome === "deleted" || peek.choice !== "delete") return
   await pg.transaction(async (trx: any) => {
+    await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:shopper-erase:${userId}`])
     const m = await readMeta(trx)
     if (m.outcome === "deleted" || m.choice !== "delete") return
     let cid: string | null = m.cid || null
