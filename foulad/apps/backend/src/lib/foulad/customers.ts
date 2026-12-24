@@ -296,9 +296,12 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   const svc = c.resolve(TENANT_MODULE)
   const rels = await svc.listCustomerRelationships({ customer_id: customerId }, { take: 500 })
   if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
-  // Complete: the personal fields are gone. One pseudonym, from the first finisher only (a repeat or a parallel caller changes nothing).
+  // File names the shopper typed on support attachments (they can be a name). The column is required, so it becomes the neutral "file"; the files stay with the conversation.
+  await pg(c).raw(`update foulad_helpdesk_attachment set filename = 'file', updated_at = now() where uploaded_by = ? and deleted_at is null and filename <> 'file'`, [customerId])
+  // Complete, in ONE statement: the pseudonym, the completion marker and the personal fields. A profile write that landed after the fields were
+  // cleared above cannot leave an account marked erased that still carries a name or phone. One pseudonym, from the first finisher only.
   await pg(c).raw(
-    `update customer set email = ?, metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
+    `update customer set email = ?, first_name = null, last_name = null, phone = null, company_name = null, metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
       where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at')`,
     [`erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, new Date().toISOString(), customerId])
   // The erase audit row: exactly one, whichever caller gets there (a short transaction of one lock and one insert, no other work under it; a caller after a crash writes

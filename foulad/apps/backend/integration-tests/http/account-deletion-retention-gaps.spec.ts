@@ -4,16 +4,24 @@ import crypto from "crypto"
 import jwt from "jsonwebtoken"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { eraseCustomer } from "../../src/lib/foulad/customers"
+import { computeSlots } from "../../src/lib/foulad/booking/availability"
+import { BOOKING_MODULE } from "../../src/modules/booking"
 import { runCustomerLifecycle, CLOSURE_NOTICE_KEY, LAST_SIGN_IN_KEY } from "../../src/lib/foulad/customer-lifecycle"
 import { linkCustomerAccount } from "../../src/lib/foulad/onboarding/provisioning"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { HELPDESK_MODULE } from "../../src/modules/helpdesk"
+import { ERP_MODULE } from "../../src/modules/erp"
+import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { ONBOARDING_MODULE } from "../../src/modules/onboarding"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { mkUser, row } from "./fixtures/deletion-seed"
 
 jest.setTimeout(600 * 1000)
+// The delete route allows 20 calls per address a minute: each request here comes from its own synthetic address.
+process.env.SEDRA_TRUSTED_IP_HEADER = "x-test-ip"
+let ipSeq = 0
+const testIp = () => `10.${(++ipSeq >> 16) & 255}.${(ipSeq >> 8) & 255}.${ipSeq & 255}`
 
 /**
  * Account deletion: the retention gaps left after the safeguards (owner decision of 2026-12-24). Each test was written against the
@@ -27,7 +35,7 @@ medusaIntegrationTestRunner({
       const c = () => getContainer()
       const run = `${Date.now().toString(36)}${crypto.randomBytes(2).toString("hex")}`
       let seq = 0
-      const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+      const H = (token: string) => ({ headers: { authorization: `Bearer ${token}`, "x-test-ip": testIp() }, validateStatus: () => true })
       const tenants = () => c().resolve(TENANT_MODULE) as any
       const customers = () => c().resolve(Modules.CUSTOMER) as any
       const mkTenant = async () => (await tenants().createTenants({ handle: `gap${run}${++seq}`, name: "Gaps" })).id as string
@@ -121,6 +129,188 @@ medusaIntegrationTestRunner({
             expect(m.sedra_customer_id).toBeUndefined()
             expect((await shopperRow(s.cu)).metadata?.sedra_merchant_user_id || "").toBe("")
           }
+        })
+      })
+
+      /**
+       * Holds calls of one module method at a barrier: the first `count` calls matching `when` wait until `release()`. `arrived` resolves when all
+       * of them are held, so an interleaving is forced, never hoped for.
+       */
+      function barrier(svc: any, method: string, count = 1, when: (...a: any[]) => boolean = () => true) {
+        const original = svc[method].bind(svc)
+        let held = 0, open!: () => void, all!: () => void
+        const gate = new Promise<void>((r) => { open = r }), arrived = new Promise<void>((r) => { all = r })
+        const spy = jest.spyOn(svc, method).mockImplementation(async (...a: any[]) => {
+          if (held < count && when(...a)) { if (++held === count) all(); await gate }
+          return original(...a)
+        })
+        return { arrived, release: () => open(), restore: () => { open(); spy.mockRestore() } }
+      }
+      /** Waits until a backend is blocked on an advisory lock (the deletion queued behind the account lock). */
+      async function lockWaiter() {
+        for (let i = 0; i < 300; i++) {
+          if ((await row(c(), `select 1 from pg_locks where locktype = 'advisory' and not granted`)).length) return true
+          await new Promise((r) => setTimeout(r, 10))
+        }
+        return false
+      }
+      const reason = (p: Promise<unknown>) => p.then(() => "linked", (e: any) => e?.details?.reason ?? String(e))
+      const links = async (u: string, cu: string) => ({ user: (await metadata(u))?.sedra_customer_id || "", shopper: (await shopperRow(cu)).metadata?.sedra_merchant_user_id || "" })
+      const person = async () => {
+        const tid = await mkTenant(), u = await user(), co = await user()
+        await member(tid, u, "owner"); await member(tid, co, "owner")
+        return { tid, u, co, token: await session(u) }
+      }
+
+      describe("deterministic interleavings", () => {
+        it("five erasers released together after all passed the claim: one pseudonym, one audit row, nothing left", async () => {
+          const s = await mkShopper()
+          const b = barrier(c().resolve(Modules.AUTH), "listAuthIdentities", 5)
+          try {
+            const runs = [1, 2, 3, 4, 5].map(() => eraseCustomer(c(), s.cu, "DELETE"))
+            await b.arrived
+            b.release()
+            await Promise.all(runs)
+          } finally { b.restore() }
+          const r = await shopperRow(s.cu)
+          expect([r.first_name, r.phone, r.metadata.sedra_erase_claimed_at]).toEqual([null, null, undefined])
+          expect(await eraseAudit(s.cu)).toBe(1)
+        })
+
+        it("a profile write landing in the middle of the erasure does not survive on an account marked erased", async () => {
+          const s = await mkShopper()
+          const b = barrier(tenants(), "listCustomerRelationships")
+          try {
+            const run = eraseCustomer(c(), s.cu, "DELETE")
+            await b.arrived
+            await customers().updateCustomers(s.cu, { first_name: "Written back", phone: "+97333000009" })
+            b.release()
+            await run
+          } finally { b.restore() }
+          const r = await shopperRow(s.cu)
+          expect(r.metadata.sedra_erased_at).toBeTruthy()
+          expect([r.first_name, r.phone]).toEqual([null, null])
+        })
+
+        it("deletion wins: a link that already passed its token check is refused and writes nothing", async () => {
+          const p = await person(), s = await mkShopper()
+          const b = barrier(customers(), "retrieveCustomer", 1, (id: string) => id === s.cu)
+          try {
+            const link = reason(linkCustomerAccount(c(), p.u, shopperToken(s)))
+            await b.arrived
+            expect((await del(p.token)).status).toBe(200)
+            b.release()
+            expect(await link).toBe("account_deleted")
+          } finally { b.restore() }
+          expect(await links(p.u, s.cu)).toEqual({ user: "", shopper: "" })
+        })
+
+        it("link wins: the deletion queues on the account lock, then unlinks what the link wrote", async () => {
+          const p = await person(), s = await mkShopper()
+          const b = barrier(customers(), "listCustomers", 1, (f: any) => f?.id === s.cu)
+          try {
+            const link = reason(linkCustomerAccount(c(), p.u, shopperToken(s)))
+            await b.arrived
+            const deletion = del(p.token)
+            expect(await lockWaiter()).toBe(true)
+            expect((await metadata(p.u))?.sedra_deleted_at).toBeUndefined()
+            b.release()
+            expect(await link).toBe("linked")
+            expect((await deletion).status).toBe(200)
+          } finally { b.restore() }
+          expect((await metadata(p.u)).sedra_deleted_at).toBeTruthy()
+          expect(await links(p.u, s.cu)).toEqual({ user: "", shopper: "" })
+          expect((await shopperRow(s.cu)).first_name).not.toBeNull()
+        })
+
+        it("a shopping account erased between the token check and the write is never linked", async () => {
+          const p = await person(), s = await mkShopper()
+          const b = barrier(customers(), "retrieveCustomer", 1, (id: string) => id === s.cu)
+          try {
+            const link = reason(linkCustomerAccount(c(), p.u, shopperToken(s)))
+            await b.arrived
+            await eraseCustomer(c(), s.cu, "DELETE")
+            b.release()
+            expect(await link).toBe("invalid_customer_token")
+          } finally { b.restore() }
+          expect(await links(p.u, s.cu)).toEqual({ user: "", shopper: "" })
+        })
+
+        it("two merchant accounts linking one shopping account at once: exactly one, never a one-sided link", async () => {
+          const a = await person(), d = await person(), s = await mkShopper()
+          const b = barrier(customers(), "listCustomers", 2, (f: any) => f?.id === s.cu)
+          let results: string[]
+          try {
+            const runs = [a, d].map((p) => reason(linkCustomerAccount(c(), p.u, shopperToken(s))))
+            await b.arrived
+            b.release()
+            results = await Promise.all(runs)
+          } finally { b.restore() }
+          expect([...results].sort()).toEqual(["customer_already_linked", "linked"])
+          const winner = results[0] === "linked" ? a : d, loser = winner === a ? d : a
+          expect(await links(winner.u, s.cu)).toEqual({ user: s.cu, shopper: winner.u })
+          expect((await metadata(loser.u))?.sedra_customer_id).toBeUndefined()
+        })
+      })
+
+      describe("booking profile, attachment names and notices", () => {
+        it("the profile can no longer be booked, the booking and its records stay, and only the business's owners get counts", async () => {
+          const p = await person()
+          const seller = await user()
+          const shop = await (c().resolve(MARKETPLACE_MODULE) as any).createVendors({ tenant_id: p.tid, handle: `bk${run}${++seq}`, name: "Seller", commission_rate: 10 })
+          await member(p.tid, seller, "owner", shop.id)
+          const bk = c().resolve(BOOKING_MODULE) as any
+          const location = await bk.createBookingLocations({ tenant_id: p.tid, name: "Branch", timezone: "Asia/Bahrain" })
+          const staff = await bk.createBookingStaffs({ tenant_id: p.tid, user_id: p.u, display_name: "Synthetic Person", location_ids: [location.id], bookable: true })
+          const service = await bk.createBookingServices({ tenant_id: p.tid, name: "Cut", duration_min: 30, price: 5, currency_code: "bhd", location_ids: [location.id], staff_ids: [staff.id], min_notice_min: 0, max_advance_days: 30 })
+          await bk.createBookingRules([0, 1, 2, 3, 4, 5, 6].flatMap((weekday) => [["location", location.id], ["staff", staff.id]].map(([owner_type, owner_id]) => ({ tenant_id: p.tid, owner_type, owner_id, weekday, start_time: "09:00", end_time: "17:00" }))))
+          const starts = new Date(Date.now() + 5 * 86_400_000)
+          const ends = new Date(starts.getTime() + 1_800_000)
+          const booking = await bk.createBookings({ tenant_id: p.tid, reference: `R${run}${++seq}`, location_id: location.id, service_id: service.id, staff_id: staff.id, resource_ids: [], starts_at: starts, ends_at: ends, block_starts_at: starts, block_ends_at: ends, status: "confirmed", price: 5, deposit_amount: 0, paid_amount: 0, payment_mode: "pay_at_location", payment_status: "unpaid", currency_code: "bhd", channel: "app", created_by: `user:${p.co}` })
+          const slots = async () => (await computeSlots({ container: c(), tenantId: p.tid }, { serviceId: service.id, locationId: location.id, days: 7 })).slots.length
+          expect(await slots()).toBeGreaterThan(0)
+          const before = await row(c(), `select * from foulad_booking where id = ?`, [booking.id])
+
+          expect((await del(p.token)).status).toBe(200)
+          await del(p.token)
+
+          expect(await slots()).toBe(0)
+          expect(await row(c(), `select bookable, status from foulad_booking_staff where id = ?`, [staff.id])).toEqual([{ bookable: false, status: "active" }])
+          expect(await row(c(), `select * from foulad_booking where id = ?`, [booking.id])).toEqual(before)
+          const notes = await row(c(), `select user_id, body from foulad_app_notification where title = 'Reassign bookings' and user_id = any(?)`, [[p.co, seller]])
+          expect(notes).toEqual([{ user_id: p.co, body: "A team member who was removed can no longer be booked. Upcoming bookings assigned to them: 1. Services that name them: 1." }])
+        })
+
+        it("removes the names of receipts the person attached and of the erased shopper's support files; issued documents and other people's stay", async () => {
+          const p = await person(), s = await mkShopper()
+          await (c().resolve(Modules.USER) as any).updateUsers({ id: p.u, metadata: { sedra_customer_id: s.cu } })
+          await customers().updateCustomers(s.cu, { metadata: { sedra_merchant_user_id: p.u } })
+          const pay = c().resolve(MERCHANT_PAYMENTS_MODULE) as any
+          const file = (uploaded_by: string, filename: string) => pay.createPaymentAttachments({ tenant_id: p.tid, content_type: "application/pdf", size: 1, filename, sha256: "h", data_base64: "QQ==", uploaded_by })
+          const mine = await file(p.u, "My Name transfer.pdf"), other = await file(p.co, "Other.pdf"), issued = await file(p.u, "SINV-0001-en.pdf")
+          await (c().resolve(ERP_MODULE) as any).createErpDocuments({ tenant_id: p.tid, event_id: `ev${run}${++seq}`, kind: "invoice", language: "en", document: "SINV-0001", storage_key: issued.id, sha256: "h", size: 1, issued_at: new Date() })
+          const help = c().resolve(HELPDESK_MODULE) as any
+          const theirs = await help.createHelpdeskAttachments({ tenant_id: p.tid, uploader_party: "customer", uploaded_by: s.cu, filename: "My Name.png", content_type: "image/png", size: 1, sha256: "h", data_base64: "QQ==" })
+
+          expect((await del(p.token, { delete_shopper_account: true, shopper_token: shopperToken(s) })).status).toBe(200)
+
+          const names = async (table: string, id: string) => (await row(c(), `select filename, sha256, data_base64 from ${table} where id = ?`, [id]))[0]
+          expect(await names("foulad_payment_attachment", mine.id)).toEqual({ filename: null, sha256: "h", data_base64: "QQ==" })
+          expect((await names("foulad_payment_attachment", other.id)).filename).toBe("Other.pdf")
+          expect((await names("foulad_payment_attachment", issued.id)).filename).toBe("SINV-0001-en.pdf")
+          expect((await names("foulad_helpdesk_attachment", theirs.id)).filename).toBe("file")
+        })
+
+        it("an address only typed on an application never clears the contact of a shop where the person merely held a seat", async () => {
+          const p = await person()
+          const typed = `typed${run}@example.test`
+          const access = c().resolve(APP_ACCESS_MODULE) as any
+          await access.createVendorApplications({ applicant_user_id: p.u, applicant_email: typed, kind: "marketplace_vendor", business_name: "Typed", status: "rejected" })
+          const other = await mkTenant()
+          const seated = await (c().resolve(MARKETPLACE_MODULE) as any).createVendors({ tenant_id: other, handle: `ty${run}${++seq}`, name: "Seated", commission_rate: 10, contact_email: typed })
+          await member(other, p.u, "manager", seated.id)
+          expect((await del(p.token)).status).toBe(200)
+          expect((await row(c(), `select contact_email from foulad_vendor where id = ?`, [seated.id]))[0].contact_email).toBe(typed)
         })
       })
 

@@ -461,7 +461,7 @@ export async function linkCustomerAccount(c: C, userId: string, customerToken: s
   const cu = await customers.retrieveCustomer(claims.actor_id).catch(() => null)
   if (!cu) throw new FouladError("not_found", "Shopping account not found", { reason: "invalid_customer_token" })
   // Under the person's account lock (the one the deletion marker takes): a link and a deletion never interleave, a marked account is refused,
-  // and the metadata is written by ONE atomic jsonb merge, so a read taken before the marker can never write the old metadata back over it.
+  // and the metadata is written by atomic jsonb merges, so a read taken before the marker can never write the old metadata back over it.
   await withTenantOwnerLock(c, [], async () => {
     await assertAccountActive(c, userId)
     const [u] = await users.listUsers({ id: userId }, { take: 1 })
@@ -471,9 +471,19 @@ export async function linkCustomerAccount(c: C, userId: string, customerToken: s
     const linkedCustomer = u?.metadata?.sedra_customer_id
     if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
     const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-    const upd = await pg.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_customer_id', ?::text), updated_at = now() where id = ? and deleted_at is null and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at') returning id`, [cu.id, userId])
-    if (!upd.rows.length) throw new FouladError("unauthenticated", "This account has been deleted", { reason: "account_deleted" })
-    await pg.raw(`update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_merchant_user_id', ?::text), updated_at = now() where id = ?`, [userId, cu.id])
+    // Both directions in ONE transaction, each by a conditional row update: never a one-sided link, never a link to a shopping account whose
+    // erasure has started, and two merchant accounts (two different account locks) can never both take the same shopping account.
+    await pg.transaction(async (trx: any) => {
+      const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_customer_id', ?::text), updated_at = now() where id = ? and deleted_at is null and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at') returning id`, [cu.id, userId])
+      if (!upd.rows.length) throw new FouladError("unauthenticated", "This account has been deleted", { reason: "account_deleted" })
+      const linked = await trx.raw(`update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_merchant_user_id', ?::text), updated_at = now()
+          where id = ? and deleted_at is null and not jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erased_at', 'sedra_erase_claimed_at'])
+            and coalesce(metadata->>'sedra_merchant_user_id', '') in ('', ?) returning id`, [userId, cu.id, userId])
+      if (linked.rows.length) return
+      const [row] = (await trx.raw(`select coalesce(metadata->>'sedra_merchant_user_id', '') as other from customer where id = ? and deleted_at is null and not jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erased_at', 'sedra_erase_claimed_at'])`, [cu.id])).rows
+      if (row && row.other && row.other !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
+      throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+    })
   }, { userIds: [userId] })
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: userId, tenant_id: null, capability: "account.customer.link", action_class: "sensitive", status: "success", channel: "app", input_redacted: { customer_id: cu.id }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
   return customerLinkOf(c, userId)
