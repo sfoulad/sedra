@@ -718,7 +718,14 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   const vdocs = (await pg.raw(`update foulad_verification_document set filename = null where uploaded_by = ? and filename is not null returning id`, [userId])).rows as any[]
   out.verification_filenames_cleared = vdocs.length
   // A vendor's contact email only on a shop the person was seated on and only where it is one of the person's own addresses (see the scope note above).
-  const vend = emails.length && vendorScope.length ? (await pg.raw(`update foulad_vendor set contact_email = null, updated_at = now() where deleted_at is null and id = any(?) and lower(trim(contact_email)) = any(?) returning id`, [vendorScope, emails])).rows as any[] : []
+  // Own values only from what Sedra proved: the account's email and the verified emails of its sign-in identities (an unverified identity email is free text).
+  let vend: any[] = []
+  if (vendorScope.length) {
+    const [selfU] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+    const idents = await allRows((f, o) => access.listAppIdentities(f, o), { user_id: userId })
+    const own = [...new Set([selfU?.email, ...idents.filter((i: any) => i.email_verified).map((i: any) => i.email)].filter(Boolean).map((e: string) => e.trim().toLowerCase()))]
+    if (own.length) vend = (await pg.raw(`update foulad_vendor set contact_email = null, updated_at = now() where deleted_at is null and id = any(?) and lower(trim(contact_email)) = any(?) returning id`, [vendorScope, own])).rows as any[]
+  }
   out.vendor_contact_emails_cleared = vend.length
   // Helpdesk attachments the person uploaded: the file name (it can be a name) becomes the neutral default "file"; the stored file stays with the conversation (a record of it).
   // The column is required, so it cannot be null. Keyed by uploader id and not by party, so it never touches another person's upload.

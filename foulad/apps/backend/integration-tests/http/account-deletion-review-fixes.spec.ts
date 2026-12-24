@@ -5,7 +5,13 @@ import crypto from "crypto"
 import { appActor } from "../../src/lib/foulad/app-auth"
 import { deleteMyAccount } from "../../src/lib/foulad/profile"
 import { linkCustomerAccount } from "../../src/lib/foulad/onboarding/provisioning"
-import { mintCustomerToken } from "../../src/lib/foulad/customer-auth"
+import { mintCustomerToken, revokeCustomerSessions } from "../../src/lib/foulad/customer-auth"
+import { eraseCustomer } from "../../src/lib/foulad/customers"
+import { finishAccountDeletion } from "../../src/lib/foulad/profile"
+import { acceptInvitation, issueSession } from "../../src/lib/foulad/app-auth"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { invoke } from "../../src/lib/foulad/pipeline"
+import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { BOOKING_MODULE } from "../../src/modules/booking"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
@@ -53,7 +59,7 @@ medusaIntegrationTestRunner({
       }
       const strongMeta = (cid: string, ageMs = 0) => ({ sedra_customer_link_strength: "strong", sedra_customer_link_at: new Date().toISOString(), sedra_customer_link_auth_at: new Date(Date.now() - ageMs).toISOString(), sedra_customer_link_customer: cid })
       const customer = async (id: string) => (await row(`select email, metadata from customer where id = ?`, [id]))[0]
-      const metaOf = async (u: string) => (await row(`select metadata from "user" where id = ?`, [u]))[0].metadata
+      const metaOf = async (u: string) => ((await row(`select metadata from "user" where id = ?`, [u]))[0].metadata ?? {}) as Record<string, any>
       const setMeta = (u: string, o: Record<string, any>) => row(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || ?::jsonb where id = ?`, [JSON.stringify(o), u])
       const dropMeta = (u: string, ...ks: string[]) => row(`update "user" set metadata = metadata - ?::text[] where id = ?`, [ks, u])
       /** The person's request, through the same function the route calls. */
@@ -267,23 +273,6 @@ medusaIntegrationTestRunner({
           expect((await delFn(p.session.access, {})).status).toBe(200)
           expect(await row(`select 1 from foulad_app_notification where user_id = ? and title = 'Reassign bookings'`, [co])).toHaveLength(0)
         })
-        it("clears a vendor contact phone that is the person's own (any formatting) and an email with stray spaces; another vendor's number and email stay", async () => {
-          const { tid, p } = await person("f4")
-          await row(`update "user" set metadata = coalesce(metadata,'{}'::jsonb) || jsonb_build_object('sedra_profile', jsonb_build_object('phone', ?::text)) where id = ?`, ["+973 3600 7777", p.u])
-          const mk = cx().resolve(MARKETPLACE_MODULE) as any
-          const [mine, spaced, theirs] = await mk.createVendors([
-            { tenant_id: tid, handle: `f4a${run}${++seq}`, name: "Mine", phone: "+97336007777", contact_email: `shop${run}@example.test`, commission_rate: 10 },
-            { tenant_id: tid, handle: `f4b${run}${++seq}`, name: "Spaced", phone: "+973-3600-7777", contact_email: `  ${p.email.toUpperCase()}  `, commission_rate: 10 },
-            { tenant_id: tid, handle: `f4c${run}${++seq}`, name: "Theirs", phone: "+97336009999", contact_email: `other${run}@example.test`, commission_rate: 10 },
-          ])
-          expect((await delFn(p.session.access, {})).status).toBe(200)
-          const vs = await row(`select name, phone, contact_email from foulad_vendor where id = any(?) order by name`, [[mine.id, spaced.id, theirs.id]])
-          expect(vs).toEqual([
-            { name: "Mine", phone: null, contact_email: `shop${run}@example.test` },
-            { name: "Spaced", phone: null, contact_email: null },
-            { name: "Theirs", phone: "+97336009999", contact_email: `other${run}@example.test` },
-          ])
-        })
         it("nulls the file name of helpdesk attachments the person uploaded (the stored file stays), not another person's", async () => {
           const { tid, co, p } = await person("f4h")
           const hd = cx().resolve(HELPDESK_MODULE) as any
@@ -292,6 +281,263 @@ medusaIntegrationTestRunner({
           expect((await delFn(p.session.access, {})).status).toBe(200)
           const rows = await row(`select id, filename, data_base64, sha256 from foulad_helpdesk_attachment where id = any(?) order by filename`, [[mine.id, theirs.id]])
           expect(rows.map((r: any) => [r.filename, r.data_base64, r.sha256])).toEqual([["Owner Contract.pdf", "YWJj", "b".repeat(64)], ["file", "YWJj", "b".repeat(64)]])
+        })
+      })
+
+      // ---------------------------------------------------------------- B1: vendor contact clearing is scoped to the person's own seller shops
+      describe("B1: a vendor's phone or email is cleared only on a shop the person was seated on, and only for a value Sedra verified as theirs", () => {
+        const verifyPhone = (u: string, phone: string) => (cx().resolve(ONBOARDING_MODULE) as any).createPhoneVerifications({ user_id: u, phone_e164: phone, provider: "firebase", status: "active", verified_at: new Date() })
+        const newVendor = async (tid: string, name: string, extra: Record<string, any>) => (await (cx().resolve(MARKETPLACE_MODULE) as any).createVendors([{ tenant_id: tid, handle: `bv${run}${++seq}`, name, commission_rate: 10, ...extra }]))[0]
+        const seatOn = async (tid: string, vendorId: string, u: string) => {
+          await tenants().createTenantMembers([{ tenant_id: tid, actor_type: "user", actor_id: u, role: "owner", vendor_id: vendorId }, { tenant_id: tid, actor_type: "user", actor_id: await mkUser(), role: "owner", vendor_id: vendorId }])
+        }
+        const vrow = async (id: string) => (await row(`select phone, contact_email from foulad_vendor where id = ?`, [id]))[0]
+        const otherTenant = async () => (await tenants().createTenants({ handle: `bt${run}${++seq}`, name: "Victim business" })).id as string
+
+        it("clears the person's own verified number and email on a shop they were seated on; the same values on a sibling shop without their seat and on another business stay", async () => {
+          const { tid, p } = await person("b1a")
+          const vt = await otherTenant(), shop = await otherTenant()
+          await verifyPhone(p.u, "+97336007777")
+          const mine = await newVendor(shop, "Mine", { phone: "+973-3600-7777", contact_email: `  ${p.email.toUpperCase()}  ` })
+          const sibling = await newVendor(shop, "Sibling", { phone: "+97336007777", contact_email: p.email })
+          const victim = await newVendor(vt, "Victim", { phone: "+97336007777", contact_email: p.email })
+          await seatOn(shop, mine.id, p.u)
+          expect((await delFn(p.session.access, {})).status).toBe(200)
+          expect(await vrow(mine.id)).toEqual({ phone: null, contact_email: null })
+          expect(await vrow(sibling.id)).toEqual({ phone: "+97336007777", contact_email: p.email })
+          expect(await vrow(victim.id)).toEqual({ phone: "+97336007777", contact_email: p.email })
+          expect((await metaOf(p.u)).sedra_deleted_vendors).toBeUndefined()
+        })
+        it("a hostile profile phone and an unverified identity email that equal a victim's values change nothing outside, nor on the attacker's own shop", async () => {
+          const { tid, p } = await person("b1b")
+          const vt = await otherTenant()
+          const shop = await otherTenant()
+          const victim = await newVendor(vt, "Victim", { phone: "+97317001234", contact_email: `victim${run}@example.test` })
+          const own = await newVendor(shop, "Own", { phone: "+97317001234", contact_email: `victim${run}@example.test` })
+          await seatOn(shop, own.id, p.u)
+          // the unverified, self-asserted values: the profile phone (free text) and an identity whose email is not verified
+          await row(`update "user" set metadata = coalesce(metadata,'{}'::jsonb) || jsonb_build_object('sedra_profile', jsonb_build_object('phone', ?::text)) where id = ?`, ["+973 1700 1234", p.u])
+          await (cx().resolve(APP_ACCESS_MODULE) as any).createAppIdentities({ provider: "email", subject: `hostile-${run}`, email: `victim${run}@example.test`, email_verified: false, user_id: p.u })
+          expect((await delFn(p.session.access, {})).status).toBe(200)
+          expect(await vrow(victim.id)).toEqual({ phone: "+97317001234", contact_email: `victim${run}@example.test` })
+          expect(await vrow(own.id)).toEqual({ phone: "+97317001234", contact_email: `victim${run}@example.test` })
+        })
+        it("a person with a business seat but no seat on a shop clears nothing, even where a shop of their own business carries their verified number and email", async () => {
+          const { tid, p } = await person("b1c")
+          await verifyPhone(p.u, "+97336008888")
+          const v = await newVendor(tid, "Unseated", { phone: "+97336008888", contact_email: p.email })
+          expect((await delFn(p.session.access, {})).status).toBe(200)
+          expect(await vrow(v.id)).toEqual({ phone: "+97336008888", contact_email: p.email })
+        })
+        it("the scope is kept with the marker, so a retry and the job path (no actor) still clear the person's own shop after the seats are gone", async () => {
+          const { tid, p } = await person("b1d")
+          await verifyPhone(p.u, "+97336009999")
+          const shop = await otherTenant()
+          const mine = await newVendor(shop, "Mine", { phone: "+97336009999", contact_email: p.email })
+          await seatOn(shop, mine.id, p.u)
+          const cl = await tenants().createApiClients({ name: `ai ${run}${++seq}`, kind: "ai_assistant", key_prefix: crypto.randomBytes(8).toString("hex"), key_hash: "h", scopes: { scopes: [], connected: { authorized_by: p.u, method: "oauth_login", access: "assistant" } }, created_by: p.u })
+          await tenants().createTenantMembers({ tenant_id: tid, actor_type: "api_client", actor_id: cl.id, role: "operator" })
+          const spy = jest.spyOn(tenants(), "updateApiClients").mockRejectedValueOnce(new Error("injected failure"))
+          let first: any
+          try { first = await delFn(p.session.access, {}) } finally { spy.mockRestore() }
+          expect([first.status, first.reason]).toEqual([409, "ai_connection_revoke_failed"])
+          expect(await row(`select 1 from foulad_tenant_member where actor_id = ? and deleted_at is null`, [p.u])).toHaveLength(0)
+          expect((await metaOf(p.u)).sedra_deleted_vendors).toEqual([mine.id])
+          await finishAccountDeletion(cx(), p.u)
+          expect(await vrow(mine.id)).toEqual({ phone: null, contact_email: null })
+        })
+      })
+
+      // ---------------------------------------------------------------- B2: no connection held across the shopper step, at a pool of 5
+      describe("B2: the shopper step takes a conditional row claim (no connection held): bursts at a pool of 5 stay fast and the pool stays usable", () => {
+        const atPool5 = async <T>(fn: () => Promise<T>) => {
+          const pool = pg().client.pool
+          const prev = { max: pool.max, acquire: pool.acquireTimeoutMillis }
+          pool.max = 5; pool.acquireTimeoutMillis = 8000
+          try { return await fn() } finally { pool.max = prev.max; pool.acquireTimeoutMillis = prev.acquire }
+        }
+        const burst = async (persons: number, perPerson: number) => {
+          const ps = [] as any[]
+          for (let i = 0; i < persons; i++) {
+            const { p } = await person(`b2n${persons}`)
+            await setMeta(p.u, strongMeta(p.customerId))
+            ps.push({ p, actor: await appActor(cx(), `Bearer ${p.session.access}`, { allowDeleted: true }) })
+          }
+          return atPool5(async () => {
+            let probe = 0
+            let stop = false
+            const probing = (async () => { while (!stop) { const t0 = Date.now(); await pg().raw("select 1"); probe = Math.max(probe, Date.now() - t0); await new Promise((r) => setTimeout(r, 50)) } })()
+            const timed = async (x: any) => { const t0 = Date.now(); const r = await delFn(x.p.session.access, { deleteShopperAccount: true }, x.actor); return { ...r, ms: Date.now() - t0 } }
+            const out = await Promise.all(ps.flatMap((x) => Array.from({ length: perPerson }, () => timed(x))))
+            stop = true; await probing
+            return { ps, out, probe }
+          })
+        }
+        for (const [persons, per] of [[5, 1], [8, 1], [12, 1], [4, 3]] as const) {
+          it(`${persons} persons x ${per} parallel true requests at a pool of 5: every answer within 5 s, the pool is never starved, one erase and one audit row per person`, async () => {
+            const { ps, out, probe } = await burst(persons, per)
+            for (const r of out) { expect(r.ms).toBeLessThan(5000); if (r.status !== 200) expect([r.status, r.details?.retryable]).toEqual([409, true]) }
+            expect(probe).toBeLessThan(2500)
+            // losers (retryable 409) retry once: everyone ends deleted, exactly one erase each
+            for (const x of ps) {
+              const again = await delFn(x.p.session.access, { deleteShopperAccount: true }, x.actor)
+              expect([again.status, again.data?.shopper_account]).toEqual([200, "deleted"])
+              expect(await erased(x.p.customerId)).toHaveLength(1)
+              expect((await customer(x.p.customerId)).email).toMatch(/^erased\.[0-9a-f]{16}@customers\.sedra\.invalid$/)
+            }
+          })
+        }
+        it("a held claim answers a retryable 409 account_change_in_progress at once, and an expired claim is taken over", async () => {
+          const { p } = await person("b2c")
+          await setMeta(p.u, strongMeta(p.customerId))
+          const actor = await appActor(cx(), `Bearer ${p.session.access}`, { allowDeleted: true })
+          // a held (fresh) claim: marker is written by the first call; the claim is placed before the step by a competing finisher
+          await row(`update "user" set metadata = coalesce(metadata,'{}'::jsonb) || jsonb_build_object('sedra_shopper_claim', jsonb_build_object('id', 'other', 'at', now()::text)) where id = ?`, [p.u])
+          const t0 = Date.now()
+          const r1 = await delFn(p.session.access, { deleteShopperAccount: true }, actor)
+          expect([r1.status, r1.reason, r1.details.retryable]).toEqual([409, "account_change_in_progress", true])
+          expect(Date.now() - t0).toBeLessThan(5000)
+          expect(await erased(p.customerId)).toHaveLength(0)
+          await row(`update "user" set metadata = jsonb_set(metadata, '{sedra_shopper_claim,at}', to_jsonb((now() - interval '3 minutes')::text)) where id = ?`, [p.u])
+          const r2 = await delFn(p.session.access, { deleteShopperAccount: true }, actor)
+          expect([r2.status, r2.data?.shopper_account]).toEqual([200, "deleted"])
+          expect((await metaOf(p.u)).sedra_shopper_claim).toBeUndefined()
+        })
+        it("matrix at a pool of 5: deletions with the shopper choice, a real set_role, a real acceptInvitation and a link run together without a stall", async () => {
+          for (let round = 0; round < 6; round++) {
+            const t: any = await provisionTenant(cx(), { handle: `mx${run}${round}${++seq}`, name: "Matrix", currency_code: "bhd" } as any)
+            const mid = t.tenant.id as string
+            const A = await person(`mxa${round}`), C = await person(`mxc${round}`)
+            await setMeta(A.p.u, strongMeta(A.p.customerId)); await setMeta(C.p.u, strongMeta(C.p.customerId))
+            const live = await mkUser(), mgr = await mkUser(), inviteeOwner = await mkUser(), q = await mkUser()
+            await tenants().createTenantMembers([{ tenant_id: mid, actor_type: "user", actor_id: live, role: "owner" }, { tenant_id: mid, actor_type: "user", actor_id: A.p.u, role: "owner" }, { tenant_id: mid, actor_type: "user", actor_id: inviteeOwner, role: "owner" }, { tenant_id: mid, actor_type: "user", actor_id: mgr, role: "manager" }])
+            const seats = await tenants().listTenantMembers({ tenant_id: mid }, { take: 20 })
+            const mgrSeat = seats.find((m: any) => m.actor_id === mgr)
+            const inv = await (cx().resolve(APP_ACCESS_MODULE) as any).createInvitations({ code_hash: crypto.randomBytes(16).toString("hex"), tenant_id: mid, role: "manager", vendor_id: null, status: "pending", invited_by: live, expires_at: new Date(Date.now() + 86400_000) })
+            const sh = await shopper(`mx${round}-${run}@example.test`)
+            const actorA = await appActor(cx(), `Bearer ${A.p.session.access}`, { allowDeleted: true })
+            const actorC = await appActor(cx(), `Bearer ${C.p.session.access}`, { allowDeleted: true })
+            const asLive = { type: "user" as const, id: live, scopes: "*" as const, platformAdmin: false, memberships: { [mid]: "owner" as const } }
+            const settle = (pr: Promise<any>) => pr.then((v) => ({ ok: true, v }), (e) => ({ ok: false, status: e.status, reason: e.details?.reason ?? e.message }))
+            await atPool5(async () => {
+              const t0 = Date.now()
+              const res = await Promise.all([
+                settle(delFn(A.p.session.access, { deleteShopperAccount: true }, actorA)), settle(delFn(C.p.session.access, { deleteShopperAccount: true }, actorC)),
+                settle(invoke(cx(), asLive as any, { capability: "team.members.set_role", tenant: mid, input: { member_id: mgrSeat.id, role: "operator" }, idempotency_key: `mx-${run}-${++seq}` }, { channel: "test" })),
+                settle(acceptInvitation(cx(), inv, inviteeOwner)), settle(linkCustomerAccount(cx(), q, sh.token())), settle(pg().raw("select 1")),
+              ])
+              expect(Date.now() - t0).toBeLessThan(25_000)
+              for (const r of res) if (!r.ok) expect([409, 401, 403]).toContain((r as any).status)
+            })
+            expect(await erased(C.p.customerId)).toHaveLength(1)
+          }
+        })
+      })
+
+      // ---------------------------------------------------------------- B3: the step-up cannot be bypassed
+      describe("B3: the shopper step-up is decided with the marker, needs a current token, and is measured from the shopper's sign-in", () => {
+        it("a weak link made after the early check and before the marker is not honoured: refused, nothing changed", async () => {
+          const b = await bare("b3a")
+          const sh = await shopper(`b3a-${run}@example.test`)
+          const email = (await row(`select email from "user" where id = ?`, [b.u]))[0].email
+          await linkCustomerAccount(cx(), b.u, sh.token())
+          const actor = await appActor(cx(), `Bearer ${b.access}`, { allowDeleted: true })
+          // the early check has passed (strong); the person's recent-auth lookup is the next step: a weak re-link lands exactly there
+          const access = cx().resolve(APP_ACCESS_MODULE)
+          const real = access.listAppSessions.bind(access)
+          const spy = jest.spyOn(access, "listAppSessions").mockImplementationOnce(async (...a: any[]) => { await linkCustomerAccount(cx(), b.u, sh.token(1200)); return real(...a) })
+          let r: any
+          try { r = await delFn(b.access, { deleteShopperAccount: true }, actor) } finally { spy.mockRestore() }
+          expect([r.status, r.reason]).toEqual([409, "shopper_account_step_up_required"])
+          await nothingChanged(b, sh.id, email)
+        })
+        it("the customer being erased is the one the strong link was recorded for", async () => {
+          const { p } = await person("b3a2")
+          const other = await shopper(`b3a2o-${run}@example.test`)
+          // a strong record bound to ANOTHER customer does not authorise erasing the linked one
+          await setMeta(p.u, strongMeta(other.id))
+          const r = await delFn(p.session.access, { deleteShopperAccount: true })
+          expect([r.status, r.reason]).toEqual([409, "shopper_account_step_up_required"])
+          expect(await erased(p.customerId)).toHaveLength(0)
+        })
+        it("a token whose shopper signed out cannot link (session_revoked), and a sign-out after a strong link withdraws it", async () => {
+          const b = await bare("b3b")
+          const sh = await shopper(`b3b-${run}@example.test`)
+          const token = sh.token()
+          await revokeCustomerSessions(cx(), sh.id, Math.floor(Date.now() / 1000) + 5)
+          await expect(linkCustomerAccount(cx(), b.u, token)).rejects.toMatchObject({ details: { reason: "session_revoked" } })
+          expect((await metaOf(b.u)).sedra_customer_id).toBeUndefined()
+          // a fresh sign-in after the sign-out links strong; signing out again afterwards withdraws the proof
+          await new Promise((r) => setTimeout(r, 0))
+          const sh2 = await shopper(`b3b2-${run}@example.test`)
+          const b2 = await bare("b3b2")
+          await linkCustomerAccount(cx(), b2.u, sh2.token())
+          expect((await api.get("/sedra/app/me/delete-preview", H(b2.access))).data.shopper_delete_available).toBe(true)
+          await revokeCustomerSessions(cx(), sh2.id, Math.floor(Date.now() / 1000) + 5)
+          expect((await api.get("/sedra/app/me/delete-preview", H(b2.access))).data.shopper_delete_available).toBe(false)
+          const r = await delFn(b2.access, { deleteShopperAccount: true })
+          expect([r.status, r.reason]).toEqual([409, "shopper_account_step_up_required"])
+        })
+        it("the window runs from the shopper's sign-in, not from the link: a fresh link time over an old sign-in is refused, 9 minutes is accepted", async () => {
+          const { p } = await person("b3c")
+          await setMeta(p.u, strongMeta(p.customerId, 10 * 60_000 + 10_000))
+          const refused = await delFn(p.session.access, { deleteShopperAccount: true })
+          expect([refused.status, refused.reason]).toEqual([409, "shopper_account_step_up_required"])
+          await setMeta(p.u, strongMeta(p.customerId, 9 * 60_000))
+          expect((await delFn(p.session.access, { deleteShopperAccount: true })).data.shopper_account).toBe("deleted")
+        })
+      })
+
+      // ---------------------------------------------------------------- (d) eraseCustomer is atomic for every caller
+      describe("eraseCustomer: parallel direct calls produce one pseudonym and one audit row", () => {
+        for (const n of [2, 5]) {
+          it(`${n} parallel direct calls, 25 rounds`, async () => {
+            for (let round = 0; round < 25; round++) {
+              const cu = (await cx().resolve(Modules.CUSTOMER).createCustomers([{ email: `par${n}-${run}-${round}@example.test`, has_account: true }]))[0]
+              await Promise.all(Array.from({ length: n }, () => eraseCustomer(cx(), cu.id, "DELETE")))
+              expect(await erased(cu.id)).toHaveLength(1)
+              const e1 = (await customer(cu.id)).email
+              expect(e1).toMatch(/^erased\.[0-9a-f]{16}@customers\.sedra\.invalid$/)
+              await eraseCustomer(cx(), cu.id, "DELETE")
+              expect([(await customer(cu.id)).email, (await erased(cu.id)).length]).toEqual([e1, 1])
+            }
+          })
+        }
+        it("a repeat after the first caller crashed before the audit row writes the row once", async () => {
+          const cu = (await cx().resolve(Modules.CUSTOMER).createCustomers([{ email: `crash-${run}@example.test`, has_account: true }]))[0]
+          const spy = jest.spyOn(tenants(), "listCustomerRelationships").mockRejectedValueOnce(new Error("injected failure"))
+          try { await expect(eraseCustomer(cx(), cu.id, "DELETE")).rejects.toThrow() } finally { spy.mockRestore() }
+          expect(await erased(cu.id)).toHaveLength(0)
+          const e1 = (await customer(cu.id)).email
+          await eraseCustomer(cx(), cu.id, "DELETE")
+          expect([(await customer(cu.id)).email, (await erased(cu.id)).length]).toEqual([e1, 1])
+        })
+      })
+
+      // ---------------------------------------------------------------- (e) the link cannot overwrite the deletion marker
+      describe("linking: a marked account is refused and the link never drops the deletion marker", () => {
+        it("a marked account cannot link a shopper account (401 account_deleted), nothing is written", async () => {
+          const b = await bare("e1")
+          const sh = await shopper(`e1-${run}@example.test`)
+          await setMeta(b.u, { sedra_deleted_at: new Date().toISOString() })
+          await expect(linkCustomerAccount(cx(), b.u, sh.token())).rejects.toMatchObject({ details: { reason: "account_deleted" } })
+          const m = await metaOf(b.u)
+          expect([m.sedra_customer_id, m.sedra_customer_link_strength]).toEqual([undefined, undefined])
+          expect((await customer(sh.id)).metadata?.sedra_merchant_user_id ?? null).toBeNull()
+        })
+        it("link racing a deletion, 10 rounds: the marker is always there afterwards and no link survives the scrub", async () => {
+          for (let round = 0; round < 10; round++) {
+            const b = await bare(`e2${round}`)
+            const sh = await shopper(`e2-${run}-${round}@example.test`)
+            const actor = await appActor(cx(), `Bearer ${b.access}`, { allowDeleted: true })
+            const [d, l] = await Promise.allSettled([delFn(b.access, {}, actor), linkCustomerAccount(cx(), b.u, sh.token())])
+            expect(d.status).toBe("fulfilled")
+            const m = await metaOf(b.u)
+            expect(typeof m.sedra_deleted_at).toBe("string")
+            expect(m.sedra_customer_id).toBeUndefined()
+            if (l.status === "rejected") expect((l.reason as any).details?.reason).toBe("account_deleted")
+            else expect((await customer(sh.id)).metadata?.sedra_merchant_user_id ?? null).toBeNull()
+          }
         })
       })
     })
