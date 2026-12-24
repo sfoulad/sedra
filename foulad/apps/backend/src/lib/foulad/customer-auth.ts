@@ -15,6 +15,7 @@ import { customerAuthV2, customerAuthV2Mode, inQaContext } from "./customer-auth
 import { jwtExpiresIn } from "./customer-session"
 import { assertEmailBudget } from "./email-budget"
 import { EMAIL_CODE_LIMITS, emailCodeSendCheck, emailCodeVerifyCheck, lockout, markVerifiedFrom, recordEmailCodeFailure } from "./email-code-limits"
+import { customerBeingErased, erasingRefusal } from "./customer-erasing"
 import { kvClaimOnce, withLock } from "./onboarding/kv"
 import { loadPhoneSmsSettings } from "./shopper-phone/settings"
 import { FICTIONAL_TEST_NUMBER } from "./shopper-phone/countries"
@@ -288,16 +289,6 @@ export async function signInWithProviderToken(c: C, provider: "apple" | "google"
 }
 
 export type Ident = { provider: string; subject: string; email: string | null; emailVerified: boolean; emailAuthoritative?: boolean; privateRelay: boolean; name?: string | null; phone?: string }
-
-/** Whether an erasure of this customer has started or finished (customers.eraseCustomer writes these markers). */
-export async function customerBeingErased(c: C, customerId: string) {
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select 1 from customer where id = ? and jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erase_claimed_at', 'sedra_erased_at'])`, [customerId])
-  return (rows as any[]).length > 0
-}
-export const erasingRefusal = () => new FouladError("conflict", "This account is being deleted, so a sign-in method cannot be added to it", { reason: "account_deletion_in_progress" }, {
-  en: "This account is being deleted, so a sign-in method cannot be added to it.", ar: "يجري حذف هذا الحساب، لذلك لا يمكن إضافة طريقة دخول إليه.",
-})
 
 /** Finds or creates the customer for a verified identity; optionally links it to the signed-in customer. */
 export async function signInIdentity(c: C, id: Ident, linkTo?: string | null) {

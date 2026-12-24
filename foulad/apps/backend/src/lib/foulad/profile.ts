@@ -701,7 +701,7 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
     const [cu] = await customers.listCustomers({ id: customerId }, { take: 1 })
     if (cu?.metadata?.sedra_merchant_user_id === userId) {
       // Erase first, unlink last: a failure in between is found again by the retry (the link is still there).
-      if (self.metadata.sedra_shopper_account === "delete") await eraseCustomer(c, cu.id, "DELETE")
+      if (self.metadata.sedra_shopper_account === "delete") await eraseCustomer(c, cu.id, "DELETE", "self")
       await customers.updateCustomers(cu.id, { metadata: { sedra_merchant_user_id: "" } })
     }
     out.customer_unlinked = 1

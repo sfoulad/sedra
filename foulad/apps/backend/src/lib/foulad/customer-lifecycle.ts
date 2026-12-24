@@ -61,7 +61,7 @@ export const LIFECYCLE_STATEMENTS = {
   closureDue: { writes: null, sql: `select id from customer where has_account = true and deleted_at is null and (metadata->>'sedra_erased_at') is null
         and coalesce(metadata->>'${HOLD_KEY}', 'false') <> 'true' and (metadata->>'${CLOSURE_NOTICE_KEY}')::timestamptz <= ?
         and coalesce((metadata->>'${LAST_SIGN_IN_KEY}')::timestamptz, created_at) < ? order by created_at limit ${BATCH}` },
-  erasureStarted: { writes: null, sql: `select id from customer where deleted_at is null and (metadata->>'sedra_erase_claimed_at') is not null and (metadata->>'sedra_erased_at') is null
+  erasureStarted: { writes: null, sql: `select id from customer where deleted_at is null and (metadata->>'sedra_erase_claimed_at') is not null and (metadata->>'sedra_erase_claimed_by') = 'self' and (metadata->>'sedra_erased_at') is null
         and coalesce(metadata->>'${HOLD_KEY}', 'false') <> 'true' order by metadata->>'sedra_erase_claimed_at' limit ${BATCH}` },
   signInAuditPurge: { writes: "foulad_audit_log", sql: `delete from foulad_audit_log where id in (select id from foulad_audit_log a where a.created_at < ? and a.actor_type = 'customer' and (${SIGN_IN_AUDIT_PREFIXES.map(() => "capability like ?").join(" or ")})
         and not exists (select 1 from customer cu where cu.id = a.actor_id and cu.metadata->>'${HOLD_KEY}' = 'true') limit 5000) returning id` },
@@ -89,8 +89,13 @@ export async function touchLastSignIn(c: C, customerId: string, now = new Date()
   if (!cu || cu.metadata?.sedra_erased_at) return
   const last = Date.parse(cu.metadata?.[LAST_SIGN_IN_KEY] ?? "") || 0
   if (now.getTime() - last < TOUCH_EVERY_MS && !cu.metadata?.[CLOSURE_NOTICE_KEY]) return
-  const { [CLOSURE_NOTICE_KEY]: _cleared, ...rest } = cu.metadata ?? {}
+  // The claim keys are left out (writing back the stale read would restore a cancelled claim).
+  const { [CLOSURE_NOTICE_KEY]: notice, sedra_erase_claimed_at: _at, sedra_erase_claimed_by: by, ...rest } = cu.metadata ?? {}
   await customers.updateCustomers(customerId, { metadata: { ...rest, [LAST_SIGN_IN_KEY]: now.toISOString() } })
+  // Active again. Medusa MERGES metadata, so keys are removed in SQL: the pending notice, and an inactivity closure that started and failed.
+  // A request the person made themselves is not cancelled.
+  if (notice || by === "inactivity") await pg(c).raw(
+    `update customer set metadata = case when metadata->>'sedra_erase_claimed_by' = 'inactivity' then metadata - '${CLOSURE_NOTICE_KEY}' - 'sedra_erase_claimed_at' - 'sedra_erase_claimed_by' else metadata - '${CLOSURE_NOTICE_KEY}' end, updated_at = now() where id = ?`, [customerId])
 }
 
 const noticeText = (ar: boolean, days: number) => ar
@@ -150,7 +155,7 @@ export async function runCustomerLifecycle(c: C, opts: { now?: Date; env?: Recor
     } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] inactivity closure failed for ${r.id}: ${e?.name ?? "Error"}`) }
   }
 
-  // 2b) An erasure a customer (or a merchant deletion) STARTED and that failed midway is finished here, with or without a closure notice:
+  // 2b) An erasure a customer (or a merchant deletion) STARTED, never a closure (step 2 retries those while still due), and that failed midway is finished here, with or without a closure notice:
   //     the sign-in methods may already be gone, so the person cannot retry it. This is their own request, not an inactivity closure.
   const started = await db.run("erasureStarted", [])
   for (const r of started.rows as any[]) {

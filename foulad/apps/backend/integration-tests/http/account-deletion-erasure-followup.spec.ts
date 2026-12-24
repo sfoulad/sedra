@@ -4,8 +4,11 @@ import crypto from "crypto"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { linkIdentToCustomer, mintCustomerToken, signInIdentity, type Ident } from "../../src/lib/foulad/customer-auth"
 import { claimEarlierAccount } from "../../src/lib/foulad/customer-claim"
-import { runCustomerLifecycle, HOLD_KEY } from "../../src/lib/foulad/customer-lifecycle"
+import { runCustomerLifecycle, touchLastSignIn, CLOSURE_NOTICE_KEY, HOLD_KEY, LAST_SIGN_IN_KEY } from "../../src/lib/foulad/customer-lifecycle"
+import { POST as storeDelete } from "../../src/api/store/foulad/account/delete-request/route"
+import { POST as customerDelete } from "../../src/api/foulad/customer/account/delete/route"
 import { eraseCustomer } from "../../src/lib/foulad/customers"
+import { phoneSignIn } from "../../src/lib/foulad/shopper-phone/identity"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { HELPDESK_MODULE } from "../../src/modules/helpdesk"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -44,7 +47,7 @@ medusaIntegrationTestRunner({
       async function failedErasure() {
         const s = await mkShopper()
         const spy = jest.spyOn(customers(), "updateCustomers").mockRejectedValueOnce(new Error("injected failure"))
-        try { await expect(eraseCustomer(c(), s.cu, "DELETE")).rejects.toThrow() } finally { spy.mockRestore() }
+        try { await expect(eraseCustomer(c(), s.cu, "DELETE", "self")).rejects.toThrow() } finally { spy.mockRestore() }
         expect(await methods(s.cu)).toBe(0)
         expect((await shopperRow(s.cu)).email).toBe(s.email)
         return s
@@ -61,6 +64,93 @@ medusaIntegrationTestRunner({
         expect(done.metadata.sedra_erased_at).toBeTruthy()
         expect(done.metadata.sedra_closed_reason).toBeUndefined()
         expect((await shopperRow(held.cu)).email).toBe(held.email)
+      })
+
+      const lifecycle = () => runCustomerLifecycle(c(), { env: ON, notify: async () => undefined })
+      /** `n` inactivity closures that are due and all fail midway, in one run. */
+      async function failedClosures(n: number) {
+        const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+        const all: Awaited<ReturnType<typeof mkShopper>>[] = []
+        for (let i = 0; i < n; i++) {
+          const s = await mkShopper()
+          await customers().updateCustomers(s.cu, { metadata: { [LAST_SIGN_IN_KEY]: ago(800), [CLOSURE_NOTICE_KEY]: ago(40) } })
+          all.push(s)
+        }
+        const spy = jest.spyOn(customers(), "updateCustomers")
+        for (let i = 0; i < n; i++) spy.mockRejectedValueOnce(new Error("injected failure"))
+        try { await lifecycle() } finally { spy.mockRestore() }
+        for (const s of all) {
+          const r = await shopperRow(s.cu)
+          expect([r.email, r.metadata.sedra_erased_at]).toEqual([s.email, undefined])
+          expect(r.metadata.sedra_erase_claimed_at).toBeTruthy()
+        }
+        return all
+      }
+      /** A sign-in as production sees it (customer authentication v2 on, the default; the test setup opts out). */
+      async function signsIn(cu: string) {
+        const was = process.env.SEDRA_CUSTOMER_AUTH_V2
+        process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"
+        try { await touchLastSignIn(c(), cu) } finally { if (was === undefined) delete process.env.SEDRA_CUSTOMER_AUTH_V2; else process.env.SEDRA_CUSTOMER_AUTH_V2 = was }
+      }
+
+      it("never erases a person who signed in again after a failed inactivity closure", async () => {
+        const [s] = await failedClosures(1)
+        await signsIn(s.cu)
+        await lifecycle()
+        const r = await shopperRow(s.cu)
+        expect([r.email, r.metadata.sedra_erased_at, r.metadata.sedra_erase_claimed_at]).toEqual([s.email, undefined, undefined])
+        expect(r.first_name).not.toBeNull()
+        // The notice is gone too: a later closure needs a new one.
+        expect(r.metadata[CLOSURE_NOTICE_KEY]).toBeUndefined()
+      })
+
+      it("a failed closure still due is retried; a person's own request during it is finished even after a sign-in", async () => {
+        const [due, asked] = await failedClosures(2)
+        const spy = jest.spyOn(customers(), "updateCustomers").mockRejectedValueOnce(new Error("injected failure"))
+        try { await expect(eraseCustomer(c(), asked.cu, "DELETE", "self")).rejects.toThrow() } finally { spy.mockRestore() }
+        await signsIn(asked.cu)
+        await lifecycle()
+        for (const s of [due, asked]) expect((await shopperRow(s.cu)).metadata.sedra_erased_at).toBeTruthy()
+      })
+
+      it("both deletion routes record that the person asked, so a failed request is finished", async () => {
+        for (const handler of [storeDelete, customerDelete] as any[]) {
+          const s = await mkShopper()
+          const [ai] = await auth().listAuthIdentities({ app_metadata: { customer_id: s.cu } })
+          const req: any = { scope: c(), body: { confirm: "DELETE" }, params: {}, query: {}, socket: {}, path: "/delete", method: "POST", headers: { authorization: `Bearer ${mintCustomerToken(c(), s.cu, ai.id, "sedra_email").token}`, "x-test-ip": testIp() }, auth_context: { actor_type: "customer", actor_id: s.cu } }
+          const res: any = { statusCode: 200, setHeader() {}, status(n: number) { this.statusCode = n; return this }, json(b: any) { this.body = b; return this } }
+          // Minting a token records the sign-in in the background: let it finish, so the injected failure hits the erasure.
+          await new Promise((r) => setTimeout(r, 500))
+          const spy = jest.spyOn(customers(), "updateCustomers").mockRejectedValueOnce(new Error("injected failure"))
+          try { await handler(req, res) } finally { spy.mockRestore() }
+          expect(res.statusCode).not.toBe(200)
+          expect((await shopperRow(s.cu)).metadata.sedra_erase_claimed_by).toBe("self")
+        }
+      })
+
+      it("does not erase on a claim nobody is recorded as having asked for", async () => {
+        const s = await mkShopper()
+        await customers().updateCustomers(s.cu, { metadata: { sedra_erase_claimed_at: new Date().toISOString() } })
+        await lifecycle()
+        expect((await shopperRow(s.cu)).email).toBe(s.email)
+      })
+
+      const proof = () => ({ e164: `+9733${String(crypto.randomInt(0, 10_000_000)).padStart(7, "0")}`, country: "BH", firebase_uid: null, test_number: false, production: true })
+      const link = (cu: string) => reason(phoneSignIn(c(), proof(), { linkTo: cu, recycleAfterDays: 90 }))
+
+      it("refuses to link a phone number to an account whose erasure has started", async () => {
+        const s = await failedErasure()
+        expect(await link(s.cu)).toBe("account_deletion_in_progress")
+        expect(await methods(s.cu)).toBe(0)
+      })
+
+      it("an erasure that runs between the phone link's check and its write leaves no number behind", async () => {
+        const s = await mkShopper()
+        const svc = auth()
+        const original = svc.createAuthIdentities.bind(svc)
+        const spy = jest.spyOn(svc, "createAuthIdentities").mockImplementationOnce(async (...a: any[]) => { await eraseCustomer(c(), s.cu, "DELETE"); return original(...a) })
+        try { expect(await link(s.cu)).toBe("account_deletion_in_progress") } finally { spy.mockRestore() }
+        expect(await methods(s.cu)).toBe(0)
       })
 
       it("refuses to add a sign-in method to an account whose erasure has started", async () => {

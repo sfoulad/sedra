@@ -273,7 +273,7 @@ export async function customerDataExport(c: C, customerId: string) {
  * Erases the customer's personal data and sign-in: the customer id, orders and bookings remain (merchants' financial
  * and tax records), but name, email, phone and addresses are removed and the account can no longer sign in.
  */
-export async function eraseCustomer(c: C, customerId: string, confirm: string) {
+export async function eraseCustomer(c: C, customerId: string, confirm: string, startedBy: "self" | "inactivity" = "inactivity") {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
@@ -283,9 +283,14 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   // the completion marker `sedra_erased_at` together, only for the first finisher, and only after the personal fields are gone. A failed step therefore leaves the
   // account visibly unfinished (original email, no completion marker) and the retry or the closure completes it. The erase audit row is written once (see the end).
   await pg(c).raw(
-    `update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erase_claimed_at', ?::text), updated_at = now()
+    `update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erase_claimed_at', ?::text, 'sedra_erase_claimed_by', ?::text), updated_at = now()
       where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at') and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erase_claimed_at')`,
-    [new Date().toISOString(), customerId])
+    [new Date().toISOString(), startedBy, customerId])
+  // WHO asked decides whether the job may finish it: only a request ("self", passed explicitly by the request paths) is finished without the
+  // closure still being due. It outranks an inactivity closure, never the other way round; a caller that says nothing is not a request.
+  if (startedBy === "self") await pg(c).raw(
+    `update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erase_claimed_by', 'self'), updated_at = now()
+      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at')`, [customerId])
   const ids = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { take: 10 }).catch(() => [])
   const { rows } = await pg(c).raw(`select id from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [customerId])
   const authIds = [...new Set([...ids.map((i: any) => i.id), ...rows.map((r: any) => r.id)])]
@@ -307,7 +312,7 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   // Complete, in ONE statement: the pseudonym, the completion marker and the personal fields. A profile write that landed after the fields were
   // cleared above cannot leave an account marked erased that still carries a name or phone. One pseudonym, from the first finisher only.
   await pg(c).raw(
-    `update customer set email = ?, first_name = null, last_name = null, phone = null, company_name = null, metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
+    `update customer set email = ?, first_name = null, last_name = null, phone = null, company_name = null, metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at' - 'sedra_erase_claimed_by') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
       where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at')`,
     [`erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, new Date().toISOString(), customerId])
   // The erase audit row: exactly one, whichever caller gets there (a short transaction of one lock and one insert, no other work under it; a caller after a crash writes
