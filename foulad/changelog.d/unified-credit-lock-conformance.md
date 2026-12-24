@@ -1,0 +1,4 @@
+payments: cross-path real-PostgreSQL proof of the one per-order credit lock
+
+- Core, tests and docs only. PMO adopted the canonical per-order credit lock (`withOrderCreditLock`, key `sedra:order-credit:<tenant>:<order>`) in #389 and #394 and removed the second lock helpers of the release revalidation; this change adds `credit-lock-cross-path.spec.ts` (real PostgreSQL): a barrier test per credit path (gateway, offline and external refunds, external confirmation, offline reversal, `orders.cancel`, the vending dispense-failure cancel, the cancellation, return and refund emitters, the release of held events), a scope test (another order or tenant is never delayed) and a race loop of every path at once on one order (credits never exceed the invoice, held event bytes unchanged, bounded time).
+- No production code, contract, flag or migration change. See `docs/contracts/order-credit-lock.md`.
