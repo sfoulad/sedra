@@ -14,6 +14,7 @@ import { commercialState } from "../../../lib/foulad/onboarding/verification"
 import { applicationView, currentApplication, eligibility } from "../../../lib/foulad/onboarding/provisioning"
 import { pendingApplicationsSplit } from "../../../lib/foulad/production-metrics"
 import { visiblePendingApprovalsByBusiness } from "../../../lib/foulad/qa-visibility"
+import { hasLinkedShopperAccount } from "../../../lib/foulad/account-deletion-policy"
 import { contextLabel, inboxContext } from "../../../lib/foulad/notification-scope"
 
 /**
@@ -69,6 +70,8 @@ export async function describeAccess(container: any, actor: Actor, o: { tenant?:
     pending_approvals: pending,
     business_context: contextLabel(active),
     pending_applications: platformRole ? applicationsPending : undefined,
+    // Additive: whether a shopper account is linked to this person (same value as GET /me/delete-preview).
+    linked_shopper_account: await hasLinkedShopperAccount(container, actor.id),
   }
 }
 

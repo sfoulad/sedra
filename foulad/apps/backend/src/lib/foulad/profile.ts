@@ -21,6 +21,8 @@ import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
 import { emailProven, restrictedTestCredential } from "./app-auth"
 import { isTestEmail } from "./test-accounts"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { FORMER_MEMBER_LABEL, hasLinkedShopperAccount, linkedShopperId, noticeIntegrationsStayActive, previewBody, stayingActiveByBusiness } from "./account-deletion-policy"
 
 /**
  * My Profile for every Sedra user (any role). The Medusa user stays the single identity record:
@@ -326,6 +328,10 @@ export async function exportMyData(c: C, actor: Actor) {
 export async function soleOwnerSeats(c: C, tenants: any, userId: string, mine: any[]) {
   const tenantIds: string[] = []
   const vendorIds: string[] = []
+  // Which KIND of seat is the only one (additive, for the refusal message): business seats (vendor_id null) and vendor seats are told apart here,
+  // because a vendor seat also pushes its marketplace's tenant id into tenantIds (unchanged contract).
+  const businessSeatIds: string[] = []
+  const vendorSeatIds: string[] = []
   for (const m of mine.filter((x: any) => x.role === "owner")) {
     const owners = await tenants.listTenantMembers({ tenant_id: m.tenant_id, actor_type: "user", role: "owner" }, { take: 500 })
     // A vendor seat is an owner row with vendor_id set: it counts only for its own vendor, never for the business.
@@ -334,12 +340,27 @@ export async function soleOwnerSeats(c: C, tenants: any, userId: string, mine: a
     const others = owners.filter((o: any) => o.actor_id !== userId && !gone.has(o.actor_id) && (o.vendor_id ?? null) === (m.vendor_id ?? null))
     if (others.length) continue
     if (!tenantIds.includes(m.tenant_id)) tenantIds.push(m.tenant_id)
-    if (m.vendor_id && !vendorIds.includes(m.vendor_id)) vendorIds.push(m.vendor_id)
+    if (m.vendor_id) {
+      if (!vendorIds.includes(m.vendor_id)) vendorIds.push(m.vendor_id)
+      if (!vendorSeatIds.includes(m.vendor_id)) vendorSeatIds.push(m.vendor_id)
+    } else if (!businessSeatIds.includes(m.tenant_id)) businessSeatIds.push(m.tenant_id)
   }
-  return { tenantIds, vendorIds }
+  return { tenantIds, vendorIds, businessSeatIds, vendorSeatIds }
 }
-const soleOwnerError = (s: { tenantIds: string[]; vendorIds: string[] }) =>
-  new FouladError("conflict", "You are the only owner of a business or of a marketplace vendor. Add another owner or close the business first.", { reason: "sole_owner", tenant_ids: s.tenantIds, ...(s.vendorIds.length ? { vendor_ids: s.vendorIds } : {}) })
+type SoleOwner = { tenantIds: string[]; vendorIds: string[]; businessSeatIds?: string[]; vendorSeatIds?: string[] }
+/** Refusal wording per kind (en and ar), stable `details.kind`: business, vendor or business_and_vendor. */
+export const SOLE_OWNER_MESSAGES = {
+  business: { en: "You are the only owner of a business. Add another owner or close or transfer the business first.", ar: "أنت المالك الوحيد لنشاط تجاري. أضف مالكا آخر أو أغلق النشاط أو انقل ملكيته أولا." },
+  vendor: { en: "You are the only owner of a seller shop on a marketplace. Add another owner of the shop or close or transfer the shop first.", ar: "أنت المالك الوحيد لمتجر بائع في سوق إلكتروني. أضف مالكا آخر للمتجر أو أغلق المتجر أو انقل ملكيته أولا." },
+  business_and_vendor: { en: "You are the only owner of a business and of a seller shop on a marketplace. Add another owner to each, or close or transfer them first.", ar: "أنت المالك الوحيد لنشاط تجاري ولمتجر بائع في سوق إلكتروني. أضف مالكا آخر لكل منهما أو أغلقهما أو انقل ملكيتهما أولا." },
+} as const
+export const soleOwnerError = (s: SoleOwner) => {
+  const business = s.businessSeatIds ?? (s.vendorIds.length ? [] : s.tenantIds)
+  const vendor = s.vendorSeatIds ?? s.vendorIds
+  const kind = business.length && vendor.length ? "business_and_vendor" : vendor.length ? "vendor" : "business"
+  const reasons = [...business.map((id) => ({ kind: "business", id })), ...vendor.map((id) => ({ kind: "vendor", id }))]
+  return new FouladError("conflict", SOLE_OWNER_MESSAGES[kind].en, { reason: "sole_owner", tenant_ids: s.tenantIds, ...(s.vendorIds.length ? { vendor_ids: s.vendorIds } : {}), kind, reasons, message_ar: SOLE_OWNER_MESSAGES[kind].ar }, SOLE_OWNER_MESSAGES[kind])
+}
 
 /** All rows matching `filter`, read page by page in a stable id order BEFORE the caller deletes or changes any of them (so the offsets cannot shift). */
 async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
@@ -352,7 +373,7 @@ async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
 }
 
 /** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
-const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job"])
+const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job", "sedra_deleted_shopper", "sedra_deleted_shopper_outcome", "sedra_deleted_customer_id"])
 
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
@@ -361,12 +382,12 @@ const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sed
  * The owner check and the removal of the memberships run under one per-business lock, so two owners deleting at the
  * same time cannot both pass. Irreversible; audited. Retention: docs/account-deletion.md.
  */
-export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
+export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopperAccount?: boolean } = {}) {
   // Before the marker too: an unexpected error is a stable retryable conflict (class only), never logged with its message.
-  return deleteMyAccountInner(c, actor, sessionId, confirm, reauth).catch((e: any) => { throw stableError(e, "account_deletion_interrupted", "Deleting your account was interrupted. Try again in a moment") })
+  return deleteMyAccountInner(c, actor, sessionId, confirm, reauth, opts).catch((e: any) => { throw stableError(e, "account_deletion_interrupted", "Deleting your account was interrupted. Try again in a moment") })
 }
 
-async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth) {
+async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopperAccount?: boolean } = {}) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
@@ -376,6 +397,7 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
   // A retry of a deletion that already started (the marker below exists) skips the refusals and the recent-sign-in proof: they were
   // answered by the first call, and the ways to sign in may already be gone, so a retry after 10 minutes must still complete.
   const resuming = await isAccountDeleted(c, actor.id)
+  const choice: "keep" | "delete" = opts.deleteShopperAccount === true ? "delete" : "keep"
   const first = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
   if (!resuming) {
     // Early answer (before any proof is asked for); the check under the lock below is the authoritative one.
@@ -401,10 +423,13 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
       if (!marked) {
         const sole = await soleOwnerSeats(c, tenants, actor.id, now)
         if (sole.tenantIds.length) throw soleOwnerError(sole)
+        // Only a person with a linked shopper account carries the choice on the marker (everyone else's metadata stays exactly as before).
+        const linked = await hasLinkedShopperAccount(c, actor.id)
         await pg.transaction(async (trx: any) => {
-          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), !!actor.qaSession, actor.id])
+          // The shopper choice is written WITH the marker (the first call's choice is the one that counts; a retry cannot change it) and echoed in the audit row (no personal data).
+          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_shopper', ?::text) else '{}'::jsonb end || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), linked, choice, !!actor.qaSession, actor.id])
           if (!upd.rows.length) throw new FouladError("not_found", "Account not found")
-          await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: now.length })
+          await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", { shopper_account_choice: choice, linked_shopper_account: linked }, { memberships_removed: now.length })
           // The seats go in the SAME transaction as the marker: a crash can never leave a marked person still counted as an owner.
           await trx.raw(`delete from foulad_tenant_member where actor_type = 'user' and actor_id = ?`, [actor.id])
         })
@@ -422,11 +447,11 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
   if (!mine) throw new FouladError("conflict", "Your memberships keep changing. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
   // Any unexpected error after the marker is answered as a stable retryable conflict: the raw error (which can carry personal data
   // in its message) is never logged by sendError, and the retry runs the same steps again.
-  const done = await finishAccountDeletion(c, actor.id, actor).catch((e: any) => {
+  const done = await finishAccountDeletion(c, actor.id, actor, { honourShopperChoice: true }).catch((e: any) => {
     if (e instanceof FouladError) throw e
     throw new FouladError("conflict", "Deleting your account was interrupted. Try again in a moment", { reason: "account_deletion_interrupted", retryable: true, cause: String(e?.name ?? "Error") })
   })
-  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: done.sign_in_methods_removed, sessions_revoked: done.sessions_revoked }
+  return { deleted: true, user_id: actor.id, memberships_removed: mine.length, sign_in_methods_removed: done.sign_in_methods_removed, sessions_revoked: done.sessions_revoked, shopper_account: done.shopper_account }
 }
 
 /**
@@ -434,7 +459,7 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
  * methods, sessions, final sweep. Idempotent and safe to repeat; called by the person's retry and by the completion job
  * (jobs/complete-account-deletions.ts) for marked accounts nobody retried. `actor` is the person when they call, undefined for the job.
  */
-export async function finishAccountDeletion(c: C, userId: string, actor?: Actor) {
+export async function finishAccountDeletion(c: C, userId: string, actor?: Actor, opts: { honourShopperChoice?: boolean } = {}) {
   const access = c.resolve(APP_ACCESS_MODULE)
   const tenants = c.resolve(TENANT_MODULE)
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -452,6 +477,11 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   } catch (e: any) {
     throw new FouladError("conflict", "Your AI connections could not be disconnected yet. Try again", { reason: "ai_connection_revoke_failed", retryable: true })
   }
+  // Business integrations the person created stay active; their owners are told (counts only). Best effort: never blocks the deletion.
+  await noticeIntegrationsStayActive(c, userId).catch(() => undefined)
+  // The linked shopper account is erased only when the person asked for it in THEIR OWN request (honourShopperChoice, passed by deleteMyAccount only;
+  // the completion job never passes it). Runs while the person's links and session still work, before the user row is scrubbed.
+  await shopperAccountStep(c, userId, opts.honourShopperChoice === true)
   const ids = await access.listAppIdentities({ user_id: userId }, { take: 50 })
   const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
   const removed = await erasePersonalRecords(c, userId, emails)
@@ -481,7 +511,67 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   await scrubUserRow(c, userId)
   // Finished: the job's back-off note (non-personal) goes with it.
   await pg.raw(`update "user" set metadata = metadata - 'sedra_deletion_job' where id = ? and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deletion_job')`, [userId])
-  return { sign_in_methods_removed: ids.length, sessions_revoked: open.length }
+  const sm = (await pg.raw(`select metadata->>'sedra_deleted_shopper' as choice, metadata->>'sedra_deleted_shopper_outcome' as outcome from "user" where id = ?`, [userId])).rows[0] ?? {}
+  const shopper_account: "unlinked_kept" | "deleted" | "none" = sm.outcome === "deleted" ? "deleted" : (sm.choice || removed.customer_unlinked) ? "unlinked_kept" : "none"
+  // A kept shopper account leaves no extra marker behind (the choice only steers a deletion that is still running); a deleted one keeps its tombstone.
+  if (sm.choice === "keep") await pg.raw(`update "user" set metadata = metadata - 'sedra_deleted_shopper' where id = ?`, [userId])
+  return { sign_in_methods_removed: ids.length, sessions_revoked: open.length, shopper_account }
+}
+
+/** Sets non-personal markers in the user's metadata with plain SQL (Medusa merges metadata; `onlyIfAbsent` never overwrites an earlier value). */
+async function setUserMeta(pg: any, userId: string, kv: Record<string, string>, onlyIfAbsent = false) {
+  for (const [k, v] of Object.entries(kv)) {
+    await pg.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object(?::text, ?::text) where id = ? ${onlyIfAbsent ? "and not jsonb_exists(coalesce(metadata, '{}'::jsonb), ?)" : ""}`, onlyIfAbsent ? [k, v, userId, k] : [k, v, userId])
+  }
+}
+
+/**
+ * Erases the linked shopper account through the existing customer deletion (`eraseCustomer`) when the marker says the person chose it
+ * (`sedra_deleted_shopper = delete`, written with the marker) and `honour` is true. The customer id is NEVER taken from a request: it is the
+ * user's own `sedra_customer_id`, accepted only when the customer links back to this person (`sedra_merchant_user_id`), and is then stored
+ * (`sedra_deleted_customer_id`) BEFORE the erasure so a retry after a partial erasure (the customer's link is replaced by the erasure)
+ * finds the same, already verified customer. `sedra_deleted_shopper_outcome = deleted` is written only after the erasure returned; a repeat skips it.
+ * Failure: retryable 409 `shopper_account_delete_failed`; the deletion stops there and the same session retries.
+ */
+async function shopperAccountStep(c: C, userId: string, honour: boolean) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const m = (await pg.raw(`select metadata->>'sedra_deleted_shopper' as choice, metadata->>'sedra_deleted_shopper_outcome' as outcome, metadata->>'sedra_deleted_customer_id' as cid from "user" where id = ?`, [userId])).rows[0] ?? {}
+  if (m.outcome === "deleted" || m.choice !== "delete") return
+  let cid: string | null = m.cid || null
+  if (!cid) {
+    cid = await linkedShopperId(c, userId)
+    if (!cid) return
+    if (!honour) {
+      // The person asked to delete it, but only the completion job is finishing the deletion: the job never deletes a shopper account.
+      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: null, capability: "me.account.shopper_delete_skipped", action_class: "sensitive", status: "denied", channel: "system", input_redacted: { user_id: userId, reason: "completed_by_job" }, result_summary: { shopper_account: "unlinked_kept" }, duration_ms: 0 }).catch(() => undefined)
+      return
+    }
+    await setUserMeta(pg, userId, { sedra_deleted_customer_id: cid })
+  } else if (!honour) return
+  try {
+    const { eraseCustomer } = require("./customers")
+    await eraseCustomer(c, cid, "DELETE")
+  } catch {
+    throw new FouladError("conflict", "Your shopper account could not be deleted yet. Try again", { reason: "shopper_account_delete_failed", retryable: true })
+  }
+  await setUserMeta(pg, userId, { sedra_deleted_shopper_outcome: "deleted" })
+}
+
+/** Preview of the deletion for the signed-in person (GET /me/delete-preview): read only, no audit row, nothing changes. */
+export async function deletePreview(c: C, actor: Actor) {
+  const tenants = c.resolve(TENANT_MODULE)
+  const mine = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  const sole = await soleOwnerSeats(c, tenants, actor.id, mine)
+  const err = sole.tenantIds.length ? soleOwnerError(sole).details as any : null
+  const staying = await stayingActiveByBusiness(c, actor.id)
+  return previewBody({
+    blockers: {
+      sole_owner: { tenant_ids: sole.tenantIds, vendor_ids: sole.vendorIds, kind: err?.kind ?? null, reasons: err?.reasons ?? [] },
+      platform_admin: !!(actor.platformAdmin || actor.platformRole),
+    },
+    linked_shopper_account: await hasLinkedShopperAccount(c, actor.id),
+    staying_active: { integration: staying.reduce((n, b) => n + b.integration, 0), gateway: staying.reduce((n, b) => n + b.gateway, 0) },
+  })
 }
 
 /** Deletes every push token of the person (all pages); tokens that cannot be deleted stay disabled (disablePushForUser ran before). */
@@ -561,6 +651,19 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const idem = (await pg.raw(`update foulad_idempotency_record set response = ?::jsonb, updated_at = now() where actor_id = ? and deleted_at is null and coalesce(response->>'redacted', '') <> 'true' returning id`, [JSON.stringify({ redacted: true, reason: "account_deleted" }), `user:${userId}`])).rows as any[]
   out.idempotency_responses_redacted = idem.length
+  // Name copies that are not needed once the opaque id is kept (plain SQL: the rows' own timestamps, amounts, ids and ledger fields are not touched).
+  // KEPT on purpose: foulad_payment_record.recorded_by_name and foulad_expense_event.actor_name (append-only financial audit history, see docs/account-deletion.md).
+  const exp = (await pg.raw(`update foulad_expense set created_by_name = ? where created_by = ? and created_by_name is not null and created_by_name <> ? returning id`, [FORMER_MEMBER_LABEL, userId, FORMER_MEMBER_LABEL])).rows as any[]
+  out.expense_name_copies_replaced = exp.length
+  // The person's own booking staff profile: neutral name, no bio, no longer bookable (the person is gone). Bookings keep only the staff id.
+  const staff = (await pg.raw(`update foulad_booking_staff set display_name = ?, bio = null, bookable = false, status = 'inactive', updated_at = now() where user_id = ? and deleted_at is null and (display_name <> ? or bio is not null or bookable or status <> 'inactive') returning id`, [FORMER_MEMBER_LABEL, userId, FORMER_MEMBER_LABEL])).rows as any[]
+  out.booking_staff_profiles_anonymised = staff.length
+  // Verification documents: the sealed content stays under its legal retention; only the file name the person typed (may be a name) goes.
+  const vdocs = (await pg.raw(`update foulad_verification_document set filename = null where uploaded_by = ? and filename is not null returning id`, [userId])).rows as any[]
+  out.verification_filenames_cleared = vdocs.length
+  // A vendor's contact email only where it is one of the person's own addresses.
+  const vend = emails.length ? (await pg.raw(`update foulad_vendor set contact_email = null where lower(contact_email) = any(?) returning id`, [emails])).rows as any[] : []
+  out.vendor_contact_emails_cleared = vend.length
   // Linked shopping account: unlinked in both directions, never erased here (the shopper deletes it through its own route).
   const users = c.resolve(Modules.USER)
   const [self] = await users.listUsers({ id: userId }, { take: 1 })
@@ -568,8 +671,11 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   if (customerId) {
     const customers = c.resolve(Modules.CUSTOMER)
     const cu = await customers.retrieveCustomer(customerId).catch(() => null)
-    if (cu?.metadata?.sedra_merchant_user_id === userId) await customers.updateCustomers(cu.id, { metadata: { sedra_merchant_user_id: "" } })
-    out.customer_unlinked = 1
+    // Only a link that holds in both directions counts (a one-directional pointer is just removed from the user and the customer is untouched).
+    if (cu?.metadata?.sedra_merchant_user_id === userId) {
+      await customers.updateCustomers(cu.id, { metadata: { sedra_merchant_user_id: "" } })
+      out.customer_unlinked = 1
+    }
   }
   return out
 }
