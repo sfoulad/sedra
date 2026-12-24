@@ -1047,6 +1047,8 @@ medusaIntegrationTestRunner({
             // F-2: what the slow caller created is suspended again and listed as pending an owner (a rejected applicant holds no live vendor).
             const vs = await row(c(), `select status, metadata from foulad_vendor where tenant_id = ? and name = ? and deleted_at is null`, [tid, name])
             expect(vs.map((v: any) => [v.status, v.metadata.pending_owner])).toEqual([["suspended", true]])
+            // M-2: and the seat the slow caller itself created is removed, so the rejected applicant holds no seat.
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and vendor_id is not null and deleted_at is null`, [tid])).toHaveLength(0)
           })
           it("F-2: the same for an own-store application: the slow caller's business is suspended again when the application ended rejected", async () => {
             const { app, decide } = await approval("own_store")
@@ -1067,6 +1069,66 @@ medusaIntegrationTestRunner({
             } finally { open(); spy.mockRestore() }
             const ts = await row(c(), `select status, settings from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
             expect(ts.map((t: any) => [t.status, t.settings.pending_owner])).toEqual([["suspended", true]])
+            expect(await row(c(), `select 1 from foulad_tenant_member m join foulad_tenant t on t.id = m.tenant_id where t.settings->>'approval_application_id' = ? and m.deleted_at is null`, [app.id])).toHaveLength(0)
+          })
+          it("M-1: while the application is still PENDING because a later caller is mid-flight, the slow caller leaves its object alone: the later caller's approval ends active and usable", async () => {
+            const tid = await market()
+            const { applicant, app, name, decide } = await approval("marketplace_vendor", tid)
+            const mkm = c().resolve(MARKETPLACE_MODULE)
+            const real = mkm.updateVendors.bind(mkm)
+            const mkGate = () => { let open!: () => void; let hit!: () => void; const wait = new Promise<void>((r) => { open = r }); const hitP = new Promise<void>((r) => { hit = r }); return { open, hit, wait, hitP } }
+            const gates = [mkGate(), mkGate()]
+            let n = 0
+            const spy = jest.spyOn(mkm, "updateVendors").mockImplementation((async (...a: any[]) => { const g = gates[n++]; if (g) { g.hit(); await g.wait } return (real as any)(...a) }) as any)
+            let first: Promise<any>, second: Promise<any>
+            try {
+              first = decide()
+              await gates[0].hitP
+              await backdateClaim(app.id)
+              second = decide()
+              await gates[1].hitP            // B stalls before its commit (the application is still pending, B's claim)
+              gates[0].open()                // A resumes, activates and is refused
+              const r1 = await first
+              expect([r1.status, JSON.stringify(r1.data).includes("application_changed")]).toEqual([409, true])
+              expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("pending")
+              expect((await vendorsOf(tid, name)).map((v: any) => v.status)).not.toEqual(["suspended"])
+              gates[1].open()
+              expect((await second).status).toBe(200)
+            } finally { gates.forEach((g) => g.open()); spy.mockRestore() }
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("approved")
+            expect((await vendorsOf(tid, name)).map((v: any) => v.status)).toEqual(["active"])
+            expect((await row(c(), `select 1 from foulad_tenant_member where actor_id = ? and tenant_id = ? and vendor_id is not null and deleted_at is null`, [applicant.id, tid])).length).toBeGreaterThanOrEqual(1)
+          })
+          it("M-2: the inspection lists suspended pending-owner businesses and vendors that STILL hold a person seat (opaque ids), and an undo whose seat removal fails leaves exactly that", async () => {
+            const tid = await market()
+            const mk = c().resolve(MARKETPLACE_MODULE)
+            const v = await mk.createVendors({ tenant_id: tid, handle: `seated${Date.now()}${++seq}`, name: "Seated", commission_rate: 10, status: "suspended", metadata: { pending_owner: true } } as any)
+            await tenants().createTenantMembers({ tenant_id: tid, actor_type: "user", actor_id: "user_it_seated", role: "owner", vendor_id: v.id } as any)
+            const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r.ownerless.opaque_ids.seated_pending_ids).toEqual([v.id])
+            expect(r.ownerless.suspended_pending_owner_with_seat).toBe(1)
+            // An own-store undo whose seat removal fails (the business is still suspended, and now listed).
+            const { app, decide } = await approval("own_store")
+            const real = tenants().createTenantMembers.bind(tenants())
+            let open!: () => void
+            const gate = new Promise<void>((r2) => { open = r2 })
+            let hit!: () => void
+            const hitP = new Promise<void>((r2) => { hit = r2 })
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            const del = jest.spyOn(tenants(), "deleteTenantMembers").mockRejectedValue(new Error("cannot delete"))
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              await backdateClaim(app.id)
+              expect((await decide({ decision: "reject" })).status).toBe(200)
+              open()
+              await first
+            } finally { open(); spy.mockRestore(); del.mockRestore() }
+            const [t] = await row(c(), `select id, status from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+            expect(t.status).toBe("suspended")
+            const r2: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r2.ownerless.opaque_ids.seated_pending_ids).toEqual(expect.arrayContaining([v.id, t.id]))
           })
           it("F-2: when the later caller APPROVED, the slow caller's vendor is left alone: one active vendor, the application approved, a seat for the applicant", async () => {
             const tid = await market()

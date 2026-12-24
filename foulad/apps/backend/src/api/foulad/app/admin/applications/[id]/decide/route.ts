@@ -120,12 +120,13 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
         if (st.approval_application_id !== a.id) throw new FouladError("conflict", "The business address was taken meanwhile. Try again", { reason: "business_collision", retryable: true })
         // Never seated or activated while its infrastructure is incomplete (decided BEFORE the seat is written).
         if (st[PENDING_OWNER] && !st.infra_complete) throw new FouladError("conflict", "The business setup is incomplete", { reason: "business_setup_incomplete" })
+        let ownSeatId: string | null = null
         try {
           // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
           if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
           // Idempotent: a retry after the seat was written (a crash before the activation or the application update) continues.
           const [have] = await tenants.listTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
-          if (!have) await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" })
+          if (!have) ownSeatId = (await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" }))?.id ?? null
           // The business is born suspended: active only now that its owner seat exists.
           await activateOwnedTenant(c, r.tenant.id)
         } catch (e: any) {
@@ -133,7 +134,11 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
           throw e
         }
-        if (r.created) undo = async () => { await tenants.updateTenants({ id: r.tenant.id, status: "suspended", settings: { ...(r.tenant.settings ?? {}), [PENDING_OWNER]: true } }) }
+        if (r.created) undo = async () => {
+          // The seat THIS call wrote goes first (by id), so a rejected or withdrawn applicant holds no seat; if that fails the business is still suspended and listed.
+          if (ownSeatId) { try { await tenants.deleteTenantMembers([ownSeatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
+          await tenants.updateTenants({ id: r.tenant.id, status: "suspended", settings: { ...(r.tenant.settings ?? {}), [PENDING_OWNER]: true } })
+        }
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {
         const mk = c.resolve(MARKETPLACE_MODULE)
@@ -158,7 +163,10 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
           throw e
         }
-        if (vendorCreated) undo = async () => { await mk.updateVendors({ id: v.id, status: "suspended", metadata: { ...(v.metadata ?? {}), pending_owner: true, approval_application_id: a.id } }) }
+        if (vendorCreated) undo = async () => {
+          if (seatId) { try { await tenants.deleteTenantMembers([seatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
+          await mk.updateVendors({ id: v.id, status: "suspended", metadata: { ...(v.metadata ?? {}), pending_owner: true, approval_application_id: a.id } })
+        }
         result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
       }
     }
@@ -168,11 +176,12 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
     const status = b.decision === "approve" ? "approved" : "rejected"
     if (!(await commitDecision(c, { id: a.id, claim, status, result, decided_by: decided.decided_by, decided_at: decided.decided_at, decision_note: decided.decision_note }))) {
       // The slow caller's own business or vendor must not stay live for an application that ended rejected or withdrawn: it is suspended again and
-      // listed as pending an owner (the inspection counts it). When the application ended APPROVED another caller used it, so it is left alone.
+      // listed as pending an owner (the inspection counts it). ONLY when the re-read status is rejected or withdrawn: never while it is still pending
+      // (a later caller may be about to approve and use it), approved, or unknown.
       if (undo) {
         try {
           const [now] = await access.listVendorApplications({ id: a.id }, { take: 1 })
-          if (now && now.status !== "approved") await undo()
+          if (now && (now.status === "rejected" || now.status === "withdrawn")) await undo()
         } catch (e: any) { try { c.resolve("logger")?.error?.(`[sedra] application ${a.id}: what the call created was not suspended: ${String(e?.name ?? "Error")}`) } catch { /* no logger */ } }
       }
       throw new FouladError("conflict", "The application was decided or withdrawn meanwhile", { reason: "application_changed" })
