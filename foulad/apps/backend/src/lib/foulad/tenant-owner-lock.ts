@@ -146,33 +146,46 @@ export async function rollBackVendorApproval(container: any, o: { vendorId: stri
 }
 
 /**
- * Serializes everything that decides ONE application (several callers, a double click, a client retry): the lock is a transaction-scoped
- * advisory lock taken with try-lock, so a waiting caller never holds a database connection while it waits. Gives up after `waitMs`
- * with a retryable 409 `approval_in_progress`. Errors from `fn` pass through unchanged.
+ * Claims ONE application for deciding with a single conditional row update (no connection is held afterwards): only one caller gets the
+ * claim id, the others get null at once. A claim older than 5 minutes is expired (a crashed caller never blocks the application).
  */
-export async function withApplicationLock<T>(container: any, applicationId: string, fn: () => Promise<T>, waitMs = 30_000): Promise<T> {
+export async function claimApplication(container: any, applicationId: string): Promise<string | null> {
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  const started = Date.now()
-  for (;;) {
-    let ran = false
-    let out: T | undefined
-    await pg.transaction(async (trx: any) => {
-      const got = (await trx.raw("select pg_try_advisory_xact_lock(hashtextextended(?, 0)) as ok", [`sedra:approval:${applicationId}`])).rows[0]?.ok
-      if (!got) return
-      ran = true
-      out = await fn()
-    })
-    if (ran) return out as T
-    if (Date.now() - started > waitMs) throw new FouladError("conflict", "This application is being decided. Try again in a moment", { reason: "approval_in_progress", retryable: true })
-    await new Promise((r) => setTimeout(r, 75 + Math.floor(Math.random() * 75)))
-  }
+  const claim = `claim_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+  const { rows } = await pg.raw(
+    `update foulad_vendor_application set result = coalesce(result, '{}'::jsonb) || jsonb_build_object('approval_claim', jsonb_build_object('id', ?::text, 'at', now()::text))
+      where id = ? and status = 'pending' and deleted_at is null
+        and (not jsonb_exists(coalesce(result, '{}'::jsonb), 'approval_claim') or (result->'approval_claim'->>'at')::timestamptz < now() - interval '5 minutes') returning id`, [claim, applicationId])
+  return rows.length ? claim : null
 }
 
-/** Removes a business that was never completed (soft delete: its handle becomes free). Never throws; a failure is logged and audited. */
+/** Releases this caller's claim (a decided application already replaced `result`); never throws. */
+export async function releaseApplicationClaim(container: any, applicationId: string, claim: string) {
+  try {
+    const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    await pg.raw(`update foulad_vendor_application set result = nullif(result - 'approval_claim', '{}'::jsonb) where id = ? and status = 'pending' and result->'approval_claim'->>'id' = ?`, [applicationId, claim])
+  } catch { /* the claim expires by itself */ }
+}
+
+/**
+ * Discards a business that was never completed, in ONE conditional statement: only while it is still suspended, still pending its owner,
+ * has NO infrastructure-complete stamp and NO person seat (a business that gained a seat, was activated by an operator or was completed by
+ * a concurrent attempt is never touched). Its default website address is released with it (the address row is soft deleted, so the
+ * public address no longer resolves and the rebuilt business gets the plain address). Returns false when the business is not eligible;
+ * a database failure is logged and audited (id and error class only) and returns false. Never throws.
+ */
 export async function discardTenant(container: any, tenantId: string) {
   try {
-    await container.resolve(TENANT_MODULE).softDeleteTenants([tenantId])
-    return true
+    const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    return await pg.transaction(async (trx: any) => {
+      const { rows } = await trx.raw(
+        `update foulad_tenant set deleted_at = now() where id = ? and deleted_at is null and status = 'suspended'
+           and coalesce((settings->>'pending_owner')::boolean, false) and not coalesce((settings->>'infra_complete')::boolean, false)
+           and not exists (select 1 from foulad_tenant_member m where m.tenant_id = foulad_tenant.id and m.deleted_at is null) returning id`, [tenantId])
+      if (!rows.length) return false
+      await trx.raw(`update foulad_website set deleted_at = now() where tenant_id = ? and deleted_at is null`, [tenantId])
+      return true
+    })
   } catch (e: any) {
     await ownerlessAlert(container, "tenant", tenantId, tenantId, "incomplete_not_discarded", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
     return false

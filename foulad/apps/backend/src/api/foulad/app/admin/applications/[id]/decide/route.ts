@@ -1,5 +1,5 @@
 import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
-import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, rollBackVendorApproval, suspendIfOwnerless, vendorOfApproval, withApplicationLock } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, claimApplication, releaseApplicationClaim, rollBackVendorApproval, suspendIfOwnerless, vendorOfApproval } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -41,9 +41,47 @@ export const POST = appRoute(
 
 async function decideApplication(req: any, b: any, ctx: any) {
   const c: any = req.scope
-  // One decision at a time per application (a double click, two administrators, a client retry): everything below runs under the lock,
-  // and the application is read again INSIDE it, so a caller that waited sees the winner's outcome.
-  return withApplicationLock(c, req.params.id, () => decideLocked(c, req, b, ctx))
+  const access = c.resolve(APP_ACCESS_MODULE)
+  const [a] = await access.listVendorApplications({ id: req.params.id }, { take: 1 })
+  if (!a) throw new FouladError("not_found", "Application not found")
+  // An approved application whose audit row or notices could not be written after the decision: a repeated approve completes them (once).
+  if (a.status === "approved" && b.decision === "approve" && Array.isArray(a.result?.notices_pending) && a.result.notices_pending.length) return completeNotices(c, a, ctx)
+  if (a.status !== "pending") throw new FouladError("conflict", `Application is ${a.status}`)
+  // One decision at a time per application WITHOUT holding a database connection: a conditional one-row update claims it (expires after
+  // 5 minutes, so a crashed caller never blocks it for good); a second caller gets a retryable 409 at once.
+  const claim = await claimApplication(c, a.id)
+  if (!claim) throw new FouladError("conflict", "This application is being decided. Try again in a moment", { reason: "approval_in_progress", retryable: true })
+  try { return await decideLocked(c, req, b, ctx) } finally { await releaseApplicationClaim(c, a.id, claim) }
+}
+
+/** The follow-up steps of a committed decision; returns the names of the steps that failed (class only is logged). */
+async function followUps(c: any, a: any, status: string, result: any, decision: string, actorId: string, steps: string[]) {
+  const failed: string[] = []
+  const log = (step: string, e: any) => { try { c.resolve("logger")?.error?.(`[sedra] application ${a.id} decided but step ${step} failed: ${String(e?.name ?? "Error")}`) } catch { /* no logger */ } }
+  if (steps.includes("audit")) {
+    try { await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: actorId, tenant_id: result?.tenant_id ?? null, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: a.id, decision }, result_summary: result, duration_ms: 0 }) } catch (e: any) { failed.push("audit"); log("audit", e) }
+  }
+  if (steps.includes("notify")) {
+    try {
+      // The application is decided: the admins' "new application" notifications no longer require action (CORE-105).
+      await resolveNotificationActions(c, [`application:${a.id}`])
+      await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.application.decided", data: { id: a.id, status, applicant_user_id: a.applicant_user_id, business_name: a.business_name } }).catch(() => undefined)
+    } catch (e: any) { failed.push("notify"); log("notify", e) }
+  }
+  return failed
+}
+
+async function completeNotices(c: any, a: any, ctx: any) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  // The marker is TAKEN atomically (one caller completes the steps); a step that fails again puts it back.
+  const { rows } = await pg.raw(`update foulad_vendor_application set result = result - 'notices_pending' where id = ? and status = 'approved' and jsonb_exists(result, 'notices_pending') returning result`, [a.id])
+  if (!rows.length) return { application: a }
+  const { notices_pending: steps, ...result } = a.result
+  const failed = await followUps(c, a, a.status, result, "approve", a.decided_by ?? ctx.actor.id, steps)
+  const access = c.resolve(APP_ACCESS_MODULE)
+  if (failed.length) await access.updateVendorApplications({ id: a.id, result: { ...result, notices_pending: failed } }).catch(() => undefined)
+  const [now] = await access.listVendorApplications({ id: a.id }, { take: 1 })
+  return failed.length ? { application: now, notices_pending: true } : { application: now }
 }
 
 async function decideLocked(c: any, req: any, b: any, ctx: any) {
@@ -119,16 +157,12 @@ async function decideLocked(c: any, req: any, b: any, ctx: any) {
         result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
       }
     }
-    // From here the decision is COMMITTED. The follow-up steps are best effort and idempotent for the caller: a failure is logged (class only)
-    // and the answer is still the decided application, marked `notices_pending` (the application is never reported as failed when it is approved).
+    // From here the decision is COMMITTED. The follow-up steps never turn the answer into a failure: a step that fails is recorded as a
+    // durable marker on the application (`result.notices_pending`, counted by the inspection) and a repeated approve completes it.
     const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })
-    try {
-      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: ctx!.actor.id, tenant_id: result?.tenant_id ?? null, capability: "platform.applications.decide", action_class: "write", status: "success", channel: "app", input_redacted: { application_id: a.id, decision: b.decision }, result_summary: result, duration_ms: 0 })
-      // The application is decided: the admins' "new application" notifications no longer require action (CORE-105).
-      await resolveNotificationActions(c, [`application:${a.id}`])
-      await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.application.decided", data: { id: a.id, status: updated.status, applicant_user_id: a.applicant_user_id, business_name: a.business_name } }).catch(() => undefined)
-    } catch (e: any) {
-      try { c.resolve("logger")?.error?.(`[sedra] application ${a.id} decided but a follow-up step failed: ${String(e?.name ?? "Error")}`) } catch { /* no logger */ }
+    const failed = await followUps(c, a, updated.status, result, b.decision, ctx!.actor.id, ["audit", "notify"])
+    if (failed.length) {
+      try { await access.updateVendorApplications({ id: a.id, result: { ...(result ?? {}), notices_pending: failed } }) } catch (e: any) { try { c.resolve("logger")?.error?.(`[sedra] application ${a.id}: the pending-notice marker was not written: ${String(e?.name ?? "Error")}`) } catch { /* no logger */ } }
       return { application: updated, notices_pending: true }
     }
     return { application: updated }
