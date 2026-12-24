@@ -1,4 +1,5 @@
 import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, suspendIfOwnerless } from "../tenant-owner-lock"
+import { assertCustomerTokenCurrent } from "../customer-auth"
 import { errorClass, stableError } from "../safe-error"
 import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
@@ -449,6 +450,12 @@ export async function linkCustomerAccount(c: C, userId: string, customerToken: s
   try { claims = jwt.verify(customerToken, http.jwtSecret, http.jwtOptions?.algorithms ? { algorithms: http.jwtOptions.algorithms } : undefined) }
   catch { throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" }) }
   if (claims.actor_type !== "customer" || !claims.actor_id) throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+  // A signed-out (revoked) shopping session cannot make a link, although its signature is still valid.
+  try { await assertCustomerTokenCurrent(c, claims.actor_id, `Bearer ${customerToken}`) }
+  catch (e) {
+    if (!(e instanceof FouladError)) throw e
+    throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+  }
   const users = c.resolve(Modules.USER)
   const customers = c.resolve(Modules.CUSTOMER)
   const [u] = await users.listUsers({ id: userId }, { take: 1 })

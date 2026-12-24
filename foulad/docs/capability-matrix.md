@@ -595,7 +595,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/me/avatar` DELETE, POST
 - `/foulad/app/me/customer-account` GET, POST
 - `/foulad/app/me/data-export` GET
-- `/foulad/app/me/delete-request` POST
+- `/foulad/app/me/delete-request` GET, POST
 - `/foulad/app/me/identities` GET
 - `/foulad/app/me/identities/:provider` DELETE
 - `/foulad/app/me/identities/:provider/link` POST
