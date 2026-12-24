@@ -77,7 +77,7 @@ medusaIntegrationTestRunner({
         const rec = await run(t.A, "payments.refund_record_external", body(o.id, { provider_refund_reference: "BNF-EHC", amount: 4.4 }))
         const ok = await run(t.A, "payments.refund_external_confirm", { record_id: rec.data.record.id, confirmation_note: "checked portal statement" }, "owner", undefined, "user", "2")
         expect(ok.error).toBeUndefined()
-        await emitPaymentRefunded(c(), "pay_ehc_b", null, ON)
+        await emitPaymentRefunded(c(), rec.data.record.medusa.payment_id, null, ON)
         const stored = await rows(o.id)
         const refunds = stored.filter((r) => r.type === "payment.refunded" && live(r))
         const ext = refunds.find((r) => r.payload.external_refund)
