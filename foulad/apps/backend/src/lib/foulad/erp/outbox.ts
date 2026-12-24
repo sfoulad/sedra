@@ -224,6 +224,9 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   return { status: "created", row }
 }
 
+/** A skipped return row keeps the units it stands for (sku and quantity only), so a later receipt of the same return is told apart. */
+const returnLinesOf = (input: EnqueueInput) => (input.meta?.return_lines ? { return_lines: input.meta.return_lines } : {})
+
 /**
  * A fact of an order placed before the books started. It is NOT sent and NOT a failure: one row per deterministic event id
  * (so the sweep never repeats it), status `skipped`, reason `pre_ledger`, counted in accounting.sync_status and written to
@@ -239,7 +242,7 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
       payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: reason },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
-      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true },
+      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true, ...returnLinesOf(input) },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -286,7 +289,7 @@ async function skipClosedPeriod(c: any, input: EnqueueInput, biz: any, late: { p
       payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: "closed_period" },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: "closed_period", depends_on: [],
-      meta: { closed_period: late },
+      meta: { closed_period: late, ...returnLinesOf(input) },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)

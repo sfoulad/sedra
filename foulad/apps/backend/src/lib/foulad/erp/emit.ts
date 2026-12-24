@@ -1,6 +1,7 @@
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, getLineItemTotals } from "@medusajs/framework/utils"
 import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
+import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, withCredited, type ReturnLine } from "./return-receipt"
 import { vatRegistrationOf } from "../vat"
 import {
   DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
@@ -67,12 +68,12 @@ async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate
 const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
 
 async function enqueueBuilt<T extends { event_id: string; type: string }>(
-  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean } = {},
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean; returnLines?: ReturnLine[] } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
   const r = settleDeterministic(c, await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok && (!extra.heldRow || extra.heldKeepEvent) ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
-    meta: built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
+    meta: extra.returnLines ? { return_lines: extra.returnLines } : built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
   }, env), `emit ${type}`)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
@@ -217,10 +218,11 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
  * Standalone refunds already credited to the order's invoice, and the earlier returns, from Core's own outbox (never failed or skipped rows).
  * Used to hold a return or cancellation that would credit the invoice a second time (see creditWithinInvoice).
  */
-export async function priorCredits(c: any, tenantId: string, orderId: string, excludeEventId: string) {
+export async function priorCredits(c: any, tenantId: string, orderId: string, excludeEventId: string | string[]) {
+  const exclude = Array.isArray(excludeEventId) ? excludeEventId : [excludeEventId]
   const { rows } = await pg(c).raw(
-    `select type, event_id, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and event_id <> ?
-        and (type = 'order.returned' or (type = 'payment.refunded' and jsonb_exists(payload, 'invoice_ref')) or (type = 'order.cancelled' and jsonb_exists(payload, 'credit_amount')))`, [tenantId, orderId, excludeEventId])
+    `select type, event_id, payload from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and status not in ('failed_permanent', 'skipped') and event_id not in (${exclude.map(() => "?").join(", ")})
+        and (type = 'order.returned' or (type = 'payment.refunded' and jsonb_exists(payload, 'invoice_ref')) or (type = 'order.cancelled' and jsonb_exists(payload, 'credit_amount')))`, [tenantId, orderId, ...exclude])
   return {
     // A cancellation with credit_amount is a money-only credit like a standalone refund.
     standalone: rows.filter((r: any) => r.type === "payment.refunded" || r.type === "order.cancelled"),
@@ -229,12 +231,23 @@ export async function priorCredits(c: any, tenantId: string, orderId: string, ex
 }
 
 /** Exported for the integration spec: would this return (null: the rest of the invoice) credit the invoice beyond its total given every stored credit, a held amount cancellation included? */
-export async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string): Promise<boolean> {
+export async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string | string[]): Promise<boolean> {
   const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, order.id, excludeEventId)
   const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
-  const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
-  return !creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn }).ok
+  const taxOrder = asInvoiced(await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, "items.unit_price", "items.is_tax_inclusive", "items.adjustments.*", "items.tax_lines.*", "shipping_methods.id"]))
+  // A return's own shipping method was never invoiced: it must not raise the ceiling.
+  const { rows: returnShipping } = await pg(c).raw(`select shipping_method_id as id from order_shipping where order_id = ? and return_id is not null and deleted_at is null`, [order.id])
+  taxOrder.shipping_methods = (taxOrder.shipping_methods ?? []).filter((m: any) => !returnShipping.some((r: any) => r.id === m.id))
+  const cap = creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn })
+  // Never above the invoice as posted either (a return's own shipping method is not part of it).
+  return !cap.ok || compareMoney(cap.credited, await invoicedTotalOf(c, tenantId, taxOrder)) > 0
 }
+
+/**
+ * Medusa reduces a line's totals by the units already received, so after a receipt the order no longer shows what was invoiced. The cap
+ * judges returned units at the invoice's own line figures: the totals of each line for its full quantity.
+ */
+const asInvoiced = (order: any) => ({ ...order, items: (order.items ?? []).map((i: any) => (i.unit_price === undefined ? i : { ...i, ...getLineItemTotals({ ...i, detail: undefined } as any, {}) })) })
 
 /** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */
 async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise<CancelCorrection> {
@@ -293,24 +306,45 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   })
 }
 
-/** order.returned: the received lines of one return as a credit note after the invoice. */
+/**
+ * order.returned: the confirmed received units of one return as a credit note after the invoice. A partial receipt credits what arrived; a
+ * later one only the remainder, under its own event id (see return-receipt.ts). A return that was merely requested credits nothing.
+ */
 export async function emitOrderReturned(c: any, orderId: string, returnId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
   const order = await orderOf(c, orderId)
   const g = await gateFor(c, order, env)
   if (!isGate(g)) return g
   const query = c.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [ret] } = await query.graph({ entity: "return", fields: ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"], filters: { id: returnId } })
-  if (!ret || ret.order_id !== order.id) return { status: "skipped", reason: "return_not_found" }
-  // A credit note follows the merchant's confirmed receipt only: a return that was merely REQUESTED (by a customer or staff) has no received_at and never credits the invoice.
-  if (!ret.received_at) return { status: "skipped", reason: "return_not_received" }
+  const readReturn = async () => {
+    const { data: [ret] } = await query.graph({ entity: "return", fields: ["id", "order_id", "received_at", "updated_at", "items.item_id", "items.quantity", "items.received_quantity"], filters: { id: returnId } })
+    if (!ret || ret.order_id !== order.id) return null
+    return { ...ret, items: await confirmedReturnItems(c, ret.id, ret.items ?? []) }
+  }
+  const arrived = (ret: any) => ret.items.some((i: any) => i.received_quantity > 0)
+  const first = await readReturn()
+  if (!first) return { status: "skipped", reason: "return_not_found" }
+  // A credit note follows the merchant's confirmed receipt only.
+  if (!arrived(first)) return { status: "skipped", reason: "return_not_received" }
   const biz = await ensureErpBusiness(c, g.tenantId, { booksStartAt: booksStartFor(order.created_at) })
-  const built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
-  // A return after standalone refunds that already credited the invoice must not credit it again: held here, never sent.
-  // The check and the write run under the order's credit lock (order-credit-lock.ts).
+  const pre = placedBeforeBooks(biz, order.created_at)
+  // What arrived, what earlier events cover, the credit cap and the write are read and done under the order's credit lock.
   return withOrderCreditLock(c, g.tenantId, order.id, async () => {
-    if (built.ok && !placedBeforeBooks(biz, order.created_at) && (await creditHeld(c, g.tenantId, order, built.event.lines, returnedEventId(ret.id)))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
-    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: placedBeforeBooks(biz, order.created_at) })
+    const ret = await readReturn()
+    if (!ret) return { status: "skipped", reason: "return_not_found" } as EnqueueResult
+    const base = returnedEventId(ret.id)
+    const done = await returnCoverage(c, g.tenantId, ret.id)
+    if (done.opaque) return { status: "exists", row: done.opaque } as EnqueueResult
+    let built = buildReturnedEvent(order, ret, { timeZone: g.tenant.timezone })
+    let lines: ReturnLine[] | undefined
+    if (built.ok) {
+      lines = uncoveredLines(built.event.lines, done.covered)
+      if (!lines.length) return { status: "exists", row: done.latest } as EnqueueResult
+      built = { ...built, event: { ...built.event, event_id: nextReturnEventId(base, done.eventIds), lines } }
+    } else if (done.latest) return { status: "exists", row: done.latest } as EnqueueResult
+    // The cap judges this return as a whole (earlier parts plus this one), so parts never add rounding a single receipt would not have.
+    if (built.ok && !pre && (await creditHeld(c, g.tenantId, order, withCredited(lines!, done.credited), [base, ...done.eventIds]))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
+    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines })
   })
 }
 

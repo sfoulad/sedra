@@ -136,7 +136,7 @@ export type ReturnOptionFacts = {
   /** The stock location of the option's fulfillment set (the location Medusa will create the return fulfillment at). */
   location_id: string | null
 }
-export type ReturnLocationFacts = { in_business: boolean; in_order_channel: boolean }
+export type ReturnLocationFacts = { in_business: boolean; in_order_channel: boolean; vending?: boolean }
 
 export const RETURN_OPTION_UNAVAILABLE = "return_shipping_option_unavailable"
 
@@ -146,11 +146,12 @@ export const RETURN_OPTION_UNAVAILABLE = "return_shipping_option_unavailable"
  * TenantScope) and that location must be linked to the ORDER'S sales channel (Medusa's own scoping of shipping options to a storefront).
  * Every cause is answered identically (`return_shipping_option_unavailable`), so a caller cannot probe another business's option ids.
  */
-export function returnOptionRefusal(o: ReturnOptionFacts, loc: ReturnLocationFacts | null): "not_found" | "not_return_option" | "disabled" | "no_location" | "other_business" | "other_channel" | null {
+export function returnOptionRefusal(o: ReturnOptionFacts, loc: ReturnLocationFacts | null): "not_found" | "not_return_option" | "disabled" | "no_location" | "other_business" | "other_channel" | "vending_machine" | null {
   if (!o.exists) return "not_found"
   if (!o.location_id || !loc) return "no_location"
   if (!loc.in_business) return "other_business"
   if (!loc.in_order_channel) return "other_channel"
+  if (loc.vending) return "vending_machine" // a machine's option is only for its own device channel (delivery-option-guard.ts)
   if (!o.is_return) return "not_return_option"
   if (!o.enabled) return "disabled"
   return null
@@ -168,9 +169,10 @@ export async function loadReturnOptionFacts(c: any, orderChannelId: string, tena
   if (!locationId) return { option, loc: null }
   const { TenantScope } = require("./scope") // loaded on use: scope.ts pulls in the module links (the unit specs of the pure parts do not need them)
   const mine: string[] = await TenantScope.stockLocationIds(c, tenantId)
-  const { data: locs } = await query.graph({ entity: "stock_location", fields: ["id", "sales_channels.id"], filters: { id: locationId } })
+  const { data: locs } = await query.graph({ entity: "stock_location", fields: ["id", "metadata", "sales_channels.id"], filters: { id: locationId } })
   const channels: string[] = (((locs as any[])?.[0]?.sales_channels ?? []) as any[]).map((s) => s.id)
-  return { option, loc: { in_business: mine.includes(locationId), in_order_channel: channels.includes(orderChannelId) } }
+  const vending = (locs as any[])?.[0]?.metadata?.kind === "vending_machine"
+  return { option, loc: { in_business: mine.includes(locationId), in_order_channel: channels.includes(orderChannelId), vending } }
 }
 
 export type ReturnLineFacts = { id: string; fulfilled: string; requested: string; received: string; dismissed: string }

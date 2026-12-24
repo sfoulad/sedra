@@ -1,0 +1,216 @@
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
+import { createOrderWorkflow, createShippingOptionsWorkflow, createStockLocationsWorkflow } from "@medusajs/medusa/core-flows"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { emitOrderInvoiced, emitOrderReturned } from "../../src/lib/foulad/erp/emit"
+import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
+import { ERP_MODULE } from "../../src/modules/erp"
+import { TENANT_MODULE } from "../../src/modules/tenant"
+import { setRootContainer } from "../../src/lib/foulad/root-container"
+
+jest.setTimeout(480 * 1000)
+
+/**
+ * A return received in parts (#423): Medusa sets `received_at` only when EVERY unit has arrived, so each confirmed receipt must credit exactly
+ * what arrived, the remainder must credit only the remainder, and the sweep must recover a missed receipt. Real PostgreSQL, real HTTP,
+ * SYNTHETIC businesses and orders only.
+ */
+const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
+
+medusaIntegrationTestRunner({
+  dbName: process.env.SEDRA_IT_DB_NAME || undefined,
+  env: {},
+  testSuite: ({ api, getContainer }) => {
+    describe("partial return receipt (real PostgreSQL)", () => {
+      const c = () => getContainer() as any
+      const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+      const t: Record<string, any> = {}
+      const cust: Record<string, { id: string; token: string }> = {}
+      let adminToken = ""
+      let merchantToken = "" // a merchant user (owner of business A) who is NOT a platform administrator
+      const secret = () => (c().resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig.http.jwtSecret as string
+      const bearer = (tok?: string) => (tok ? { authorization: `Bearer ${tok}` } : {})
+      const store = (pk: string, tok?: string) => ({ headers: { "x-publishable-api-key": pk, ...bearer(tok) }, validateStatus: () => true }) as any
+      const admin = (tok?: string) => ({ headers: bearer(tok), validateStatus: () => true }) as any
+      const dec = (v: unknown) => Math.round(Number(v) * 1000)
+
+      const makeCustomer = async (key: string) => {
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: `srp-${key}-${Date.now()}@example.com`, first_name: key, has_account: true }])
+        const [ai] = await c().resolve(Modules.AUTH).createAuthIdentities([{ provider_identities: [{ provider: "sedra_email", entity_id: cu.email, user_metadata: { email: cu.email, email_verified: true } }], app_metadata: { customer_id: cu.id } }] as any)
+        const token = generateJwtToken({ actor_id: cu.id, actor_type: "customer", auth_identity_id: ai.id, app_metadata: { customer_id: cu.id } }, { secret: secret(), expiresIn: "2h" } as any)
+        return { id: cu.id as string, token }
+      }
+
+      /** A placed order of `customerId` in the business's sales channel with one line of 2 units that is delivered (so it is returnable). */
+      const order = async (tenant: any, customerId: string | null, qty = 2) => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", email: "sr@example.com", ...(customerId ? { customer_id: customerId } : {}), items: [{ title: "Widget", quantity: qty, unit_price: 10, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] }] } as any })
+        const o: any = result
+        const raw = (n: number) => JSON.stringify({ value: String(n), precision: 20 })
+        await pg().raw(`update order_item set fulfilled_quantity = ?, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = ?, raw_shipped_quantity = ?::jsonb, delivered_quantity = ?, raw_delivered_quantity = ?::jsonb where item_id = ?`, [qty, raw(qty), qty, raw(qty), qty, raw(qty), o.items[0].id])
+        // The invoice is posted when the order is placed, before any return (22.000 for two units).
+        await emitOrderInvoiced(c(), o.id, null, ON)
+        return { id: o.id as string, item: o.items[0].id as string }
+      }
+      const retBody = (o: { id: string; item: string }, tenantKey: string, extra: any = {}) => ({ order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t[tenantKey].return_option_id }, ...extra })
+
+      beforeAll(async () => {
+        setRootContainer(c())
+        process.env.SEDRA_DISABLE_ERP_SYNC = "1" // the subscribers stay quiet so each test drives the emitter and the sweep itself (ON); one test turns them on
+        for (const h of ["a", "b"]) {
+          t[h] = await provisionTenant(c(), { handle: `store-part-${h}`, name: `store-part-${h}` })
+          await ensureErpBusiness(c(), t[h].tenant.id, { booksStartAt: new Date(Date.now() - 864e5) })
+          await setErpProvisioningState(c(), t[h].tenant.id, "ready")
+          // A RETURN shipping option for the business (provisioning creates delivery options only), on the business's own service zone and profile.
+          const { rows: [so] } = await pg().raw(`select service_zone_id, shipping_profile_id from shipping_option where deleted_at is null and shipping_option_type_id in (select id from shipping_option_type where code like ?) limit 1`, [`store-part-${h}-%`])
+          const { result } = await createShippingOptionsWorkflow(c()).run({
+            input: [{ name: `Return ${h}`, price_type: "flat", provider_id: "manual_manual", service_zone_id: so.service_zone_id, shipping_profile_id: so.shipping_profile_id, type: { label: "Return", description: "Return", code: `store-part-return-${h}` }, prices: [{ currency_code: "bhd", amount: 1 }, { region_id: t[h].region_id, amount: 1 }], rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "true", operator: "eq" }] }] as any,
+          })
+          t[h].return_option_id = (result as any)[0].id
+        }
+        cust.a1 = await makeCustomer("a1")
+        cust.a2 = await makeCustomer("a2")
+        cust.b1 = await makeCustomer("b1")
+
+        const userSvc = c().resolve(Modules.USER)
+        const [pa] = await userSvc.createUsers([{ email: `srp-admin-${Date.now()}@example.com` }])
+        await (c().resolve(TENANT_MODULE) as any).createPlatformAdmins({ user_id: pa.id })
+        const [mu] = await userSvc.createUsers([{ email: `srp-merchant-${Date.now()}@example.com` }])
+        await (c().resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: t.a.tenant.id, actor_type: "user", actor_id: mu.id, role: "owner" }])
+        const userToken = (id: string) => generateJwtToken({ actor_id: id, actor_type: "user", auth_identity_id: "", app_metadata: { user_id: id } }, { secret: secret(), expiresIn: "2h" } as any)
+        adminToken = userToken(pa.id)
+        merchantToken = userToken(mu.id)
+      })
+
+      /** A storefront-requested return of `qty` units of a fresh 2-or-more unit order. */
+      const requested = async (qty = 2) => {
+        const o = await order(t.a, cust.a1.id, qty)
+        const r = await api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: qty }], return_shipping: { option_id: t.a.return_option_id } }, store(t.a.publishable_key, cust.a1.token))
+        expect(r.status).toBe(200)
+        const { rows: [ret] } = await pg().raw(`select id from "return" where order_id = ? and deleted_at is null`, [o.id])
+        return { o, returnId: ret.id as string }
+      }
+      /** The merchant confirms that `quantity` more units arrived. */
+      const receive = async (returnId: string, item: string, quantity: number) => {
+        for (const [path, body] of [[`receive`, {}], [`receive-items`, { items: [{ id: item, quantity }] }], [`receive/confirm`, {}]] as Array<[string, any]>) {
+          const r = await api.post(`/admin/returns/${returnId}/${path}`, body, admin(adminToken))
+          expect([path, r.status, r.data?.message]).toEqual([path, 200, undefined])
+        }
+      }
+      const rows = async (returnId: string) =>
+        (await pg().raw(`select event_id, status, payload from foulad_erp_outbox where deleted_at is null and type = 'order.returned' and source_id = ? order by event_id`, [returnId])).rows as any[]
+      const credited = async (returnId: string) => (await rows(returnId)).flatMap((r) => r.payload.lines ?? []).reduce((s: number, l: any) => s + Number(l.qty), 0)
+      const emit = (o: { id: string }, returnId: string) => emitOrderReturned(c(), o.id, returnId, null, ON)
+      const sweep = () => sweepMissingFacts(c(), { env: ON, skipMaster: true })
+      const row = async (returnId: string) => (await pg().raw(`select status, received_at from "return" where id = ?`, [returnId])).rows[0]
+
+      it("1 of 2 received credits 1 (received_at stays null), the remainder credits 1 more under its own id, replays add nothing", async () => {
+        const { o, returnId } = await requested()
+        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: "return_not_received" })
+        await receive(returnId, o.item, 1)
+        expect(await row(returnId)).toMatchObject({ status: "partially_received", received_at: null })
+        expect((await emit(o, returnId)).status).toBe("created")
+        expect(await credited(returnId)).toBe(1)
+        for (let i = 0; i < 3; i++) expect((await emit(o, returnId)).status).toBe("exists")
+        await sweep()
+        expect(await credited(returnId)).toBe(1)
+        await receive(returnId, o.item, 1)
+        expect((await emit(o, returnId)).status).toBe("created")
+        for (let i = 0; i < 3; i++) expect((await emit(o, returnId)).status).toBe("exists")
+        await sweep()
+        const all = await rows(returnId)
+        expect(all.map((r) => r.event_id)).toEqual([`ret_${returnId}:returned`, `ret_${returnId}:returned:2`])
+        expect(all.map((r) => r.payload.lines.map((l: any) => l.qty))).toEqual([[1], [1]])
+      })
+
+      it("through the real subscriber: each confirmed receipt raises order.return_received and is credited once", async () => {
+        const { o, returnId } = await requested()
+        const until = async (n: number) => { for (let i = 0; i < 100 && (await credited(returnId)) < n; i++) await new Promise((r) => setTimeout(r, 100)) }
+        process.env.SEDRA_DISABLE_ERP_SYNC = ""
+        try {
+          await receive(returnId, o.item, 1)
+          await until(1)
+          expect(await credited(returnId)).toBe(1)
+          await receive(returnId, o.item, 1)
+          await until(2)
+          expect(await credited(returnId)).toBe(2)
+          expect((await rows(returnId)).map((r) => r.event_id)).toEqual([`ret_${returnId}:returned`, `ret_${returnId}:returned:2`])
+        } finally { process.env.SEDRA_DISABLE_ERP_SYNC = "1" }
+      })
+
+      it("the sweep recovers a partial receipt that no subscriber delivered, then the remainder, never twice", async () => {
+        const { o, returnId } = await requested()
+        await receive(returnId, o.item, 1)
+        await sweep()
+        expect(await credited(returnId)).toBe(1)
+        await sweep()
+        expect(await credited(returnId)).toBe(1)
+        await receive(returnId, o.item, 1)
+        await sweep()
+        await sweep()
+        expect(await credited(returnId)).toBe(2)
+        expect(await rows(returnId)).toHaveLength(2)
+      })
+
+      it("two receipts handled late by concurrent emitters and the sweep credit the total exactly once", async () => {
+        for (let k = 0; k < 3; k++) {
+          const { o, returnId } = await requested(3)
+          await receive(returnId, o.item, 1)
+          await receive(returnId, o.item, 1)
+          expect(await rows(returnId)).toHaveLength(0)
+          await Promise.all([emit(o, returnId), emit(o, returnId), emit(o, returnId), sweep()])
+          expect(await credited(returnId)).toBe(2)
+          await receive(returnId, o.item, 1)
+          await Promise.all([emit(o, returnId), emit(o, returnId), sweep()])
+          expect(await credited(returnId)).toBe(3)
+          expect(await rows(returnId)).toHaveLength(2)
+        }
+      })
+
+      it("a later receipt never takes the invoice over its total when a standalone refund already credited part of it (held: no row)", async () => {
+        const { o, returnId } = await requested()
+        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
+          event_id: `ref_partial_${o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_partial",
+          payload: { type: "payment.refunded", order_id: o.id, amount: "11.000", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
+        })
+        await receive(returnId, o.item, 1)
+        expect((await emit(o, returnId)).status).toBe("created")
+        await receive(returnId, o.item, 1)
+        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
+        await sweep()
+        expect(await credited(returnId)).toBe(1)
+      })
+
+      it("after a full receipt the cap still values the returned units: a standalone refund plus the whole return never exceeds the invoice", async () => {
+        const { o, returnId } = await requested()
+        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
+          event_id: `ref_full_${o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_full",
+          payload: { type: "payment.refunded", order_id: o.id, amount: "0.500", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
+        })
+        await receive(returnId, o.item, 2)
+        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
+        await sweep()
+        expect(await rows(returnId)).toHaveLength(0)
+      })
+
+      it("another business's order id cannot be used to emit a return", async () => {
+        const { returnId } = await requested()
+        const other = await order(t.b, cust.b1.id)
+        expect(await emit(other, returnId)).toEqual({ status: "skipped", reason: "return_not_found" })
+        expect(await rows(returnId)).toHaveLength(0)
+      })
+
+      it("a return option on a vending machine location is refused on the public route and nothing changes", async () => {
+        const o = await order(t.a, cust.a1.id)
+        const svc: any = c().resolve(Modules.STOCK_LOCATION)
+        const loc = await svc.retrieveStockLocation(t.a.stock_location_id)
+        await svc.updateStockLocations(loc.id, { metadata: { ...(loc.metadata ?? {}), kind: "vending_machine" } })
+        try {
+          const r = await api.post("/store/returns", { order_id: o.id, items: [{ id: o.item, quantity: 1 }], return_shipping: { option_id: t.a.return_option_id } }, store(t.a.publishable_key, cust.a1.token))
+          expect([r.status, r.data?.error?.details?.reason]).toEqual([400, "return_shipping_option_unavailable"])
+          expect((await pg().raw(`select count(*)::int as n from "return" where order_id = ?`, [o.id])).rows[0].n).toBe(0)
+        } finally { await svc.updateStockLocations(loc.id, { metadata: loc.metadata ?? {} }) }
+      })
+    })
+  },
+})

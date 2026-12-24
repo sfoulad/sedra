@@ -46,7 +46,7 @@ What the merchant does in Sedra; what reaches the ledger. The app never sends th
 | --- | --- | --- |
 | Order invoiced | Sales Invoice | `ord_<order>:invoiced` |
 | Payment captured (cash, bank transfer, other: bank; Tap, CrediMax, BENEFIT: PSP clearing) | Payment Entry | `pay_<id>:captured` |
-| Order cancelled / returned | Credit note against the invoice | `ord_<order>:cancelled`, `ret_<return>:returned` |
+| Order cancelled / returned | Credit note against the invoice | `ord_<order>:cancelled`, `ret_<return>:returned` (a later partial receipt: `:returned:2`, ...; each carries only the newly received units) |
 | Refund | Refund against the credit note | `ref_<id>:refunded` |
 | Booking deposit captured (no order yet) | Customer advance | `pay_<payment>:deposit` |
 | Provider payout settled | PSP clearing to bank | `psp_<provider>_<reference>:settled` |

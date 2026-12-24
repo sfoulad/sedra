@@ -5,6 +5,7 @@ import { emitBookingFinancials } from "./booking-emit"
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCaptured, emitPaymentRefunded, emitPaymentReversed, notAReversalRefund } from "./emit"
 import { seedMasterData } from "./master"
 import { revalidateCreditNoteHolds } from "./credit-note-hold"
+import { receiveActionsSql } from "./return-receipt"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
 import { pullErpFeeds, reconcileInboundAll } from "./feed"
 
@@ -16,7 +17,7 @@ import { pullErpFeeds, reconcileInboundAll } from "./feed"
  * touched, so the sweep cannot duplicate anything: the event id is deterministic per source fact.
  *
  * Facts and their emitters: order placed -> order.invoiced; captured payment -> payment.captured / deposit.received;
- * canceled order -> order.cancelled; received return -> order.returned; refund -> payment.refunded; reversal of an offline payment -> payment.reversed. Master data drift
+ * canceled order -> order.cancelled; confirmed return receipt (also partial) -> order.returned; refund -> payment.refunded; reversal of an offline payment -> payment.reversed. Master data drift
  * (profile, products, customers) is repaired by seedMasterData, which only emits changed records.
  *
  * Reconciliation asks ERP (read-only `reconcile`) about rows Core thinks are applied: a document ERP does not have is put
@@ -93,10 +94,20 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
              order by o.canceled_at asc limit ?`,
       args: [tenantId, since, limit],
     },
+    // Returns with more confirmed units than their order.returned rows stand for: partial receipts have no received_at (return-receipt.ts).
     returns: {
       sql: `select r.id, r.order_id from "return" r join "order" o on o.id = r.order_id and o.deleted_at is null ${own}
-             where r.deleted_at is null and r.received_at is not null and r.received_at >= ? and ${noRow(`'ret_' || r.id || ':returned'`)}
-             order by r.received_at asc limit ?`,
+             cross join lateral (select greatest(coalesce((select sum(ri.received_quantity) from return_item ri where ri.return_id = r.id and ri.deleted_at is null), 0),
+                                                 coalesce((select sum((a.details->>'quantity')::numeric) ${receiveActionsSql("r")}), 0)) as qty,
+                                        coalesce((select max(a.updated_at) ${receiveActionsSql("r")}), r.received_at) as at) got
+             where r.deleted_at is null and got.qty > 0 and got.at >= ?
+               and not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.type = 'order.returned' and x.source_id = r.id and x.status = 'skipped'
+                                 and coalesce(x.payload->'lines', x.meta->'return_lines') is null)
+               and got.qty > coalesce((select sum((l->>'qty')::numeric) from foulad_erp_outbox x
+                                         cross join lateral jsonb_array_elements(coalesce(x.payload->'lines', x.meta->'return_lines', '[]'::jsonb)) l
+                                        where x.deleted_at is null and x.type = 'order.returned' and x.source_id = r.id
+                                          and not exists (select 1 from foulad_erp_outbox s where s.deleted_at is null and s.tenant_id = x.tenant_id and s.event_id = x.meta->>'superseded_by')), 0)
+             order by got.at asc limit ?`,
       args: [tenantId, since, limit],
     },
     refunds: {

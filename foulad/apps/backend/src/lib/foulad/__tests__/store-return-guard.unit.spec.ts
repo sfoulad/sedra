@@ -174,6 +174,7 @@ describe("the return shipping option must be the ORDER'S business's own return o
     expect(returnOptionRefusal({ ...opt, location_id: null }, null)).toBe("no_location")
     expect(returnOptionRefusal(opt, null)).toBe("no_location")
   })
+  it("a vending machine location's option is not for a storefront return", () => expect(returnOptionRefusal(opt, { ...loc, vending: true })).toBe("vending_machine"))
 })
 
 describe("returnable quantity (Medusa's own rule, re-read inside the lock)", () => {
