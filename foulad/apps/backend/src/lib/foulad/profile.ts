@@ -26,6 +26,7 @@ import { emailProven, restrictedTestCredential } from "./app-auth"
 import { assertCustomerTokenCurrent } from "./customer-auth"
 import { requireStrongRecentSignIn } from "./step-up"
 import { isTestEmail } from "./test-accounts"
+import { noticeIntegrationsStayActive, noticeStaffReassign } from "./account-deletion-notices"
 
 /**
  * My Profile for every Sedra user (any role). The Medusa user stays the single identity record:
@@ -531,9 +532,15 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   } catch (e: any) {
     throw new FouladError("conflict", "Your AI connections could not be disconnected yet. Try again", { reason: "ai_connection_revoke_failed", retryable: true })
   }
+  // Business integrations the person created stay active; their owners are told (counts only). Best effort: never blocks the deletion.
+  await noticeIntegrationsStayActive(c, userId).catch(() => undefined)
   const ids = await access.listAppIdentities({ user_id: userId }, { take: 50 })
-  const emails = [...new Set([u.email, ...ids.map((i: any) => i.email)].filter(Boolean).map((e: string) => e.toLowerCase()))]
+  // Only addresses Sedra proved are the person's: the account email and the verified emails of their sign-in identities (an unverified
+  // identity email is a claim by a provider, so it never revokes an invitation or clears a shop contact).
+  const emails = [...new Set([u.email, ...ids.filter((i: any) => i.email_verified).map((i: any) => i.email)].filter(Boolean).map((e: string) => e.trim().toLowerCase()))]
   const removed = await erasePersonalRecords(c, userId, emails)
+  // The person's booking profile is unbookable now: tell the owners (counts only) what still points at it. Best effort.
+  await noticeStaffReassign(c, userId).catch(() => undefined)
   // The avatar object lives in public storage: a failed delete stops the deletion here (retry), it is never swallowed.
   await dropObjectStrict(u.avatar_url)
   await scrubUserRow(c, userId)
@@ -609,6 +616,12 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   await del("notifications_removed", access, "AppNotification", { user_id: userId })
   await del("usernames_removed", access, "Username", { owner_type: "person", owner_id: userId })
   await del("held_usernames_removed", access, "Username", { owner_type: "person", previous_owner_id: userId })
+  // A seller shop's contact phone is cleared only on a shop the person was seated on (ids recorded with the marker) and only when it equals a number
+  // the person verified (never the unverified profile phone, never a bare match across businesses). Done BEFORE the verification rows go, so a retry keeps the numbers.
+  const phones = [...new Set((await allRows((f, o) => onboarding.listPhoneVerifications(f, o), { user_id: userId })).map((r: any) => String(r.phone_e164 ?? "").replace(/[^0-9+]/g, "")).filter((v: string) => v.length >= 6))]
+  const [meSeat] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  const seatScope: string[] = Array.isArray(meSeat?.metadata?.sedra_deleted_vendor_seats) ? meSeat.metadata.sedra_deleted_vendor_seats : []
+  if (phones.length && seatScope.length) await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_vendor set phone = null, updated_at = now() where deleted_at is null and id = any(?) and phone is not null and regexp_replace(phone, '[^0-9+]', '', 'g') = any(?)`, [seatScope, phones])
   await del("phone_verifications_removed", onboarding, "PhoneVerification", { user_id: userId })
   await del("helpdesk_read_states_removed", helpdesk, "HelpdeskReadState", { user_id: userId })
   await del("theme_favourites_removed", c.resolve(WEBSITE_MODULE), "ThemeFavourite", { user_id: userId })
@@ -629,7 +642,10 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   // Another business that happens to list the same address is never touched.
   const [me] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
   const seatVendors: string[] = Array.isArray(me?.metadata?.sedra_deleted_vendor_seats) ? me.metadata.sedra_deleted_vendor_seats : []
-  if (mails.length && (apps.length || seatVendors.length)) await pgc.raw(`update foulad_vendor set contact_email = null, updated_at = now() where lower(contact_email) = any(?) and (metadata->>'approval_application_id' = any(?) or id = any(?))`, [mails, apps.map((a: any) => a.id), seatVendors])
+  // The shop created by the person's application: the address copied from that application (or a verified one). A shop where they only held a
+  // seat: verified addresses only, never the address typed on an application.
+  if (mails.length && apps.length) await pgc.raw(`update foulad_vendor set contact_email = null, updated_at = now() where lower(trim(contact_email)) = any(?) and metadata->>'approval_application_id' = any(?)`, [mails, apps.map((a: any) => a.id)])
+  if (emails.length && seatVendors.length) await pgc.raw(`update foulad_vendor set contact_email = null, updated_at = now() where lower(trim(contact_email)) = any(?) and id = any(?)`, [emails, seatVendors])
   for (const a of apps.filter((x: any) => x.phone)) await pgc.raw(`update foulad_vendor set phone = null, updated_at = now() where phone = ? and metadata->>'approval_application_id' = ?`, [a.phone, a.id])
   if (apps.length) await access.updateVendorApplications(apps.map((a: any) => ({ id: a.id, applicant_email: null, phone: null })))
   // Pending applications are withdrawn by a CONDITIONAL write (still pending), never from an earlier read over a decision made meanwhile.
@@ -652,11 +668,19 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   const msgs = (await allRows((f, o) => helpdesk.listHelpdeskMessages(f, o), { sender_id: userId, sender_type: "person" })).filter((m: any) => m.sender_name)
   if (msgs.length) await helpdesk.updateHelpdeskMessages(msgs.map((m: any) => ({ id: m.id, sender_name: null })))
   out.helpdesk_sender_names_cleared = msgs.length
-  // Booking roster: the profile of this person loses the name and biography. The business's bookings, availability and
-  // bookable setting are not changed (the business can rename the entry).
+  // File names the person typed (they can be a name): the stored files stay with the business and the conversation (verification documents stay sealed
+  // for their legal retention). The helpdesk column is required, so it becomes the neutral "file". Keyed by the uploader's id only.
+  const pgf = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  out.verification_filenames_cleared = (await pgf.raw(`update foulad_verification_document set filename = null where uploaded_by = ? and filename is not null returning id`, [userId])).rows.length
+  out.helpdesk_attachment_filenames_cleared = (await pgf.raw(`update foulad_helpdesk_attachment set filename = 'file', updated_at = now() where uploaded_by = ? and deleted_at is null and filename <> 'file' returning id`, [userId])).rows.length
+  // The same for receipts and proofs of payment the person attached (bytes and hash stay with the financial record). Documents the system
+  // issued and archived (invoice PDFs) are named by Sedra, not by the person, and are left alone.
+  out.receipt_filenames_cleared = (await pgf.raw(`update foulad_payment_attachment a set filename = null, updated_at = now() where a.uploaded_by = ? and a.filename is not null and not exists (select 1 from foulad_erp_document d where d.storage_key = a.id) returning a.id`, [userId])).rows.length
+  // Booking roster: the profile of this person loses the name and biography and can no longer be booked (the person is gone). Existing
+  // bookings, the profile row and its status stay, so history and reports are unchanged; the business reassigns upcoming bookings.
   const booking = c.resolve(BOOKING_MODULE)
-  const staff = (await allRows((f, o) => booking.listBookingStaffs(f, o), { user_id: userId })).filter((s: any) => s.display_name !== FORMER_STAFF || s.bio)
-  if (staff.length) await booking.updateBookingStaffs(staff.map((s: any) => ({ id: s.id, display_name: FORMER_STAFF, bio: null })))
+  const staff = (await allRows((f, o) => booking.listBookingStaffs(f, o), { user_id: userId })).filter((s: any) => s.display_name !== FORMER_STAFF || s.bio || s.bookable)
+  if (staff.length) await booking.updateBookingStaffs(staff.map((s: any) => ({ id: s.id, display_name: FORMER_STAFF, bio: null, bookable: false })))
   out.booking_staff_anonymised = staff.length
   // Replay cache of this person's requests (key `user:<id>`): the stored response can echo their own data, so it is redacted; the row (key, capability, request hash) stays.
   // (Plain SQL: the module update would MERGE the json into the stored response instead of replacing it.)
