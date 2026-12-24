@@ -69,12 +69,12 @@ async function gateFor(c: any, order: any, env: NodeJS.ProcessEnv): Promise<Gate
 const isGate = (g: any): g is Gate => !!g && typeof g.tenantId === "string"
 
 async function enqueueBuilt<T extends { event_id: string; type: string }>(
-  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean; returnLines?: ReturnLine[] } = {},
+  c: any, gate: Gate, built: Built<T, any>, type: any, sourceId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; notBefore?: Date; fallbackEventId?: string; preLedger?: boolean; booksStartAt?: Date | null; movement?: PreLedgerMovement; hold?: string; heldRow?: string; heldKeepEvent?: boolean; returnLines?: ReturnLine[]; capped?: string; recredits?: string[] } = {},
 ): Promise<EnqueueResult> {
   const eventId = built.ok ? built.event.event_id : extra.fallbackEventId ?? fallbackId(type, sourceId)
   const r = settleDeterministic(c, await enqueueErpEvent(c, {
     tenantId: gate.tenantId, type, eventId, sourceId, event: built.ok && (!extra.heldRow || extra.heldKeepEvent) ? (built.event as any) : null, failure: built.ok ? undefined : built.reason, actor,
-    meta: extra.returnLines ? { return_lines: extra.returnLines } : built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow,
+    meta: extra.returnLines ? { return_lines: extra.returnLines, ...(extra.recredits?.length ? { recredits: extra.recredits } : {}) } : built.ok && built.core ? { core: built.core } : null, dependsOn: extra.dependsOn, notBefore: extra.notBefore, preLedger: extra.preLedger, booksStartAt: extra.booksStartAt, movement: extra.movement, hold: extra.hold, heldRow: extra.heldRow, capped: extra.capped,
   }, env), `emit ${type}`)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
@@ -326,14 +326,18 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
     } else if (done.latest) return { status: "exists", row: done.latest } as EnqueueResult
     // Every earlier credit note of the order, earlier parts of this return included, counts as the ERP rounds it.
     // Over the posted invoice (even by rounding): kept as a held row a person can see and release, never dropped and never sent on its own.
-    // The one exception records nothing: refunds or a cancellation correction are part of a credit that already fills the invoice.
+    // When refunds or a cancellation correction are part of a credit that already fills the invoice, the receipt is recorded without money.
     let over = false
     if (built.ok && !pre) {
       const { posted, credited, refunded, mine } = await returnCredit(c, g.tenantId, order.id, lines!, built.event.event_id)
       over = compareMoney(sumMoney([credited, mine]), posted) > 0
-      if (over && compareMoney(refunded, "0.000") > 0 && compareMoney(credited, posted) >= 0) return { status: "skipped", reason: HELD_CREDIT_EXCEEDS } as EnqueueResult
+      if (over && compareMoney(refunded, "0.000") > 0 && compareMoney(credited, posted) >= 0) {
+        const fresh = uncoveredLines(lines!, done.capped)
+        if (fresh.length) await enqueueBuilt(c, g, { ...built, event: { ...built.event, lines: fresh } }, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { returnLines: fresh, capped: HELD_CREDIT_EXCEEDS })
+        return { status: "skipped", reason: HELD_CREDIT_EXCEEDS } as EnqueueResult
+      }
     }
-    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines, ...(over ? { hold: HELD_CREDIT_EXCEEDS } : {}) })
+    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines, recredits: done.cappedIds, ...(over ? { hold: HELD_CREDIT_EXCEEDS } : {}) })
   })
 }
 

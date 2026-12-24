@@ -211,6 +211,30 @@ medusaIntegrationTestRunner({
         expect(await credited(returnId)).toBe(1)
       })
 
+      it("an invoice already fully credited still leaves a return record for every receipt, with no money, and credits it if that refund fails", async () => {
+        const { o, returnId } = await requested()
+        const refundId = await standaloneRefund(o.id, "22.000")
+        const records = async () => (await rows(returnId)).map((r) => [r.status, r.event_id])
+        const units = async () => (await pg().raw(`select meta->'return_lines' as lines from foulad_erp_outbox where source_id = ? and status = 'skipped' and last_error_reason = ? and deleted_at is null order by event_id`, [returnId, HELD])).rows.map((r: any) => r.lines.reduce((s: number, l: any) => s + Number(l.qty), 0))
+        await receive(returnId, o.item, 1)
+        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: HELD })
+        expect(await units()).toEqual([1])
+        await receive(returnId, o.item, 1)
+        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: HELD })
+        expect(await units()).toEqual([1, 1])
+        await Promise.all([emit(o, returnId), emit(o, returnId), sweep()])
+        await sweep()
+        expect(await records()).toEqual([["skipped", `ret_${returnId}:returned`], ["skipped", `ret_${returnId}:returned:2`]])
+        expect(await credited(returnId)).toBe(0)
+
+        await pg().raw(`update foulad_erp_outbox set status = 'failed_permanent' where event_id = ?`, [refundId])
+        await sweep()
+        await sweep()
+        expect((await emit(o, returnId)).status).toBe("exists")
+        expect(await credited(returnId)).toBe(2)
+        expect((await rows(returnId)).map((r) => r.status)).toEqual(["skipped", "skipped", "pending"])
+      })
+
       it("a later receipt over the invoice total (part is still creditable) is held, not lost; released only once it fits", async () => {
         const { o, returnId } = await requested()
         const refundId = await standaloneRefund(o.id, "5.000")

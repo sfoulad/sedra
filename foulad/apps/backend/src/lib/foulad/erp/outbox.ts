@@ -147,6 +147,8 @@ export type EnqueueInput = {
   meta?: Record<string, unknown> | null
   /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
   heldRow?: string
+  /** A return credit that refunds or a cancellation already put on the invoice: recorded as `skipped` with this reason and its units, so the receipt stays on record. */
+  capped?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -195,6 +197,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
+  if (input.capped) return skipCapped(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
@@ -243,6 +246,26 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
       meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true, ...returnLinesOf(input) },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** A receipt whose credit is already on the invoice: no money, never sent, not counted against the invoice (priorCredits ignores skipped rows). */
+async function skipCapped(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.capped },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.capped, depends_on: [],
+      meta: returnLinesOf(input),
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)

@@ -106,6 +106,7 @@ function queries(tenantId: string, since: Date, limit: number, booksStart: Date 
                and got.qty > coalesce((select sum((l->>'qty')::numeric) from foulad_erp_outbox x
                                          cross join lateral jsonb_array_elements(coalesce(x.payload->'lines', x.meta->'return_lines', '[]'::jsonb)) l
                                         where x.deleted_at is null and x.type = 'order.returned' and x.source_id = r.id
+                                          and not (x.status = 'skipped' and x.last_error_reason is not distinct from 'credit_exceeds_invoice')
                                           and not exists (select 1 from foulad_erp_outbox s where s.deleted_at is null and s.tenant_id = x.tenant_id and s.event_id = x.meta->>'superseded_by')), 0)
              order by got.at asc limit ?`,
       args: [tenantId, since, limit],
