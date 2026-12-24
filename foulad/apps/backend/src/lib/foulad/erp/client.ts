@@ -219,11 +219,29 @@ export const registrationHoldCodeOf = (reason: string) => reason.slice(ERP_REGIS
  * Codes the ERP answers with 422 for a tax-treatment or credit-note state that a retry cannot change (sedra-erp #122; contract:
  * docs/contracts/erp-gateway.md, Per-line tax treatment and Amount-aware cancellation). classifyResponse already reads every 422 as
  * permanent and keeps the code, so none of them is retried or held for a replay; this list names them for tests and for the audit
- * trail, and nothing branches on it.
+ * trail. (Branching on `credit_note_open` lives in ERP_RELATED_TRANSACTION_HOLD_CODES / classifyPermanentRefusal below.)
  */
 export const ERP_TAX_TREATMENT_PERMANENT_CODES = [
   "tax_treatment_mismatch", "line_tax_incomplete", "line_tax_class_conflict", "cancel_amount_incomplete", "cancel_amount_invalid", "credit_note_open", "refund_credit_note_required",
 ] as const
+
+/**
+ * ERP 422 codes that the ERP's PUBLISHED contract classes as "permanent, Core holds, resolvable by a related transaction under the SAME event id"
+ * (sedra-erp docs/core-contracts/erp-held-event-release.md, Classification table, and erp-tax-registration.md, amount-aware order.cancelled).
+ * ERP returns no machine-readable "resolvable by" field and names no blocking document: its body is `error`, `code`, free-text `detail` and
+ * `event_id`. So the hold is decided strictly on 422 + this code + the event type, never on `detail`, and the dependency (a payment.refunded of
+ * the same order) is derived by Core. Everything else stays what it was: dead-lettered at once (including `refund_credit_note_required`, whose
+ * resolution is a corrected payload, i.e. a NEW event, which the owner directive forbids reusing the old id for).
+ */
+export const ERP_RELATED_TRANSACTION_HOLD_CODES: Readonly<Record<string, { types: readonly string[]; hold_reason: string; resolved_by_type: string }>> = {
+  credit_note_open: { types: ["order.cancelled"], hold_reason: "erp_credit_note_open", resolved_by_type: "payment.refunded" },
+}
+export type PermanentRefusalClass = { kind: "hold_related_transaction"; code: string; hold_reason: string; resolved_by_type: string } | { kind: "dead_letter" }
+/** Pure: does this permanent refusal become a recoverable hold (status held, original event untouched) or the dead letter? */
+export function classifyPermanentRefusal(outcome: { status: number | null; code?: string }, eventType: string): PermanentRefusalClass {
+  const rule = outcome.status === 422 && outcome.code && Object.prototype.hasOwnProperty.call(ERP_RELATED_TRANSACTION_HOLD_CODES, outcome.code) ? ERP_RELATED_TRANSACTION_HOLD_CODES[outcome.code] : null
+  return rule && rule.types.includes(eventType) ? { kind: "hold_related_transaction", code: outcome.code as string, hold_reason: rule.hold_reason, resolved_by_type: rule.resolved_by_type } : { kind: "dead_letter" }
+}
 
 /** The dead-letter reason of a permanent refusal: ERP's machine code is appended when it sent one. */
 export const permanentReason = (outcome: { reason: string; code?: string }) => (outcome.code ? `${outcome.reason}:${outcome.code}` : outcome.reason)

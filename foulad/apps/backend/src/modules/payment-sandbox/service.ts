@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import { isLocalDevelopment, isProductionRuntime } from "../../lib/foulad/runtime-env"
+import { isSedraWebhookCall } from "../../lib/foulad/payment-webhook-lock"
 import {
   AbstractPaymentProvider,
   BigNumber,
@@ -185,6 +186,8 @@ export default class FouladSandboxPaymentProvider extends AbstractPaymentProvide
   }
 
   async getWebhookActionAndData(payload: ProviderWebhookPayload["payload"]): Promise<WebhookActionResult> {
+    // Only Sedra's locked webhook subscriber gets an action (payment-webhook-lock.ts); Medusa's stock subscriber gets nothing.
+    if (!isSedraWebhookCall()) return { action: PaymentActions.NOT_SUPPORTED }
     const secret = this.options_.webhookSecret || (isLocalDevelopment() ? "dev-sandbox-webhook" : "")
     const sig = (payload.headers?.["x-foulad-sandbox-signature"] as string) || undefined
     if (!FouladSandboxPaymentProvider.verifySignature(secret, payload.rawData as any, sig)) {

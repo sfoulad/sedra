@@ -1,3 +1,7 @@
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, suspendIfOwnerless, withTenantOwnerLock } from "../tenant-owner-lock"
+import { assertCustomerTokenCurrent } from "../customer-auth"
+import { errorClass, stableError } from "../safe-error"
+import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
 import { userEmailProven } from "../app-auth"
 import { z } from "zod"
@@ -282,6 +286,11 @@ export type ProvisionInput = { application_id?: string; accept_terms: { version:
  * verification record (prefilled from the registry when a CR was given), and the setup checklist.
  */
 export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: string | undefined, b: ProvisionInput) {
+  // An unexpected error (a database error can carry personal data in its text) leaves as a stable retryable error, class only.
+  return provisionBusinessInner(c, actor, idempotencyKey, b).catch((e: any) => { throw stableError(e, "provisioning_failed", "Creating the business failed. Retry with the same Idempotency-Key.") })
+}
+
+async function provisionBusinessInner(c: C, actor: Actor, idempotencyKey: string | undefined, b: ProvisionInput) {
   if (!idempotencyKey || !/^[A-Za-z0-9_\-:.]{8,128}$/.test(idempotencyKey)) throw new FouladError("idempotency_key_required", "Send an Idempotency-Key header (8-128 characters)")
   if (actor.type !== "user") throw new FouladError("forbidden", "Businesses are created by a person in the Sedra app", { reason: "human_only" })
   if (b.accept_terms?.accepted !== true || b.accept_terms.version !== TERMS_VERSION) throw new FouladError("invalid_input", "Accept the current Sedra merchant terms", { reason: "terms_not_accepted", terms_version: TERMS_VERSION })
@@ -299,6 +308,8 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
 
   const el = await eligibility(c, actor, { retryOf: app.id })
   if (!el.eligible) throw new FouladError("forbidden", "You cannot create a business yet", { reason: el.reasons[0], reasons: el.reasons, eligibility: el })
+  // Refused BEFORE anything is created: a business must never be left without an owner because the account was deleted meanwhile.
+  await assertAccountActive(c, actor.id)
   const policy = await getPolicy(c)
   const d: DraftDataT = app.data ?? {}
   const missing = [!d.business?.name && "business.name", !d.business?.country && "business.country", !d.business?.activities?.length && "business.activities", !d.personal?.first_name && "personal.first_name"].filter(Boolean)
@@ -313,6 +324,7 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     if (app.status === "provisioned") return { status: "provisioned", replayed: true, ...(await result(c, app)) }
     return { status: "provisioning", replayed: false, application: applicationView(app) }
   }
+  let createdTenantId: string | null = null
   try {
     ;[app] = await s.listOnboardingApplications({ id: app.id }, { take: 1 })
     const tenants = c.resolve(TENANT_MODULE)
@@ -330,10 +342,15 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
     }
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
-    const r = await provisionTenant(c, { handle, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
+    // A business left incomplete by an earlier failed attempt of THIS application (no seat) is discarded and built again: the retry converges.
+    const r = await provisionCompleting(c, () => provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true, onboarding: { application_id: app.id } }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null }), (st) => st.onboarding?.application_id === app.id)
     const tenant = r.tenant
     const owner = settingsOf(tenant).onboarding?.application_id
+    // Only a business stamped with THIS application is ever suspended or activated by this call (never another applicant's).
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
+    createdTenantId = tenant.id
+    // A business whose infrastructure was not completed (a failure inside provisionTenant) is never seated or activated: an operator decides.
+    if (settingsOf(tenant)[PENDING_OWNER] && !settingsOf(tenant).infra_complete) throw new FouladError("conflict", "The business setup is incomplete", { reason: "business_setup_incomplete" })
     const fp = await freePlan(c, policy, qaIdentity)
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
     let invitation = await invitationFor(c, actor.id)
@@ -354,7 +371,9 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     await tenants.updateTenants({ id: tenant.id, settings })
     // 3. Owner membership.
     const [m] = await tenants.listTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id }, { take: 1 })
-    if (!m) await tenants.createTenantMembers({ tenant_id: tenant.id, actor_type: "user", actor_id: actor.id, role: "owner" })
+    if (!m) await createUserSeat(c, { tenant_id: tenant.id, actor_id: actor.id, role: "owner" })
+    // The business was born suspended: it becomes active only now that its owner seat exists.
+    await activateOwnedTenant(c, tenant.id)
     // 4. Modules: the chosen activities plus every available module the plan includes (owner decision 2026-12-05:
     // a new business gets everything its package includes). Marketplace operation is a different kind of business and
     // is enabled only when chosen as an activity.
@@ -402,7 +421,10 @@ export async function provisionBusiness(c: C, actor: Actor, idempotencyKey: stri
     await notifyUsers(c, [actor.id], { title: "Your business is ready", body: `${d.business!.name} was created. Continue with the setup checklist.`, data: { type: "onboarding", tenant_id: tenant.id, deep_link: `sedra://business/${tenant.id}/setup`, route: "business.setup" } }).catch(() => undefined)
     return { status: "provisioned", replayed: false, ...(await result(c, done)) }
   } catch (e: any) {
-    await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", message: String(e?.message ?? e).slice(0, 300), retryable: true } })
+    // Any error between the business and its owner seat: the business is born suspended and stays so (suspended again here when it
+    // was created active before this change); a failed rollback is logged and audited by suspendIfOwnerless.
+    if (createdTenantId) await suspendIfOwnerless(c, createdTenantId, e?.details?.reason === "account_deleted" ? "owner_account_deleted_during_provisioning" : "provisioning_failed_before_owner_seat")
+    await s.updateOnboardingApplications({ id: app.id, status: "failed", error: { code: e?.details?.reason ?? e?.code ?? "provisioning_failed", cause: errorClass(e), retryable: true } })
     throw e instanceof FouladError ? e : new FouladError("internal", "Creating the business failed. Retry with the same Idempotency-Key.", { reason: "provisioning_failed", retryable: true })
   }
 }
@@ -428,17 +450,41 @@ export async function linkCustomerAccount(c: C, userId: string, customerToken: s
   try { claims = jwt.verify(customerToken, http.jwtSecret, http.jwtOptions?.algorithms ? { algorithms: http.jwtOptions.algorithms } : undefined) }
   catch { throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" }) }
   if (claims.actor_type !== "customer" || !claims.actor_id) throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+  // A signed-out (revoked) shopping session cannot make a link, although its signature is still valid.
+  try { await assertCustomerTokenCurrent(c, claims.actor_id, `Bearer ${customerToken}`) }
+  catch (e) {
+    if (!(e instanceof FouladError)) throw e
+    throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+  }
   const users = c.resolve(Modules.USER)
   const customers = c.resolve(Modules.CUSTOMER)
-  const [u] = await users.listUsers({ id: userId }, { take: 1 })
   const cu = await customers.retrieveCustomer(claims.actor_id).catch(() => null)
   if (!cu) throw new FouladError("not_found", "Shopping account not found", { reason: "invalid_customer_token" })
-  const linkedUser = cu.metadata?.sedra_merchant_user_id
-  if (linkedUser && linkedUser !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
-  const linkedCustomer = u?.metadata?.sedra_customer_id
-  if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
-  await users.updateUsers({ id: userId, metadata: { ...(u?.metadata ?? {}), sedra_customer_id: cu.id } })
-  await customers.updateCustomers(cu.id, { metadata: { ...(cu.metadata ?? {}), sedra_merchant_user_id: userId } })
+  // Under the person's account lock (the one the deletion marker takes): a link and a deletion never interleave, a marked account is refused,
+  // and the metadata is written by atomic jsonb merges, so a read taken before the marker can never write the old metadata back over it.
+  await withTenantOwnerLock(c, [], async () => {
+    await assertAccountActive(c, userId)
+    const [u] = await users.listUsers({ id: userId }, { take: 1 })
+    const [fresh] = await customers.listCustomers({ id: cu.id }, { take: 1 })
+    const linkedUser = fresh?.metadata?.sedra_merchant_user_id
+    if (linkedUser && linkedUser !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
+    const linkedCustomer = u?.metadata?.sedra_customer_id
+    if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
+    const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    // Both directions in ONE transaction, each by a conditional row update: never a one-sided link, never a link to a shopping account whose
+    // erasure has started, and two merchant accounts (two different account locks) can never both take the same shopping account.
+    await pg.transaction(async (trx: any) => {
+      const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_customer_id', ?::text), updated_at = now() where id = ? and deleted_at is null and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at') returning id`, [cu.id, userId])
+      if (!upd.rows.length) throw new FouladError("unauthenticated", "This account has been deleted", { reason: "account_deleted" })
+      const linked = await trx.raw(`update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_merchant_user_id', ?::text), updated_at = now()
+          where id = ? and deleted_at is null and not jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erased_at', 'sedra_erase_claimed_at'])
+            and coalesce(metadata->>'sedra_merchant_user_id', '') in ('', ?) returning id`, [userId, cu.id, userId])
+      if (linked.rows.length) return
+      const [row] = (await trx.raw(`select coalesce(metadata->>'sedra_merchant_user_id', '') as other from customer where id = ? and deleted_at is null and not jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_erased_at', 'sedra_erase_claimed_at'])`, [cu.id])).rows
+      if (row && row.other && row.other !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
+      throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
+    })
+  }, { userIds: [userId] })
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: userId, tenant_id: null, capability: "account.customer.link", action_class: "sensitive", status: "success", channel: "app", input_redacted: { customer_id: cu.id }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
   return customerLinkOf(c, userId)
 }

@@ -6,6 +6,7 @@ import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { roleIn } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import { isOnlyOwnerOfKind, withTenantOwnerLock } from "../tenant-owner-lock"
 import { MARKETPLACE_MODULE } from "../../../modules/marketplace"
 import { APP_ACCESS_MODULE } from "../../../modules/app-access"
 import { generateInviteCode } from "../invites"
@@ -316,10 +317,15 @@ defineCapability({
   input: z.object({ member_id: z.string() }).strict(),
   handler: async (ctx, input) => {
     const svc = ctx.container.resolve(TENANT_MODULE)
-    const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
-    if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
-    if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot remove yourself")
-    await svc.deleteTenantMembers(m.id)
+    // The last-owner check and the removal run under the per-business owner lock (tenant-owner-lock.ts): the member is read inside it.
+    const m = await withTenantOwnerLock(ctx.container, [ctx.tenantId!], async () => {
+      const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
+      if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
+      if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot remove yourself")
+      if (await isOnlyOwnerOfKind(svc, m, ctx.container)) throw new FouladError("conflict", "The last owner cannot be removed. Make someone else an owner first.", { reason: "last_owner" })
+      await svc.deleteTenantMembers(m.id)
+      return m
+    })
     // AI connections this person authorized for the business stop with their access.
     const { revokeConnectionsAuthorizedBy } = require("../ai-connections")
     const ai = await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "member_removed", ctx.actor)
@@ -340,16 +346,19 @@ defineCapability({
   input: z.object({ member_id: z.string(), role: z.enum(["viewer", "operator", "manager", "owner"]) }).strict(),
   handler: async (ctx, input) => {
     const svc = ctx.container.resolve(TENANT_MODULE)
-    const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
-    if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
-    if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot change your own role")
-    if (m.role === input.role) return { member_id: m.id, role: m.role, changed: false }
-    if (m.role === "owner") {
-      const owners = (await svc.listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", role: "owner" }, { take: 500 })).filter((x: any) => (x.vendor_id ?? null) === (m.vendor_id ?? null))
-      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
-    }
-    const previousRole = m.role
-    await svc.updateTenantMembers({ id: m.id, role: input.role })
+    // The last-owner check and the role change run under the per-business owner lock (tenant-owner-lock.ts): the member is read inside it.
+    const done = await withTenantOwnerLock(ctx.container, [ctx.tenantId!], async () => {
+      const [m] = await svc.listTenantMembers({ id: input.member_id, tenant_id: ctx.tenantId!, actor_type: "user" }, { take: 1 })
+      if (!m || (ctx.vendorId && m.vendor_id !== ctx.vendorId)) throw new FouladError("not_found", "Member not found")
+      if (m.actor_id === ctx.actor.id) throw new FouladError("conflict", "You cannot change your own role")
+      if (m.role === input.role) return { unchanged: m }
+      if (await isOnlyOwnerOfKind(svc, m, ctx.container)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      const previousRole = m.role
+      await svc.updateTenantMembers({ id: m.id, role: input.role })
+      return { m, previousRole }
+    })
+    if ("unchanged" in done) return { member_id: done.unchanged.id, role: done.unchanged.role, changed: false }
+    const { m, previousRole } = done
     // Only owners may connect AI assistants: a former owner's connections for this business stop.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("../ai-connections")
     const ai = losesAuthorizerRight(previousRole, { role: input.role }) ? await revokeConnectionsAuthorizedBy(ctx.container, ctx.tenantId!, m.actor_id, "owner_role_removed", ctx.actor) : { revoked: [], detached: [] }

@@ -16,7 +16,8 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const rows = await (req.scope as any).resolve(APP_ACCESS_MODULE).listVendorApplications({ applicant_user_id: ctx!.actor.id }, { take: 20, order: { created_at: "DESC" } })
   const split = await pendingApplicationsSplit(req.scope)
   const includeTest = ctx!.actor.platformAdmin === true && includeTestParam((req.query as any)?.include_test)
-  return { applications: rows, pending_in_queue: split.production.pending + (includeTest ? split.qa.pending : 0) }
+  // `result` is projected: the internal claim and notice markers are never shown to the applicant.
+  return { applications: rows.map((r: any) => (r?.result && typeof r.result === "object" ? { ...r, result: (({ approval_claim, notices_pending, notices_taken_at, ...rest }: any) => rest)(r.result) } : r)), pending_in_queue: split.production.pending + (includeTest ? split.qa.pending : 0) }
 })
 
 const Body = z.object({

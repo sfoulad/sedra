@@ -55,6 +55,7 @@ export const PROTECTED_TRANSACTION_TABLES = ["order", "order_address", "order_li
  */
 export const LIFECYCLE_STATEMENTS = {
   noticeCandidates: { writes: null, sql: `select id, email, metadata from customer where has_account = true and deleted_at is null and (metadata->>'sedra_erased_at') is null
+        and (metadata->>'sedra_erase_claimed_at') is null
         and coalesce(metadata->>'${HOLD_KEY}', 'false') <> 'true' and (metadata->>'${CLOSURE_NOTICE_KEY}') is null
         and coalesce((metadata->>'${LAST_SIGN_IN_KEY}')::timestamptz, created_at) < ? order by created_at limit ${BATCH}` },
   closureDue: { writes: null, sql: `select id from customer where has_account = true and deleted_at is null and (metadata->>'sedra_erased_at') is null
@@ -131,7 +132,10 @@ export async function runCustomerLifecycle(c: C, opts: { now?: Date; env?: Recor
     // Owner decision (option a): an account with NO verified email (phone only) is NEVER closed by this job, whatever else the markers say.
     // It keeps the right to ask for deletion itself (the existing deletion path, which needs a strong sign-in). The 12 month purge of its
     // sign-in security records and the keeping of transaction records still apply to it (step 3 below, and the allowlist).
-    if (!(await verifiedEmailOf(c, { id: r.id }))) { out.exempt_no_verified_email++; continue }
+    // An erasure that was already started (the pseudonym is written, a step failed) is finished whatever is left of the sign-in methods: only a closure
+    // that has not started can be exempt.
+    const started = !!(await customers.listCustomers({ id: r.id }, { take: 1 }))[0]?.metadata?.sedra_erase_claimed_at
+    if (!started && !(await verifiedEmailOf(c, { id: r.id }))) { out.exempt_no_verified_email++; continue }
     // Re-read at closure time: a sign-in since the query (activity markers are written best effort) cancels the closure.
     const [now_] = await customers.listCustomers({ id: r.id }, { take: 1 })
     const last = Date.parse(now_?.metadata?.[LAST_SIGN_IN_KEY] ?? "") || (now_?.created_at ? Date.parse(now_.created_at) : 0)

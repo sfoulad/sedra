@@ -28,7 +28,7 @@ export type AppCtx = { actor: Actor; sessionId: string }
 
 /** Wraps an app endpoint: per-IP rate limit, optional session auth, Zod body validation, uniform errors. */
 export function appRoute<T extends z.ZodTypeAny>(
-  opts: { auth?: boolean; body?: T; superAdmin?: boolean; limit?: number },
+  opts: { auth?: boolean; body?: T; superAdmin?: boolean; limit?: number; allowDeleted?: boolean },
   fn: (req: MedusaRequest, body: z.infer<T>, ctx: AppCtx | null, res: MedusaResponse) => Promise<any>
 ) {
   return async (req: MedusaRequest, res: MedusaResponse) => {
@@ -44,7 +44,7 @@ export function appRoute<T extends z.ZodTypeAny>(
         // ADR 0015: the Sedra app API, including every /sedra/app/admin/* route, is for people. API client and AI
         // connection credentials (what MCP carries) are refused outright, before any session lookup.
         if (looksLikeApiCredential(req.headers.authorization)) throw new FouladError("forbidden", "API and AI connection credentials cannot use the Sedra app API", { reason: "api_credential_not_allowed" })
-        ctx = await appActor(req.scope, req.headers.authorization)
+        ctx = await appActor(req.scope, req.headers.authorization, { allowDeleted: opts.allowDeleted === true })
         // Merchant routes run in the merchant context for everyone; only platform administration routes (superAdmin)
         // get platform powers, and every such request is audited (docs/security-standards.md "Tenant authorization").
         ctx = { ...ctx, actor: withRequestContext(ctx.actor, req.headers as any, req.query as any, { platform: opts.superAdmin === true }) }

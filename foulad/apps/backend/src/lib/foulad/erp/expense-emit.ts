@@ -6,7 +6,8 @@ import { booksStartFor, ensureErpBusiness, erpBusinessOf } from "./business"
 import {
   ERP_LEDGER_CURRENCY, erpContractViolation, expenseDeletedEventId, expenseRecordedEventId, expenseReRecordedEventId, expenseReversedEventId, localDate,
 } from "./events"
-import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled, filedPeriodOf, type EnqueueResult, type ErpActor } from "./outbox"
+import { actorFrom, enqueueErpEvent, erpEligible, erpSyncEnabled, filedPeriodOf, type ErpActor } from "./outbox"
+import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 
 /**
  * Core to ERP emitter for merchant expenses (finance.expenses.*): `expense.recorded` for a create, and for an edit or a delete
@@ -150,10 +151,10 @@ const fingerprint = (e: any) => JSON.stringify(Object.keys(e ?? {}).filter((k) =
 const sameAsLedger = (row: any, live: Live) => { const b = buildExpenseRecordedEvent(row, "x"); return b.ok && fingerprint(b.event) === fingerprint(live.payload) }
 
 async function enqueue(c: any, tenantId: string, built: Built, type: "expense.recorded" | "expense.reversed", eventId: string, expenseId: string, actor: ErpActor, env: NodeJS.ProcessEnv, extra: { dependsOn?: string[]; preLedger?: boolean } = {}): Promise<EnqueueResult> {
-  const r = await enqueueErpEvent(c, {
+  const r = settleDeterministic(c, await enqueueErpEvent(c, {
     tenantId, type, eventId, sourceId: expenseId, event: built.ok ? built.event : null, failure: built.ok ? undefined : built.reason, actor,
     dependsOn: extra.dependsOn, preLedger: extra.preLedger,
-  }, env)
+  }, env), `expense ${type}`)
   if (r.status === "created") log(c).info(`[erp] outbox ${r.row.event_id} ${r.row.status}`)
   return r
 }
