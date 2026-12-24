@@ -3,13 +3,13 @@ import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDet
 import { TenantScope } from "../scope"
 import { vatRegistrationOf } from "../vat"
 import {
-  DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
+  DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, depositProviderEnabled, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
-import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
+import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
-import { addMoney } from "../finance/money"
+import { addMoney, compareMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
@@ -95,7 +95,7 @@ const ORDER_CUSTOMER_FIELDS = ["id", "sales_channel_id", "created_at", "customer
 async function enqueueAdvance(c: any, g: Gate, payment: any, order: any, cap: { id: string; amount: unknown; created_at?: unknown }, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
   const name = [order.customer?.first_name, order.customer?.last_name].filter(Boolean).join(" ") || null
   const single = cap.amount === null ? payment : { ...payment, captures: [{ amount: cap.amount, created_at: cap.created_at }], captured_at: cap.created_at ?? payment.captured_at }
-  const built = buildDepositEvent(single, { customer_id: order.customer_id ?? null, customer_name: name }, { timeZone: g.tenant.timezone })
+  const built = buildDepositEvent(single, { customer_id: order.customer_id ?? null, customer_name: name }, { timeZone: g.tenant.timezone, withProvider: depositProviderEnabled(env) })
   const eventId = advanceEventId(payment.id, cap.id)
   const ev = built.ok ? { ...built, event: { ...built.event, event_id: eventId } } : built
   return enqueueBuilt(c, g, ev as any, "deposit.received", payment.id, actor, env, { fallbackEventId: eventId })
@@ -193,7 +193,7 @@ export async function emitPaymentCaptured(c: any, paymentId: string, correlation
 }
 
 async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: NodeJS.ProcessEnv): Promise<EnqueueResult> {
-  const { rows } = await pg(c).raw(`select tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
+  const { rows } = await pg(c).raw(`select id, tenant_id, customer_id, guest from foulad_booking where payment_collection_id = ? and deleted_at is null limit 1`, [payment.payment_collection_id])
   const b = rows[0]
   if (!b) return { status: "skipped", reason: "no_order" }
   const gate = await erpEligible(c, b.tenant_id, env)
@@ -209,7 +209,7 @@ async function emitBookingDeposit(c: any, payment: any, actor: ErpActor, env: No
     const { data: [cu] } = await query.graph({ entity: "customer", fields: ["first_name", "last_name"], filters: { id: b.customer_id } })
     name = [cu?.first_name, cu?.last_name].filter(Boolean).join(" ") || null
   }
-  const built = buildDepositEvent(payment, { customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone })
+  const built = buildDepositEvent(payment, { id: b.id, customer_id: b.customer_id, customer_name: name }, { timeZone: gate.tenant.timezone, withProvider: depositProviderEnabled(env) })
   return enqueueBuilt(c, { tenantId: b.tenant_id, tenant: gate.tenant }, built, "deposit.received", payment.id, actor, env, { preLedger: pre })
 }
 
@@ -244,15 +244,22 @@ async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise
 }
 
 /**
- * Everything the order's invoice was already credited by refunds that carry invoice_ref, across ALL payments of the order and every
- * stored row (pending, held, sent or applied; never a dead letter or a skipped row), except the event being built. This is the
- * cumulative cap's input: a refund cannot be split against an invoice that earlier refunds already used up.
+ * Every refund of the order that is bound for the ledger, across ALL its payments and every stored row (pending, held, sent or applied;
+ * never a dead letter or a skipped row), except the event being built: refunds that carry invoice_ref (they issue their own credit) AND
+ * plain refunds (they pay a return's or cancellation's credit note). This is the cumulative cap's input. Plain refunds must count: once any
+ * credit note exists a refund is classified plain, and it would otherwise pass the invoice total unchecked.
  */
 export async function priorCreditedRefunds(c: any, tenantId: string, orderId: string, excludeEventId: string): Promise<string> {
   const { rows } = await pg(c).raw(
     `select payload->>'amount' as amount from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'payment.refunded' and payload->>'order_id' = ?
-        and jsonb_exists(payload, 'invoice_ref') and status not in ('failed_permanent', 'skipped') and event_id <> ?`, [tenantId, orderId, excludeEventId])
+        and status not in ('failed_permanent', 'skipped') and event_id <> ?`, [tenantId, orderId, excludeEventId])
   return rows.reduce((sum: string, r: any) => addMoney(sum, r.amount ?? 0), "0.000")
+}
+
+/** The total of the invoice as posted (Core's figure on the order.invoiced row); the order's own lines while no invoice row carries one. */
+async function invoicedTotalOf(c: any, tenantId: string, order: any): Promise<string> {
+  const { rows } = await pg(c).raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? and status <> 'skipped' limit 1`, [tenantId, invoicedEventId(order.id)])
+  return rows[0]?.total ? addMoney("0.000", rows[0].total) : invoiceBasisTotal(order, DELIVERY_SKU)
 }
 
 /**
@@ -358,10 +365,17 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
       const taxOrder = ext || isStandalone ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]) : null
       // The cap is cumulative over the whole order (every payment, every stored refund row), never just this payment's refunds.
       const priorBefore = taxOrder ? await priorCreditedRefunds(c, g.tenantId, orderId, refundedEventId(r.id)) : undefined
-      const built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
+      let built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
         timeZone: g.tenant.timezone,
         ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info!, priorRefunded: priorBefore } } : isStandalone && taxOrder ? { standalone: { order: taxOrder, priorRefunded: priorBefore } } : {}),
       })
+      // A plain refund is held to the same invoice-level cap: all ledger-bound refunds of the order never pass its invoice. Beyond it
+      // (money returned from a double or over-capture, for example) nothing is sent: a dead letter a person decides on.
+      if (built.ok && !ext && !isStandalone && !pre) {
+        const invoiced = await invoicedTotalOf(c, g.tenantId, await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]))
+        const total = addMoney(await priorCreditedRefunds(c, g.tenantId, orderId, refundedEventId(r.id)), built.event.amount)
+        if (compareMoney(total, invoiced) > 0) built = { ok: false, reason: "invalid_amount" }
+      }
       // invoice_ref must name the invoice that was actually posted. An order amended after invoicing no longer matches it: its tax_lines
       // would not reverse that invoice, so the refund is held (a person decides), never sent. Standalone refunds also hold when this
       // cannot be verified; refunds recorded outside Sedra keep their behaviour unless the mismatch is proven.

@@ -5,6 +5,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
+import { isDeadlock, refundInProgress } from "../refund-lock"
 import { holdForCreditNote } from "./credit-note-hold"
 import { ERP_NOT_READY, classifyPermanentRefusal, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
@@ -847,7 +848,7 @@ async function requeueDeadLetters(c: any, tenantId: string, rows: any[], by: Ret
         if (moved.length) out.push(row)
       }
       return out
-    }))
+    })).catch((e: any) => { throw isDeadlock(e) ? refundInProgress() : e })
   for (const row of done) await auditRetry(c, tenantId, by, row)
   const ids = new Set(done.map((r) => r.event_id))
   return rows.map((r) => r.event_id).filter((id) => ids.has(id))
