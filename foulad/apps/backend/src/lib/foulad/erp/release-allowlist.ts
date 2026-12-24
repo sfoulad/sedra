@@ -21,9 +21,10 @@ export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
 /**
  * Hold reasons that are never releasable by this module, whatever the env says. Pinned by a unit test.
  * erp_booking_unconfirmed is here on purpose: booking rows stay held until booking readiness has its own independent default-OFF gate
- * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it.
+ * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it. erp_booking_unmapped (a booking fact with no
+ * accepted ERP mapping, a payload-free stub) is never releasable either.
  */
-export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "wire_unconfirmed", "erp_no_event_for_movement", "invoice_amended", "invoice_unverified"] as const
+export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "invoice_amended", "invoice_unverified"] as const
 
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 

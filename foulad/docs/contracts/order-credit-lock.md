@@ -220,12 +220,23 @@ The stock subscriber `payment-webhook-handler` stays registered but gets no acti
 fails the guard in the unit spec until the locked path follows it.
 
 Retry: the HTTP answer is always 200 (the stock route acknowledges before processing), so a provider never redelivers because of a lock wait.
-The retry is the event bus: a wait over 4 s throws the retryable `refund_in_progress` out of the subscriber (nothing was changed) and the
-event is re-run (`attempts` 3 with the Redis event bus; the local in-memory bus used without Redis does not retry). Replays are idempotent
-(Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not capture a payment twice).
-If all attempts lose to a holder, the event fails in the queue and is logged; the gateways re-read the provider on the shopper's return and
-on every authorize/capture, so the payment still completes from the provider's own status. Provider calls (the status re-read) happen in the
-provider's validation, BEFORE the lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
+The stock route enqueues the event with `attempts` 3 and no backoff, which is not a retry policy for a holder that lasts longer than seconds, so
+Sedra does not rely on it. A wait over 4 s is the retryable `refund_in_progress`; the subscriber does NOT throw it. Nothing was changed, and it
+RE-EMITS the same `payment.webhook_received` event (same provider payload, raw body, headers and signature; one envelope field
+`sedra_lock_retry: { attempt }` beside them, removed before the payment service sees the data) through the event bus with an increasing delay:
+15 s, 1 min, 5 min, 15 min, 1 h, at most 5 re-emits (code: `lib/foulad/payment-webhook-retry.ts`). The provider validates the signature again
+on every run. Replays are idempotent (Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not
+capture a payment twice), so a re-emit that meets a provider redelivery is harmless. The Redis event bus keeps the delayed job in Redis. The
+in-memory event bus (used without Redis) never retries a failed subscriber by itself but does honour `delay`, so the same re-emit works there;
+its timer is lost if the process restarts before it fires (no Redis, no durability). A failure that is not a lock loss is still rethrown and
+retried by the bus as before.
+If the last re-emit loses to a holder too (about 1 h 21 min after the first delivery), nothing more is scheduled and the webhook is NOT applied:
+the subscriber logs a structured error (`[payment-webhook] LOCK_LOST_FINAL {session_id, order_id, payment_id, provider, reemits, reason}`; ids only,
+never the payload, headers or credentials) and writes an audit row (`payments.webhook.lock_lost`, status `failed`, actor `system:payment-webhook`, the
+business of the order), which `operations.failed` lists, so a person reconciles the payment. The payment also completes later from the provider's
+own status: the gateways re-read the provider on the shopper's return and on every authorize/capture, and a later webhook delivery is applied
+normally. There is no scheduled sweep of failed jobs. Provider calls (the status re-read) happen in the provider's validation, BEFORE the
+lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
 
 Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
 
@@ -243,15 +254,24 @@ Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invo
 - Open finding, not changed here: an offline refund names its payment before the lock; a request whose payment no longer fits is refused
   `exceeds_refundable` even if another offline payment of the order still has room.
 
-## For PRs 389 and 394 (adopt once merged)
+## One canonical lock (unified with PRs 389 and 394)
 
-Wrap with `withOrderCreditLock(c, tenantId, orderId, fn)` (inside the lock, re-read the cap; do the write before returning):
+Owner directive 2026-12-23: `withOrderCreditLock` (key `sedra:order-credit:<tenant>:<order>`) is the ONLY order credit lock. PR 394 had
+introduced its own helpers in `erp/credit-state.ts` (`orderCreditLockKey` = `<tenant>:credit:<order>`, `lockOrdersInTrx`,
+`withOrderCreditLock`, `isCreditBearing`): a different key, which excluded nothing of the paths above and could deadlock against them. PMO
+removed them in #394 (`credit-state.ts` keeps only the read `priorCredits`) and adopted the canonical lock in #389 and #394. Every path above,
+the amount-aware cancellation of #389 (`cancelCorrectionOf` and the cancellation enqueue) and #394's release revalidation
+(`revalidateForRelease`, `priorCredits`) run inside the one lock.
 
-- 389 (amount-aware cancellation, `cancel-correction.ts`): `cancelCorrectionOf` and the `enqueueBuilt` of `emitOrderCancelled` must sit in
-  the same locked block as `creditHeld` (the lock is already around the whole check-and-enqueue of `emitOrderCancelled` on this branch; keep
-  that block intact when rebasing). Any new writer of a held amount-aware cancellation row (`meta.held_event`) is a credit write.
-- 394 (release revalidation, `release-revalidate.ts`, `credit-state.ts`): `revalidateForRelease` runs inside the release transaction;
-  keep it inside `withOrderCreditLock(trx, ...)` in `releaseHeldEvents` (the order locks must be taken before the row `FOR UPDATE`), and run
-  its reads on that transaction. Any other caller of `priorCredits` that decides and then writes needs the lock around both.
-- Any new emitter or capability that credits an order (a standalone credit note, a return receipt writer, a chargeback credit) calls the
-  helper with the order's owning tenant id and puts its payment key in `extraKeys`.
+Acquisition order, everywhere: 1. the order credit lock(s) (order keys sorted, then extra keys), 2. outbox row locks (`FOR UPDATE`) and writes.
+`releaseHeldEvents` takes the order keys of every bound row's order on its transaction before its row locks, then plans again and revalidates on
+that transaction. No path takes outbox row locks first; the outbox claim (`FOR UPDATE SKIP LOCKED`) takes no order lock after it.
+
+Enforced by `integration-tests/http/credit-lock-cross-path.spec.ts` (real PostgreSQL): one barrier test per path (the test holds the lock with the
+literal key; the path must wait and then complete; the release must hold no row lock while it waits), a scope test (another order, or the same
+order id under another tenant, is never delayed) and a race loop of every path at once on one order (stored non-failed credits never exceed the
+invoice, no payment is refunded beyond its capture, the held event keeps its id and payload bytes, everything finishes within a bound). Each
+barrier fails if its call site is swapped for a pass-through.
+
+New credit paths: call `withOrderCreditLock(c, tenantId, orderId, fn, { extraKeys })` with the order's owning tenant, re-read the cap inside, write
+before returning. Never add a second key or take outbox row locks before the order lock.
