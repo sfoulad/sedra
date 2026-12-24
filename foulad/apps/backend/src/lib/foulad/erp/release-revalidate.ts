@@ -5,6 +5,7 @@ import { creditWithinInvoice, returnedValue, type CreditLine } from "./external-
 import { remainingCancelCorrection } from "./cancel-correction"
 import { priorCredits } from "./credit-state"
 import { filedPeriodOf } from "./outbox"
+import { returnCredit } from "./return-cap"
 
 /**
  * Release-time revalidation of a held financial event. The release planner of #400 (planRelease) calls it for every row
@@ -31,7 +32,7 @@ import { filedPeriodOf } from "./outbox"
  */
 export type RevalidateReason = "closed_period" | "invoice_missing" | "order_not_found" | "credit_exceeds_outstanding" | "amount_changed"
 export type RevalidateVerdict = { ok: boolean; reason?: RevalidateReason; detail: string; stored?: string; outstanding?: string; period?: { period_start: string; period_end: string; date: string } }
-export type RevalidateOptions = { /** The handler's transaction: every database read of the revalidation goes through it. */ trx?: any; ignore?: string[]; /** The stored row being judged: held credits created after it are not its prior credits (see priorCredits). */ after?: { created_at: Date | string; id: string } }
+export type RevalidateOptions = { /** The handler's transaction: every database read of the revalidation goes through it. */ trx?: any; ignore?: string[]; /** The stored row being judged: held credits created after it are not its prior credits (see priorCredits). */ after?: { created_at: Date | string; id: string }; /** A return held as over the invoice (return-cap.ts): judged on the same basis that held it. */ postedBasis?: boolean }
 
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const CREDIT_TYPES = ["order.cancelled", "order.returned", "payment.refunded"]
@@ -54,6 +55,12 @@ export async function revalidateForRelease(c: any, tenantId: string, event: any,
   const { data: [order] } = await query.graph({ entity: "order", fields: [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA], filters: { id: event.order_id } })
   // Tenant: the invoice row above is looked up by (tenant, event id), so an order of another tenant has no invoice row here and was refused already.
   if (!order) return { ok: false, reason: "order_not_found", detail: "order_not_found" }
+
+  if (event.type === "order.returned" && opts.postedBasis) {
+    const { posted, credited, mine } = await returnCredit(c, tenantId, event.order_id, event.lines ?? [], [event.event_id, ...(opts.ignore ?? [])], opts.trx, opts.after)
+    const left = compareMoney(posted, credited) > 0 ? subMoney(posted, credited) : "0.000"
+    return compareMoney(mine, left) > 0 ? exceeds(mine, left) : ok("within_outstanding", { stored: mine, outstanding: left })
+  }
 
   const prior = await priorCredits(c, tenantId, event.order_id, [event.event_id, ...(opts.ignore ?? [])], opts.trx, opts.after)
   const standalone = prior.standalone

@@ -1,13 +1,14 @@
-import { ContainerRegistrationKeys, getLineItemTotals } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
+import { HELD_CREDIT_EXCEEDS, invoicedTotalOf, returnCredit } from "./return-cap"
 import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, type ReturnLine } from "./return-receipt"
 import { vatRegistrationOf } from "../vat"
 import {
   DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
-import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, returnNoteValue, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
+import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney, compareMoney, sumMoney, subMoney } from "../finance/money"
@@ -232,24 +233,9 @@ export async function priorCredits(c: any, tenantId: string, orderId: string, ex
 
 /** Exported for the integration spec: would this return (null: the rest of the invoice) credit the invoice beyond its total given every stored credit, a held amount cancellation included? */
 export async function creditHeld(c: any, tenantId: string, order: any, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string | string[]): Promise<boolean> {
-  const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, order.id, excludeEventId)
-  const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
-  const taxOrder = asInvoiced(await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, "items.unit_price", "items.is_tax_inclusive", "items.adjustments.*", "items.tax_lines.*", "shipping_methods.id"]))
-  // A return's own shipping method was never invoiced: it must not raise the ceiling.
-  const { rows: returnShipping } = await pg(c).raw(`select shipping_method_id as id from order_shipping where order_id = ? and return_id is not null and deleted_at is null`, [order.id])
-  taxOrder.shipping_methods = (taxOrder.shipping_methods ?? []).filter((m: any) => !returnShipping.some((r: any) => r.id === m.id))
-  // One rounding basis: the posted invoice total, against each credit note rounded the same way (returnNoteValue). No tolerance.
-  const posted = await invoicedTotalOf(c, tenantId, taxOrder)
-  const returned = sumMoney(earlierReturns.map((r) => returnNoteValue(taxOrder, r)))
-  const mine = thisReturn ? returnNoteValue(taxOrder, thisReturn) : compareMoney(posted, returned) > 0 ? subMoney(posted, returned) : "0.000"
-  return compareMoney(sumMoney([standaloneRefunded, returned, mine]), posted) > 0
+  const { posted, credited, mine } = await returnCredit(c, tenantId, order.id, thisReturn, excludeEventId)
+  return compareMoney(sumMoney([credited, mine]), posted) > 0
 }
-
-/**
- * Medusa reduces a line's totals by the units already received, so after a receipt the order no longer shows what was invoiced. The cap
- * judges returned units at the invoice's own line figures: the totals of each line for its full quantity.
- */
-const asInvoiced = (order: any) => ({ ...order, items: (order.items ?? []).map((i: any) => (i.unit_price === undefined ? i : { ...i, ...getLineItemTotals({ ...i, detail: undefined } as any, {}) })) })
 
 /** What a cancellation still has to credit given every earlier standalone refund and return (see cancel-correction.ts). */
 async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise<CancelCorrection> {
@@ -269,14 +255,6 @@ export async function priorCreditedRefunds(c: any, tenantId: string, orderId: st
     `select payload->>'amount' as amount from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'payment.refunded' and payload->>'order_id' = ?
         and status not in ('failed_permanent', 'skipped') and event_id <> ?`, [tenantId, orderId, excludeEventId])
   return rows.reduce((sum: string, r: any) => addMoney(sum, r.amount ?? 0), "0.000")
-}
-
-/** The total of the invoice as posted (Core's figure on the order.invoiced row); the order's own lines while no invoice row carries one. */
-async function invoicedTotalOf(c: any, tenantId: string, order: any): Promise<string> {
-  const { rows } = await pg(c).raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? and status <> 'skipped' limit 1`, [tenantId, invoicedEventId(order.id)])
-  if (rows[0]?.total) return addMoney("0.000", rows[0].total)
-  const built = buildInvoicedEvent(order, { vatRegistered: true })
-  return built.ok ? addMoney("0.000", built.core.expected_invoice_total) : invoiceBasisTotal(order, DELIVERY_SKU)
 }
 
 /**
@@ -347,8 +325,15 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
       built = { ...built, event: { ...built.event, event_id: nextReturnEventId(base, done.eventIds), lines } }
     } else if (done.latest) return { status: "exists", row: done.latest } as EnqueueResult
     // Every earlier credit note of the order, earlier parts of this return included, counts as the ERP rounds it.
-    if (built.ok && !pre && (await creditHeld(c, g.tenantId, order, lines!, built.event.event_id))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
-    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines })
+    // Over the posted invoice (even by rounding): kept as a held row a person can see and release, never dropped and never sent on its own.
+    // The one exception records nothing: refunds or a cancellation correction are part of a credit that already fills the invoice.
+    let over = false
+    if (built.ok && !pre) {
+      const { posted, credited, refunded, mine } = await returnCredit(c, g.tenantId, order.id, lines!, built.event.event_id)
+      over = compareMoney(sumMoney([credited, mine]), posted) > 0
+      if (over && compareMoney(refunded, "0.000") > 0 && compareMoney(credited, posted) >= 0) return { status: "skipped", reason: HELD_CREDIT_EXCEEDS } as EnqueueResult
+    }
+    return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines, ...(over ? { hold: HELD_CREDIT_EXCEEDS } : {}) })
   })
 }
 

@@ -5,6 +5,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitOrderInvoiced, emitOrderReturned } from "../../src/lib/foulad/erp/emit"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
+import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { setRootContainer } from "../../src/lib/foulad/root-container"
@@ -106,6 +107,34 @@ medusaIntegrationTestRunner({
       const credited = async (returnId: string) => (await rows(returnId)).flatMap((r) => r.payload.lines ?? []).reduce((s: number, l: any) => s + Number(l.qty), 0)
       const emit = (o: { id: string }, returnId: string) => emitOrderReturned(c(), o.id, returnId, null, ON)
       const sweep = () => sweepMissingFacts(c(), { env: ON, skipMaster: true })
+      const HELD = "credit_exceeds_invoice"
+      const RELEASE = { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: `${HELD}:order.returned` } as NodeJS.ProcessEnv
+      const held = async (returnId: string) =>
+        (await pg().raw(`select event_id, status, last_error_reason, payload from foulad_erp_outbox where deleted_at is null and type = 'order.returned' and source_id = ? and status = 'held' order by event_id`, [returnId])).rows as any[]
+      /** A credit over the posted total is recorded as a held, visible row with the units it stands for; it is never delivered. */
+      const expectHeld = async (returnId: string, qty: number) => {
+        const h = await held(returnId)
+        expect(h.map((r) => [r.status, r.last_error_reason])).toEqual([["held", HELD]])
+        expect(h[0].payload.lines.reduce((s: number, l: any) => s + Number(l.qty), 0)).toBe(qty)
+        return h[0]
+      }
+      const release = (input: any = {}) => releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: [HELD], env: RELEASE, dryRun: true, ...input })
+      const standaloneRefund = async (orderId: string, amount: string) => {
+        const id = `ref_sa_${orderId}`.slice(0, 80) + ":refunded"
+        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
+          event_id: id, tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_sa",
+          payload: { type: "payment.refunded", order_id: orderId, amount, invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
+        })
+        return id
+      }
+      /** Replaying the emitter and the sweep adds no row and changes none. */
+      const expectReplaySafe = async (o: { id: string }, returnId: string) => {
+        const before = await rows(returnId)
+        for (let i = 0; i < 3; i++) expect((await emit(o, returnId)).status).toBe("exists")
+        await sweep()
+        await sweep()
+        expect(await rows(returnId)).toEqual(before)
+      }
       const row = async (returnId: string) => (await pg().raw(`select status, received_at from "return" where id = ?`, [returnId])).rows[0]
 
       it("1 of 2 received credits 1 (received_at stays null), the remainder credits 1 more under its own id, replays add nothing", async () => {
@@ -171,12 +200,9 @@ medusaIntegrationTestRunner({
         }
       })
 
-      it("a later receipt never takes the invoice over its total when a standalone refund already credited part of it (held: no row)", async () => {
+      it("a later receipt of an invoice already fully credited (standalone refund) records nothing", async () => {
         const { o, returnId } = await requested()
-        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
-          event_id: `ref_partial_${o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_partial",
-          payload: { type: "payment.refunded", order_id: o.id, amount: "11.000", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
-        })
+        await standaloneRefund(o.id, "11.000")
         await receive(returnId, o.item, 1)
         expect((await emit(o, returnId)).status).toBe("created")
         await receive(returnId, o.item, 1)
@@ -185,16 +211,43 @@ medusaIntegrationTestRunner({
         expect(await credited(returnId)).toBe(1)
       })
 
-      it("after a full receipt the cap still values the returned units: a standalone refund plus the whole return never exceeds the invoice", async () => {
+      it("a later receipt over the invoice total (part is still creditable) is held, not lost; released only once it fits", async () => {
         const { o, returnId } = await requested()
-        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
-          event_id: `ref_full_${o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_full",
-          payload: { type: "payment.refunded", order_id: o.id, amount: "0.500", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
-        })
+        const refundId = await standaloneRefund(o.id, "5.000")
+        await receive(returnId, o.item, 1)
+        expect((await emit(o, returnId)).status).toBe("created")
+        await receive(returnId, o.item, 1)
+        expect((await emit(o, returnId)).status).toBe("created")
+        const h = await expectHeld(returnId, 1)
+        await expectReplaySafe(o, returnId)
+        expect(await rows(returnId)).toHaveLength(2)
+
+        // Still over: the release re-checks the invoice total and refuses, the row stays as stored.
+        const blocked = await release()
+        expect(blocked.event_ids).toEqual([])
+        expect(blocked.blocked.map((x) => [x.event_id, x.detail])).toEqual([[h.event_id, "revalidate:credit_exceeds_outstanding:11.000>6.000"]])
+        // Fail-closed: without the allowlist entry nothing is released.
+        await expect(release({ env: ON })).rejects.toThrow(/switched off/)
+
+        // The standalone refund is refused by the ledger: the held credit now fits and a person releases it.
+        await pg().raw(`update foulad_erp_outbox set status = 'failed_permanent' where event_id = ?`, [refundId])
+        const preview = await release()
+        expect(preview.event_ids).toEqual([h.event_id])
+        const done = await release({ dryRun: false, eventIds: preview.event_ids, digest: preview.digest })
+        expect(done.released).toBe(1)
+        expect((await rows(returnId)).find((r) => r.event_id === h.event_id)).toMatchObject({ status: "pending", payload: h.payload })
+        await expectReplaySafe(o, returnId)
+      })
+
+      it("after a full receipt the cap still values the returned units: a standalone refund plus the whole return is held", async () => {
+        const { o, returnId } = await requested()
+        await standaloneRefund(o.id, "0.500")
         await receive(returnId, o.item, 2)
-        expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
-        await sweep()
-        expect(await rows(returnId)).toHaveLength(0)
+        expect((await emit(o, returnId)).status).toBe("created")
+        await expectHeld(returnId, 2)
+        await expectReplaySafe(o, returnId)
+        expect(await rows(returnId)).toHaveLength(1)
+        expect((await release()).event_ids).toEqual([])
       })
 
       /** Three lines of 0.335 at 10%: the invoice rounds the summed tax (1.106), line by line the tax rounds up each time (1.107). */
@@ -225,21 +278,25 @@ medusaIntegrationTestRunner({
         expect(await credited(returnId)).toBe(3)
       })
 
-      it("rounding: no tolerance above the posted invoice, neither for one more fils refunded nor for separate credit notes that round up past it", async () => {
+      it("rounding: no tolerance above the posted invoice; the credit note that rounds past it is held, visible and never released over it", async () => {
         const refunded = await threeSmallLines()
-        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
-          event_id: `ref_fils_${refunded.o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_fils",
-          payload: { type: "payment.refunded", order_id: refunded.o.id, amount: "0.001", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
-        })
+        await standaloneRefund(refunded.o.id, "0.001")
         await receiveLines(refunded.returnId, refunded.items)
-        expect(await emit(refunded.o, refunded.returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
+        expect((await emit(refunded.o, refunded.returnId)).status).toBe("created")
+        await expectHeld(refunded.returnId, 3)
         // Three credit notes of 0.369 each would be 1.107 against 1.106: the third is held.
         const parts = await threeSmallLines()
         for (const [n, id] of parts.items.entries()) {
           await receiveLines(parts.returnId, [id])
-          expect((await emit(parts.o, parts.returnId)).status).toBe(n < 2 ? "created" : "skipped")
+          expect((await emit(parts.o, parts.returnId)).status).toBe("created")
+          expect(await held(parts.returnId)).toHaveLength(n < 2 ? 0 : 1)
         }
-        expect(await credited(parts.returnId)).toBe(2)
+        const h = await expectHeld(parts.returnId, 1)
+        expect((await rows(parts.returnId)).map((r) => r.status)).toEqual(["pending", "pending", "held"])
+        await expectReplaySafe(parts.o, parts.returnId)
+        const preview = await release()
+        expect(preview.event_ids).toEqual([])
+        expect(preview.blocked.find((x) => x.event_id === h.event_id)?.detail).toBe("revalidate:credit_exceeds_outstanding:0.369>0.368")
       })
 
       it("another business's order id cannot be used to emit a return", async () => {

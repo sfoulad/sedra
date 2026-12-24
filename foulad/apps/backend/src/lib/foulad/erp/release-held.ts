@@ -9,6 +9,7 @@ import { standaloneRefundEnabled } from "./external-refund-event"
 import { inventoryEmitterEnabled } from "./inventory-movement"
 import { HELD_NOT_DEPLOYED } from "./inventory-wire"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT } from "./cancel-correction"
+import { HELD_CREDIT_EXCEEDS } from "./return-cap"
 import { revalidateForRelease, type RevalidateVerdict } from "./release-revalidate"
 import { HELD_CREDIT_NOTE_OPEN, assessCreditNoteHold } from "./credit-note-hold"
 import { creditNoteReleaseGuard } from "./credit-note-hold"
@@ -306,7 +307,7 @@ async function planRelease(c: any, input: ReleaseHeldInput, allow: ReleaseAllowl
       block(row, reason, "dependency_blocked")
       continue
     }
-    const v: RevalidateVerdict = await revalidateForRelease(c, tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id } })
+    const v: RevalidateVerdict = await revalidateForRelease(c, tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id }, postedBasis: holdReasonOf(row) === HELD_CREDIT_EXCEEDS })
     revalidation.push({ event_id: row.event_id, ok: v.ok, ...(v.reason ? { reason: v.reason } : {}), detail: v.detail, ...(v.stored !== undefined ? { stored: v.stored } : {}), ...(v.outstanding !== undefined ? { outstanding: v.outstanding } : {}) })
     if (!v.ok) { rejected.add(row.event_id); counts(reason).blocked_revalidation++; block(row, reason, `revalidate:${v.detail}`); continue }
     ordered.push(row)
@@ -366,7 +367,7 @@ export async function releaseHeldEvents(c: any, input: ReleaseHeldInput): Promis
           if (!a.eligible || !sameIds(a.resolved_by, row.__resolved_by)) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: `credit_note:${a.detail}` })
         }
         const was = p.revalidation.find((v) => v.event_id === row.event_id)
-        const now = await revalidateForRelease(c, input.tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id } })
+        const now = await revalidateForRelease(c, input.tenantId, row.payload, { trx, after: { created_at: row.created_at, id: row.id }, postedBasis: holdReasonOf(row) === HELD_CREDIT_EXCEEDS })
         if (!now.ok || now.detail !== was?.detail || now.stored !== was?.stored || now.outstanding !== was?.outstanding) throw drift({ approved: eventIds!.length, changed_row: row.event_id, recheck: now.detail })
       }
       const done: string[] = []

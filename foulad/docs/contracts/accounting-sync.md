@@ -53,6 +53,8 @@ What the merchant does in Sedra; what reaches the ledger. The app never sends th
 | Chargeback opened | Journal against clearing | `cb_<dispute>:opened` |
 | Business profile, customer, product changed | Master data | `prof_<erp business>:v<n>`, `cus_<customer>:v<n>`, `prd_<variant>:v<n>` |
 
+A return credit note that would take the invoice over its posted total, by rounding or after another credit, is stored as a `held` row (reason `credit_exceeds_invoice`) with its units and is never sent on its own (nothing is stored when refunds or a cancellation already fill the invoice). `accounting.release_held` (allowlist `credit_exceeds_invoice:order.returned`, default off) re-checks the total and refuses while it is still over; a rounding excess therefore stays held until a person reconciles it in the ledger.
+
 From the ledger to Sedra (`inbound`): invoices and credit notes issued directly in the ledger, and scheduled
 depreciation, plus their cancellations (`*.cancelled`) and amendments (a new `*.issued` that names the document it
 replaces). Read-only in Sedra.
