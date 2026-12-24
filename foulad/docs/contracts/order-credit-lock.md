@@ -11,7 +11,7 @@ Tests: `__tests__/order-credit-lock.unit.spec.ts` (helper) and `integration-test
 | Cap | Where it is read | Unit |
 | --- | --- | --- |
 | Money cap | per payment: captured minus refunded (`refundFitsRemaining`, exact minor units), pending external reservations (`external-refunds.ts`) | a payment |
-| Invoice credit cap | per order: stored credit events of the order in the ERP outbox (`priorCreditedRefunds`, `creditHeld`, `creditWithinInvoice`: standalone refunds with `invoice_ref` + returns + a cancellation against the invoice total) | an order |
+| Invoice credit cap | per order: stored credit events of the order in the ERP outbox (`refundContextOf` and `refundSplit` for a standalone refund, `priorCreditedRefunds` for a plain refund, `priorCredits`/`creditHeld`/`creditWithinInvoice` for returns and `cancelCorrectionOf` for a cancellation: standalone refunds with `invoice_ref` + returns + a cancellation against the invoice total) | an order |
 
 The money cap was already serialised per payment (`refund-lock.ts`, advisory key `sedra:refund:<payment id>`). The invoice credit cap
 was read from the outbox and then written with no lock at all, so two credits of one order (two refunds of two payments, or a refund and a
@@ -59,7 +59,7 @@ section "Medusa's own order mutation routes" below.
 
 ## Where two operations could each pass the cap (before)
 
-1. `emitPaymentRefunded` for two refunds of one order: each read `priorCreditedRefunds` (outbox rows with `invoice_ref`) before either
+1. `emitPaymentRefunded` for two refunds of one order: each read the credits already stored (`refundContextOf`: outbox rows with `invoice_ref`) before either
    wrote its row; both enqueued as standalone credit notes. Same for the refund against `emitOrderCancelled`/`emitOrderReturned`:
    `isStandaloneRefund` and `creditHeld` read the outbox, then `enqueueErpEvent` wrote.
 2. `recordExternalRefund` (reservation) and `apply` (refund workflow) were serialised only by a process-local map: two backend instances

@@ -6,6 +6,7 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
 import { FouladError } from "./errors"
+import { assertRefundWithinInvoice } from "./erp/refund-ledger"
 import { provenanceOf, stripProvenance } from "./external-refund-guard"
 import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
@@ -420,6 +421,7 @@ export async function recordRefund(ctx: any, i: { target: Target; amount: number
       if (i.target.type === "order") {
         const pay = b.payments.find((p: OrderPayment) => p.id === candidate!.id)
         if (!pay || !refundFitsRemaining(i.amount, pay.captured, refundedWithout(pay, refundKey), b.currency_code)) throw new FouladError("conflict", "The refund is more than the money recorded offline for this order", { reason: "exceeds_refundable" })
+        await assertRefundWithinInvoice(c, ctx.tenantId, i.target.id, i.amount, { replayKey: refundKey })   // never above the invoice the ledger holds (owner decision 2026-12-22)
         const { result: p } = await refundPaymentWorkflow(c).run({ input: { payment_id: pay.id, amount: i.amount, created_by: ctx.actor.id, note: `Offline refund (${i.method}): ${i.note}`.slice(0, 500), idempotency_key: refundKey } as any })
         medusa = { payment_id: pay.id, refund_id: refundOfKey((p as any).refunds, refundKey)?.id }
       } else {

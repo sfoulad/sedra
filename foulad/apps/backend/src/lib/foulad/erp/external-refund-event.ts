@@ -27,7 +27,7 @@ export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
 export const STANDALONE_REFUND_ENV = "SEDRA_ERP_STANDALONE_REFUND"
 export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[STANDALONE_REFUND_ENV] ?? "").trim())
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
-export const HELD_INVOICE_AMENDED = "invoice_amended"
+export { HELD_INVOICE_AMENDED } from "./refund-basis"
 export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
 
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }

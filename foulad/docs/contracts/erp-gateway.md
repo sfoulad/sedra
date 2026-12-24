@@ -119,7 +119,7 @@ one class for a group that has several, and never rewrites a rate. Only with `SE
 | `held_mixed_delivery_tax` | the shipping methods with a charge carry different treatments, or a classed one beside one with none | ERP `_one_class_per_sku`: one sku, one class (`line_tax_class_conflict`). Distinct delivery skus are not used: every refund and credit basis in Core posts delivery under `SEDRA-DELIVERY`, and a new sku would need its own master data and refund mapping |
 | `held_sku_tax_conflict` | one item sku on several lines with different (or missing) treatments | same rule |
 | `held_unsupported_tax_rate` | a line is standard-rated at a persisted rate other than `10.00` | ERP accepts only 10.00 as the standard rate (`tax_treatment_mismatch`) |
-| `held_total_drift` | every line states a class and the total the ERP computes (net prices, VAT 10.00 percent of the standard nets rounded once) differs from what the customer was charged | a fil of difference leaves a receipt unallocated or makes a full refund exceed the ERP invoice total (`refund_exceeds_invoice`). Seen only on tax-inclusive prices (the net of a line is an irrational share of the gross); exclusive prices never drift |
+| `held_total_drift` | every line states a class and the total the ERP computes (net prices, VAT 10.00 percent of the standard nets rounded once) differs from what the customer was charged | a fil of difference leaves a receipt unallocated or makes a full refund exceed the ERP invoice total (`refund_exceeds_invoice`). Seen mostly on tax-inclusive prices (the net of a line is an irrational share of the gross); an exclusive invoice can also differ when a standard net ends in half a fil, because the ERP rounding of the VAT row is Core's UNPROVEN model (below) |
 
 The accepted standard rate is an ERP capability mirror (`ERP_ACCEPTED_STANDARD_RATE` in `erp/line-tax-treatment.ts`), used only to
 hold. The rate on the wire is always the one persisted on the order by the Sedra VAT provider (`modules/tax-sedra`, `lib/foulad/vat.ts`),
@@ -204,9 +204,43 @@ with 422 on its events. So the reference lives ONLY in Core's outbox `meta`; not
 3. Whether ERP raises `credit_note_open` for any event other than the amount-aware `order.cancelled`, and the amount-aware cancellation fields Core must send.
 4. Whether ERP can return the closed Accounting Period window with `period_closed`.
 
-Refund basis: Core's refundable basis (per-line rounding of net and tax) can sit a few fils either side of the ERP invoice total, on
-exclusive and inclusive orders alike. A refund above the basis is refused in Core as `invalid_amount`; a refund of the full charge can
-therefore be refused when the basis is below it. Not changed here (reported to the owner).
+**Unproven ERP rounding assumption (Guardian #398 B1, blocks enabling the flag).** Core models the VAT the ERP books on an invoice whose every line
+states its class as the standard-rated nets times 10.00 percent, the whole VAT row rounded ONCE to the fil, half up (`erpModelVatFils` in
+`erp/line-tax-treatment.ts`, the single place the assumption lives). Nothing in the ERP pins this for exclusive invoices and no rounding-method setting was
+found, so a half-fil case (a standard net ending in 5 fils, roughly one invoice in ten) may post one fil different on a real ledger while Core's drift check
+passes because it uses the same model. Core's property specs reuse the model and CANNOT prove it. Proof needed before `SEDRA_ERP_LINE_TAX_CLASS` is
+enabled: the ERP engineer posts the half-fil invoices of the recorded exchange (`fixtures/erp-exchange-line-tax.expect.json`, `half_fil_bench`: net 1.005,
+1.025, two lines of 0.005, three lines of 0.105; each states the VAT under whole-row half up, whole-row half even, per-row half up and per-row half even, and the
+grand total Core expects) on a real site and records that the ERP `grand_total` equals `core_model_grand_total_fils`. If it equals another figure the
+assumption is disproven, the flag stays OFF, and `erpModelVatFils` changes.
+
+### Refund basis (owner decision 2026-12-22, item 1)
+
+The basis of every refund and credit is the ORIGINAL invoice as Core recorded it in the `order.invoiced` outbox row (its lines: sku, quantity, net price after
+discounts, class and rate; its `meta.core` totals), not the live order and not the customer charge. All amounts are exact integer fils (BHD 3 decimals), no
+float decides a figure (`erp/refund-basis.ts`, pure; `erp/refund-ledger.ts`, database side).
+
+- **Invoice figures.** Net per (sku, rate) is the sum of the recorded line amounts (price x quantity; a rounding residue is already a second line of the same
+  sku, so the lines add up to the invoice net to the fil). Invoice with a class on every line: the VAT is the ERP model of the standard nets (above, UNPROVEN)
+  placed on the standard lines only, by largest remainder with a fixed tie-break (lowest index first), never across classes. Invoice with no class on any
+  line: the VAT is the recorded `item_tax_total + shipping_tax_total`, placed per sku from the order's persisted tax lines when they equal it to within one fil per
+  taxed sku (resolved deterministically, largest tax first); anything else is not rounding. Classes on some lines and not others, or a persisted rate that is
+  missing or differs between the methods of one sku, are not placed: held. A rate is never derived from tax over net.
+- **What remains.** Each refund is split over what REMAINS of every line's net and tax: the original, less the `tax_lines` of earlier refunds of the order (read
+  from the outbox through the Medusa refund, so a held refund is not invisible), less the value of earlier returns, less everything after a cancellation. The
+  refund is spread by largest remainder, never above what remains of a part. Hence: a refund of everything that remains reproduces the remainder to the fil, the
+  refunds of one invoice together equal its net, VAT and gross, and cumulative refunds can never exceed the invoice. Earlier refunds of the old split are
+  deducted line by line as sent. Only lines that carry an amount are listed; a (sku, rate) always names a row of the invoice.
+- **Held, never adjusted.** What Core cannot place exactly is HELD as an outbox row with a reason (no event body, never dead-lettered, never delivered, never
+  released automatically: not in `RELEASABLE_HOLDS`, not in the release catalogue) and the detail in `meta.hold_detail`: `held_refund_basis_unrecorded` (no
+  posted invoice row with a body, or no exact totals; a refund whose invoice row does not exist yet is skipped and the sweep retries), `held_refund_basis_unresolved`
+  (an inexact figure, a credit that is not a line of the invoice, an earlier refund that is itself held, a mixed or unplaceable treatment), `held_refund_exceeds_invoice`
+  (the refund is above what remains: reported by the exact split, refused as a dead letter `invalid_amount` by the emitter) and `invoice_amended` (the order's persisted lines are no longer the invoice). The ERP keeps `refund_exceeds_invoice` and the
+  credit-note total rule as the backstop.
+- **Money side.** Before a refund is made (approved order refund, offline refund, external refund record and confirmation), the order's refunds across all of its
+  payments plus this one may not exceed the posted invoice (`refund_exceeds_invoice`, 409), so a customer is never paid back what the ledger would refuse to
+  credit; the difference is for a person. Only with ERP sync on and a posted invoice row; the refund replayed under its own key is not counted twice.
+- Pre-ledger orders (no invoice in the ledger) carry `tax_lines: []`: the ERP posts the money against opening balances and reads no tax figure.
 - ERP is asked to post a line with the given class regardless of the item master, to check the rate against its template (mismatch:
   422 `tax_treatment_mismatch`, no invoice), and to credit each refunded line with the class of the ORIGINAL invoice line. The
   `tax_lines[].rate` of a refund (below) always equals the `rate` the invoice line carried (`0.00` for zero and exempt).
@@ -248,9 +282,8 @@ or not at all (ERP needs the contract change that accepts them before a business
 - `invoice_ref`: the id of the order's `order.invoiced` event, the invoice to reverse.
 - `tax_lines`: the refund's share of each invoiced line (items by sku, delivery as `SEDRA-DELIVERY`), net of discounts.
   `rate` is a percent string (2 decimals); `taxable_amount` and `tax_amount` are BHD decimal strings (3 decimals), never
-  floats. Split: each line is multiplied by refund / invoice total and rounded half away from zero; the rounding difference
-  (fils) goes to the largest line's `taxable_amount`, so all `taxable_amount` + `tax_amount` add up to exactly `amount`. A full
-  refund equals the invoice's own figures. When the order carries no tax data the list is explicitly empty (`[]`).
+  floats. Split: over what remains of the ORIGINAL invoice (section Refund basis), by largest remainder, so all `taxable_amount` + `tax_amount` add up to
+  exactly `amount`; the refunds of one invoice together equal its net, VAT and gross. When the invoice recorded no tax data the list is explicitly empty (`[]`).
 - `external_refund.confirmation_source`: `provider_verified` (the provider confirmed the reference and amount) or
   `person_confirmed` (a person with the confirm permission checked the portal or statement).
 - Emitted only after the refund is confirmed (never while `pending_reconciliation`), once per refund (same deterministic
@@ -271,10 +304,14 @@ emits no inventory event.
 still invalid) is not merged or deployed. Until it is, the standalone path is closed by the fail-closed flag `SEDRA_ERP_STANDALONE_REFUND` (default
 OFF): a standalone refund is recorded in the outbox as `held` with reason `erp_not_deployed` (the event as built, inspectable, counted against the
 invoice cap, never delivered). Setting the flag after ERP deploys releases those rows in place under the same event id. Also held, never sent: a
-refund whose order was amended after invoicing (`invoice_amended`, the posted invoice no longer matches the order, so `invoice_ref`/`tax_lines`
-would not reverse it) and a standalone refund whose posted invoice cannot be verified (`invoice_unverified`). The cap is cumulative over every
-payment and stored refund row of the order, and one refund id is one event id (`ref_<refund id>:refunded`), so a second credit note for the same
+refund Core cannot split exactly over the original invoice (`invoice_amended`, `held_refund_basis_unrecorded`, `held_refund_basis_unresolved`; `invoice_unverified` is now `held_refund_basis_unrecorded`). The cap is cumulative over every
+refund of the order that carried `tax_lines`, earlier returns and a cancellation, and one refund id is one event id (`ref_<refund id>:refunded`), so a second credit note for the same
 refund cannot be created. Refunds recorded outside Sedra (all three fields) are not affected.
+
+A refund ABOVE what the posted invoice allows is refused, whatever its shape (standalone, plain or recorded outside Sedra): it is a stable dead letter
+(`failed_permanent`, `invalid_amount`), never sent, never a second credit note, and a replay adds no row and rewrites none (#442; owner directive h(1)).
+Core's exact split reports it as `held_refund_exceeds_invoice` internally; the emitter turns that into this refusal. What the refund basis adds is held,
+not refused: a refund Core cannot place exactly (see the holds above).
 
 ### payment.reversed (additive, same gates as `payment.refunded`)
 
