@@ -1,6 +1,8 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import crypto from "crypto"
+import jwt from "jsonwebtoken"
+import { revokeCustomerSessions } from "../../src/lib/foulad/customer-auth"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { BOOKING_MODULE } from "../../src/modules/booking"
@@ -44,8 +46,15 @@ medusaIntegrationTestRunner({
         await (c().resolve(Modules.USER) as any).updateUsers({ id: u, metadata: { sedra_customer_id: cu.id } })
         await (c().resolve(Modules.AUTH) as any).createAuthIdentities([{ provider_identities: [{ provider: "emailpass", entity_id: `shop${n}@example.test`, provider_metadata: { password: "x" } }], app_metadata: { customer_id: cu.id } }])
         const [order] = await (c().resolve(Modules.ORDER) as any).createOrders([{ customer_id: cu.id, email: `shop${n}@example.test`, currency_code: "bhd", status: "pending", items: [{ title: "Item", quantity: 1, unit_price: 5 }] }])
-        return { tid, u, cu: cu.id as string, order: order.id as string, email: `shop${n}@example.test` }
+        const auth = await (c().resolve(Modules.AUTH) as any).createAuthIdentities([{ provider_identities: [{ provider: "sedra_email", entity_id: `shop${n}@example.test` }], app_metadata: { customer_id: cu.id } }])
+        return { tid, u, cu: cu.id as string, order: order.id as string, email: `shop${n}@example.test`, aid: auth[0].id as string }
       }
+      /** A shopper token as a sign-in mints it (email code, now), with overrides for the refusal cases. */
+      const shopperToken = (p: { cu: string; aid: string }, claims: Record<string, unknown> = {}, secret?: string) => {
+        const { http } = c().resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+        return jwt.sign({ actor_id: p.cu, actor_type: "customer", auth_identity_id: p.aid, app_metadata: { customer_id: p.cu }, sedra_amr: "email_code", auth_time: Math.floor(Date.now() / 1000), ...claims }, secret ?? (http.jwtSecret as string), { expiresIn: "1h" })
+      }
+      const erase = (p: { cu: string; aid: string }) => ({ delete_shopper_account: true, shopper_token: shopperToken(p) })
       const shopper = async (id: string) => ({
         row: (await row(c(), `select email, first_name, phone, metadata from customer where id = ?`, [id]))[0],
         signIns: (await row(c(), `select 1 from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [id])).length,
@@ -73,7 +82,7 @@ medusaIntegrationTestRunner({
           expect(r.status).toBe(200)
           expect((r.data.data ?? r.data).shopper_account).toBe("retained")
           const s = await shopper(p.cu)
-          expect([s.row.email, s.signIns, s.addresses]).toEqual([p.email, 1, 1])
+          expect([s.row.email, s.signIns, s.addresses]).toEqual([p.email, 2, 1])
           expect(s.row.metadata?.sedra_merchant_user_id ?? null).toBeNull()
           expect((await metadata(p.u)).sedra_shopper_account).toBeUndefined()
         })
@@ -81,7 +90,7 @@ medusaIntegrationTestRunner({
         it("delete_shopper_account erases the shopper account; its orders are unchanged", async () => {
           const p = await withShopper()
           const before = await fingerprint(c(), "order", [p.order])
-          const r = await del(await session(p.u), { delete_shopper_account: true })
+          const r = await del(await session(p.u), erase(p))
           expect(r.status).toBe(200)
           expect((r.data.data ?? r.data).shopper_account).toBe("deleted")
           const s = await shopper(p.cu)
@@ -108,7 +117,7 @@ medusaIntegrationTestRunner({
           const svc = customers()
           const spy = jest.spyOn(svc, "deleteCustomerAddresses").mockRejectedValue(new Error("injected"))
           // eraseCustomer tolerates a failed address list, not a failed delete.
-          const first = await del(token, { delete_shopper_account: true })
+          const first = await del(token, erase(p))
           spy.mockRestore()
           expect(first.status).toBe(409)
           expect((await shopper(p.cu)).row.email).toBe(p.email)
@@ -116,6 +125,49 @@ medusaIntegrationTestRunner({
           expect(second.status).toBe(200)
           expect((second.data.data ?? second.data).shopper_account).toBe("deleted")
           expect((await shopper(p.cu)).row.email).toMatch(/^erased\./)
+        })
+      })
+
+      describe("erasing the shopper account needs the shopper's own fresh, strong sign-in", () => {
+        it("without it, or with a forged, foreign, stale, weak or signed-out token, nothing at all is deleted", async () => {
+          const p = await withShopper(), other = await withShopper()
+          const token = await session(p.u)
+          const old = Math.floor(Date.now() / 1000) - 3600
+          const cases: [string, Record<string, unknown>, string][] = [
+            ["no token", {}, "shopper_token_required"],
+            ["forged", { shopper_token: shopperToken(p, {}, "not-the-secret") }, "invalid_shopper_token"],
+            ["another shopper", { shopper_token: shopperToken(other) }, "invalid_shopper_token"],
+            ["old sign-in", { shopper_token: shopperToken(p, { auth_time: old }) }, "shopper_step_up_required"],
+            ["no sign-in method", { shopper_token: shopperToken(p, { sedra_amr: undefined }) }, "shopper_step_up_required"],
+          ]
+          for (const [name, extra, reason] of cases) {
+            const r = await del(token, { delete_shopper_account: true, ...extra })
+            expect([name, r.status, r.data.error?.details?.reason]).toEqual([name, 403, reason])
+          }
+          const stale = shopperToken(p, { auth_time: Math.floor(Date.now() / 1000) - 5 })
+          await revokeCustomerSessions(c(), p.cu)
+          const r = await del(token, { delete_shopper_account: true, shopper_token: stale })
+          expect([r.status, r.data.error?.details?.reason]).toEqual([403, "invalid_shopper_token"])
+          expect((await metadata(p.u)).sedra_deleted_at).toBeUndefined()
+          expect((await shopper(p.cu)).row.email).toBe(p.email)
+          // Deleting only the merchant account still works, and keeps the shopper.
+          const kept = await del(token)
+          expect([kept.status, (kept.data.data ?? kept.data).shopper_account]).toEqual([200, "retained"])
+          expect((await shopper(p.cu)).row.email).toBe(p.email)
+        })
+
+        it("a signed-out shopper token cannot make a link; a current one can", async () => {
+          const u = await user()
+          const p = await withShopper()
+          await customers().updateCustomers(p.cu, { metadata: { sedra_merchant_user_id: "" } })
+          const token = await session(u)
+          const stale = shopperToken(p, { auth_time: Math.floor(Date.now() / 1000) - 5 })
+          await revokeCustomerSessions(c(), p.cu)
+          const link = (customer_token: string) => api.post("/sedra/app/me/customer-account", { customer_token }, H(token))
+          const refused = await link(stale)
+          expect([refused.status, refused.data.error?.details?.reason]).toEqual([401, "invalid_customer_token"])
+          expect((await metadata(u))?.sedra_customer_id).toBeUndefined()
+          expect((await link(shopperToken(p, { auth_time: Math.floor(Date.now() / 1000) + 5 }))).status).toBe(200)
         })
       })
 
@@ -183,6 +235,12 @@ medusaIntegrationTestRunner({
           const access = c().resolve(APP_ACCESS_MODULE) as any
           const app = await access.createVendorApplications({ applicant_user_id: u, applicant_email: email, phone: "+97339990000", kind: "marketplace_vendor", business_name: "Kept Shop", status: "approved" })
           const vendor = await (c().resolve(MARKETPLACE_MODULE) as any).createVendors({ tenant_id: tid, handle: `k${run}${++seq}`, name: "Kept Shop", commission_rate: 10, contact_email: email, phone: "+97339990000", commercial_registration: "CR-1", metadata: { approval_application_id: app.id } })
+          const mk = c().resolve(MARKETPLACE_MODULE) as any
+          // Another business that lists the same address, and a shop where the person only held a seat.
+          const otherTid = await mkTenant(), seatTid = await mkTenant()
+          const foreign = await mk.createVendors({ tenant_id: otherTid, handle: `f${run}${++seq}`, name: "Foreign", commission_rate: 10, contact_email: email })
+          const seated = await mk.createVendors({ tenant_id: seatTid, handle: `s${run}${++seq}`, name: "Seated", commission_rate: 10, contact_email: email })
+          await member(seatTid, u, "manager", seated.id)
           const onboarding = c().resolve(ONBOARDING_MODULE) as any
           const inv = await onboarding.createRegistrationInvitations({ code_hash: crypto.randomBytes(16).toString("hex"), email, phone_e164: "+97339990000", expires_at: new Date(Date.now() + 1e9), created_by: co })
 
@@ -192,6 +250,10 @@ medusaIntegrationTestRunner({
           expect(s).toEqual({ display_name: "Former team member", bio: null, title: "Stylist", bookable: true, status: "active" })
           const [v] = await row(c(), `select name, contact_email, phone, commercial_registration from foulad_vendor where id = ?`, [vendor.id])
           expect(v).toEqual({ name: "Kept Shop", contact_email: null, phone: null, commercial_registration: "CR-1" })
+          const contacts = async (id: string) => (await row(c(), `select contact_email from foulad_vendor where id = ?`, [id]))[0].contact_email
+          expect(await contacts(foreign.id)).toBe(email)
+          expect(await contacts(seated.id)).toBeNull()
+          expect((await metadata(u)).sedra_deleted_vendor_seats).toBeUndefined()
           const [i] = await row(c(), `select email, phone_e164, status from foulad_registration_invitation where id = ?`, [inv.id])
           expect(i).toEqual({ email: null, phone_e164: null, status: "revoked" })
         })

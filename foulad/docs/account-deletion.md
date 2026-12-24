@@ -1,6 +1,6 @@
 # Sedra account deletion (merchant app person)
 
-`POST /sedra/app/me/delete-request { confirm: "DELETE", reauth?, delete_shopper_account? }` (legacy `/foulad/app/me/delete-request`). Code: `deleteMyAccount` in `apps/backend/src/lib/foulad/profile.ts`. Shopper (storefront customer) accounts are a separate system: `docs/privacy-retention.md`. Tests: `integration-tests/http/account-deletion.spec.ts` (real PostgreSQL).
+`POST /sedra/app/me/delete-request { confirm: "DELETE", reauth?, delete_shopper_account?, shopper_token? }` (legacy `/foulad/app/me/delete-request`). Code: `deleteMyAccount` in `apps/backend/src/lib/foulad/profile.ts`. Shopper (storefront customer) accounts are a separate system: `docs/privacy-retention.md`. Tests: `integration-tests/http/account-deletion.spec.ts` (real PostgreSQL).
 
 ## Refusals (409, additive details)
 
@@ -25,7 +25,8 @@ An owner whose account is marked deleted or whose user row was soft-deleted neve
 - `delete_shopper_account` is optional and defaults to false, so existing clients keep deleting as before. False: the shopper account is left as it is and only unlinked. True: it is also erased the same way as the shopper's own deletion (`customers.eraseCustomer`, see `privacy-retention.md`: name, email, phone, company, saved addresses and sign-in methods go; orders, reservations, payments, invoices and audit entries stay).
 - The success response adds `shopper_account: "none" | "retained" | "deleted"`.
 - The choice is fixed by the first accepted call (stored with the marker until the deletion finishes): a retry, or the completion job, carries it out, and a retry cannot change it.
-- The merchant session's recent sign-in is the proof; the shopper route's phone step-up is not asked, because both accounts were proven when they were linked.
+- The link alone never authorises erasing. `delete_shopper_account: true` on a linked account also needs `shopper_token`: a customer token of that very account, validly signed, not signed out, from a strong sign-in within the last 10 minutes (the same checks as the shopper's own delete route, `assertCustomerTokenCurrent` and `requireStrongRecentSignIn`). Otherwise `403` with `shopper_token_required`, `invalid_shopper_token` or `shopper_step_up_required` (`methods`), before anything changes; the person can sign in to the shopping account again, or delete the merchant account only (shopper retained). Links made earlier get the same check.
+- Linking (`POST /sedra/app/me/customer-account`) refuses a signed-out customer token (`401 invalid_customer_token`).
 
 ## Resumable
 
@@ -69,7 +70,7 @@ Deleted or anonymised (all verified by a database-wide marker sweep in the test)
 | Tenant memberships, AI connections the person authorized, act-as grants | Removed / revoked / ended. |
 | Linked shopper account | Unlinked in both directions (`sedra_customer_id` on the user, `sedra_merchant_user_id` on the customer). Erased only when `delete_shopper_account` is true. |
 | `foulad_booking_staff` linked to the person | `display_name` becomes "Former team member", `bio` is cleared. Title, specialties, bookable and status are unchanged, so bookings and availability are not disrupted; the business can rename the entry. |
-| `foulad_vendor` (seller shop) contact | `contact_email` cleared where it is the person's address; `phone` cleared where approval copied it from the person's application. Shop name, registration number, orders and payouts stay. |
+| `foulad_vendor` (seller shop) contact | on the person's own shops only (created by their application, or where they held a seat), `contact_email` cleared where it is the person's address; `phone` cleared where approval copied it from the person's application. Shop name, registration number, orders and payouts stay. |
 | `foulad_registration_invitation` addressed to the person, unused | Email, phone and note cleared; a pending one is revoked. |
 
 Kept, with rationale:
@@ -124,7 +125,7 @@ Accurate statement to use (translate, do not shorten into "all your data is dele
 
 ## Client contract (Apple)
 
-Additive (2026-12-24): call `GET /sedra/app/me/delete-request` before the confirmation screen; when `shopper_account.linked`, offer the choice (default keep) and send `delete_shopper_account: true` only when chosen; show `shopper_account` from the response. Show `blockers` (and the `sole_owner` message) with a Team link; do not offer "close the business".
+Additive (2026-12-24): call `GET /sedra/app/me/delete-request` before the confirmation screen; when `shopper_account.linked`, offer the choice (default keep) and send `delete_shopper_account: true` with `shopper_token` (a fresh strong shopper sign-in, obtained at that moment) only when chosen; on the `shopper_*` 403s ask for the shopper sign-in again or let the person keep the shopping account; show `shopper_account` from the response. Show `blockers` (and the `sole_owner` message) with a Team link; do not offer "close the business".
 
 
 `DELETE` of the account can answer `409` with `details.reason` `account_deletion_interrupted` (and `retryable: true`) at any step; `ai_connection_revoke_failed` and `account_change_in_progress` are the other retryable 409s. The client should keep the account in a "deletion in progress" state and offer a retry on the same session; the retry is idempotent and finishes the remaining steps. Only `account_deleted` (401) afterwards means the account is gone.

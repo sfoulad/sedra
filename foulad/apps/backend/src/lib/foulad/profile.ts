@@ -3,6 +3,7 @@ import { endActAsGrantsForSessions, endActAsGrantsForUser } from "./act-as-end"
 import { disablePushForSessions, disablePushForUser } from "./push-devices"
 import { seesTestBusinesses, testTenantIds } from "./qa-visibility"
 import crypto from "crypto"
+import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { updateUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { APP_ACCESS_MODULE } from "../../modules/app-access"
@@ -22,6 +23,8 @@ import { audit, auditInTransaction } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
 import { emailProven, restrictedTestCredential } from "./app-auth"
+import { assertCustomerTokenCurrent } from "./customer-auth"
+import { requireStrongRecentSignIn } from "./step-up"
 import { isTestEmail } from "./test-accounts"
 
 /**
@@ -357,6 +360,29 @@ async function linkedShopper(c: C, userId: string) {
   return cu?.metadata?.sedra_merchant_user_id === userId ? cu : null
 }
 
+/**
+ * Erasing the linked shopper account takes the shopper's OWN proof at this moment, with the same checks as the shopper delete
+ * route: a validly signed customer token of that very account, not signed out, from a strong sign-in within 10 minutes. The
+ * link alone is not enough (it may be old, or made with a token that was later revoked or from a recycled phone number).
+ * Refusals are 403 so a client never mistakes them for the end of the merchant session.
+ */
+async function assertShopperProof(c: C, customerId: string, token?: string) {
+  if (!token) throw new FouladError("forbidden", "Sign in to your shopping account to delete it too, or keep it and delete only this account", { reason: "shopper_token_required" })
+  const invalid = () => new FouladError("forbidden", "Sign in to your shopping account again", { reason: "invalid_shopper_token" })
+  const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+  let claims: any
+  try { claims = jwt.verify(token, http.jwtSecret, http.jwtOptions?.algorithms ? { algorithms: http.jwtOptions.algorithms } : undefined) } catch { throw invalid() }
+  if (claims.actor_type !== "customer" || claims.actor_id !== customerId) throw invalid()
+  try {
+    await assertCustomerTokenCurrent(c, customerId, `Bearer ${token}`)
+    await requireStrongRecentSignIn(c, customerId, `Bearer ${token}`)
+  } catch (e: any) {
+    if (!(e instanceof FouladError)) throw e
+    if (["session_revoked", "customer_identity_missing"].includes((e.details as any)?.reason)) throw invalid()
+    throw new FouladError("forbidden", "Sign in to your shopping account again with a strong sign-in method to delete it", { reason: "shopper_step_up_required", ...((e.details as any)?.methods ? { methods: (e.details as any).methods } : {}) })
+  }
+}
+
 /** What deletion keeps and what it removes, as stable codes (the wording is the client's; docs/account-deletion.md). */
 const RETAINED = ["orders", "reservations", "invoices", "payments", "refunds", "accounting_ledger", "expense_records", "names_on_financial_records", "audit_log"]
 const ERASED = ["profile", "sign_in_methods", "sessions", "push_tokens", "notifications", "ai_connections"]
@@ -389,7 +415,7 @@ async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
 }
 
 /** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
-const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job", "sedra_shopper_account"])
+const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job", "sedra_shopper_account", "sedra_deleted_vendor_seats"])
 
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
@@ -398,12 +424,12 @@ const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sed
  * The owner check and the removal of the memberships run under one per-business lock, so two owners deleting at the
  * same time cannot both pass. Irreversible; audited. Retention: docs/account-deletion.md.
  */
-export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopper?: boolean } = {}) {
+export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopper?: boolean; shopperToken?: string } = {}) {
   // Before the marker too: an unexpected error is a stable retryable conflict (class only), never logged with its message.
   return deleteMyAccountInner(c, actor, sessionId, confirm, reauth, opts).catch((e: any) => { throw stableError(e, "account_deletion_interrupted", "Deleting your account was interrupted. Try again in a moment") })
 }
 
-async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth: Reauth | undefined, opts: { deleteShopper?: boolean }) {
+async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth: Reauth | undefined, opts: { deleteShopper?: boolean; shopperToken?: string }) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   // platformRole: merchant routes clear platformAdmin (P0 2026-12-05), but the account is still an administrator's.
   if (actor.platformAdmin || actor.platformRole) throw new FouladError("conflict", "Platform administrator accounts must be removed by another administrator", { reason: "platform_admin" })
@@ -414,11 +440,18 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
   // answered by the first call, and the ways to sign in may already be gone, so a retry after 10 minutes must still complete.
   const resuming = await isAccountDeleted(c, actor.id)
   const first = await tenants.listTenantMembers({ actor_type: "user", actor_id: actor.id }, { take: 500 })
+  let provenShopper: string | null = null
   if (!resuming) {
     // Early answer (before any proof is asked for); the check under the lock below is the authoritative one.
     const early = await soleOwnerSeats(c, tenants, actor.id, first)
     if (early.tenantIds.length) throw soleOwnerError(early)
     await requireRecentAuth(c, actor, sessionId, reauth)
+    // Checked before anything changes: a refusal leaves both accounts as they were.
+    const shopper = opts.deleteShopper ? await linkedShopper(c, actor.id) : null
+    if (shopper) {
+      await assertShopperProof(c, shopper.id, opts.shopperToken)
+      provenShopper = shopper.id
+    }
   }
   // The lock keys are taken from the memberships read so far; the memberships are read AGAIN inside the lock. If one was added in
   // between (its business is not locked), nothing is changed, the lock is released and the whole step repeats with the wider key set.
@@ -440,9 +473,13 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
         if (sole.tenantIds.length) throw soleOwnerError(sole)
         // The person's choice about a linked shopper account is fixed here, with the marker, so a retry or the completion job
         // does what was asked (a retry cannot change it: it skips the recent-sign-in proof).
-        const shopper = (await linkedShopper(c, actor.id)) ? (opts.deleteShopper ? "delete" : "retain") : null
+        const link = await linkedShopper(c, actor.id)
+        // A link that appeared after the proof was checked is never erased on it.
+        if (link && opts.deleteShopper && link.id !== provenShopper) await assertShopperProof(c, link.id, opts.shopperToken)
+        const shopper = link ? (opts.deleteShopper ? "delete" : "retain") : null
+        const vendorSeats = [...new Set(now.map((m: any) => m.vendor_id).filter(Boolean))] as string[]
         await pg.transaction(async (trx: any) => {
-          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end || case when ?::text is null then '{}'::jsonb else jsonb_build_object('sedra_shopper_account', ?::text) end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), !!actor.qaSession, shopper, shopper, actor.id])
+          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end || case when ?::text is null then '{}'::jsonb else jsonb_build_object('sedra_shopper_account', ?::text) end || case when ?::text is null then '{}'::jsonb else jsonb_build_object('sedra_deleted_vendor_seats', ?::jsonb) end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), !!actor.qaSession, shopper, shopper, vendorSeats.length ? "1" : null, JSON.stringify(vendorSeats), actor.id])
           if (!upd.rows.length) throw new FouladError("not_found", "Account not found")
           await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", {}, { memberships_removed: now.length })
           // The seats go in the SAME transaction as the marker: a crash can never leave a marked person still counted as an owner.
@@ -522,7 +559,7 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   await dropPushDevices(c, userId)
   await scrubUserRow(c, userId)
   // Finished: the job's back-off note and the shopper choice (both non-personal) go with it.
-  await pg.raw(`update "user" set metadata = metadata - 'sedra_deletion_job' - 'sedra_shopper_account' where id = ? and jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_deletion_job', 'sedra_shopper_account'])`, [userId])
+  await pg.raw(`update "user" set metadata = metadata - 'sedra_deletion_job' - 'sedra_shopper_account' - 'sedra_deleted_vendor_seats' where id = ? and jsonb_exists_any(coalesce(metadata, '{}'::jsonb), array['sedra_deletion_job', 'sedra_shopper_account', 'sedra_deleted_vendor_seats'])`, [userId])
   return { sign_in_methods_removed: ids.length, sessions_revoked: open.length, shopper_account: shopperChoice === "delete" ? "deleted" : shopperChoice === "retain" ? "retained" : "none" }
 }
 
@@ -588,7 +625,11 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   // too (read from the applications BEFORE they are cleared). Shop name, registration number and orders stay.
   const pgc = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const mails = [...new Set([...emails, ...apps.map((a: any) => a.applicant_email?.toLowerCase()).filter(Boolean)])]
-  if (mails.length) await pgc.raw(`update foulad_vendor set contact_email = null, updated_at = now() where lower(contact_email) = any(?)`, [mails])
+  // Only shops that are the person's own: created by their application, or where they held a seat (recorded with the marker).
+  // Another business that happens to list the same address is never touched.
+  const [me] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
+  const seatVendors: string[] = Array.isArray(me?.metadata?.sedra_deleted_vendor_seats) ? me.metadata.sedra_deleted_vendor_seats : []
+  if (mails.length && (apps.length || seatVendors.length)) await pgc.raw(`update foulad_vendor set contact_email = null, updated_at = now() where lower(contact_email) = any(?) and (metadata->>'approval_application_id' = any(?) or id = any(?))`, [mails, apps.map((a: any) => a.id), seatVendors])
   for (const a of apps.filter((x: any) => x.phone)) await pgc.raw(`update foulad_vendor set phone = null, updated_at = now() where phone = ? and metadata->>'approval_application_id' = ?`, [a.phone, a.id])
   if (apps.length) await access.updateVendorApplications(apps.map((a: any) => ({ id: a.id, applicant_email: null, phone: null })))
   // Pending applications are withdrawn by a CONDITIONAL write (still pending), never from an earlier read over a decision made meanwhile.
