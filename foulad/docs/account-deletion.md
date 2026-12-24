@@ -117,3 +117,36 @@ There is no endpoint for this. Check first that no approval of that application 
 ## Server error diagnostics
 
 An unexpected server error (not a `FouladError`) is logged as one line: error class and code, the route TEMPLATE (never the query string or the body), the request id when the caller sent `x-request-id` (or `cf-ray`), and up to 6 `file:line` stack frames taken only from the stack text AFTER the error message (a message with line breaks is never scanned) with query strings and fragments removed; the line builder never throws and reads a bounded amount of text, and the class, code and reason are printed only when they look like short identifiers (otherwise `[redacted]`). The message text is never logged, because a database error message can carry query parameters or personal data.
+
+### A rejected or withdrawn application whose business or vendor stayed active (operator)
+
+A slow approval whose fenced decision write is refused undoes what it created when the application ended `rejected` or `withdrawn`: it suspends the business or vendor first and only then removes its own seat. If the SUSPENSION write fails, nothing is removed (a business never has zero owners while active): the object stays ACTIVE and SEATED meanwhile, and the caller answers `409 application_changed`. This is never silent:
+
+- an audit row `onboarding.ownerless_rollback_failed` with `input_redacted.note = "undo_suspend_failed"` (kind, object id, tenant id and the error class only, no personal data), and a log line with the class only;
+- the read-only inspection lists the object under `ownerless.active_with_rejected_or_withdrawn_application` (count) and `ownerless.opaque_ids.active_rejected_or_withdrawn_ids` (up to 100 opaque ids): an ACTIVE business or vendor whose `approval_application_id` points at a rejected or withdrawn application.
+
+Operator action, per listed id, after confirming in the audit log that the application really ended rejected or withdrawn: remove the person seat and delete the object (the applicant was refused, so the object must not exist), or, if the decision was a mistake, have a platform administrator approve the application again. Until then the object is active and seated, and its owner can use it. There is no recurring sweeper, by decision.
+
+### Limits of the vendor rollback guard
+
+`rollBackVendorApproval` deletes a vendor the call created only if no live person seat (`actor_type = "user"`) points at it. The guard is check-then-delete, not atomic: it narrows the window, it does not close it. A seat written between the check and the delete leaves a dangling seat, which the inspection lists (`ownerless.dangling_vendor_seats`, `opaque_ids.dangling_vendor_seat_ids`). Seats of `actor_type = "api_client"` are ignored by the guard; no code path writes api_client seats on a vendor.
+
+## At-least-once audit and notice behaviour
+
+The follow-up steps of a decision (the audit row and the owner notice) run after the fenced decision write, are marked in `result.notices_pending` in the same statement as the decision, and are removed one by one as each step finishes. They are at-least-once: there is no deterministic audit key. A second audit row or a repeated owner notice is therefore possible when:
+
+- the server crashes between a step's write and the marker clear (the step runs again on the next call);
+- a step takes longer than 5 minutes (the marker take expires, `takeNotices`, and a repeated call runs the step again while the slow one may still finish);
+- a repeated approve or reject by an administrator completes the pending steps (this is intended; it also runs on approved and rejected applications).
+
+How to recognise a duplicate: the same application id with the same reason (and the same decision id) on two audit rows, or two identical owner notices. Duplicates are harmless to state (the application, the business and the seat are written once, by the fenced write) but they are visible in audit counts and in the owner's notices.
+
+What operators and reporting must do: deduplicate by application id + reason + decision id; never treat two rows as two decisions, and never count audit rows as a measure of how many decisions were made (count applications in a decided status instead).
+
+Timings: the approval claim expires after 5 minutes (`409 approval_in_progress`, retryable, until then); the notice marker take expires after 5 minutes; a failing step answers `200` with `notices_pending: true` and a repeated approve or reject finishes it.
+
+Counters to watch in the read-only inspection: `ownerless.applications_notices_pending` (decided applications whose steps are not finished; ids in `opaque_ids.application_notices_pending`), `ownerless.suspended_pending_owner_with_seat`, `ownerless.dangling_vendor_seats` and `ownerless.active_with_rejected_or_withdrawn_application`. A count that does not fall to zero after a repeated approve or reject needs an operator.
+
+## Class, code and reason never come from the request
+
+The error class, code and reason in logs, the diagnostic line and 409 bodies come from code (error classes, driver codes, fixed reason constants), never from request input, and the diagnostic line prints them only when they match a short identifier pattern. Two guards enforce it: an integration test drives approval, withdraw, provisioning, deletion and the application list with hostile values (emails, phone numbers, numeric identifiers, line breaks, identifier-shaped text in the application id, name, notes, idempotency key and headers) combined with injected server faults, and a static test fails if `errorClass`, `diagnosticLine`, `stableError` or `ownerlessAlert` is fed from `req.body`, `req.params`, `req.query` or headers.

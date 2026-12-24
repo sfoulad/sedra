@@ -8,7 +8,7 @@ import { FouladError } from "./errors"
 export function stableError(e: unknown, reason: string, message: string) {
   if (e instanceof FouladError) return e
   const x: any = e
-  const cause = `${String(x?.name ?? "Error")}${x?.code ? `/${String(x.code)}` : ""}`.slice(0, 80)
+  const cause = `${part(() => x?.name) ?? "Error"}${part(() => x?.code) ? `/${part(() => x?.code)}` : ""}`.slice(0, 80)
   return new FouladError("conflict", message, { reason, retryable: true, cause })
 }
 

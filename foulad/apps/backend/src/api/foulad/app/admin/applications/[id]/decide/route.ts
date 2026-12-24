@@ -1,5 +1,5 @@
 import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
-import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, claimApplication, commitDecision, finishNotices, releaseApplicationClaim, takeNotices, rollBackVendorApproval, suspendIfOwnerless, vendorOfApproval } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, claimApplication, commitDecision, ownerlessAlert, finishNotices, releaseApplicationClaim, takeNotices, rollBackVendorApproval, suspendIfOwnerless, vendorOfApproval } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -10,7 +10,7 @@ import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { provisionTenant } from "../../../../../../../lib/foulad/provision"
 import { assertQaActorMayAct, credentialUseRefused, isTestIdentityUser } from "../../../../../../../lib/foulad/qa-scope"
 import { resolveNotificationActions } from "../../../../../../../lib/foulad/notification-meta"
-import { stableError } from "../../../../../../../lib/foulad/safe-error"
+import { errorClass, stableError } from "../../../../../../../lib/foulad/safe-error"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../../../modules/agent-governance"
 
@@ -94,6 +94,7 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
     let result: any = null
     // What THIS call created (a business or a vendor): suspended again if its fenced decision write is refused and the application did not end approved.
     let undo: (() => Promise<void>) | null = null
+    let undoTarget: { kind: "tenant" | "vendor"; id: string; tenantId: string } | null = null
     if (b.decision === "approve") {
       const tenants = c.resolve(TENANT_MODULE)
       // Before the business or vendor is created: an applicant whose account was deleted gets nothing, and nothing is left ownerless (the admin gets a 409, not a 401).
@@ -134,6 +135,7 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
           throw e
         }
+        if (r.created) undoTarget = { kind: "tenant", id: r.tenant.id, tenantId: r.tenant.id }
         if (r.created) undo = async () => {
           // SUSPEND FIRST, then remove the seat THIS call wrote (by id): the business is never active without a person seat. If the suspension fails
           // the error propagates and the seat stays (active AND seated); if only the seat removal fails the business is suspended and listed.
@@ -164,6 +166,7 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
           throw e
         }
+        if (vendorCreated) undoTarget = { kind: "vendor", id: v.id, tenantId: a.target_tenant_id }
         if (vendorCreated) undo = async () => {
           // Suspend first, then remove this call's own seat (see the own-store undo): never active without a person seat.
           await mk.updateVendors({ id: v.id, status: "suspended", metadata: { ...(v.metadata ?? {}), pending_owner: true, approval_application_id: a.id } })
@@ -184,7 +187,12 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
         try {
           const [now] = await access.listVendorApplications({ id: a.id }, { take: 1 })
           if (now && (now.status === "rejected" || now.status === "withdrawn")) await undo()
-        } catch (e: any) { try { c.resolve("logger")?.error?.(`[sedra] application ${a.id}: what the call created was not suspended: ${String(e?.name ?? "Error")}`) } catch { /* no logger */ } }
+        } catch (e: any) {
+          // The suspension failed: the object stays ACTIVE and seated for an application that ended rejected or withdrawn. Never silent: an audit row
+          // (ids and error class only, reason undo_suspend_failed) and the inspection list `active_with_rejected_or_withdrawn_application`.
+          if (undoTarget) await ownerlessAlert(c, undoTarget.kind, undoTarget.id, undoTarget.tenantId, "undo_suspend_failed", errorClass(e))
+          else { try { c.resolve("logger")?.error?.(`[sedra] application ${a.id}: what the call created was not suspended: ${errorClass(e)}`) } catch { /* no logger */ } }
+        }
       }
       throw new FouladError("conflict", "The application was decided or withdrawn meanwhile", { reason: "application_changed" })
     }

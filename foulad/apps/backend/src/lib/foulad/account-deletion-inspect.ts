@@ -18,7 +18,7 @@ export type AccountDeletionReport = {
   skipped_by_sole_owner_guard: number
   opaque_ids: { malformed: string[]; sole_owner: string[]; exhausted: string[] }
   /** Businesses and vendors with NO live owner seat (see docs/account-deletion.md for the operator action). */
-  ownerless: { active_tenants: number; active_self_service_tenants: number; suspended_pending_owner_tenants: number; active_vendors: number; suspended_pending_owner_vendors: number; dangling_vendor_seats: number; incomplete_pending_tenants: number; applications_notices_pending: number; suspended_pending_owner_with_seat: number; opaque_ids: { tenants: string[]; vendors: string[]; incomplete_tenants: string[]; application_notices_pending: string[]; seated_pending_ids: string[]; pending_tenants: string[]; pending_vendors: string[]; dangling_vendor_seat_ids: string[] } }
+  ownerless: { active_tenants: number; active_self_service_tenants: number; suspended_pending_owner_tenants: number; active_vendors: number; suspended_pending_owner_vendors: number; dangling_vendor_seats: number; incomplete_pending_tenants: number; applications_notices_pending: number; suspended_pending_owner_with_seat: number; active_with_rejected_or_withdrawn_application: number; opaque_ids: { tenants: string[]; vendors: string[]; incomplete_tenants: string[]; application_notices_pending: string[]; seated_pending_ids: string[]; active_rejected_or_withdrawn_ids: string[]; pending_tenants: string[]; pending_vendors: string[]; dangling_vendor_seat_ids: string[] } }
   grace_ms: number
   job_enabled: boolean
 }
@@ -29,7 +29,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
   const graceMs = opts.graceMs ?? 10 * 60_000
   const now = (opts.now ?? new Date()).getTime()
   const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  let owners: any = { tenants: [], vendors: [], dangling: [], incomplete: [], notices: [], seated_pending: [] }
+  let owners: any = { tenants: [], vendors: [], dangling: [], incomplete: [], notices: [], seated_pending: [], stale_active: [] }
   const rows: any[] = await pg.transaction(async (trx: any) => {
     await trx.raw("set transaction read only")
     await trx.raw("set local statement_timeout = 30000")
@@ -45,6 +45,9 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
           and exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)
         union all select 'vendor' as kind, v.id from foulad_vendor v where v.deleted_at is null and v.status = 'suspended' and coalesce((v.metadata->>'pending_owner')::boolean, false)
           and exists (select 1 from foulad_tenant_member m where m.vendor_id = v.id and m.actor_type = 'user' and m.deleted_at is null) order by 1, 2 limit 10000`)).rows,
+      // ACTIVE businesses and vendors created for an application that ended rejected or withdrawn (an undo whose suspension failed): operator action in docs.
+      stale_active: (await trx.raw(`select 'tenant' as kind, t.id from foulad_tenant t join foulad_vendor_application a on a.id = t.settings->>'approval_application_id' where t.deleted_at is null and t.status = 'active' and a.status in ('rejected', 'withdrawn')
+        union all select 'vendor' as kind, v.id from foulad_vendor v join foulad_vendor_application a on a.id = v.metadata->>'approval_application_id' where v.deleted_at is null and v.status = 'active' and a.status in ('rejected', 'withdrawn') order by 1, 2 limit 10000`)).rows,
       // Approved applications whose audit row or notices could not be written after the decision (a repeated approve completes them).
       notices: (await trx.raw(`select id from foulad_vendor_application where deleted_at is null and status in ('approved', 'rejected') and jsonb_exists(coalesce(result, '{}'::jsonb), 'notices_pending') order by id limit 10000`)).rows,
       // A person seat that names a vendor which no longer exists (opaque seat ids).
@@ -67,7 +70,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
   const r: AccountDeletionReport = {
     marked: rows.length, malformed_markers: 0, malformed_notes: 0, older_than_grace: 0, eligible_now: 0, backed_off: 0, attempts_exhausted: 0,
     unfinished: { total: 0, memberships_left: 0, sessions_live: 0, ai_connections_live: 0, sign_in_methods_left: 0, push_tokens_left: 0, personal_fields_left: 0 },
-    skipped_by_sole_owner_guard: 0, ownerless: { active_tenants: 0, active_self_service_tenants: 0, suspended_pending_owner_tenants: 0, active_vendors: 0, suspended_pending_owner_vendors: 0, dangling_vendor_seats: 0, incomplete_pending_tenants: 0, applications_notices_pending: 0, suspended_pending_owner_with_seat: 0, opaque_ids: { tenants: [], vendors: [], incomplete_tenants: [], application_notices_pending: [], seated_pending_ids: [], pending_tenants: [], pending_vendors: [], dangling_vendor_seat_ids: [] } }, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
+    skipped_by_sole_owner_guard: 0, ownerless: { active_tenants: 0, active_self_service_tenants: 0, suspended_pending_owner_tenants: 0, active_vendors: 0, suspended_pending_owner_vendors: 0, dangling_vendor_seats: 0, incomplete_pending_tenants: 0, applications_notices_pending: 0, suspended_pending_owner_with_seat: 0, active_with_rejected_or_withdrawn_application: 0, opaque_ids: { tenants: [], vendors: [], incomplete_tenants: [], application_notices_pending: [], seated_pending_ids: [], active_rejected_or_withdrawn_ids: [], pending_tenants: [], pending_vendors: [], dangling_vendor_seat_ids: [] } }, opaque_ids: { malformed: [], sole_owner: [], exhausted: [] }, grace_ms: graceMs, job_enabled: opts.jobEnabled ?? false,
   }
   for (const t of owners.tenants) {
     if (t.status === "active") { r.ownerless.active_tenants++; if (t.self_service) r.ownerless.active_self_service_tenants++; if (r.ownerless.opaque_ids.tenants.length < 100) r.ownerless.opaque_ids.tenants.push(t.id) }
@@ -78,6 +81,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
     else { r.ownerless.suspended_pending_owner_vendors++; if (r.ownerless.opaque_ids.pending_vendors.length < 100) r.ownerless.opaque_ids.pending_vendors.push(v.id) }
   }
   for (const t of owners.incomplete) { r.ownerless.incomplete_pending_tenants++; if (r.ownerless.opaque_ids.incomplete_tenants.length < 100) r.ownerless.opaque_ids.incomplete_tenants.push(t.id) }
+  for (const x of owners.stale_active) { r.ownerless.active_with_rejected_or_withdrawn_application++; if (r.ownerless.opaque_ids.active_rejected_or_withdrawn_ids.length < 100) r.ownerless.opaque_ids.active_rejected_or_withdrawn_ids.push(x.id) }
   for (const x of owners.seated_pending) { r.ownerless.suspended_pending_owner_with_seat++; if (r.ownerless.opaque_ids.seated_pending_ids.length < 100) r.ownerless.opaque_ids.seated_pending_ids.push(x.id) }
   for (const n of owners.notices) { r.ownerless.applications_notices_pending++; if (r.ownerless.opaque_ids.application_notices_pending.length < 100) r.ownerless.opaque_ids.application_notices_pending.push(n.id) }
   for (const d of owners.dangling) { r.ownerless.dangling_vendor_seats++; if (r.ownerless.opaque_ids.dangling_vendor_seat_ids.length < 100) r.ownerless.opaque_ids.dangling_vendor_seat_ids.push(d.id) }

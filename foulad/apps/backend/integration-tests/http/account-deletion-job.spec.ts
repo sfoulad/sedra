@@ -655,16 +655,16 @@ medusaIntegrationTestRunner({
         })
 
         describe("F1: application approval", () => {
-          async function approval(kind: "own_store" | "marketplace_vendor", target?: string) {
+          async function approval(kind: "own_store" | "marketplace_vendor", target?: string, nameOverride?: string) {
             const applicant = await person()
             const access = c().resolve(APP_ACCESS_MODULE)
-            const name = `F1 Approve ${run}${++seq}`
+            const name = nameOverride ?? `F1 Approve ${run}${++seq}`
             const app = await access.createVendorApplications({ applicant_user_id: applicant.id, applicant_email: EMAIL, kind, business_name: name, ...(target ? { target_tenant_id: target } : {}), status: "pending" })
             const admin = await mkUser(c(), `adm-${run}-${++seq}@racemail.io`)
             await tenants().createPlatformAdmins({ user_id: admin })
             const token = ((await issueSession(c(), admin, "email", "iPhone")) as any).access_token
-            const decide = (extra: any = {}) => api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve", ...extra }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
-            return { applicant, app, name, decide }
+            const decide = (extra: any = {}, headers: any = {}) => api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve", ...extra }, { headers: { authorization: `Bearer ${token}`, ...headers }, validateStatus: () => true })
+            return { applicant, app, name, decide, token }
           }
           it("own store: a seat error (not a deletion) leaves a suspended business, the retry reuses it (no second business), and the response and logs carry no message text", async () => {
             const { applicant, app, decide } = await approval("own_store")
@@ -1120,6 +1120,13 @@ medusaIntegrationTestRunner({
               const [r] = await staleEnding(kind, "reject", 1, "suspend")
               expect(r.hits).toEqual([])
               expect(r.r1.status).toBe(409)
+              // N-1: never silent: an audit row (ids only) and the inspection lists the active object of the rejected application.
+              const audits = await row(c(), `select input_redacted from foulad_audit_log where capability = 'onboarding.ownerless_rollback_failed' and input_redacted->>'note' = 'undo_suspend_failed'`)
+              expect(audits).toHaveLength(1)
+              expect(JSON.stringify(audits)).not.toContain(EMAIL)
+              const rep: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+              expect(rep.ownerless.active_with_rejected_or_withdrawn_application).toBe(1)
+              expect(rep.ownerless.opaque_ids.active_rejected_or_withdrawn_ids).toEqual([audits[0].input_redacted.id])
               if (kind === "marketplace_vendor") {
                 expect(await row(c(), `select 1 from foulad_vendor v where v.tenant_id = ? and v.status = 'active' and exists (select 1 from foulad_tenant_member m where m.vendor_id = v.id and m.deleted_at is null)`, [r.tid])).toHaveLength(1)
               } else {
@@ -1327,6 +1334,64 @@ medusaIntegrationTestRunner({
             expect(mine.result).toEqual({ kind: "marketplace_vendor" })
             expect(JSON.stringify(r.data)).not.toContain("claim_x")
           })
+
+          // The class, code and reason that reach logs, diagnostics and 409 bodies come from code, never from request input: hostile values in every
+          // user-controlled field, combined with injected server faults whose messages carry the same values.
+          it("HOSTILE input: no request-controlled value reaches the class, code, reason, frames, 409 bodies, stored errors or logs of approval, withdraw, provisioning, deletion and the application list", async () => {
+            const TOKENS = ["leak.person", "97317000000", "hostile-note-xyz", "hostile-idem-abc", "Error.97317000000", "Error/97317000000"]
+            const lines: string[] = []
+            const grab = (...a: any[]) => { lines.push(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")) }
+            const logger = c().resolve("logger")
+            const spies = [jest.spyOn(console, "error").mockImplementation(grab as any), jest.spyOn(console, "warn").mockImplementation(grab as any), jest.spyOn(console, "log").mockImplementation(grab as any),
+              jest.spyOn(logger, "error").mockImplementation(grab as any), jest.spyOn(logger, "warn").mockImplementation(grab as any), jest.spyOn(logger, "info").mockImplementation(grab as any)]
+            const bodies: string[] = []
+            const hostileMsg = `boom ${EMAIL} +97317000000 Error/97317000000\nat x (/w/src/y.ts:1:2)`
+            try {
+              // 1. approval with hostile body, header and name, and a database fault whose message carries the values
+              const own = await approval("own_store", undefined, `Shop ${EMAIL} +97317000000 Error.97317000000`)
+              await row(c(), `create or replace function it_block_decision() returns trigger as $$ begin if new.status = 'approved' then raise exception 'boom leak.person@racemail.io +97317000000'; end if; return new; end $$ language plpgsql`)
+              await row(c(), `create trigger it_block_decision before update on foulad_vendor_application for each row execute function it_block_decision()`)
+              let r1: any
+              try { r1 = await own.decide({ note: "hostile-note-xyz\nError/97317000000", handle: "error-97317000000", test_business: true }, { "x-request-id": "Error.97317000000" }) } finally { await row(c(), `drop trigger if exists it_block_decision on foulad_vendor_application`) }
+              expect(r1.status).toBe(409)
+              expect(JSON.stringify(r1.data)).toContain("approval_failed")
+              bodies.push(JSON.stringify(r1.data))
+              // 2. hostile application ids (path parameters) on decide and withdraw
+              for (const bad of ["Error.97317000000", "hostile-note-xyz", "leak.person@racemail.io"]) {
+                const d = await api.post(`/sedra/app/admin/applications/${encodeURIComponent(bad)}/decide`, { decision: "reject" }, { headers: { authorization: `Bearer ${own.token}` }, validateStatus: () => true })
+                const w = await api.post(`/sedra/app/applications/${encodeURIComponent(bad)}/withdraw`, {}, { headers: { authorization: `Bearer ${own.token}` }, validateStatus: () => true })
+                expect([d.status, w.status].every((x) => x >= 400 && x < 500)).toBe(true)
+                bodies.push(JSON.stringify(d.data), JSON.stringify(w.data))
+              }
+              // 3. provisioning with a hostile name and Idempotency-Key and a fault whose message carries the values
+              const actor = await person()
+              const upd = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error(hostileMsg))
+              let perr: any
+              try { perr = await register(actor, `Shop ${EMAIL} +97317000000`, "hostile-idem-abc").catch((e: any) => e) } finally { upd.mockRestore() }
+              expect(perr?.details?.reason).toBeTruthy()
+              bodies.push(JSON.stringify({ d: perr?.details, m: perr?.message }))
+              bodies.push(JSON.stringify(await row(c(), `select error from foulad_onboarding_application where user_id = ?`, [actor.id])))
+              // 4. the person's deletion with a fault whose message carries the values
+              const w = await world()
+              const um = jest.spyOn(c().resolve(Modules.USER), "updateUsers").mockRejectedValue(Object.assign(new Error(hostileMsg), { code: "XX001" }))
+              try { const e: any = await callDelete(w.p.session.access).catch((x: any) => x); bodies.push(JSON.stringify({ d: e?.details, m: e?.message })) } finally { um.mockRestore() }
+              // 5. an UNEXPECTED server error on the applicant's list with hostile query, header and the fault message
+              const la = jest.spyOn(c().resolve(APP_ACCESS_MODULE), "listVendorApplications").mockRejectedValue(new Error(hostileMsg))
+              let r5: any
+              try { r5 = await api.get(`/sedra/app/applications?email=${encodeURIComponent(EMAIL)}&include_test=Error/97317000000`, { headers: { authorization: `Bearer ${own.token}`, "x-request-id": "Error.97317000000" }, validateStatus: () => true }) } finally { la.mockRestore() }
+              expect(r5.status).toBe(500)
+              bodies.push(JSON.stringify(r5.data))
+            } finally { spies.forEach((x) => x.mockRestore()) }
+            // The request id is the one field that may echo a (sanitized) header; every OTHER part of every log line is checked.
+            const logs = lines.join("\n").replace(/request_id=\S*/g, "request_id=*")
+            for (const t of TOKENS) {
+              expect(bodies.join("\n")).not.toContain(t)
+              expect(logs).not.toContain(t)
+            }
+            const diag = lines.filter((l) => l.includes("[foulad] unexpected error"))
+            expect(diag.length).toBeGreaterThan(0)
+            for (const l of diag) expect(l).toMatch(/^\[foulad\] unexpected error: [A-Za-z0-9_.:-]+(\/[A-Za-z0-9_.:-]+)* route=\S* request_id=\S+ frames=.*$/)
+          }, 120_000)
 
           it("N5: the inspection lists a seat whose vendor no longer exists (opaque seat id)", async () => {
             const tid = await market()

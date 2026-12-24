@@ -69,7 +69,7 @@ export async function createUserSeat(container: any, seat: { tenant_id: string; 
 export const PENDING_OWNER = "pending_owner"
 
 /** A failed rollback is never silent: a non-personal log line and an audit row (ids only). */
-async function ownerlessAlert(container: any, kind: "tenant" | "vendor", id: string, tenantId: string | null, note: string, why: string) {
+export async function ownerlessAlert(container: any, kind: "tenant" | "vendor", id: string, tenantId: string | null, note: string, why: string) {
   try { container.resolve("logger")?.error?.(`[sedra] ownerless ${kind} ${id} could not be rolled back (${note}): ${why}`) } catch { /* no logger */ }
   try {
     await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: tenantId, capability: "onboarding.ownerless_rollback_failed", action_class: "sensitive", status: "failed", channel: "system", input_redacted: { kind, id, note }, result_summary: null, duration_ms: 0 })
