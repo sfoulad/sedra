@@ -58,6 +58,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | Variable | Area | Kind | Code default | Who can change | What must be true to enable |
 | --- | --- | --- | --- | --- | --- |
 | `CUSTOMER_PHONE_SIGNIN` | Customer authentication | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Enables shopper phone sign-in (1). Needs FIREBASE_PROJECT_ID. |
+| `SEDRA_ACCOUNT_DELETION_JOB_ENABLED` | Retention | activation | off | owner (Railway variable, redeploy) | Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry. |
 | `SEDRA_ACCOUNTING_SETUP_WRITES` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows writes of the accounting setup (financial year start, books start date). Reads are always on. |
 | `SEDRA_ACT_AS_ENABLED` | Platform administration | activation | off | owner (Railway variable, redeploy) | Act as Business for platform admins (owner decision 2026-12-09). Any value other than 1/true/on/yes is off. |
 | `SEDRA_BH_LOCATOR` | Address | activation | off (unset) | owner (Railway variable, redeploy) | Official Bahrain address locator; needs BH_LOCATOR_TOKEN (government token). |
@@ -140,6 +141,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | --- | --- | --- |
 | `foulad-advance-subscriptions` | `25 1 * * *` | Always runs; charging is refused by the charging guard while SUBSCRIPTION_CHARGING_LIVE is false. |
 | `foulad-catalog-image-repair` | `23 * * * *` | Always runs. |
+| `foulad-complete-account-deletions` | `7,37 * * * *` | Off by default: runs (at :07 and :37 of every hour) only when SEDRA_ACCOUNT_DELETION_JOB_ENABLED is 1, true, on or yes; otherwise it logs one line and does nothing. |
 | `foulad-database-backup` | `30 23 * * *` | Runs when the BACKUP_* variables are set. |
 | `foulad-expire-approvals` | `*/15 * * * *` | Always runs. |
 | `foulad-expire-test-approvals` | `*/30 * * * *` | Always runs (test businesses only). |
@@ -593,7 +595,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/me/avatar` DELETE, POST
 - `/foulad/app/me/customer-account` GET, POST
 - `/foulad/app/me/data-export` GET
-- `/foulad/app/me/delete-request` POST
+- `/foulad/app/me/delete-request` GET, POST
 - `/foulad/app/me/identities` GET
 - `/foulad/app/me/identities/:provider` DELETE
 - `/foulad/app/me/identities/:provider/link` POST
@@ -1192,7 +1194,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-182 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+184 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1201,6 +1203,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `APNS_KEY_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs key id. |
 | `APNS_PRIVATE_KEY` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs auth key (.p8). |
 | `APNS_TEAM_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs team id. |
+| `APNS_TIMEOUT_MS` | Push notifications | config | unset | owner (Railway variable, redeploy) | Upper bound in milliseconds for one APNs delivery (default 10000). Optional. |
 | `APP_JWT_SECRET` | Platform | secret | unset | owner (Railway variable, redeploy) | App session token signing secret. |
 | `APPLE_AUDIENCES` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Apple sign-in audiences (bundle ids and services ids). |
 | `APPLE_TEAM_ID` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Apple developer team id. |
@@ -1270,6 +1273,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `RECONCILE_TENANT_ID` | Platform | script | unset | owner (Railway variable, redeploy) | Reconcile script: tenant. |
 | `REDIS_URL` | Platform | runtime | unset | Railway | Redis connection. |
 | `RESEND_API_KEY` | Email | credential | unset | owner (Railway variable, redeploy) | Resend API key. |
+| `SEDRA_ACCOUNT_DELETION_JOB_ENABLED` | Retention | activation | off | owner (Railway variable, redeploy) | Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry. |
 | `SEDRA_ACCOUNT_URL` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Shopper account page URL; default https://sedra.one/account. |
 | `SEDRA_ACCOUNTING_SETUP_WRITES` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows writes of the accounting setup (financial year start, books start date). Reads are always on. |
 | `SEDRA_ACT_AS_ENABLED` | Platform administration | activation | off | owner (Railway variable, redeploy) | Act as Business for platform admins (owner decision 2026-12-09). Any value other than 1/true/on/yes is off. |

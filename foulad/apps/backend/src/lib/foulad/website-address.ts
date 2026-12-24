@@ -112,6 +112,8 @@ export async function resolveAddress(c: C, raw: string) {
   if (!PATTERN.test(a)) return null
   const o = await owner(c, a)
   if (!o) return null
+  // The business must still exist (a discarded, never completed business keeps no public address).
+  if (!(await c.resolve(TENANT_MODULE).listTenants({ id: o.site.tenant_id }, { take: 1 })).length) return null
   return { tenantId: o.site.tenant_id as string, address: o.site.address as string, redirect_to: o.alias ? o.site.address : null }
 }
 
