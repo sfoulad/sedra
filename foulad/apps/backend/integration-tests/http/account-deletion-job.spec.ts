@@ -689,9 +689,11 @@ medusaIntegrationTestRunner({
           it("N1: an error AFTER the business exists (the application update) is a stable retryable 409 with no message text in the response or logs", async () => {
             const { app, decide } = await approval("own_store")
             const errs = jest.spyOn(console, "error").mockImplementation(() => undefined)
-            const spy = jest.spyOn(c().resolve(APP_ACCESS_MODULE), "updateVendorApplications").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))
+            // The decision write is a plain SQL statement now (fenced by the claim): the fault is a database error on it (a trigger carrying the e-mail in its message).
+            await row(c(), `create or replace function it_block_decision() returns trigger as $$ begin if new.status = 'approved' then raise exception 'boom ${EMAIL}'; end if; return new; end $$ language plpgsql`)
+            await row(c(), `create trigger it_block_decision before update on foulad_vendor_application for each row execute function it_block_decision()`)
             let r: any
-            try { r = await decide() } finally { spy.mockRestore() }
+            try { r = await decide() } finally { await row(c(), `drop trigger if exists it_block_decision on foulad_vendor_application`) }
             expect([r.status, JSON.stringify(r.data).includes("approval_failed")]).toEqual([409, true])
             expect(JSON.stringify(r.data)).not.toContain(EMAIL)
             expect(JSON.stringify(errs.mock.calls)).not.toContain(EMAIL)
