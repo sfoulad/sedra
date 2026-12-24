@@ -1024,7 +1024,7 @@ medusaIntegrationTestRunner({
           const backdateClaim = (id: string) => row(c(), `update foulad_vendor_application set result = jsonb_set(result, '{approval_claim,at}', to_jsonb((now() - interval '10 minutes')::text)) where id = ?`, [id])
           it("F-1: a caller whose claim EXPIRED (taken over by a later decision) never overwrites that decision or audits twice; the application stays rejected", async () => {
             const tid = await market()
-            const { app, decide } = await approval("marketplace_vendor", tid)
+            const { app, name, decide } = await approval("marketplace_vendor", tid)
             const real = tenants().createTenantMembers.bind(tenants())
             let open!: () => void
             const gate = new Promise<void>((r) => { open = r })
@@ -1044,6 +1044,87 @@ medusaIntegrationTestRunner({
             } finally { open(); spy.mockRestore() }
             expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("rejected")
             expect(await decisionAudits(app.id)).toHaveLength(1)
+            // F-2: what the slow caller created is suspended again and listed as pending an owner (a rejected applicant holds no live vendor).
+            const vs = await row(c(), `select status, metadata from foulad_vendor where tenant_id = ? and name = ? and deleted_at is null`, [tid, name])
+            expect(vs.map((v: any) => [v.status, v.metadata.pending_owner])).toEqual([["suspended", true]])
+          })
+          it("F-2: the same for an own-store application: the slow caller's business is suspended again when the application ended rejected", async () => {
+            const { app, decide } = await approval("own_store")
+            const real = tenants().createTenantMembers.bind(tenants())
+            let open!: () => void
+            const gate = new Promise<void>((r) => { open = r })
+            let hit!: () => void
+            const hitP = new Promise<void>((r) => { hit = r })
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              await backdateClaim(app.id)
+              expect((await decide({ decision: "reject" })).status).toBe(200)
+              open()
+              expect((await first).status).toBe(409)
+            } finally { open(); spy.mockRestore() }
+            const ts = await row(c(), `select status, settings from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+            expect(ts.map((t: any) => [t.status, t.settings.pending_owner])).toEqual([["suspended", true]])
+          })
+          it("F-2: when the later caller APPROVED, the slow caller's vendor is left alone: one active vendor, the application approved, a seat for the applicant", async () => {
+            const tid = await market()
+            const { applicant, app, name, decide } = await approval("marketplace_vendor", tid)
+            const mkm = c().resolve(MARKETPLACE_MODULE)
+            const real = mkm.updateVendors.bind(mkm)
+            let open!: () => void
+            const gate = new Promise<void>((r) => { open = r })
+            let hit!: () => void
+            const hitP = new Promise<void>((r) => { hit = r })
+            const spy = jest.spyOn(mkm, "updateVendors").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              await backdateClaim(app.id)
+              expect((await decide()).status).toBe(200)
+              open()
+              await first
+            } finally { open(); spy.mockRestore() }
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("approved")
+            expect((await vendorsOf(tid, name)).map((v: any) => v.status)).toEqual(["active"])
+            expect((await row(c(), `select 1 from foulad_tenant_member where actor_id = ? and tenant_id = ? and vendor_id is not null and deleted_at is null`, [applicant.id, tid])).length).toBeGreaterThanOrEqual(1)
+            expect(await decisionAudits(app.id)).toHaveLength(1)
+          })
+          it("F-4: the claim id is part of the fence: a caller whose claim was replaced by another still-pending takeover decides nothing", async () => {
+            const tid = await market()
+            const { app, decide } = await approval("marketplace_vendor", tid)
+            const real = tenants().createTenantMembers.bind(tenants())
+            let open!: () => void
+            const gate = new Promise<void>((r) => { open = r })
+            let hit!: () => void
+            const hitP = new Promise<void>((r) => { hit = r })
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              // Another caller took the application over (its claim replaced ours) and has not decided yet: the application is still pending.
+              await row(c(), `update foulad_vendor_application set result = jsonb_build_object('approval_claim', jsonb_build_object('id', 'claim_other', 'at', now()::text)) where id = ?`, [app.id])
+              open()
+              const r1 = await first
+              expect([r1.status, JSON.stringify(r1.data).includes("application_changed")]).toEqual([409, true])
+            } finally { open(); spy.mockRestore() }
+            const [a] = await row(c(), `select status, result from foulad_vendor_application where id = ?`, [app.id])
+            expect([a.status, a.result.approval_claim.id]).toEqual(["pending", "claim_other"])
+            expect(await decisionAudits(app.id)).toHaveLength(0)
+          })
+          it("F-4: the deletion withdraws only PENDING applications (an approved or rejected one keeps its status), and anonymises all", async () => {
+            const w = await world()
+            const access = c().resolve(APP_ACCESS_MODULE)
+            const mk = (status: string) => access.createVendorApplications({ applicant_user_id: w.p.u, applicant_email: EMAIL, kind: "own_store", business_name: `Del ${run}${++seq}`, status })
+            const [pending, approved, rejected] = [await mk("pending"), await mk("approved"), await mk("rejected")]
+            expect(await outcome(callDelete(w.p.session.access))).toBe("ok")
+            const st = await row(c(), `select id, status, applicant_email from foulad_vendor_application where id in (?, ?, ?)`, [pending.id, approved.id, rejected.id])
+            const by = Object.fromEntries(st.map((x: any) => [x.id, x]))
+            expect([by[pending.id].status, by[approved.id].status, by[rejected.id].status]).toEqual(["withdrawn", "approved", "rejected"])
+            expect(st.every((x: any) => x.applicant_email === null)).toBe(true)
           })
           it("F-1: the applicant's withdraw is refused while the application is being decided, is conditional, and works once the claim is gone", async () => {
             const tid = await market()
