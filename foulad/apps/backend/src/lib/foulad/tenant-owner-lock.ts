@@ -142,6 +142,9 @@ export async function rollBackVendorApproval(container: any, o: { vendorId: stri
     return false
   }
   if (!o.vendorCreated) return false
+  // Only a vendor no person seat points at is deleted (another caller's seat on it would be left dangling).
+  const { rows } = await container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select 1 from foulad_tenant_member where vendor_id = ? and actor_type = 'user' and deleted_at is null limit 1`, [o.vendorId])
+  if (rows.length) return false
   return removeOwnerlessVendor(container, o.vendorId, o.tenantId)
 }
 

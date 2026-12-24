@@ -12,6 +12,8 @@ export function stableError(e: unknown, reason: string, message: string) {
   return new FouladError("conflict", message, { reason, retryable: true, cause })
 }
 
+// INVARIANT: class, code and reason come from code (error classes, driver codes, FouladError reasons), never from request input; the pattern
+// only stops free text from being printed. A value that matches it is printed verbatim.
 const SAFE_PART = /^[A-Za-z0-9_.:-]{1,64}$/
 /** One class/code/reason part of a log line: only a short identifier-like string, else "[redacted]" (a code or reason can carry text). */
 const part = (get: () => unknown): string | null => {

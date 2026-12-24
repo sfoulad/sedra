@@ -135,9 +135,10 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           throw e
         }
         if (r.created) undo = async () => {
-          // The seat THIS call wrote goes first (by id), so a rejected or withdrawn applicant holds no seat; if that fails the business is still suspended and listed.
-          if (ownSeatId) { try { await tenants.deleteTenantMembers([ownSeatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
+          // SUSPEND FIRST, then remove the seat THIS call wrote (by id): the business is never active without a person seat. If the suspension fails
+          // the error propagates and the seat stays (active AND seated); if only the seat removal fails the business is suspended and listed.
           await tenants.updateTenants({ id: r.tenant.id, status: "suspended", settings: { ...(r.tenant.settings ?? {}), [PENDING_OWNER]: true } })
+          if (ownSeatId) { try { await tenants.deleteTenantMembers([ownSeatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
         }
         result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
       } else {
@@ -164,8 +165,9 @@ async function decideLocked(c: any, req: any, b: any, ctx: any, claim: string) {
           throw e
         }
         if (vendorCreated) undo = async () => {
-          if (seatId) { try { await tenants.deleteTenantMembers([seatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
+          // Suspend first, then remove this call's own seat (see the own-store undo): never active without a person seat.
           await mk.updateVendors({ id: v.id, status: "suspended", metadata: { ...(v.metadata ?? {}), pending_owner: true, approval_application_id: a.id } })
+          if (seatId) { try { await tenants.deleteTenantMembers([seatId]) } catch { /* listed by the inspection (suspended, pending an owner, with a seat) */ } }
         }
         result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
       }

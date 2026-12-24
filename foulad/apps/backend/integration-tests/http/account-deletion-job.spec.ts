@@ -1071,6 +1071,70 @@ medusaIntegrationTestRunner({
             expect(ts.map((t: any) => [t.status, t.settings.pending_owner])).toEqual([["suspended", true]])
             expect(await row(c(), `select 1 from foulad_tenant_member m join foulad_tenant t on t.id = m.tenant_id where t.settings->>'approval_application_id' = ? and m.deleted_at is null`, [app.id])).toHaveLength(0)
           })
+          // B-1: the undo SUSPENDS FIRST and only then removes its own seat: at no instant is the object ACTIVE without a person seat, whatever the ending.
+          const OWN_STORE_VIOLATIONS = `select t.id from foulad_tenant t where t.deleted_at is null and t.status = 'active' and t.settings->>'approval_application_id' = ?
+            and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)`
+          async function staleEnding(kind: "own_store" | "marketplace_vendor", ending: "reject" | "withdraw", rounds: number, fault?: "suspend") {
+            const tid = kind === "marketplace_vendor" ? await market() : undefined
+            const out: any[] = []
+            for (let round = 0; round < rounds; round++) {
+              const { applicant, app, decide } = await approval(kind, tid)
+              const token = ((await issueSession(c(), applicant.id, "email", "iPhone")) as any).access_token
+              const real = tenants().createTenantMembers.bind(tenants())
+              let open!: () => void
+              const gate = new Promise<void>((r) => { open = r })
+              let hit!: () => void
+              const hitP = new Promise<void>((r) => { hit = r })
+              const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+              const stop = kind === "marketplace_vendor" ? watcher(VENDOR_VIOLATIONS, [tid, tid]) : watcher(OWN_STORE_VIOLATIONS, [app.id])
+              let first: Promise<any>
+              let r1: any
+              try {
+                first = decide()
+                await hitP
+                await backdateClaim(app.id)
+                if (ending === "reject") expect((await decide({ decision: "reject" })).status).toBe(200)
+                else expect((await api.post(`/sedra/app/applications/${app.id}/withdraw`, {}, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })).status).toBe(200)
+                if (fault) { await row(c(), `create or replace function it_block_suspend() returns trigger as $$ begin if new.status = 'suspended' and old.status <> 'suspended' then raise exception 'blocked'; end if; return new; end $$ language plpgsql`)
+                  for (const t of ["foulad_tenant", "foulad_vendor"]) await row(c(), `create trigger it_block_suspend before update on ${t} for each row execute function it_block_suspend()`) }
+                open()
+                r1 = await first
+              } finally {
+                open(); spy.mockRestore()
+                if (fault) for (const t of ["foulad_tenant", "foulad_vendor"]) await row(c(), `drop trigger if exists it_block_suspend on ${t}`)
+              }
+              out.push({ hits: await stop(), r1, app, applicant, tid })
+            }
+            return out
+          }
+          for (const kind of ["marketplace_vendor", "own_store"] as const) {
+            for (const ending of ["reject", "withdraw"] as const) {
+              it(`B-1: ${kind}, application ended ${ending === "reject" ? "rejected" : "withdrawn"}: the undo never leaves an ACTIVE object without a person seat (1 ms poll, 6 rounds)`, async () => {
+                const res = await staleEnding(kind, ending, 6)
+                for (const r of res) { expect(r.hits).toEqual([]); expect(r.r1.status).toBe(409) }
+              }, 180_000)
+            }
+          }
+          for (const kind of ["marketplace_vendor", "own_store"] as const) {
+            it(`B-1: ${kind}, the SUSPENSION write fails: the object stays active AND seated (never active without a seat), the caller answers 409`, async () => {
+              const [r] = await staleEnding(kind, "reject", 1, "suspend")
+              expect(r.hits).toEqual([])
+              expect(r.r1.status).toBe(409)
+              if (kind === "marketplace_vendor") {
+                expect(await row(c(), `select 1 from foulad_vendor v where v.tenant_id = ? and v.status = 'active' and exists (select 1 from foulad_tenant_member m where m.vendor_id = v.id and m.deleted_at is null)`, [r.tid])).toHaveLength(1)
+              } else {
+                expect(await row(c(), `select 1 from foulad_tenant t where t.settings->>'approval_application_id' = ? and t.status = 'active' and exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)`, [r.app.id])).toHaveLength(1)
+              }
+            }, 120_000)
+          }
+          it("rollBackVendorApproval never deletes a vendor that another caller's seat points at", async () => {
+            const tid = await market()
+            const mk = c().resolve(MARKETPLACE_MODULE)
+            const v = await mk.createVendors({ tenant_id: tid, handle: `rb${Date.now()}${++seq}`, name: "RB", commission_rate: 10, status: "suspended", metadata: { pending_owner: true } } as any)
+            await tenants().createTenantMembers({ tenant_id: tid, actor_type: "user", actor_id: "user_it_rb", role: "owner", vendor_id: v.id } as any)
+            expect(await rollBackVendorApproval(c(), { vendorId: v.id, tenantId: tid, seatId: null, vendorCreated: true })).toBe(false)
+            expect((await row(c(), `select 1 from foulad_vendor where id = ? and deleted_at is null`, [v.id]))).toHaveLength(1)
+          })
           it("M-1: while the application is still PENDING because a later caller is mid-flight, the slow caller leaves its object alone: the later caller's approval ends active and usable", async () => {
             const tid = await market()
             const { applicant, app, name, decide } = await approval("marketplace_vendor", tid)
