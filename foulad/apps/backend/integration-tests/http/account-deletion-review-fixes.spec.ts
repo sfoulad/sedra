@@ -51,6 +51,7 @@ medusaIntegrationTestRunner({
         const p = await seedPerson(cx(), { tid, coOwner: co, marker, other: `zqw${run}${seq}` })
         return { tid, co, marker, p }
       }
+      const strongMeta = (cid: string, ageMs = 0) => ({ sedra_customer_link_strength: "strong", sedra_customer_link_at: new Date().toISOString(), sedra_customer_link_auth_at: new Date(Date.now() - ageMs).toISOString(), sedra_customer_link_customer: cid })
       const customer = async (id: string) => (await row(`select email, metadata from customer where id = ?`, [id]))[0]
       const metaOf = async (u: string) => (await row(`select metadata from "user" where id = ?`, [u]))[0].metadata
       const setMeta = (u: string, o: Record<string, any>) => row(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || ?::jsonb where id = ?`, [JSON.stringify(o), u])
@@ -95,7 +96,7 @@ medusaIntegrationTestRunner({
           it(`${n} parallel requests with delete_shopper_account true, 25 rounds: one erase, one audit row, one pseudonym, every answer the same outcome`, async () => {
             for (let round = 0; round < 25; round++) {
               const { p } = await person(`par${n}`)
-              await setMeta(p.u, { sedra_customer_link_strength: "strong", sedra_customer_link_at: new Date().toISOString() })
+              await setMeta(p.u, strongMeta(p.customerId))
               const actor = await appActor(cx(), `Bearer ${p.session.access}`, { allowDeleted: true })
               const out = await Promise.all(Array.from({ length: n }, () => delFn(p.session.access, { deleteShopperAccount: true }, actor)))
               const ok = out.filter((r) => r.status === 200)
@@ -112,7 +113,7 @@ medusaIntegrationTestRunner({
         it("true and false in parallel: the first call's choice wins and every 200 reports the same outcome (documented)", async () => {
           for (let round = 0; round < 10; round++) {
             const { p } = await person("mix")
-            await setMeta(p.u, { sedra_customer_link_strength: "strong", sedra_customer_link_at: new Date().toISOString() })
+            await setMeta(p.u, strongMeta(p.customerId))
             const actor = await appActor(cx(), `Bearer ${p.session.access}`, { allowDeleted: true })
             const out = await Promise.all([true, false, true, false, false].map((v) => delFn(p.session.access, { deleteShopperAccount: v }, actor)))
             const outcomes = new Set(out.filter((r) => r.status === 200).map((r) => r.data.shopper_account))
@@ -124,7 +125,7 @@ medusaIntegrationTestRunner({
         })
         it("the erasure succeeded but its outcome was not recorded (a crash between the two): the retry does not erase a second time", async () => {
           const { p } = await person("crash")
-          await setMeta(p.u, { sedra_customer_link_strength: "strong", sedra_customer_link_at: new Date().toISOString() })
+          await setMeta(p.u, strongMeta(p.customerId))
           // Fails AFTER the shopper's own record was erased (the relationship update comes next inside eraseCustomer), then again between nothing: the retry converges.
           const spy = jest.spyOn(tenants(), "listCustomerRelationships").mockRejectedValueOnce(new Error("injected failure"))
           let first: any
@@ -203,7 +204,7 @@ medusaIntegrationTestRunner({
           const sh = await shopper(`f2e-${run}@example.test`)
           const email = (await row(`select email from "user" where id = ?`, [b.u]))[0].email
           await linkCustomerAccount(cx(), b.u, sh.token())
-          await setMeta(b.u, { sedra_customer_link_at: new Date(Date.now() - 11 * 60_000).toISOString() })
+          await setMeta(b.u, { sedra_customer_link_auth_at: new Date(Date.now() - 11 * 60_000).toISOString() })
           await refusedWithNothingChanged(b, sh.id, email)
           await linkCustomerAccount(cx(), b.u, sh.token())
           expect((await delFn(b.access, { deleteShopperAccount: true })).data.shopper_account).toBe("deleted")

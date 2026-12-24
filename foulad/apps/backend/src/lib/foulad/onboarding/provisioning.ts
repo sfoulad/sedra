@@ -1,4 +1,4 @@
-import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, suspendIfOwnerless } from "../tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, suspendIfOwnerless, withTenantOwnerLock } from "../tenant-owner-lock"
 import { errorClass, stableError } from "../safe-error"
 import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
@@ -449,20 +449,32 @@ export async function linkCustomerAccount(c: C, userId: string, customerToken: s
   try { claims = jwt.verify(customerToken, http.jwtSecret, http.jwtOptions?.algorithms ? { algorithms: http.jwtOptions.algorithms } : undefined) }
   catch { throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" }) }
   if (claims.actor_type !== "customer" || !claims.actor_id) throw new FouladError("unauthenticated", "Sign in to your Sedra shopping account again", { reason: "invalid_customer_token" })
-  const users = c.resolve(Modules.USER)
+  const authorization = `Bearer ${customerToken}`
+  // The token must still be current, as on every shopper route (central guard): a token whose shopper signed out (revokeCustomerSessions) proves nothing.
+  await require("../customer-auth").assertCustomerTokenCurrent(c, claims.actor_id, authorization)
   const customers = c.resolve(Modules.CUSTOMER)
-  const [u] = await users.listUsers({ id: userId }, { take: 1 })
   const cu = await customers.retrieveCustomer(claims.actor_id).catch(() => null)
   if (!cu) throw new FouladError("not_found", "Shopping account not found", { reason: "invalid_customer_token" })
-  const linkedUser = cu.metadata?.sedra_merchant_user_id
-  if (linkedUser && linkedUser !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
-  const linkedCustomer = u?.metadata?.sedra_customer_id
-  if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
-  // Server-derived proof of the shopper's own sign-in at link time (never a client value): the shopper's own deletion gate (phone_strong) met or not.
-  // Merchant-side erasure of the shopper account needs "strong" and a recent link (account-deletion-policy.shopperDeleteAvailable); a link without these keys counts as not strong.
-  const strong = await require("../step-up").meetsShopperDeleteGate(c, cu.id, `Bearer ${customerToken}`)
-  await users.updateUsers({ id: userId, metadata: { ...(u?.metadata ?? {}), sedra_customer_id: cu.id, sedra_customer_link_strength: strong ? "strong" : "weak", sedra_customer_link_at: new Date().toISOString() } })
-  await customers.updateCustomers(cu.id, { metadata: { ...(cu.metadata ?? {}), sedra_merchant_user_id: userId } })
+  // Server-derived proof of the shopper's own sign-in (never a client value): the shopper's own deletion gate (phone_strong) and the token's sign-in time.
+  const strong = await require("../step-up").meetsShopperDeleteGate(c, cu.id, authorization)
+  const authTime = require("../customer-auth").customerAuthTime(authorization)
+  // Under the person's account lock (the same one the deletion marker takes): a link and a deletion never interleave, a marked account is refused, and the
+  // metadata is written by ONE atomic jsonb merge, so it can never overwrite the deletion marker.
+  await withTenantOwnerLock(c, [], async () => {
+    await assertAccountActive(c, userId)
+    const users = c.resolve(Modules.USER)
+    const [u] = await users.listUsers({ id: userId }, { take: 1 })
+    const [fresh] = await customers.listCustomers({ id: cu.id }, { take: 1 })
+    const linkedUser = fresh?.metadata?.sedra_merchant_user_id
+    if (linkedUser && linkedUser !== userId) throw new FouladError("conflict", "This shopping account is linked to another merchant account", { reason: "customer_already_linked" })
+    const linkedCustomer = u?.metadata?.sedra_customer_id
+    if (linkedCustomer && linkedCustomer !== cu.id) throw new FouladError("conflict", "This merchant account is linked to another shopping account", { reason: "account_already_linked" })
+    const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    const patch = { sedra_customer_id: cu.id, sedra_customer_link_strength: strong ? "strong" : "weak", sedra_customer_link_at: new Date().toISOString(), sedra_customer_link_customer: cu.id, sedra_customer_link_auth_at: authTime ? new Date(authTime * 1000).toISOString() : "" }
+    const upd = await pg.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || ?::jsonb, updated_at = now() where id = ? and deleted_at is null and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_at') returning id`, [JSON.stringify(patch), userId])
+    if (!upd.rows.length) throw new FouladError("unauthenticated", "This account has been deleted", { reason: "account_deleted" })
+    await pg.raw(`update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_merchant_user_id', ?::text), updated_at = now() where id = ?`, [userId, cu.id])
+  }, { userIds: [userId] })
   await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "user", actor_id: userId, tenant_id: null, capability: "account.customer.link", action_class: "sensitive", status: "success", channel: "app", input_redacted: { customer_id: cu.id }, result_summary: null, duration_ms: 0 }).catch(() => undefined)
   return customerLinkOf(c, userId)
 }

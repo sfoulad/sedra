@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { customerAuthV2 } from "./customer-auth-v2"
-import { AMR_OF, customerEmailProven, identitiesOf, methodEmailProven, requireRecentCustomerSignIn } from "./customer-auth"
+import { AMR_OF, assertCustomerTokenCurrent, customerEmailProven, identitiesOf, methodEmailProven, requireRecentCustomerSignIn } from "./customer-auth"
 
 /**
  * Shopper step-up (owner requirement 2026-11-30: "SMS ownership alone must never expose a previous owner's sensitive
@@ -206,5 +206,5 @@ export function phoneSessionCartRedaction() {
  * link records whether the shopper proved ownership with a strong, recent sign-in (see linkCustomerAccount).
  */
 export async function meetsShopperDeleteGate(c: C, customerId: string, authorization?: string): Promise<boolean> {
-  try { await requirePhoneGate({ scope: c, headers: { authorization }, customerId } as PhoneCtx, "phone_strong"); return true } catch { return false }
+  try { await assertCustomerTokenCurrent(c, customerId, authorization); await requirePhoneGate({ scope: c, headers: { authorization }, customerId } as PhoneCtx, "phone_strong"); return true } catch { return false }
 }

@@ -72,16 +72,26 @@ export async function linkedShopperId(c: any, userId: string): Promise<string | 
 export const hasLinkedShopperAccount = async (c: any, userId: string) => !!(await linkedShopperId(c, userId))
 
 /**
- * Whether the merchant request may erase the linked shopper account: the link holds both ways AND was made with a strong, recent customer
- * sign-in (the gate of the shopper's own deletion route, recorded server-side at link time by linkCustomerAccount; absent keys = not strong),
- * and that link is still within the same 10 minute window the shopper route applies to a sign-in. Otherwise the shopper deletes it themselves.
+ * Whether the merchant request may erase the linked shopper account. All of these must hold (server-recorded at link time by linkCustomerAccount,
+ * never from a request; absent keys = not strong):
+ *  - the link holds both ways (linkedShopperId) and the link was recorded for THIS customer (`sedra_customer_link_customer` equals it);
+ *  - the shopper's own deletion gate (phone_strong) accepted the token at link time (`sedra_customer_link_strength` = strong, the token was also current,
+ *    not signed out);
+ *  - the shopper's SIGN-IN (the token's `auth_time`, recorded as `sedra_customer_link_auth_at`) is at most 10 minutes old NOW, so the total from the
+ *    shopper's sign-in to the deletion decision is at most 10 minutes (the window the shopper route applies to a sign-in). Linking again with a fresh strong sign-in renews it.
  */
 export async function shopperDeleteAvailable(c: any, userId: string): Promise<boolean> {
-  if (!(await linkedShopperId(c, userId))) return false
+  const cid = await linkedShopperId(c, userId)
+  if (!cid) return false
   const [u] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
-  const at = Date.parse(String(u?.metadata?.sedra_customer_link_at ?? ""))
+  const m = u?.metadata ?? {}
+  const at = Date.parse(String(m.sedra_customer_link_auth_at ?? ""))
   const { RECENT_SIGN_IN_MIN } = require("./customer-auth")
-  return u?.metadata?.sedra_customer_link_strength === "strong" && Number.isFinite(at) && Date.now() - at <= RECENT_SIGN_IN_MIN * 60_000 && at <= Date.now() + 60_000
+  if (!(m.sedra_customer_link_strength === "strong" && m.sedra_customer_link_customer === cid && Number.isFinite(at) && Date.now() - at <= RECENT_SIGN_IN_MIN * 60_000 && at <= Date.now() + 60_000)) return false
+  // A shopper who signed out AFTER linking has revoked that sign-in (the sign-out marker on their auth identities): it no longer counts.
+  const { tokenSignedInAfterMarker } = require("./customer-auth")
+  const { rows } = await sql(c).raw(`select app_metadata from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [cid])
+  return (rows as any[]).every((r) => tokenSignedInAfterMarker(r.app_metadata, { auth_time: Math.floor(at / 1000) }))
 }
 
 /** Active credentials the person created that businesses keep using, by business: { tenant_id, integration, gateway } (counts only, never a secret or a key column). */

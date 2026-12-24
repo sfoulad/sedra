@@ -138,14 +138,14 @@ medusaIntegrationTestRunner({
         return { status: r.status, reason: r.data?.error?.details?.reason as string | undefined, retryable: r.data?.error?.details?.retryable as boolean | undefined, data: r.data }
       }
       // The link of these fixtures is recorded as a STRONG, fresh shopper sign-in (what linkCustomerAccount derives server-side); the weak, old and absent cases have their own spec.
-      const strongLink = (u: string, ageMs = 0) => row(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_customer_link_strength', 'strong', 'sedra_customer_link_at', ?::text) where id = ?`, [new Date(Date.now() - ageMs).toISOString(), u])
+      const strongLink = (u: string, cid: string, ageMs = 0) => row(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_customer_link_strength', 'strong', 'sedra_customer_link_at', ?::text, 'sedra_customer_link_auth_at', ?::text, 'sedra_customer_link_customer', ?::text) where id = ?`, [new Date().toISOString(), new Date(Date.now() - ageMs).toISOString(), cid, u])
       async function person(label: string) {
         const tid = await mkTenant(label)
         const co = await mkUser()
         await member(tid, co, "owner")
         const marker = `zqr${run}${++seq}`
         const p = await seedPerson(cx(), { tid, coOwner: co, marker, other: `zqo${run}${seq}` })
-        await strongLink(p.u)
+        await strongLink(p.u, p.customerId)
         return { tid, co, marker, p }
       }
       async function mkClientFor(tid: string, by: string) {

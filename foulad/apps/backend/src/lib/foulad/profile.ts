@@ -373,7 +373,7 @@ async function allRows(list: (f: any, o: any) => Promise<any[]>, filter: any) {
 }
 
 /** User metadata kept after deletion: the deletion marker and the QA flag (a non-personal marker that keeps test activity attributed). Everything else is personal or a link and is removed. */
-const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job", "sedra_deleted_shopper", "sedra_deleted_shopper_outcome", "sedra_deleted_customer_id"])
+const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sedra_qa_identity", "sedra_deletion_job", "sedra_deleted_shopper", "sedra_deleted_shopper_outcome", "sedra_deleted_customer_id", "sedra_deleted_vendors"])
 
 /**
  * Deletes the signed-in Sedra account: memberships removed, every session revoked, sign-in methods removed,
@@ -385,6 +385,14 @@ const KEEP_USER_METADATA = new Set(["sedra_deleted_at", "sedra_deleted_qa", "sed
 export async function deleteMyAccount(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopperAccount?: boolean } = {}) {
   // Before the marker too: an unexpected error is a stable retryable conflict (class only), never logged with its message.
   return deleteMyAccountInner(c, actor, sessionId, confirm, reauth, opts).catch((e: any) => { throw stableError(e, "account_deletion_interrupted", "Deleting your account was interrupted. Try again in a moment") })
+}
+
+/** 409 shopper_account_step_up_required (not retryable): refused BEFORE the marker, nothing was changed. */
+function shopperStepUpRequired() {
+  return new FouladError("conflict", "Your shopper account can only be deleted here after a recent strong sign-in to it. Nothing was changed", {
+    reason: "shopper_account_step_up_required", retryable: false, nothing_changed: true,
+    how_to_proceed: ["delete_shopper_account_yourself: sign in to your shopper account and call POST /sedra/customer/account/delete", "relink_then_retry: link your shopper account again (POST /sedra/app/me/customer-account) with a strong, recent shopper sign-in, then repeat this request within 10 minutes of that sign-in", "keep: repeat this request without delete_shopper_account (the shopper account is kept and unlinked)"],
+  }, { en: "To delete your shopper account here, sign in to it again with a strong method and link it, or delete it from your shopper account. Nothing was changed.", ar: "لحذف حساب التسوق من هنا، سجّل الدخول إليه مجددا بطريقة قوية واربطه، أو احذفه من حساب التسوق نفسه. لم يتغير شيء." })
 }
 
 async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confirm: string, reauth?: Reauth, opts: { deleteShopperAccount?: boolean } = {}) {
@@ -405,12 +413,7 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
     if (early.tenantIds.length) throw soleOwnerError(early)
     // Erasing the linked shopper account from here needs the shopper's own step-up (strong, recent sign-in at link time). Refused BEFORE anything
     // is changed (before the marker, the proofs and every other step); the default (keep and unlink) is unaffected.
-    if (choice === "delete" && (await hasLinkedShopperAccount(c, actor.id)) && !(await shopperDeleteAvailable(c, actor.id))) {
-      throw new FouladError("conflict", "Your shopper account can only be deleted here after a recent strong sign-in to it. Nothing was changed", {
-        reason: "shopper_account_step_up_required", retryable: false, nothing_changed: true,
-        how_to_proceed: ["delete_shopper_account_yourself: sign in to your shopper account and call POST /sedra/customer/account/delete", "relink_then_retry: link your shopper account again (POST /sedra/app/me/customer-account) with a strong, recent shopper sign-in, then repeat this request within 10 minutes", "keep: repeat this request without delete_shopper_account (the shopper account is kept and unlinked)"],
-      }, { en: "To delete your shopper account here, sign in to it again with a strong method and link it, or delete it from your shopper account. Nothing was changed.", ar: "لحذف حساب التسوق من هنا، سجّل الدخول إليه مجددا بطريقة قوية واربطه، أو احذفه من حساب التسوق نفسه. لم يتغير شيء." })
-    }
+    if (choice === "delete" && (await hasLinkedShopperAccount(c, actor.id)) && !(await shopperDeleteAvailable(c, actor.id))) throw shopperStepUpRequired()
     await requireRecentAuth(c, actor, sessionId, reauth)
   }
   // The lock keys are taken from the memberships read so far; the memberships are read AGAIN inside the lock. If one was added in
@@ -432,12 +435,19 @@ async function deleteMyAccountInner(c: C, actor: Actor, sessionId: string, confi
         const sole = await soleOwnerSeats(c, tenants, actor.id, now)
         if (sole.tenantIds.length) throw soleOwnerError(sole)
         // Only a person with a linked shopper account carries the choice on the marker (everyone else's metadata stays exactly as before).
-        const linked = await hasLinkedShopperAccount(c, actor.id)
+        // The shopper decision is made HERE, under the owner and account locks, in the same step that writes the marker (a weak link made after the early
+        // check cannot be honoured): the customer id and the decision are written with the marker and the later erase uses only those.
+        const shopperId = await linkedShopperId(c, actor.id)
+        const linked = !!shopperId
+        const honoured = choice === "delete" && linked && (await shopperDeleteAvailable(c, actor.id))
+        if (choice === "delete" && linked && !honoured) throw shopperStepUpRequired()
+        // Seller shops the person is seated on, captured BEFORE the seats are removed: the only vendors whose contact fields are ever cleared (never a bare value match).
+        const vendorIds = [...new Set(now.map((m: any) => m.vendor_id).filter(Boolean))] as string[]
         await pg.transaction(async (trx: any) => {
           // The shopper choice is written WITH the marker (the first call's choice is the one that counts; a retry cannot change it) and echoed in the audit row (no personal data).
-          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_shopper', ?::text) else '{}'::jsonb end || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), linked, choice, !!actor.qaSession, actor.id])
+          const upd = await trx.raw(`update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_deleted_at', ?::text) || case when ?::boolean then jsonb_build_object('sedra_deleted_shopper', ?::text) else '{}'::jsonb end || case when ?::boolean then jsonb_build_object('sedra_deleted_customer_id', ?::text) else '{}'::jsonb end || case when ?::boolean then jsonb_build_object('sedra_deleted_vendors', ?::jsonb) else '{}'::jsonb end || case when ?::boolean then jsonb_build_object('sedra_deleted_qa', true) else '{}'::jsonb end, updated_at = now() where id = ? and deleted_at is null returning id`, [new Date().toISOString(), linked, choice, honoured, shopperId ?? "", vendorIds.length > 0, JSON.stringify(vendorIds), !!actor.qaSession, actor.id])
           if (!upd.rows.length) throw new FouladError("not_found", "Account not found")
-          await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", { shopper_account_choice: choice, linked_shopper_account: linked }, { memberships_removed: now.length })
+          await auditInTransaction(trx, actor, null, "me.account.delete", "sensitive", { shopper_account_choice: choice, linked_shopper_account: linked, shopper_delete_honoured: honoured }, { memberships_removed: now.length })
           // The seats go in the SAME transaction as the marker: a crash can never leave a marked person still counted as an owner.
           await trx.raw(`delete from foulad_tenant_member where actor_type = 'user' and actor_id = ?`, [actor.id])
         })
@@ -520,6 +530,7 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor,
   await dropPushDevices(c, userId)
   await scrubUserRow(c, userId)
   // Finished: the job's back-off note (non-personal) goes with it.
+  await pg.raw(`update "user" set metadata = metadata - 'sedra_deleted_vendors' where id = ? and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deleted_vendors')`, [userId])
   await pg.raw(`update "user" set metadata = metadata - 'sedra_deletion_job' where id = ? and jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_deletion_job')`, [userId])
   const sm = (await pg.raw(`select metadata->>'sedra_deleted_shopper' as choice, metadata->>'sedra_deleted_shopper_outcome' as outcome from "user" where id = ?`, [userId])).rows[0] ?? {}
   // Every caller (a parallel request, a retry) gets the same answer: the recorded outcome, else the choice still on the marker, else what the single
@@ -551,36 +562,40 @@ async function setUserMeta(pg: any, userId: string, kv: Record<string, string>, 
  */
 async function shopperAccountStep(c: C, userId: string, honour: boolean) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  const readMeta = async (q: any) => (await q.raw(`select metadata->>'sedra_deleted_shopper' as choice, metadata->>'sedra_deleted_shopper_outcome' as outcome, metadata->>'sedra_deleted_customer_id' as cid from "user" where id = ?`, [userId])).rows[0] ?? {}
-  // Exactly once: every caller (a parallel request, a retry) takes the same per-person advisory lock (transaction scoped, so a crash releases it), re-reads
-  // the outcome INSIDE it, and erases only when nobody has. The others find the outcome and return to the same result. eraseCustomer is not idempotent
-  // by itself (each call writes a new pseudonym and an audit row), so the customer's own erased marker is also checked before it is called.
-  const peek = await readMeta(pg)
-  if (peek.outcome === "deleted" || peek.choice !== "delete") return
-  await pg.transaction(async (trx: any) => {
-    await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:shopper-erase:${userId}`])
-    const m = await readMeta(trx)
-    if (m.outcome === "deleted" || m.choice !== "delete") return
-    let cid: string | null = m.cid || null
-    if (!cid) {
-      cid = await linkedShopperId(c, userId)
-      if (!cid) return
-      if (!honour) {
-        // The person asked to delete it, but only the completion job is finishing the deletion: the job never deletes a shopper account.
-        await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: null, capability: "me.account.shopper_delete_skipped", action_class: "sensitive", status: "denied", channel: "system", input_redacted: { user_id: userId, reason: "completed_by_job" }, result_summary: { shopper_account: "unlinked_kept" }, duration_ms: 0 }).catch(() => undefined)
-        return
-      }
-      await setUserMeta(pg, userId, { sedra_deleted_customer_id: cid })
-    } else if (!honour) return
+  const readMeta = async () => (await pg.raw(`select metadata->>'sedra_deleted_shopper' as choice, metadata->>'sedra_deleted_shopper_outcome' as outcome, metadata->>'sedra_deleted_customer_id' as cid from "user" where id = ?`, [userId])).rows[0] ?? {}
+  // Only what the marker transaction decided counts: the customer id and the choice were written there (under the owner and account locks, after the step-up
+  // check); nothing is derived from the link again. A marker without a customer id has nothing to erase.
+  const peek = await readMeta()
+  if (peek.outcome === "deleted" || peek.choice !== "delete" || !peek.cid) return
+  // Exactly once without holding a connection: one conditional UPDATE claims the step (expires after 2 minutes, so a crashed caller never blocks it). A caller
+  // that does not get the claim answers a retryable 409 at once (the job just leaves it for its next run); the claim holder re-reads the outcome after taking it.
+  const claim = `claim_${Date.now().toString(36)}${crypto.randomBytes(5).toString("hex")}`
+  const got = (await pg.raw(
+    `update "user" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_shopper_claim', jsonb_build_object('id', ?::text, 'at', now()::text))
+      where id = ? and (not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_shopper_claim') or (metadata->'sedra_shopper_claim'->>'at')::timestamptz < now() - interval '2 minutes') returning id`, [claim, userId])).rows.length > 0
+  if (!got) {
+    if (!honour) return
+    throw new FouladError("conflict", "Another request is already deleting your shopper account. Try again in a moment", { reason: "account_change_in_progress", retryable: true })
+  }
+  try {
+    const m = await readMeta()
+    if (m.outcome === "deleted" || m.choice !== "delete" || !m.cid) return
+    if (!honour) {
+      // The person asked to delete it, but only the completion job is finishing the deletion: the job never deletes a shopper account.
+      await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({ actor_type: "system", actor_id: "sedra", tenant_id: null, capability: "me.account.shopper_delete_skipped", action_class: "sensitive", status: "denied", channel: "system", input_redacted: { user_id: userId, reason: "job_never_deletes_shopper" } as any, result_summary: { shopper_account: "unlinked_kept" } as any } as any).catch(() => undefined)
+      return
+    }
     try {
-      // eraseCustomer is safe to repeat (same pseudonym, one audit row), so a retry after a crash between the erase and the outcome converges.
+      // eraseCustomer is itself atomic and safe to repeat (one pseudonym, one audit row), so a retry after a crash between the erase and the outcome converges.
       const { eraseCustomer } = require("./customers")
-      await eraseCustomer(c, cid, "DELETE")
+      await eraseCustomer(c, m.cid, "DELETE")
     } catch {
       throw new FouladError("conflict", "Your shopper account could not be deleted yet. Try again", { reason: "shopper_account_delete_failed", retryable: true })
     }
     await setUserMeta(pg, userId, { sedra_deleted_shopper_outcome: "deleted" })
-  })
+  } finally {
+    await pg.raw(`update "user" set metadata = metadata - 'sedra_shopper_claim' where id = ? and metadata->'sedra_shopper_claim'->>'id' = ?`, [userId, claim]).catch(() => undefined)
+  }
 }
 
 /** Preview of the deletion for the signed-in person (GET /me/delete-preview): read only, no audit row, nothing changes. */
@@ -645,14 +660,18 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   await del("notifications_removed", access, "AppNotification", { user_id: userId })
   await del("usernames_removed", access, "Username", { owner_type: "person", owner_id: userId })
   await del("held_usernames_removed", access, "Username", { owner_type: "person", previous_owner_id: userId })
-  // A seller shop's contact phone that is one of the person's OWN numbers (profile phone, verified numbers) goes too. Collected and cleared BEFORE the
-  // verification rows and the profile are erased, so a retry does not lose the numbers (same normalisation on both sides: digits and a leading plus).
+  // A seller shop's contact phone or email is cleared ONLY on a shop the person was seated on (ids captured with the marker BEFORE the seats were removed,
+  // `sedra_deleted_vendors`) AND only when it equals a value of the person's own that Sedra verified (numbers they verified, addresses of their sign-in
+  // identities). Never a bare value match across businesses, and never the unverified profile phone (free text). Collected and cleared BEFORE the
+  // verification rows are erased, so a retry does not lose the numbers (digits and a leading plus on both sides).
   const normPhone = (v: any) => (typeof v === "string" ? v.replace(/[^0-9+]/g, "") : "")
+  const pg0 = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const [scopeRow] = (await pg0.raw(`select metadata->'sedra_deleted_vendors' as v from "user" where id = ?`, [userId])).rows
+  const vendorScope: string[] = Array.isArray(scopeRow?.v) ? scopeRow.v.filter((x: any) => typeof x === "string") : []
   {
-    const [self0] = await c.resolve(Modules.USER).listUsers({ id: userId }, { take: 1 })
     const verified = await allRows((f, o) => onboarding.listPhoneVerifications(f, o), { user_id: userId })
-    const phones = [...new Set([(self0?.metadata as any)?.sedra_profile?.phone, ...verified.map((r: any) => r.phone_e164)].map(normPhone).filter((v: string) => v.length >= 6))]
-    const vph = phones.length ? (await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_vendor set phone = null, updated_at = now() where deleted_at is null and phone is not null and regexp_replace(phone, '[^0-9+]', '', 'g') = any(?) returning id`, [phones])).rows as any[] : []
+    const phones = [...new Set(verified.map((r: any) => normPhone(r.phone_e164)).filter((v: string) => v.length >= 6))]
+    const vph = phones.length && vendorScope.length ? (await pg0.raw(`update foulad_vendor set phone = null, updated_at = now() where deleted_at is null and id = any(?) and phone is not null and regexp_replace(phone, '[^0-9+]', '', 'g') = any(?) returning id`, [vendorScope, phones])).rows as any[] : []
     out.vendor_contact_phones_cleared = vph.length
   }
   await del("phone_verifications_removed", onboarding, "PhoneVerification", { user_id: userId })
@@ -698,8 +717,8 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   // Verification documents: the sealed content stays under its legal retention; only the file name the person typed (may be a name) goes.
   const vdocs = (await pg.raw(`update foulad_verification_document set filename = null where uploaded_by = ? and filename is not null returning id`, [userId])).rows as any[]
   out.verification_filenames_cleared = vdocs.length
-  // A vendor's contact email only where it is one of the person's own addresses.
-  const vend = emails.length ? (await pg.raw(`update foulad_vendor set contact_email = null, updated_at = now() where deleted_at is null and lower(trim(contact_email)) = any(?) returning id`, [emails])).rows as any[] : []
+  // A vendor's contact email only on a shop the person was seated on and only where it is one of the person's own addresses (see the scope note above).
+  const vend = emails.length && vendorScope.length ? (await pg.raw(`update foulad_vendor set contact_email = null, updated_at = now() where deleted_at is null and id = any(?) and lower(trim(contact_email)) = any(?) returning id`, [vendorScope, emails])).rows as any[] : []
   out.vendor_contact_emails_cleared = vend.length
   // Helpdesk attachments the person uploaded: the file name (it can be a name) becomes the neutral default "file"; the stored file stays with the conversation (a record of it).
   // The column is required, so it cannot be null. Keyed by uploader id and not by party, so it never touches another person's upload.
