@@ -26,7 +26,8 @@ An owner whose account is marked deleted or whose user row was soft-deleted neve
 - The success response adds `shopper_account: "none" | "retained" | "deleted"`.
 - The choice is fixed by the first accepted call (stored with the marker until the deletion finishes): a retry, or the completion job, carries it out, and a retry cannot change it.
 - The link alone never authorises erasing. `delete_shopper_account: true` on a linked account also needs `shopper_token`: a customer token of that very account, validly signed, not signed out, from a strong sign-in within the last 10 minutes (the same checks as the shopper's own delete route, `assertCustomerTokenCurrent` and `requireStrongRecentSignIn`). Otherwise `403` with `shopper_token_required`, `invalid_shopper_token` or `shopper_step_up_required` (`methods`), before anything changes; the person can sign in to the shopping account again, or delete the merchant account only (shopper retained). Links made earlier get the same check.
-- Linking (`POST /sedra/app/me/customer-account`) refuses a signed-out customer token (`401 invalid_customer_token`).
+- Linking (`POST /sedra/app/me/customer-account`) refuses a signed-out customer token (`401 invalid_customer_token`). It runs under the person's account lock (the one the deletion marker takes) and writes the two link keys with one atomic jsonb merge, so a link and a deletion never interleave, a stale read can never write old metadata back over the marker, and a marked account is refused (`401 account_deleted`).
+- Erasing the shopper account (`customers.eraseCustomer`) is atomic for every caller (the shopper's own route, the store route, the merchant request, the inactivity closure): one conditional UPDATE decides who writes the pseudonym (`sedra_erase_claimed_at`), the completion marker `sedra_erased_at` is written only after the personal fields are gone, and the `customer.account.erase` audit row is written once under a short advisory lock that holds no other connection. A failed step leaves the account visibly unfinished, and the person's retry and the inactivity closure (which no longer exempts a customer whose erasure has started) finish it.
 
 ## Resumable
 
@@ -59,7 +60,7 @@ Deleted or anonymised (all verified by a database-wide marker sweep in the test)
 | `foulad_app_notification` | All of the person's rows deleted. |
 | `foulad_username` (own and held handle) | Deleted. |
 | `foulad_phone_verification` | Deleted (frees the number). |
-| `foulad_invitation` | Email cleared on invitations accepted by the person or addressed to any of their emails; pending ones revoked. |
+| `foulad_invitation` | Email cleared on invitations accepted by the person or addressed to one of their VERIFIED emails (the account email and the verified emails of their sign-in identities; an unverified identity email is a provider claim and matches nothing); pending ones revoked. |
 | `foulad_vendor_application` | `applicant_email` and `phone` cleared; pending ones withdrawn. |
 | `foulad_onboarding_application` | Drafts never provisioned deleted; provisioned ones lose `data.personal`. |
 | `foulad_registration_invitation` | Email, phone and note cleared where the person used it. |
@@ -70,8 +71,9 @@ Deleted or anonymised (all verified by a database-wide marker sweep in the test)
 | Tenant memberships, AI connections the person authorized, act-as grants | Removed / revoked / ended. |
 | Linked shopper account | Unlinked in both directions (`sedra_customer_id` on the user, `sedra_merchant_user_id` on the customer). Erased only when `delete_shopper_account` is true. |
 | `foulad_booking_staff` linked to the person | `display_name` becomes "Former team member", `bio` is cleared. Title, specialties, bookable and status are unchanged, so bookings and availability are not disrupted; the business can rename the entry. |
-| `foulad_vendor` (seller shop) contact | on the person's own shops only (created by their application, or where they held a seat), `contact_email` cleared where it is the person's address; `phone` cleared where approval copied it from the person's application. Shop name, registration number, orders and payouts stay. |
-| `foulad_registration_invitation` addressed to the person, unused | Email, phone and note cleared; a pending one is revoked. |
+| `foulad_vendor` (seller shop) contact | on the person's own shops only (created by their application, or where they held a seat), `contact_email` cleared where it is one of the person's verified addresses (case and stray spaces ignored); `phone` cleared where approval copied it from the person's application, or, on a shop where they held a seat, where it equals a number the person verified (digits and plus). The unverified profile phone and other businesses' shops are never matched. Shop name, registration number, orders and payouts stay. |
+| `foulad_verification_document.filename`, `foulad_helpdesk_attachment.filename` | The file name the person typed is removed (null on verification documents; the neutral "file" on helpdesk attachments, where the column is required). Only rows the person uploaded; the stored files stay (sealed for the legal retention period, or with the conversation). |
+| `foulad_registration_invitation` addressed to the person, unused | Email, phone and note cleared; a pending one is revoked (verified addresses only, as above). |
 
 Kept, with rationale:
 
@@ -80,7 +82,7 @@ Kept, with rationale:
 | Orders (including the buyer's email and addresses written on the order), reservations, payments, refunds, invoices, receipts, VAT, ledger and ERP outbox events | Financial and tax records of the business (law, merchant books). Never touched (tested byte for byte). |
 | `foulad_payment_record.recorded_by_name` | Append-only ledger: the name of the person who recorded the payment stays inside the financial record (retained by owner decision of 2026-12-24: necessary financial and audit history). |
 | `foulad_expense.created_by_name`, `foulad_expense_event.actor_name` | Merchant expense records (books of the business) keep the name of the person who recorded them (retained, same decision). |
-| Integration and gateway API credentials created by the person (`created_by`) | Business-owned, like any credential when a member is removed: they stay active until an owner revokes them. The person's own credentials are revoked: sessions, sign-in methods, admin password, push tokens and the AI assistant connections they authorized. Pinned by a test. |
+| Integration and gateway API credentials created by the person (`created_by`) | Business-owned, like any credential when a member is removed: they stay active until an owner revokes them. The person's own credentials are revoked: sessions, sign-in methods, admin password, push tokens and the AI assistant connections they authorized. Pinned by a test. Each business's owners get ONE counts-only notice ("Integrations stay active": how many integrations and gateway connections, no names or keys; claimed once per business and deletion under an advisory lock, audit capability `account.deletion.integrations_stay_active`), so nobody is surprised that they remain. |
 | Pending invitations the person created | `invited_by` is an opaque id; the invitation stays valid. |
 | `foulad_audit_log`, approval requests and their decisions | Security audit trail and approvals (legal and financial); actor ids only; the deletion itself is audited. |
 | `foulad_app_session` rows (revoked, hash only) | Refresh-token reuse detection. |
@@ -95,7 +97,7 @@ After deletion every session is revoked: a second call, `GET /me` and refresh wi
 - A Medusa admin JWT issued before deletion keeps answering the shell's read allow-list (for example `GET /admin/users/me`, anonymised user) until it expires only where the route does not use `adminActor`; the foulad admin routes refuse a marked account. Shell data only.
 - A request that passed the account check just before the marker was written can still write for a few milliseconds. The final sweep re-runs the idempotent erasure (memberships, push tokens, personal records, avatar object, user row) after the sessions end, but it is a sweep, not a transaction with that request; randomised parallel-writer runs found no leak, which is evidence, not proof.
 - A crash after the marker is finished by the person's retry or, if nobody retries, by the completion job within about 40 minutes (10 minute grace plus the schedule) once the job is opted in; while it is off nothing is finished automatically (the person's own retry still works), and also not when the account is backed off after failures, or the person is the only owner of a business. Until then the person is refused everywhere and their AI connections may still be live.
-- Parallel calls by the same person: one writes the marker and the audit row, the others resume the erasure at the same time. A repeated step that collides answers a retryable error and the same session calls again.
+- Parallel calls by the same person: one writes the marker and the audit row, the others resume the erasure at the same time. A repeated step that collides answers a retryable error and the same session calls again. Erasing the linked shopper account in those parallel finishers is safe: `eraseCustomer` writes one pseudonym and one audit row whoever gets there, and holds no connection while it waits.
 - A retry needs a session that still works. Once the last step (sessions) completed, the account is fully deleted and an HTTP retry answers 401; the library resume path (job) still completes anything left.
 - Integration and gateway credentials, `payment_record.recorded_by_name` and expense names are kept as listed above. The retained names are business records, not erased personal data. Do not describe the deletion as "all personal data removed".
 - Erasing a linked shopper account does not rewrite carts or wishlist entries of that customer id, and non-personal server metadata stays on the pseudonymised customer row (the same as the shopper's own deletion).
@@ -118,6 +120,8 @@ The report's queries are bounded (10000 rows for the ownerless lists, 20000 mark
 Run it before enabling the job (expect `malformed_markers` 0 and read `skipped_by_sole_owner_guard`), and again after.
 
 ## Wording for the privacy notice and App Review
+
+The App Review note is `app-review-account-deletion.md`; it must say the same as this section.
 
 Accurate statement to use (translate, do not shorten into "all your data is deleted"):
 
