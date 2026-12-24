@@ -540,7 +540,9 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
   if (invSeen.length) await access.updateInvitations(invSeen.map((i: any) => ({ id: i.id, email: null, ...(i.status === "pending" ? { status: "revoked" } : {}) })))
   out.invitations_anonymised = invSeen.length
   const apps = (await allRows((f, o) => access.listVendorApplications(f, o), { applicant_user_id: userId }))
-  if (apps.length) await access.updateVendorApplications(apps.map((a: any) => ({ id: a.id, applicant_email: null, phone: null, ...(a.status === "pending" ? { status: "withdrawn" } : {}) })))
+  if (apps.length) await access.updateVendorApplications(apps.map((a: any) => ({ id: a.id, applicant_email: null, phone: null })))
+  // Pending applications are withdrawn by a CONDITIONAL write (still pending), never from an earlier read over a decision made meanwhile.
+  await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`update foulad_vendor_application set status = 'withdrawn', updated_at = now() where applicant_user_id = ? and status = 'pending' and deleted_at is null`, [userId])
   out.vendor_applications_anonymised = apps.length
   const onb = await allRows((f, o) => onboarding.listOnboardingApplications(f, o), { user_id: userId })
   const drafts = onb.filter((a: any) => !a.tenant_id && a.status !== "provisioning" && a.status !== "provisioned")

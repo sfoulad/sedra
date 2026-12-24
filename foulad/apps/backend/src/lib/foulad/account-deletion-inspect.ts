@@ -41,7 +41,7 @@ export async function inspectAccountDeletions(container: any, opts: { graceMs?: 
       // Businesses born pending an owner whose infrastructure was never completed, WITH OR WITHOUT a seat (a seat does not make them usable).
       incomplete: (await trx.raw(`select t.id from foulad_tenant t where t.deleted_at is null and t.status = 'suspended' and coalesce((t.settings->>'pending_owner')::boolean, false) and not coalesce((t.settings->>'infra_complete')::boolean, false) order by t.id limit 10000`)).rows,
       // Approved applications whose audit row or notices could not be written after the decision (a repeated approve completes them).
-      notices: (await trx.raw(`select id from foulad_vendor_application where deleted_at is null and status = 'approved' and jsonb_exists(coalesce(result, '{}'::jsonb), 'notices_pending') order by id limit 10000`)).rows,
+      notices: (await trx.raw(`select id from foulad_vendor_application where deleted_at is null and status in ('approved', 'rejected') and jsonb_exists(coalesce(result, '{}'::jsonb), 'notices_pending') order by id limit 10000`)).rows,
       // A person seat that names a vendor which no longer exists (opaque seat ids).
       dangling: (await trx.raw(`select m.id from foulad_tenant_member m where m.actor_type = 'user' and m.deleted_at is null and m.vendor_id is not null and not exists (select 1 from foulad_vendor v where v.id = m.vendor_id and v.deleted_at is null) order by m.id limit 10000`)).rows,
     }

@@ -56,7 +56,7 @@ Phone App Check (shopper `/sedra/customer/auth/phone/start` and `verify`): a fic
 | `GET /marketplaces` | Marketplaces accepting vendors (for option b) |
 | `POST /applications` | `kind: own_store \| marketplace_vendor`, `marketplace` (handle, for b), `business_name`, `business_name_ar?`, `category?`, `description?`, `phone?`, `website?`, `instagram?`, `commercial_registration?` |
 | `GET /applications` | My applications + how many are pending in the queue |
-| `POST /applications/:id/withdraw` | Withdraw while pending |
+| `POST /applications/:id/withdraw` | Withdraw while pending; additive `409` with `details.reason` `approval_in_progress` (retryable) while an administrator is deciding it |
 
 ## Business operations (merchants, vendors, super admin)
 
@@ -79,7 +79,7 @@ Full list with schemas: [mcp-tool-catalog.md](mcp-tool-catalog.md) (same registr
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /admin/applications?status=pending[&include_test=1]` | Waiting list in queue order. QA applications are hidden unless `include_test=1` (rows carry `is_test`; `excluded_test_applications`). See [platform-metrics.md](platform-metrics.md). |
-| `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. Errors (additive `details.reason`, all `409`): `approval_in_progress` (retryable: another caller is deciding this application; try again), `approval_failed` (retryable: a step failed, nothing active is left without an owner; the same call can be repeated), `business_collision` (the business address belongs to another application; retryable), `business_setup_incomplete` (the earlier business setup could not be completed or discarded; an operator action, not retryable by the client), `applicant_account_deleted`. Additive response field `notices_pending: true`: the application IS decided, but its audit row or notices could not be written; repeating the same approve completes them (marker `result.notices_pending`, counted by the inspection report). | |
+| `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. Errors (additive `details.reason`, all `409`): `approval_in_progress` (retryable: another caller is deciding this application; try again), `approval_failed` (retryable: a step failed, nothing active is left without an owner; the same call can be repeated), `business_collision` (the business address belongs to another application; retryable), `business_setup_incomplete` (the earlier business setup could not be completed or discarded; an operator action, not retryable by the client), `application_changed` (the application was decided or withdrawn meanwhile), `applicant_account_deleted`. Additive response field `notices_pending: true`: the application IS decided, but its audit row or notices could not be written; repeating the same approve completes them (marker `result.notices_pending`, counted by the inspection report). | |
 | `POST /admin/tenants` `{ handle, name, mode: single\|marketplace, default_locale }` | Create a business or a marketplace |
 | `POST /admin/tenants/:id` `{ mode?, status?, accepting_vendors? }` | Switch to marketplace, suspend, open or close vendor applications |
 

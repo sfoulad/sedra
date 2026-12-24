@@ -1017,6 +1017,108 @@ medusaIntegrationTestRunner({
             expect((await row(c(), `select address from foulad_website where tenant_id = ? and deleted_at is null`, [rebuilt.tenant.id]))[0].address).toBe(site.address)
           })
 
+          // F-1 to F-4 (claim fencing, durable markers, rejected applications, applicant projection).
+          const decisionAudits = (id: string) => row(c(), `select 1 from foulad_audit_log where capability = 'platform.applications.decide' and input_redacted->>'application_id' = ?`, [id])
+          const backdateClaim = (id: string) => row(c(), `update foulad_vendor_application set result = jsonb_set(result, '{approval_claim,at}', to_jsonb((now() - interval '10 minutes')::text)) where id = ?`, [id])
+          it("F-1: a caller whose claim EXPIRED (taken over by a later decision) never overwrites that decision or audits twice; the application stays rejected", async () => {
+            const tid = await market()
+            const { app, decide } = await approval("marketplace_vendor", tid)
+            const real = tenants().createTenantMembers.bind(tenants())
+            let open!: () => void
+            const gate = new Promise<void>((r) => { open = r })
+            let hit!: () => void
+            const hitP = new Promise<void>((r) => { hit = r })
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              await backdateClaim(app.id)
+              const second = await decide({ decision: "reject" })
+              expect(second.status).toBe(200)
+              open()
+              const r1 = await first
+              expect([r1.status, JSON.stringify(r1.data).includes("application_changed")]).toEqual([409, true])
+            } finally { open(); spy.mockRestore() }
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("rejected")
+            expect(await decisionAudits(app.id)).toHaveLength(1)
+          })
+          it("F-1: the applicant's withdraw is refused while the application is being decided, is conditional, and works once the claim is gone", async () => {
+            const tid = await market()
+            const { applicant, app, decide } = await approval("marketplace_vendor", tid)
+            const token = ((await issueSession(c(), applicant.id, "email", "iPhone")) as any).access_token
+            const withdraw = () => api.post(`/sedra/app/applications/${app.id}/withdraw`, {}, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+            const real = tenants().createTenantMembers.bind(tenants())
+            let open!: () => void
+            const gate = new Promise<void>((r) => { open = r })
+            let hit!: () => void
+            const hitP = new Promise<void>((r) => { hit = r })
+            const spy = jest.spyOn(tenants(), "createTenantMembers").mockImplementationOnce((async (...a: any[]) => { hit(); await gate; return (real as any)(...a) }) as any)
+            let first: Promise<any>
+            try {
+              first = decide()
+              await hitP
+              const w = await withdraw()
+              expect([w.status, JSON.stringify(w.data).includes("approval_in_progress")]).toEqual([409, true])
+              open()
+              expect((await first).status).toBe(200)
+            } finally { open(); spy.mockRestore() }
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("approved")
+            expect((await withdraw()).status).toBe(409)   // decided: not withdrawable
+            const other = await approval("marketplace_vendor", tid)
+            const t2 = ((await issueSession(c(), other.applicant.id, "email", "iPhone")) as any).access_token
+            const ok = await api.post(`/sedra/app/applications/${other.app.id}/withdraw`, {}, { headers: { authorization: `Bearer ${t2}` }, validateStatus: () => true })
+            expect(ok.status).toBe(200)
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [other.app.id]))[0].status).toBe("withdrawn")
+          })
+          it("F-2: a double fault (the audit fails AND the marker update fails) still leaves the full marker; the inspection counts it and a repeated approve completes it once", async () => {
+            const tid = await market()
+            const { app, decide } = await approval("marketplace_vendor", tid)
+            const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+            const real = gov.createAuditLogs.bind(gov)
+            const spy = jest.spyOn(gov, "createAuditLogs").mockImplementation(((...a: any[]) => ((a[0] as any)?.capability === "platform.applications.decide" ? Promise.reject(new Error("boom")) : (real as any)(...a))) as any)
+            await row(c(), `create or replace function it_block_post() returns trigger as $$ begin if old.status <> 'pending' then raise exception 'blocked'; end if; return new; end $$ language plpgsql`)
+            await row(c(), `create trigger it_block_post before update on foulad_vendor_application for each row execute function it_block_post()`)
+            try { expect((await decide()).status).toBe(200) } finally { spy.mockRestore(); await row(c(), `drop trigger if exists it_block_post on foulad_vendor_application`) }
+            expect((await row(c(), `select result->'notices_pending' as p from foulad_vendor_application where id = ?`, [app.id]))[0].p).toEqual(["audit", "notify"])
+            expect((await inspectAccountDeletions(c(), { graceMs: 0 }) as any).ownerless.opaque_ids.application_notices_pending).toEqual([app.id])
+            expect(await decisionAudits(app.id)).toHaveLength(0)
+            // The marker was "taken" by the first caller: a repeated approve inside 5 minutes does not run the steps a second time...
+            expect((await decide()).data.notices_pending).toBeUndefined()
+            expect(await decisionAudits(app.id)).toHaveLength(0)
+            // ...and once the taken marker expired it completes them, exactly once.
+            await row(c(), `update foulad_vendor_application set result = jsonb_set(result, '{notices_taken_at}', to_jsonb((now() - interval '10 minutes')::text)) where id = ?`, [app.id])
+            expect((await decide()).status).toBe(200)
+            expect(await decisionAudits(app.id)).toHaveLength(1)
+            expect((await row(c(), `select 1 from foulad_vendor_application where id = ? and jsonb_exists(result, 'notices_pending')`, [app.id]))).toHaveLength(0)
+          })
+          it("F-3: a REJECTED application's failed audit leaves a marker that the inspection counts and a repeated reject completes", async () => {
+            const tid = await market()
+            const { app, decide } = await approval("marketplace_vendor", tid)
+            const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+            const real = gov.createAuditLogs.bind(gov)
+            const spy = jest.spyOn(gov, "createAuditLogs").mockImplementation(((...a: any[]) => ((a[0] as any)?.capability === "platform.applications.decide" ? Promise.reject(new Error("boom")) : (real as any)(...a))) as any)
+            let r: any
+            try { r = await decide({ decision: "reject" }) } finally { spy.mockRestore() }
+            expect([r.status, r.data.notices_pending]).toEqual([200, true])
+            expect((await inspectAccountDeletions(c(), { graceMs: 0 }) as any).ownerless.opaque_ids.application_notices_pending).toEqual([app.id])
+            const again = await decide({ decision: "reject" })
+            expect(again.status).toBe(200)
+            expect(await decisionAudits(app.id)).toHaveLength(1)
+            expect((await inspectAccountDeletions(c(), { graceMs: 0 }) as any).ownerless.applications_notices_pending).toBe(0)
+          })
+          it("F-4: the applicant's own application list never shows the claim or the notice markers", async () => {
+            const tid = await market()
+            const { applicant, app } = await approval("marketplace_vendor", tid)
+            await row(c(), `update foulad_vendor_application set result = '{"kind":"marketplace_vendor","approval_claim":{"id":"claim_x","at":"2026-01-01"},"notices_pending":["audit"],"notices_taken_at":"2026-01-01"}'::jsonb where id = ?`, [app.id])
+            const token = ((await issueSession(c(), applicant.id, "email", "iPhone")) as any).access_token
+            const r = await api.get(`/sedra/app/applications`, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+            expect(r.status).toBe(200)
+            const mine = r.data.applications.find((x: any) => x.id === app.id)
+            expect(mine.result).toEqual({ kind: "marketplace_vendor" })
+            expect(JSON.stringify(r.data)).not.toContain("claim_x")
+          })
+
           it("N5: the inspection lists a seat whose vendor no longer exists (opaque seat id)", async () => {
             const tid = await market()
             const u = await mkUser(c(), `dang-${run}-${++seq}@racemail.io`)

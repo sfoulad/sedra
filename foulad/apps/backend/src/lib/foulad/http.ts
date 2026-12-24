@@ -1,11 +1,11 @@
 import type { MedusaResponse } from "@medusajs/framework/http"
 import { FouladError } from "./errors"
-import { errorClass } from "./safe-error"
+import { diagnosticLine } from "./safe-error"
 import type { InvokeResult } from "./pipeline"
 
 export function sendError(res: MedusaResponse, e: unknown) {
   const err = e instanceof FouladError ? e : new FouladError("internal", "Unexpected error")
-  if (!(e instanceof FouladError)) console.error(`[foulad] unexpected error: ${errorClass(e)}`)   // class only: a database error message can carry query parameters
+  if (!(e instanceof FouladError)) console.error(diagnosticLine(e, (res as any).req))   // no message text: an error message can carry query parameters or personal data
   res.status(err.status).json({ ok: false, status: "error", error: err.toJSON() })
 }
 

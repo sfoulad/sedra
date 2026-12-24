@@ -17,3 +17,16 @@ export function errorClass(e: unknown) {
   const x: any = e
   return `${String(x?.name ?? "Error")}${x?.code ? `/${String(x.code)}` : ""}${x?.details?.reason ? `/${String(x.details.reason)}` : ""}`.slice(0, 120)
 }
+
+/**
+ * A log line for an UNEXPECTED server error that is useful to an operator and carries no message text: error class and code, the route
+ * template (no query string, no body), the request id when the caller sent one, and up to 6 `file:line` stack frames (relative paths,
+ * no function arguments, never the first stack line, which holds the message).
+ */
+export function diagnosticLine(e: unknown, req?: any) {
+  const route = String(req?.route?.path ?? req?.baseUrl ?? "-").split("?")[0].slice(0, 160)
+  const rid = String(req?.headers?.["x-request-id"] ?? req?.headers?.["cf-ray"] ?? "-").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64) || "-"
+  const frames = String((e as any)?.stack ?? "").split("\n").slice(1).map((l) => l.match(/\(?([^()\s]+?):(\d+):\d+\)?\s*$/)).filter(Boolean).slice(0, 6)
+    .map((m: any) => `${String(m[1]).replace(/^.*?\/(src|node_modules)\//, "$1/")}:${m[2]}`)
+  return `[foulad] unexpected error: ${errorClass(e)} route=${route} request_id=${rid} frames=${frames.join(" < ") || "-"}`
+}

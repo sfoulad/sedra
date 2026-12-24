@@ -159,6 +159,51 @@ export async function claimApplication(container: any, applicationId: string): P
   return rows.length ? claim : null
 }
 
+/**
+ * The ONE write that decides an application, fenced by the caller's own claim: it applies only while the application is still `pending`
+ * AND carries this caller's claim id (a caller whose claim expired and was taken over, or an application withdrawn meanwhile, writes
+ * nothing). The follow-up marker is written in the SAME statement (all steps pending, taken now), so a crash or a double fault after the
+ * decision can never lose the audit row silently. Returns false when the fence refused the write.
+ */
+export async function commitDecision(container: any, o: { id: string; claim: string; status: "approved" | "rejected"; result: any; decided_by: string; decided_at: Date; decision_note: string | null }): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(
+    `update foulad_vendor_application set status = ?, result = (?::jsonb || jsonb_build_object('notices_pending', '["audit","notify"]'::jsonb, 'notices_taken_at', now()::text)),
+        decided_by = ?, decided_at = ?, decision_note = ?, updated_at = now()
+      where id = ? and status = 'pending' and deleted_at is null and result->'approval_claim'->>'id' = ? returning id`,
+    [o.status, JSON.stringify(o.result ?? {}), o.decided_by, o.decided_at.toISOString(), o.decision_note, o.id, o.claim])
+  return rows.length > 0
+}
+
+/** Takes the pending follow-up steps of a decided (approved or rejected) application: one caller at a time (a taken marker expires after 5 minutes). */
+export async function takeNotices(container: any, applicationId: string): Promise<string[] | null> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(
+    `update foulad_vendor_application set result = result || jsonb_build_object('notices_taken_at', now()::text)
+      where id = ? and status in ('approved', 'rejected') and deleted_at is null and jsonb_exists(coalesce(result, '{}'::jsonb), 'notices_pending')
+        and (not jsonb_exists(result, 'notices_taken_at') or (result->>'notices_taken_at')::timestamptz < now() - interval '5 minutes') returning result->'notices_pending' as steps`, [applicationId])
+  return rows.length ? (rows[0].steps as string[]) : null
+}
+
+/** Records the outcome of the follow-up steps: the marker is removed when none failed, else it keeps exactly the failed steps. */
+export async function finishNotices(container: any, applicationId: string, failed: string[]) {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  await pg.raw(
+    `update foulad_vendor_application set result = case when ?::jsonb = '[]'::jsonb then result - 'notices_pending' - 'notices_taken_at'
+        else (result - 'notices_taken_at') || jsonb_build_object('notices_pending', ?::jsonb) end where id = ? and jsonb_exists(coalesce(result, '{}'::jsonb), 'notices_pending')`,
+    [JSON.stringify(failed), JSON.stringify(failed), applicationId])
+}
+
+/** The applicant's withdrawal: only while pending and NOT being decided (no live claim); false when refused. */
+export async function withdrawApplication(container: any, applicationId: string, applicantId: string): Promise<boolean> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(
+    `update foulad_vendor_application set status = 'withdrawn', updated_at = now()
+      where id = ? and applicant_user_id = ? and status = 'pending' and deleted_at is null
+        and (not jsonb_exists(coalesce(result, '{}'::jsonb), 'approval_claim') or (result->'approval_claim'->>'at')::timestamptz < now() - interval '5 minutes') returning id`, [applicationId, applicantId])
+  return rows.length > 0
+}
+
 /** Releases this caller's claim (a decided application already replaced `result`); never throws. */
 export async function releaseApplicationClaim(container: any, applicationId: string, claim: string) {
   try {
