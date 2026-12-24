@@ -1,3 +1,4 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { withRefundLock } from "./refund-lock"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -100,6 +101,7 @@ export async function activateOwnedTenant(container: any, tenantId: string) {
   const svc = container.resolve(TENANT_MODULE)
   const [t] = await svc.listTenants({ id: tenantId }, { take: 1 })
   if (!t || !(t.settings as any)?.[PENDING_OWNER]) return false
+  if (!(t.settings as any)?.infra_complete) throw new FouladError("conflict", "The business setup is incomplete", { reason: "business_setup_incomplete" })
   const seats = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user" }, { take: 1 })
   if (!seats.length) throw new FouladError("conflict", "The business has no owner yet", { reason: "owner_seat_missing", retryable: true })
   // Cleared explicitly (the settings update may merge, so a removed key could survive).
@@ -116,4 +118,28 @@ export async function removeOwnerlessVendor(container: any, vendorId: string, te
     await ownerlessAlert(container, "vendor", vendorId, tenantId, "owner_seat_failed", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
     return false
   }
+}
+
+/** The vendor that an earlier, failed attempt of THIS approval created (born suspended, stamped with the application id), or null. */
+export async function vendorOfApproval(container: any, tenantId: string, applicationId: string) {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await pg.raw(`select id, handle from foulad_vendor where tenant_id = ? and deleted_at is null and metadata->>'approval_application_id' = ? limit 1`, [tenantId, applicationId])
+  return (rows[0] as { id: string; handle: string } | undefined) ?? null
+}
+
+/**
+ * Rolls back a vendor created for an approval whose owner seat or activation failed: the seat is removed FIRST (never a seat with a
+ * dangling vendor), then the vendor. If the seat cannot be removed the vendor is kept (suspended) so the seat is never dangling, and the
+ * retry reuses both. Failures are logged and audited (ids only).
+ */
+export async function rollBackVendorApproval(container: any, vendorId: string, tenantId: string, actorId: string) {
+  try {
+    const svc = container.resolve(TENANT_MODULE)
+    const seats = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", actor_id: actorId, vendor_id: vendorId }, { take: 50 })
+    if (seats.length) await svc.deleteTenantMembers(seats.map((m: any) => m.id))
+  } catch (e: any) {
+    await ownerlessAlert(container, "vendor", vendorId, tenantId, "owner_seat_not_removed", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
+    return false
+  }
+  return removeOwnerlessVendor(container, vendorId, tenantId)
 }

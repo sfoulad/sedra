@@ -181,13 +181,17 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   try {
     await ensureAddress(container, tenant.id)
   } catch (e: any) {
-    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${e?.message ?? e}`)
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${String(e?.name ?? "Error")}`)
   }
   // Default Living Workforce skills (owner decision 2026-12-03): the safe ones start on, no per-business setup. Never blocks provisioning.
   try {
     await applyDefaultsToNewBusiness(container, tenant.id)
   } catch (e: any) {
-    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${e?.message ?? e}`)
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${String(e?.name ?? "Error")}`)
   }
-  return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
+  // A business born pending an owner records that its infrastructure is COMPLETE; activation requires it (activateOwnedTenant), so a retry
+  // after a failure inside this function can never activate a half-built business.
+  let done = tenant
+  if (spec.status === "suspended") done = await tenants.updateTenants({ id: tenant.id, settings: { ...((tenant.settings as any) ?? {}), ...(spec.settings ?? {}), infra_complete: true } })
+  return { tenant: done, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
 }

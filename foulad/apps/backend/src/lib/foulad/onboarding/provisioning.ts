@@ -341,11 +341,14 @@ async function provisionBusinessInner(c: C, actor: Actor, idempotencyKey: string
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
     }
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
-    const r = await provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
+    const r = await provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true, onboarding: { application_id: app.id } }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
     const tenant = r.tenant
-    createdTenantId = tenant.id
     const owner = settingsOf(tenant).onboarding?.application_id
+    // Only a business stamped with THIS application is ever suspended or activated by this call (never another applicant's).
     if (owner && owner !== app.id) throw new FouladError("conflict", "Business address collision; retry", { reason: "handle_collision" })
+    createdTenantId = tenant.id
+    // A business whose infrastructure was not completed (a failure inside provisionTenant) is never seated or activated: an operator decides.
+    if (settingsOf(tenant)[PENDING_OWNER] && !settingsOf(tenant).infra_complete) throw new FouladError("conflict", "The business setup is incomplete", { reason: "business_setup_incomplete" })
     const fp = await freePlan(c, policy, qaIdentity)
     if (!fp.plan || fp.problem) throw new FouladError("conflict", "The free plan is not available", { reason: fp.problem ?? "free_plan_not_configured" })
     let invitation = await invitationFor(c, actor.id)

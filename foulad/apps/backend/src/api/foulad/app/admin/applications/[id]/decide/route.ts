@@ -1,5 +1,5 @@
 import { isAccountDeleted } from "../../../../../../../lib/foulad/account-deleted"
-import { activateOwnedTenant, createUserSeat, PENDING_OWNER, removeOwnerlessVendor, suspendIfOwnerless } from "../../../../../../../lib/foulad/tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, rollBackVendorApproval, suspendIfOwnerless, vendorOfApproval } from "../../../../../../../lib/foulad/tenant-owner-lock"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { appRoute } from "../../../../_route"
@@ -33,6 +33,13 @@ export const POST = appRoute(
     }),
   },
   async (req, b, ctx) => {
+    // The WHOLE body, including the steps after the business or vendor exists (application update, audit, notifications): an unexpected error
+    // leaves as a stable retryable 409 approval_failed with the error class only (sendError would log the raw message).
+    try { return await decideApplication(req, b, ctx) } catch (e: any) { throw stableError(e, "approval_failed", "Approving the application failed. Try again.") }
+  }
+)
+
+async function decideApplication(req: any, b: any, ctx: any) {
     const c: any = req.scope
     const access = c.resolve(APP_ACCESS_MODULE)
     const [a] = await access.listVendorApplications({ id: req.params.id }, { take: 1 })
@@ -65,7 +72,9 @@ export const POST = appRoute(
           try {
             // qa_created: a test business created for QA on purpose; QA sessions may work in it (qa-scope.ts).
             if (b.test_business) await tenants.updateTenants({ id: r.tenant.id, settings: { ...(r.tenant.settings ?? {}), test_business: true, qa_created: true } })
-            await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" })
+            // Idempotent: a retry after the seat was written (a crash before the activation or the application update) continues.
+            const [have] = await tenants.listTenantMembers({ tenant_id: r.tenant.id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
+            if (!have) await createUserSeat(c, { tenant_id: r.tenant.id, actor_id: a.applicant_user_id, role: "owner" })
             // The business is born suspended: active only now that its owner seat exists.
             await activateOwnedTenant(c, r.tenant.id)
           } catch (e: any) {
@@ -76,26 +85,28 @@ export const POST = appRoute(
           result = { kind: "own_store", tenant_id: r.tenant.id, handle, publishable_key: (r as any).publishable_key }
         } else {
           const mk = c.resolve(MARKETPLACE_MODULE)
-          // Checked BEFORE anything is created: a refusal never leaves an orphan vendor.
+          // A vendor created by an earlier, failed attempt of THIS approval is reused (never a second one).
+          const prev = await vendorOfApproval(c, a.target_tenant_id, a.id)
+          // Checked BEFORE anything is created: a refusal never leaves an orphan vendor. The seat of this approval's own vendor is not a refusal.
           const [existing] = await tenants.listTenantMembers({ tenant_id: a.target_tenant_id, actor_type: "user", actor_id: a.applicant_user_id }, { take: 1 })
-          if (existing) throw new FouladError("conflict", "Applicant already has access to this marketplace")
-          let handle = b.handle ?? slug(a.business_name)
-          for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
-          // Born suspended, active only after the owner seat; removed again when the seat cannot be written.
-          const v = await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration, status: "suspended" })
+          if (existing && !(prev && existing.vendor_id === prev.id)) throw new FouladError("conflict", "Applicant already has access to this marketplace")
+          let handle = prev?.handle ?? b.handle ?? slug(a.business_name)
+          if (!prev) for (let i = 2; (await mk.listVendors({ tenant_id: a.target_tenant_id, handle })).length; i++) handle = `${slug(a.business_name).slice(0, 36)}-${i}`
+          // Born suspended and stamped with the application, active only after the owner seat.
+          const v = prev ? (await mk.listVendors({ id: prev.id }, { take: 1 }))[0] : await mk.createVendors({ tenant_id: a.target_tenant_id, handle, name: a.business_name, name_ar: a.business_name_ar, commission_rate: b.commission_rate ?? 10, contact_email: a.applicant_email, phone: a.phone, commercial_registration: a.commercial_registration, status: "suspended", metadata: { pending_owner: true, approval_application_id: a.id } })
           try {
-            await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
-            await mk.updateVendors({ id: v.id, status: "active" })
+            if (!existing) await createUserSeat(c, { tenant_id: a.target_tenant_id, actor_id: a.applicant_user_id, role: "owner", vendor_id: v.id })
+            await mk.updateVendors({ id: v.id, status: "active", metadata: { ...(v.metadata ?? {}), pending_owner: false } })
           } catch (e: any) {
-            await removeOwnerlessVendor(c, v.id, a.target_tenant_id)
+            // The seat is removed together with the vendor (never a seat with a dangling vendor); if the seat cannot be removed both stay for the retry.
+            await rollBackVendorApproval(c, v.id, a.target_tenant_id, a.applicant_user_id)
             if (e?.details?.reason === "account_deleted") throw new FouladError("conflict", "The applicant's account has been deleted", { reason: "applicant_account_deleted" })
             throw e
           }
           result = { kind: "marketplace_vendor", tenant_id: a.target_tenant_id, vendor_id: v.id, handle, commission_rate: v.commission_rate }
         }
       } catch (e: any) {
-        // Class only: a raw error (a database message can carry personal data) is never logged by sendError.
-        throw stableError(e, "approval_failed", "Approving the application failed. Try again.")
+        throw e
       }
     }
     const updated = await access.updateVendorApplications({ id: a.id, status: b.decision === "approve" ? "approved" : "rejected", result, ...decided })
@@ -104,5 +115,4 @@ export const POST = appRoute(
     await resolveNotificationActions(c, [`application:${a.id}`])
     await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.application.decided", data: { id: a.id, status: updated.status, applicant_user_id: a.applicant_user_id, business_name: a.business_name } }).catch(() => undefined)
     return { application: updated }
-  }
-)
+}
