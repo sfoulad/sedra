@@ -3,7 +3,7 @@ import { ContainerRegistrationKeys, Modules, generateJwtToken } from "@medusajs/
 import { createOrderWorkflow, createShippingOptionsWorkflow, createStockLocationsWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { emitOrderInvoiced, emitOrderReturned } from "../../src/lib/foulad/erp/emit"
+import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned } from "../../src/lib/foulad/erp/emit"
 import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
 import { ERP_MODULE } from "../../src/modules/erp"
@@ -321,6 +321,26 @@ medusaIntegrationTestRunner({
         const preview = await release()
         expect(preview.event_ids).toEqual([])
         expect(preview.blocked.find((x) => x.event_id === h.event_id)?.detail).toBe("revalidate:credit_exceeds_outstanding:0.369>0.368")
+      })
+
+      it("a cancellation emitted between a receipt and its credit note leaves exactly that note: never a fils over the invoice", async () => {
+        const vat = [{ code: "VAT", rate: 10, description: "VAT 10%" }]
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: t.a.region_id, sales_channel_id: t.a.sales_channel_id, currency_code: "bhd", status: "pending", email: "sr@example.com", items: [{ title: "Widget", quantity: 2, unit_price: 4.995, tax_lines: vat }], shipping_methods: [{ name: "Standard", amount: 0.5, tax_lines: vat }] } as any })
+        const o: any = result
+        await emitOrderInvoiced(c(), o.id, null, ON) // 11.539
+        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
+          event_id: `ref_cap_${o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_cap",
+          payload: { type: "payment.refunded", order_id: o.id, amount: "2.000", invoice_ref: "x", tax_lines: [{ sku: o.items[0].id, rate: "10.00", taxable_amount: "1.818", tax_amount: "0.182" }] },
+          actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
+        })
+        const orders: any = c().resolve(Modules.ORDER)
+        await orders.registerFulfillment({ order_id: o.id, items: [{ id: o.items[0].id, quantity: 2 }] })
+        const ret = await orders.createReturn({ order_id: o.id, items: [{ id: o.items[0].id, quantity: 1 }] })
+        await orders.receiveReturn({ return_id: ret.id, items: [{ id: o.items[0].id, quantity: 1 }] })
+        const cancel: any = await emitOrderCancelled(c(), o.id, null, ON)
+        expect(cancel.row.payload.credit_amount).toBe("4.044") // 11.539 - 2.000 - the note's 5.495
+        expect((await emit(o, ret.id)).status).toBe("created")
+        expect((await rows(ret.id)).map((r) => r.status)).toEqual(["pending"])
       })
 
       it("another business's order id cannot be used to emit a return", async () => {

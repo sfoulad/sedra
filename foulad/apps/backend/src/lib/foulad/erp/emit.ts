@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
-import { HELD_CREDIT_EXCEEDS, invoicedTotalOf, returnCredit } from "./return-cap"
+import { HELD_CREDIT_EXCEEDS, cancelCap, invoicedTotalOf, returnCredit } from "./return-cap"
 import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, type ReturnLine } from "./return-receipt"
 import { vatRegistrationOf } from "../vat"
 import {
@@ -241,7 +241,7 @@ export async function creditHeld(c: any, tenantId: string, order: any, thisRetur
 async function cancelCorrectionOf(c: any, tenantId: string, order: any): Promise<CancelCorrection> {
   const { standalone, returns } = await priorCredits(c, tenantId, order.id, cancelledEventId(order.id))
   const taxOrder = await orderOf(c, order.id, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA])
-  return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
+  return remainingCancelCorrection(taxOrder, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns, cap: await cancelCap(c, tenantId, order.id, cancelledEventId(order.id)) })
 }
 
 /**

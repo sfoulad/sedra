@@ -5,7 +5,7 @@ import { creditWithinInvoice, returnedValue, type CreditLine } from "./external-
 import { remainingCancelCorrection } from "./cancel-correction"
 import { priorCredits } from "./credit-state"
 import { filedPeriodOf } from "./outbox"
-import { returnCredit } from "./return-cap"
+import { cancelCap, returnCredit } from "./return-cap"
 
 /**
  * Release-time revalidation of a held financial event. The release planner of #400 (planRelease) calls it for every row
@@ -78,7 +78,7 @@ export async function revalidateForRelease(c: any, tenantId: string, event: any,
     return compareMoney(stored, outstanding) > 0 ? exceeds(stored, outstanding) : ok("within_outstanding", { stored, outstanding })
   }
   // order.cancelled: the remaining correction now (same function and inputs as when the event was built).
-  const fresh = remainingCancelCorrection(order, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns })
+  const fresh = remainingCancelCorrection(order, DELIVERY_SKU, { standaloneTaxLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []), returns, cap: await cancelCap(c, tenantId, event.order_id, [event.event_id, ...(opts.ignore ?? [])], opts.trx, opts.after) })
   const live = fresh.kind === "none" ? "0.000" : fresh.kind === "partial" ? fresh.credit_amount : base.invoiced
   const stored = event.credit_amount !== undefined ? addMoney("0.000", event.credit_amount) : base.invoiced   // a plain cancellation credits the whole invoice
   // Money check first (independent of tax lines: a refund without tax data still used part of the invoice), then the exact remaining correction.

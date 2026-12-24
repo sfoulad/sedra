@@ -46,3 +46,30 @@ export async function invoicedTotalOf(c: any, tenantId: string, order: any): Pro
  * judges returned units at the invoice's own line figures: the totals of each line for its full quantity.
  */
 const asInvoiced = (order: any) => ({ ...order, items: (order.items ?? []).map((i: any) => (i.unit_price === undefined ? i : { ...i, ...getLineItemTotals({ ...i, detail: undefined } as any, {}) })) })
+
+/**
+ * The most a cancellation correction may credit when units have been received back: the posted total less earlier refunds and the credit
+ * notes of those returns, recorded or still to come, on the invoice's own rounding. Without it, a correction worked out from the order as
+ * Medusa reduced it can be a fils above what the return's own credit note leaves. undefined: nothing was returned, no cap.
+ */
+export async function cancelCap(c: any, tenantId: string, orderId: string, excludeEventId: string | string[], trx?: any, after?: { created_at: Date | string; id: string }): Promise<string | undefined> {
+  const order = await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, "items.detail.return_received_quantity", "items.detail.return_dismissed_quantity"])
+  if (!(order?.items ?? []).some((i: any) => Number(i.detail?.return_received_quantity ?? 0) + Number(i.detail?.return_dismissed_quantity ?? 0) > 0)) return undefined
+  const { rows } = await (trx ?? pg(c)).raw(
+    `select a.details->>'reference_id' as item_id, sum((a.details->>'quantity')::numeric)::text as quantity from "return" r
+       join order_change_action a on a.return_id = r.id and a.applied = true and a.deleted_at is null and a.action in ('RECEIVE_RETURN_ITEM', 'RECEIVE_DAMAGED_RETURN_ITEM')
+      where r.order_id = ? and r.deleted_at is null group by 1`, [orderId])
+  const recorded = (await priorCredits(c, tenantId, orderId, excludeEventId, trx, after)).returns.flat()
+  const toCome = new Map<string, number>()
+  for (const r of rows) {
+    const line = (order.items ?? []).find((i: any) => i.id === r.item_id)
+    if (!line) continue
+    const sku = String(line.variant_sku || line.variant_id || line.id)
+    toCome.set(sku, (toCome.get(sku) ?? 0) + Number(r.quantity))
+  }
+  for (const l of recorded) if (toCome.has(l.sku)) toCome.set(l.sku, toCome.get(l.sku)! - Number(l.qty))
+  const lines = [...toCome].filter(([, qty]) => qty > 0).map(([sku, qty]) => ({ sku, qty }))
+  const { posted, credited, mine } = await returnCredit(c, tenantId, orderId, lines, excludeEventId, trx, after)
+  const used = sumMoney([credited, mine])
+  return compareMoney(posted, used) > 0 ? subMoney(posted, used) : "0.000"
+}
