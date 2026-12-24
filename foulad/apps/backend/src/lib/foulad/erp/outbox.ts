@@ -3,6 +3,7 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
+import { isDeadlock, refundInProgress } from "../refund-lock"
 import { holdForCreditNote } from "./credit-note-hold"
 import { ERP_NOT_READY, classifyPermanentRefusal, ERP_RETRY_AFTER_OUTBOX_CAP_MS, applyEvent, applyRetryAfter, elapsedAdjustedRetryAfter, isRegistrationHoldReason, registrationHoldCodeOf, erpGatewayConfig, permanentReason, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
@@ -782,13 +783,18 @@ export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: 
  * correction row already names, is not requeued. Both would otherwise post beside the correction. Returns the event ids requeued, in the order given.
  */
 async function requeueDeadLetters(c: any, tenantId: string, rows: any[]): Promise<string[]> {
-  const { rows: out } = await pg(c).raw(
+  // This statement locks several rows in scan order; a credit-note release that share-locks the same order's refunds can form a cycle with it. If this side
+  // is the deadlock victim nothing was changed: the retryable `refund_in_progress`, never a raw 40P01.
+  let out: any[]
+  try {
+    out = (await pg(c).raw(
     `update foulad_erp_outbox o set status = 'pending', attempts = 0, next_attempt_at = ?, updated_at = now(),
             meta = case when o.meta->>'erp_not_ready_since' is not null then jsonb_set(o.meta, '{erp_not_ready_since}', 'null'::jsonb) else o.meta end
       where o.id in (${rows.map(() => "?").join(", ")}) and o.tenant_id = ? and o.deleted_at is null and o.status = 'failed_permanent' and o.meta->>'superseded_by' is null
         and not exists (select 1 from foulad_erp_outbox r where r.deleted_at is null and r.tenant_id = o.tenant_id and r.status <> 'skipped' and (r.supersedes = o.event_id or r.meta->>'supersedes' = o.event_id))
       returning o.event_id`,
-    [new Date(), ...rows.map((r) => r.id), tenantId])
+    [new Date(), ...rows.map((r) => r.id), tenantId])).rows
+  } catch (e: any) { throw isDeadlock(e) ? refundInProgress() : e }
   const done = new Set(out.map((r: any) => r.event_id))
   return rows.map((r) => r.event_id).filter((id) => done.has(id))
 }

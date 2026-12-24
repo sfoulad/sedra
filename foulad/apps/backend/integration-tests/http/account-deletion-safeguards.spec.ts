@@ -247,7 +247,8 @@ medusaIntegrationTestRunner({
           expect((await del(await session(u))).status).toBe(200)
 
           const [s] = await row(c(), `select display_name, bio, title, bookable, status from foulad_booking_staff where id = ?`, [staff.id])
-          expect(s).toEqual({ display_name: "Former team member", bio: null, title: "Stylist", bookable: true, status: "active" })
+          // Owner requirement (#448): a deleted person's profile is unbookable; status stays so history and reports are unchanged.
+          expect(s).toEqual({ display_name: "Former team member", bio: null, title: "Stylist", bookable: false, status: "active" })
           const [v] = await row(c(), `select name, contact_email, phone, commercial_registration from foulad_vendor where id = ?`, [vendor.id])
           expect(v).toEqual({ name: "Kept Shop", contact_email: null, phone: null, commercial_registration: "CR-1" })
           const contacts = async (id: string) => (await row(c(), `select contact_email from foulad_vendor where id = ?`, [id]))[0].contact_email

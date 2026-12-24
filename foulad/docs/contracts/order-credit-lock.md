@@ -78,17 +78,25 @@ One lock order, one lock type. The release of an `erp_credit_note_open` hold (`r
 
 1. the order credit lock(s) of the bound rows' orders (sorted; the only advisory lock);
 2. the bound rows `FOR UPDATE`, by id;
-3. the related `payment.refunded` rows of the order, read by the assessment `FOR SHARE` (`relatedRefunds` with `trx`, `credit-note-hold.ts`), bounded by
-   `lock_timeout`: a timeout or a deadlock is the retryable `refund_in_progress`, nothing written.
+3. ALL related `payment.refunded` rows of the order, locked `FOR SHARE` in id order (no row limit; the order the multi-row updaters of the outbox use), then
+   read for the assessment on the same transaction (`relatedRefunds` with `trx`, `credit-note-hold.ts`). The wait for a writer that holds one of them has ONE
+   deadline for the whole release (`REFUND_LOCK_WAIT_MS` from the first such wait, all orders together), on top of the order lock wait of the same length, so a
+   release waits at most about 8 s in total and holds the order locks for that time at worst; a timeout or a deadlock is the retryable `refund_in_progress`
+   and nothing was written. `retry_failed` (`requeueDeadLetters`), a multi-row updater, maps its own 40P01 to the same retryable error.
 
 The assessment is judged again immediately before the writes, and the guarded UPDATE that moves the hold to `pending` repeats it in the statement
 (`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold opened). Guarantees and limits:
 
 - A writer that moves an existing related refund without the order lock (delivery worker, retry, reconciliation requeue `applied -> pending`) waits at step 3
   until the release commits and is serialised after it.
-- A related refund INSERTED by a writer that holds no lock cannot be waited for. One committed before the guarded UPDATE's snapshot voids the release
-  (`release_set_changed`, all or none). One committed between that UPDATE and the COMMIT is serialised after the release (it is newer than the decision).
-  `emitPaymentRefunded` takes the order lock and cannot interleave at all.
+- A related refund INSERTED by a writer that holds no lock cannot be waited for (FOR SHARE does not block an INSERT). One committed before the guarded UPDATE's
+  snapshot voids the release (`release_set_changed`, all or none). KNOWN LIMIT: one committed after that snapshot and before the release commits is not seen;
+  in commit order it lands BEFORE the release, so the hold is `pending` next to a `pending` related refund. The consequence is bounded and self-correcting: delivery
+  holds the refund back while the cancellation is pending, ERP answers `credit_note_open` again, the cancellation is held again as a new episode and needs a new approval;
+  no money moves and nothing is duplicated. It is not reachable from production code: every production inserter of a `payment.refunded` outbox row takes the order
+  credit lock (`emitPaymentRefunded`, the external-refund record and confirm paths, offline refunds and reversals, the payment webhook locks, `supersede`), and the lock
+  excludes it entirely. It is pinned by the test labelled "[known limit]" in `erp-credit-note-release-consistency.spec.ts`, so a change of this window is noticed.
+  Closing it for a non-compliant inserter would need a lock those inserters do not take (a second lock mechanism) or a schema trigger; neither is done.
 - A writer holding a related row while asking for the order lock (the inverse of this order; no production path does it) forms a real cycle: Postgres aborts
   one side (`40P01`); the release maps its own abort to `refund_in_progress`.
 - Dependency, original and procurement-dependency reads of the plan stay on the pool and are not a lock-protected decision; the consequence is bounded

@@ -4,7 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
-import { audit } from "./admin-audit"
+import { audit, auditInTransaction } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
@@ -277,17 +277,41 @@ export async function eraseCustomer(c: C, customerId: string, confirm: string) {
   if (confirm !== "DELETE") throw new FouladError("invalid_input", 'Send confirm: "DELETE" to delete your account', { reason: "confirmation_required" })
   const auth = c.resolve(Modules.AUTH)
   const customers = c.resolve(Modules.CUSTOMER)
+  // Safe to repeat and to run in parallel for EVERY caller (the shopper's own route, the store route, the inactivity closure, the merchant request). The steps
+  // below are idempotent; two conditional UPDATEs make the outcome single: this one records that an erasure STARTED (`sedra_erase_claimed_at`, written once; the
+  // inactivity closure reads it so it finishes an erasure that failed midway, even after the sign-in methods are gone), and the final one writes the pseudonym and
+  // the completion marker `sedra_erased_at` together, only for the first finisher, and only after the personal fields are gone. A failed step therefore leaves the
+  // account visibly unfinished (original email, no completion marker) and the retry or the closure completes it. The erase audit row is written once (see the end).
+  await pg(c).raw(
+    `update customer set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('sedra_erase_claimed_at', ?::text), updated_at = now()
+      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at') and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erase_claimed_at')`,
+    [new Date().toISOString(), customerId])
   const ids = await auth.listAuthIdentities({ app_metadata: { customer_id: customerId } } as any, { take: 10 }).catch(() => [])
   const { rows } = await pg(c).raw(`select id from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [customerId])
   const authIds = [...new Set([...ids.map((i: any) => i.id), ...rows.map((r: any) => r.id)])]
   if (authIds.length) await auth.deleteAuthIdentities(authIds)
   const addresses = await customers.listCustomerAddresses({ customer_id: customerId }, { take: 100 }).catch(() => [])
   if (addresses.length) await customers.deleteCustomerAddresses(addresses.map((a: any) => a.id))
-  await customers.updateCustomers(customerId, { email: `erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, first_name: null, last_name: null, phone: null, company_name: null, metadata: { sedra_erased_at: new Date().toISOString() } } as any)
+  await customers.updateCustomers(customerId, { first_name: null, last_name: null, phone: null, company_name: null } as any)
   const svc = c.resolve(TENANT_MODULE)
   const rels = await svc.listCustomerRelationships({ customer_id: customerId }, { take: 500 })
   if (rels.length) await svc.updateCustomerRelationships(rels.map((r: any) => ({ id: r.id, status: "erased", notes: null, communication_preferences: null, loyalty: null })))
-  await audit(c, { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any, null, "customer.account.erase", "sensitive", {}, { auth_identities_removed: authIds.length, addresses_removed: addresses.length })
+  // File names the shopper typed on support attachments (they can be a name). The column is required, so it becomes the neutral "file"; the files stay with the conversation.
+  await pg(c).raw(`update foulad_helpdesk_attachment set filename = 'file', updated_at = now() where uploaded_by = ? and deleted_at is null and filename <> 'file'`, [customerId])
+  // Complete, in ONE statement: the pseudonym, the completion marker and the personal fields. A profile write that landed after the fields were
+  // cleared above cannot leave an account marked erased that still carries a name or phone. One pseudonym, from the first finisher only.
+  await pg(c).raw(
+    `update customer set email = ?, first_name = null, last_name = null, phone = null, company_name = null, metadata = (coalesce(metadata, '{}'::jsonb) - 'sedra_erase_claimed_at') || jsonb_build_object('sedra_erased_at', ?::text), updated_at = now()
+      where id = ? and not jsonb_exists(coalesce(metadata, '{}'::jsonb), 'sedra_erased_at')`,
+    [`erased.${crypto.randomBytes(8).toString("hex")}@customers.sedra.invalid`, new Date().toISOString(), customerId])
+  // The erase audit row: exactly one, whichever caller gets there (a short transaction of one lock and one insert, no other work under it; a caller after a crash writes
+  // the row the first one did not).
+  const actorOf = { type: "customer", id: customerId, platformAdmin: false, memberships: {} } as any
+  await pg(c).transaction(async (trx: any) => {
+    await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [`sedra:customer-erase-audit:${customerId}`])
+    const seen = (await trx.raw(`select 1 from foulad_audit_log where capability = 'customer.account.erase' and actor_id = ? limit 1`, [customerId])).rows.length > 0
+    if (!seen) await auditInTransaction(trx, actorOf, null, "customer.account.erase", "sensitive", {}, { auth_identities_removed: authIds.length, addresses_removed: addresses.length })
+  })
   return { deleted: true, customer_id: customerId, kept: ["orders", "reservations"], removed: ["name", "email", "phone", "addresses", "sign_in"] }
 }
 
