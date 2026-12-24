@@ -10,9 +10,9 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
-import { enqueueErpEvent } from "../../src/lib/foulad/erp/outbox"
+import { deliverDue, enqueueErpEvent, retryFailedErpEvents } from "../../src/lib/foulad/erp/outbox"
 import { parseReleaseAllowlist } from "../../src/lib/foulad/erp/release-allowlist"
-import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
+import { reconcileBusiness, sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 
 jest.setTimeout(240 * 1000)
 
@@ -189,6 +189,25 @@ medusaIntegrationTestRunner({
         expect(stored.event_id).toBe(`ref_${refund.id}:refunded`)
         expect(stored.payload.invoice_ref).toBeTruthy()
         expect((await outbox()).filter((x: any) => x.event_id.includes(refund.id))).toHaveLength(1)
+
+        // Delivery guard: a row that is (or becomes) due by any route is held, never sent.
+        const sent: string[] = []
+        const config = { url: "http://127.0.0.1:1", keyId: "k", secret: "s", timeoutMs: 1 }
+        const deliver = () => deliverDue(c(), { env: ON, config, limit: 100, now: new Date(Date.now() + 1000), send: async (_cf, _b, r) => { sent.push(String(r.event.event_id)); return { kind: "applied", document: null, duplicate: false, status: 200 } as any } })
+        const set = (sql: string) => pg().raw(`update foulad_erp_outbox set ${sql}, depends_on = '[]'::jsonb, next_attempt_at = now() - interval '1 second' where event_id = ? and deleted_at is null`, [stored.event_id])
+        const assertHeld = async () => {
+          await deliver()
+          expect(sent).not.toContain(stored.event_id)
+          expect((await outbox({ event_id: stored.event_id }))[0]).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault", payload: stored.payload })
+        }
+        await set(`status = 'pending', last_error_reason = null`)   // queued before the hold
+        await assertHeld()
+        await set(`status = 'failed_permanent', last_error_reason = 'http_422'`)   // accounting.retry_failed
+        expect((await retryFailedErpEvents(c(), t.A.tenant.id, [stored.event_id], { env: ON })).requeued).toBe(1)
+        await assertHeld()
+        await set(`status = 'applied', applied_at = now() - interval '10 minutes', last_error_reason = null, meta = null`)   // sweep reset: ERP reports no document
+        expect((await reconcileBusiness(c(), t.A.tenant.id, { env: ON, config, reconcile: async () => ({ kind: "ok", found: {} }) as any })).requeued).toBeGreaterThan(0)
+        await assertHeld()
       })
 
       it("refuses duplicates of a reference, a different order or amount for it, wrong currency, and over-refunds (pending counts)", async () => {

@@ -9,6 +9,7 @@ import { ERP_NOT_READY, classifyPermanentRefusal, ERP_RETRY_AFTER_OUTBOX_CAP_MS,
 import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
 import { HELD_CANCEL_AMOUNT, cancelAmountViolation } from "./cancel-correction"
+import { HELD_REFUND_CREDIT_FAULT } from "./external-refund-event"
 import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
 
@@ -495,6 +496,12 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   }
   const ev = row.payload ?? {}
   if (ev.event_id !== row.event_id || ev.type !== row.type) return deadLetter(c, row, "payload_mismatch", null)
+  // A confirmed external refund is never sent while the ERP credit note is faulty (HELD_REFUND_CREDIT_FAULT), however its row became due
+  // (queued before the hold, retried, requeued by the reconcile sweep or a correction).
+  if (ev.type === "payment.refunded" && ev.external_refund !== undefined) {
+    await svc(c).updateErpOutboxEvents({ id: row.id, status: "held", last_error_reason: HELD_REFUND_CREDIT_FAULT, meta: { ...(row.meta ?? {}), held_reason: HELD_REFUND_CREDIT_FAULT } })
+    return "held"
+  }
   let outcome: ErpOutcome
   try {
     outcome = await send(cfg, biz.erp_business_id, { event: ev, actor: wireActor(row.actor_id, row.actor_type), correlation_id: wireCorrelation(row.correlation_id, row.event_id) })
