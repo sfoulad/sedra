@@ -16,6 +16,10 @@ jest.setTimeout(480 * 1000)
  * what arrived, the remainder must credit only the remainder, and the sweep must recover a missed receipt. Real PostgreSQL, real HTTP,
  * SYNTHETIC businesses and orders only.
  */
+// In-process event bus: with Redis, every test server on the machine shares one `events-queue`, and another one can take this test's
+// order.return_received job (the subscriber then never runs here). The subscriber under test is the real one either way.
+process.env.REDIS_URL = ""
+
 const ON = { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" } as NodeJS.ProcessEnv
 
 medusaIntegrationTestRunner({
@@ -191,6 +195,51 @@ medusaIntegrationTestRunner({
         expect(await emit(o, returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
         await sweep()
         expect(await rows(returnId)).toHaveLength(0)
+      })
+
+      /** Three lines of 0.335 at 10%: the invoice rounds the summed tax (1.106), line by line the tax rounds up each time (1.107). */
+      const threeSmallLines = async () => {
+        const { result } = await createOrderWorkflow(c()).run({ input: { region_id: t.a.region_id, sales_channel_id: t.a.sales_channel_id, currency_code: "bhd", status: "pending", email: "sr@example.com", customer_id: cust.a1.id, items: [1, 2, 3].map((n) => ({ title: `Small ${n}`, quantity: 1, unit_price: 0.335, tax_lines: [{ code: "VAT", rate: 10, description: "VAT 10%" }] })) } as any })
+        const o: any = result
+        const one = JSON.stringify({ value: "1", precision: 20 })
+        const items = o.items.map((i: any) => i.id as string)
+        for (const id of items) await pg().raw(`update order_item set fulfilled_quantity = 1, raw_fulfilled_quantity = ?::jsonb, shipped_quantity = 1, raw_shipped_quantity = ?::jsonb, delivered_quantity = 1, raw_delivered_quantity = ?::jsonb where item_id = ?`, [one, one, one, id])
+        await emitOrderInvoiced(c(), o.id, null, ON)
+        const invoiced = (await pg().raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where event_id = ?`, [`ord_${o.id}:invoiced`])).rows[0]
+        expect(Number(invoiced.total)).toBe(1.106)
+        const r = await api.post("/store/returns", { order_id: o.id, items: items.map((id: string) => ({ id, quantity: 1 })), return_shipping: { option_id: t.a.return_option_id } }, store(t.a.publishable_key, cust.a1.token))
+        expect(r.status).toBe(200)
+        const { rows: [ret] } = await pg().raw(`select id from "return" where order_id = ? and deleted_at is null`, [o.id])
+        return { o: { id: o.id as string }, items: items as string[], returnId: ret.id as string }
+      }
+      const receiveLines = async (returnId: string, ids: string[]) => {
+        for (const [path, body] of [[`receive`, {}], [`receive-items`, { items: ids.map((id) => ({ id, quantity: 1 })) }], [`receive/confirm`, {}]] as Array<[string, any]>) {
+          expect((await api.post(`/admin/returns/${returnId}/${path}`, body, admin(adminToken))).status).toBe(200)
+        }
+      }
+
+      it("rounding: a full return is compared on the invoice's own rounding (summed tax), so it is credited, not held", async () => {
+        const { o, items, returnId } = await threeSmallLines()
+        await receiveLines(returnId, items)
+        expect((await emit(o, returnId)).status).toBe("created")
+        expect(await credited(returnId)).toBe(3)
+      })
+
+      it("rounding: no tolerance above the posted invoice, neither for one more fils refunded nor for separate credit notes that round up past it", async () => {
+        const refunded = await threeSmallLines()
+        await (c().resolve(ERP_MODULE) as any).createErpOutboxEvents({
+          event_id: `ref_fils_${refunded.o.id}:refunded`.slice(0, 90), tenant_id: t.a.tenant.id, erp_business_id: "biz_x", type: "payment.refunded", source_id: "ref_fils",
+          payload: { type: "payment.refunded", order_id: refunded.o.id, amount: "0.001", invoice_ref: "x" }, actor_type: "system", status: "applied", attempts: 0, next_attempt_at: new Date(), depends_on: [],
+        })
+        await receiveLines(refunded.returnId, refunded.items)
+        expect(await emit(refunded.o, refunded.returnId)).toEqual({ status: "skipped", reason: "credit_exceeds_invoice" })
+        // Three credit notes of 0.369 each would be 1.107 against 1.106: the third is held.
+        const parts = await threeSmallLines()
+        for (const [n, id] of parts.items.entries()) {
+          await receiveLines(parts.returnId, [id])
+          expect((await emit(parts.o, parts.returnId)).status).toBe(n < 2 ? "created" : "skipped")
+        }
+        expect(await credited(parts.returnId)).toBe(2)
       })
 
       it("another business's order id cannot be used to emit a return", async () => {

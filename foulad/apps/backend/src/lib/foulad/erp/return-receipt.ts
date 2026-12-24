@@ -35,8 +35,6 @@ export type ReturnCoverage = {
   opaque: any | null
   /** Units already represented by a row (sent, waiting, held, dead-lettered or skipped): never emitted again. */
   covered: Map<string, number>
-  /** Units of rows that count against the invoice (same statuses as priorCredits). */
-  credited: Map<string, number>
   eventIds: string[]
   latest: any | null
 }
@@ -46,7 +44,7 @@ export async function returnCoverage(c: any, tenantId: string, returnId: string)
   const { rows } = await pg(c).raw(
     `select * from foulad_erp_outbox where deleted_at is null and tenant_id = ? and type = 'order.returned' and source_id = ? order by created_at asc, id asc`, [tenantId, returnId])
   const ids = new Set<string>(rows.map((r: any) => r.event_id))
-  const out: ReturnCoverage = { opaque: null, covered: new Map(), credited: new Map(), eventIds: [], latest: null }
+  const out: ReturnCoverage = { opaque: null, covered: new Map(), eventIds: [], latest: null }
   const add = (m: Map<string, number>, lines: ReturnLine[]) => { for (const l of lines) m.set(l.sku, round6((m.get(l.sku) ?? 0) + Number(l.qty))) }
   for (const r of rows) {
     const lines: ReturnLine[] | undefined = r.payload?.lines ?? r.meta?.return_lines
@@ -59,7 +57,6 @@ export async function returnCoverage(c: any, tenantId: string, returnId: string)
     // A row replaced by a correction is counted once, through the correction.
     if (r.meta?.superseded_by && ids.has(r.meta.superseded_by)) continue
     add(out.covered, lines)
-    if (!["failed_permanent", "skipped"].includes(r.status)) add(out.credited, lines)
   }
   return out
 }
@@ -67,12 +64,6 @@ export async function returnCoverage(c: any, tenantId: string, returnId: string)
 /** `lines` minus what is already covered, per sku. */
 export const uncoveredLines = (lines: ReturnLine[], covered: Map<string, number>): ReturnLine[] =>
   lines.map((l) => ({ sku: l.sku, qty: round6(l.qty - (covered.get(l.sku) ?? 0)) })).filter((l) => l.qty > 0)
-
-export const withCredited = (lines: ReturnLine[], credited: Map<string, number>): ReturnLine[] => {
-  const sum = new Map(credited)
-  for (const l of lines) sum.set(l.sku, round6((sum.get(l.sku) ?? 0) + l.qty))
-  return [...sum].map(([sku, qty]) => ({ sku, qty }))
-}
 
 /** The id of the next event of a return: the original id first, then `:2`, `:3`, ... */
 export function nextReturnEventId(base: string, used: string[]): string {

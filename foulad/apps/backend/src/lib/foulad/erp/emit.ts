@@ -1,16 +1,16 @@
 import { ContainerRegistrationKeys, getLineItemTotals } from "@medusajs/framework/utils"
 import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
-import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, withCredited, type ReturnLine } from "./return-receipt"
+import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, type ReturnLine } from "./return-receipt"
 import { vatRegistrationOf } from "../vat"
 import {
   DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
-import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, creditWithinInvoice, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
+import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, returnNoteValue, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
-import { addMoney, compareMoney } from "../finance/money"
+import { addMoney, compareMoney, sumMoney, subMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
 import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
@@ -238,9 +238,11 @@ export async function creditHeld(c: any, tenantId: string, order: any, thisRetur
   // A return's own shipping method was never invoiced: it must not raise the ceiling.
   const { rows: returnShipping } = await pg(c).raw(`select shipping_method_id as id from order_shipping where order_id = ? and return_id is not null and deleted_at is null`, [order.id])
   taxOrder.shipping_methods = (taxOrder.shipping_methods ?? []).filter((m: any) => !returnShipping.some((r: any) => r.id === m.id))
-  const cap = creditWithinInvoice(taxOrder, DELIVERY_SKU, { standaloneRefunded, earlierReturns, thisReturn })
-  // Never above the invoice as posted either (a return's own shipping method is not part of it).
-  return !cap.ok || compareMoney(cap.credited, await invoicedTotalOf(c, tenantId, taxOrder)) > 0
+  // One rounding basis: the posted invoice total, against each credit note rounded the same way (returnNoteValue). No tolerance.
+  const posted = await invoicedTotalOf(c, tenantId, taxOrder)
+  const returned = sumMoney(earlierReturns.map((r) => returnNoteValue(taxOrder, r)))
+  const mine = thisReturn ? returnNoteValue(taxOrder, thisReturn) : compareMoney(posted, returned) > 0 ? subMoney(posted, returned) : "0.000"
+  return compareMoney(sumMoney([standaloneRefunded, returned, mine]), posted) > 0
 }
 
 /**
@@ -272,7 +274,9 @@ export async function priorCreditedRefunds(c: any, tenantId: string, orderId: st
 /** The total of the invoice as posted (Core's figure on the order.invoiced row); the order's own lines while no invoice row carries one. */
 async function invoicedTotalOf(c: any, tenantId: string, order: any): Promise<string> {
   const { rows } = await pg(c).raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? and status <> 'skipped' limit 1`, [tenantId, invoicedEventId(order.id)])
-  return rows[0]?.total ? addMoney("0.000", rows[0].total) : invoiceBasisTotal(order, DELIVERY_SKU)
+  if (rows[0]?.total) return addMoney("0.000", rows[0].total)
+  const built = buildInvoicedEvent(order, { vatRegistered: true })
+  return built.ok ? addMoney("0.000", built.core.expected_invoice_total) : invoiceBasisTotal(order, DELIVERY_SKU)
 }
 
 /**
@@ -342,8 +346,8 @@ export async function emitOrderReturned(c: any, orderId: string, returnId: strin
       if (!lines.length) return { status: "exists", row: done.latest } as EnqueueResult
       built = { ...built, event: { ...built.event, event_id: nextReturnEventId(base, done.eventIds), lines } }
     } else if (done.latest) return { status: "exists", row: done.latest } as EnqueueResult
-    // The cap judges this return as a whole (earlier parts plus this one), so parts never add rounding a single receipt would not have.
-    if (built.ok && !pre && (await creditHeld(c, g.tenantId, order, withCredited(lines!, done.credited), [base, ...done.eventIds]))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
+    // Every earlier credit note of the order, earlier parts of this return included, counts as the ERP rounds it.
+    if (built.ok && !pre && (await creditHeld(c, g.tenantId, order, lines!, built.event.event_id))) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
     return enqueueBuilt(c, g, built, "order.returned", ret.id, actorFrom(order.metadata?.created_by, correlationId ?? ret.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, returnLines: lines })
   })
 }
