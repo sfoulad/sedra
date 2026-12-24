@@ -8,7 +8,7 @@ import { seedCommercialPackages } from "../../src/migration-scripts/seed-commerc
 import { invalidatePolicy } from "../../src/lib/foulad/onboarding/policy"
 import { PROVEN_EMAIL_KEY } from "../../src/lib/foulad/identity-policy"
 import { inspectAccountDeletions } from "../../src/lib/foulad/account-deletion-inspect"
-import { suspendIfOwnerless } from "../../src/lib/foulad/tenant-owner-lock"
+import { activateOwnedTenant, suspendIfOwnerless } from "../../src/lib/foulad/tenant-owner-lock"
 import { completeAccountDeletions, MAX_ATTEMPTS } from "../../src/lib/foulad/complete-account-deletions"
 import { withTenantOwnerLock } from "../../src/lib/foulad/tenant-owner-lock"
 import { provisionTenant } from "../../src/lib/foulad/provision"
@@ -543,12 +543,30 @@ medusaIntegrationTestRunner({
             })
           }
 
-          it("N6: a failure INSIDE provisionTenant: the retry never activates the half-built business (business_setup_incomplete), and the inspection lists it", async () => {
+          it("N6: a failure INSIDE provisionTenant: the half-built business is discarded and the retry (same key) builds a complete one; it never activates a half-built business", async () => {
             const actor = await person()
             const key = `it-n6-${Date.now()}-${++seq}`
             const spy = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error(`boom ${EMAIL}`))   // provisionTenant's own completion stamp
             try { await register(actor, `N6 Shop ${run}${seq}`, key).catch(() => undefined) } finally { spy.mockRestore() }
-            const err: any = await register(actor, `N6 Shop ${run}${seq}`, key).catch((e: any) => e)
+            expect(await activeWithoutOwner()).toHaveLength(0)
+            expect(await row(c(), `select 1 from foulad_tenant where deleted_at is null and settings->>'pending_owner' = 'true' and not coalesce((settings->>'infra_complete')::boolean, false)`)).toHaveLength(0)
+            const r: any = await register(actor, `N6 Shop ${run}${seq}`, key)
+            expect(r.status).toBe("provisioned")
+            const ts = await tenantsOf(actor.id)
+            expect(ts).toHaveLength(1)
+            expect(ts[0].status).toBe("active")
+            expect((ts[0].settings as any).infra_complete).toBe(true)
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and role = 'owner' and deleted_at is null`, [ts[0].id, actor.id])).toHaveLength(1)
+          })
+
+          it("N6b: a half-built business that cannot be discarded stays suspended, is refused (business_setup_incomplete) with or without a seat, and the inspection lists it", async () => {
+            const actor = await person()
+            const key = `it-n6b-${Date.now()}-${++seq}`
+            const upd = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error("boom"))
+            const del = jest.spyOn(tenants(), "softDeleteTenants").mockRejectedValue(new Error("cannot discard"))
+            try { await register(actor, `N6b Shop ${run}${seq}`, key).catch(() => undefined) } finally { upd.mockRestore() }
+            const err: any = await register(actor, `N6b Shop ${run}${seq}`, key).catch((e: any) => e)
+            del.mockRestore()
             expect(err?.details?.reason).toBe("business_setup_incomplete")
             expect(await activeWithoutOwner()).toHaveLength(0)
             const ts = await row(c(), `select id, status from foulad_tenant where deleted_at is null and settings->>'pending_owner' = 'true'`)
@@ -556,7 +574,25 @@ medusaIntegrationTestRunner({
             expect(ts[0].status).toBe("suspended")
             expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and deleted_at is null`, [ts[0].id])).toHaveLength(0)
             const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
-            expect(r.ownerless.opaque_ids.pending_tenants).toEqual([ts[0].id])
+            expect(r.ownerless.opaque_ids.incomplete_tenants).toEqual([ts[0].id])
+            // Even WITH a seat (written by hand, as an older build did) it is still listed.
+            await row(c(), `insert into foulad_tenant_member (id, tenant_id, actor_type, actor_id, role, created_at, updated_at) values ('tm_n6b', ?, 'user', ?, 'owner', now(), now())`, [ts[0].id, actor.id])
+            const r2: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r2.ownerless.opaque_ids.incomplete_tenants).toEqual([ts[0].id])
+          })
+
+          it("N6c: a business left incomplete AND not discarded by the failing call (a crash) is discarded by the retry, which then builds a complete one", async () => {
+            const actor = await person()
+            const key = `it-n6c-${Date.now()}-${++seq}`
+            const upd = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error("boom"))
+            const del = jest.spyOn(tenants(), "softDeleteTenants").mockRejectedValueOnce(new Error("process died"))
+            try { await register(actor, `N6c Shop ${run}${seq}`, key).catch(() => undefined) } finally { upd.mockRestore(); del.mockRestore() }
+            expect(await row(c(), `select 1 from foulad_tenant where deleted_at is null and settings->>'pending_owner' = 'true' and not coalesce((settings->>'infra_complete')::boolean, false)`)).toHaveLength(1)
+            const r: any = await register(actor, `N6c Shop ${run}${seq}`, key)
+            expect(r.status).toBe("provisioned")
+            const ts = await tenantsOf(actor.id)
+            expect(ts.map((t: any) => t.status)).toEqual(["active"])
+            expect(await row(c(), `select 1 from foulad_tenant where deleted_at is null and settings->>'pending_owner' = 'true'`)).toHaveLength(0)
           })
 
           it("N7: another applicant's pending business at the same handle is never suspended or activated by a collision", async () => {
@@ -564,14 +600,14 @@ medusaIntegrationTestRunner({
             const spy = jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error("boom"))
             try { await register(a, `N7 Same Name ${run}`).catch(() => undefined) } finally { spy.mockRestore() }
             const [ta] = await tenantsOf(a.id)
-            const before = JSON.stringify([ta.status, (ta.settings as any).pending_owner])
+            const before = JSON.stringify([ta.status, ta.settings])
             // B reserves the same handle by hand (a stale reservation) and retries into A's pending business.
             await saveDraft(c(), b, { business: { name: `N7 Same Name ${run}`, country: "bh", activities: ["retail_goods"] }, personal: { first_name: "Owner" } } as any)
             await row(c(), `update foulad_onboarding_application set data = jsonb_set(data, '{reserved_handle}', to_jsonb(?::text)) where user_id = ?`, [(await row(c(), `select handle from foulad_tenant where id = ?`, [ta.id]))[0].handle, b.id])
             const err: any = await provisionBusiness(c(), b, `it-n7-${Date.now()}-${++seq}`, { accept_terms: { accepted: true, version: TERMS_VERSION } } as any).catch((e: any) => e)
             expect(err?.details?.reason).toBe("handle_collision")
             const [after] = await tenantsOf(a.id)
-            expect(JSON.stringify([after.status, (after.settings as any).pending_owner])).toBe(before)
+            expect(JSON.stringify([after.status, after.settings])).toBe(before)
             expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and deleted_at is null`, [ta.id])).toHaveLength(0)
           })
 
@@ -618,7 +654,7 @@ medusaIntegrationTestRunner({
             const admin = await mkUser(c(), `adm-${run}-${++seq}@racemail.io`)
             await tenants().createPlatformAdmins({ user_id: admin })
             const token = ((await issueSession(c(), admin, "email", "iPhone")) as any).access_token
-            const decide = () => api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve" }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+            const decide = (extra: any = {}) => api.post(`/sedra/app/admin/applications/${app.id}/decide`, { decision: "approve", ...extra }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
             return { applicant, app, name, decide }
           }
           it("own store: a seat error (not a deletion) leaves a suspended business, the retry reuses it (no second business), and the response and logs carry no message text", async () => {
@@ -754,6 +790,130 @@ medusaIntegrationTestRunner({
             expect(ok.status).toBe(200)
             const after = await vendorsOf(tid, name)
             expect(after.map((v: any) => [v.id, v.status])).toEqual([[first[0].id, "active"]])
+          })
+          // B1: several callers approve ONE application at the same time. A poller samples at every instant (about 1 ms, one SQL statement = one snapshot)
+          // for the two states that must never be visible: an ACTIVE vendor/business without a person seat, and a seat on a missing vendor.
+          function watcher(sql: string, args: any[]) {
+            let stop = false
+            const hits: any[] = []
+            const done = (async () => { while (!stop) { hits.push(...(await row(c(), sql, args))); await new Promise((r) => setTimeout(r, 1)) } })()
+            return async () => { stop = true; await done; return hits }
+          }
+          const VENDOR_VIOLATIONS = `select v.id from foulad_vendor v where v.tenant_id = ? and v.deleted_at is null and v.status = 'active'
+            and not exists (select 1 from foulad_tenant_member m where m.vendor_id = v.id and m.actor_type = 'user' and m.deleted_at is null)
+            union all select m.id from foulad_tenant_member m where m.tenant_id = ? and m.vendor_id is not null and m.deleted_at is null
+            and not exists (select 1 from foulad_vendor v where v.id = m.vendor_id and v.deleted_at is null)`
+          async function converge(decide: () => Promise<any>, appId: string) {
+            for (let i = 0; i < 6; i++) {
+              const [a] = await row(c(), `select status from foulad_vendor_application where id = ?`, [appId])
+              if (a.status === "approved") return
+              await decide()
+            }
+          }
+          for (const callers of [3, 8]) {
+            for (const fault of ["none", "seat", "activation"] as const) {
+              it(`B1: ${callers} parallel approvals of ONE vendor application (${fault === "none" ? "no fault" : `${fault} fault in one caller`}), 25 rounds: never an active vendor without a seat or a seat on a missing vendor, exactly one vendor and one seat at the end`, async () => {
+                const tid = await market()
+                for (let round = 0; round < 25; round++) {
+                  const { applicant, app, name, decide } = await approval("marketplace_vendor", tid)
+                  const stop = watcher(VENDOR_VIOLATIONS, [tid, tid])
+                  const mk = c().resolve(MARKETPLACE_MODULE)
+                  const spies: any[] = []
+                  if (fault === "seat") spies.push(jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error("boom")))
+                  if (fault === "activation") spies.push(jest.spyOn(mk, "updateVendors").mockRejectedValueOnce(new Error("boom")))
+                  try { await Promise.all(Array.from({ length: callers }, () => decide())) } finally { spies.forEach((x) => x.mockRestore()) }
+                  await converge(decide, app.id)
+                  const hits = await stop()
+                  expect(hits).toEqual([])
+                  expect((await vendorsOf(tid, name)).map((v: any) => v.status)).toEqual(["active"])
+                  expect(await row(c(), `select 1 from foulad_tenant_member where actor_id = ? and tenant_id = ? and vendor_id is not null and deleted_at is null`, [applicant.id, tid])).toHaveLength(1)
+                  expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [app.id]))[0].status).toBe("approved")
+                }
+              }, 300_000)
+            }
+          }
+          for (const fault of ["none", "seat"] as const) {
+            it(`B1: 3 parallel approvals of ONE own-store application (${fault === "none" ? "no fault" : "seat fault in one caller"}), 25 rounds: never an active business without a seat; exactly one business and one owner seat`, async () => {
+              for (let round = 0; round < 25; round++) {
+                const { applicant, app, decide } = await approval("own_store")
+                const stop = watcher(`select t.id from foulad_tenant t where t.deleted_at is null and t.status = 'active' and t.settings->>'approval_application_id' = ?
+                  and not exists (select 1 from foulad_tenant_member m where m.tenant_id = t.id and m.actor_type = 'user' and m.deleted_at is null)`, [app.id])
+                const spies: any[] = []
+                if (fault === "seat") spies.push(jest.spyOn(tenants(), "createTenantMembers").mockRejectedValueOnce(new Error("boom")))
+                try { await Promise.all([decide(), decide(), decide()]) } finally { spies.forEach((x) => x.mockRestore()) }
+                await converge(decide, app.id)
+                expect(await stop()).toEqual([])
+                const ts = await row(c(), `select id, status from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+                expect(ts.map((t: any) => t.status)).toEqual(["active"])
+                expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and role = 'owner' and deleted_at is null`, [ts[0].id, applicant.id])).toHaveLength(1)
+              }
+            }, 600_000)
+          }
+          it("N-a: own-store approval, a failure INSIDE provisionTenant: the half-built business is discarded, the retry builds a complete one with its owner", async () => {
+            const { applicant, app, decide } = await approval("own_store")
+            const spy = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error("boom"))
+            let r1: any
+            try { r1 = await decide() } finally { spy.mockRestore() }
+            expect(r1.status).toBe(409)
+            expect(await row(c(), `select 1 from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])).toHaveLength(0)
+            const r2 = await decide()
+            expect(r2.status).toBe(200)
+            const ts = await row(c(), `select id, status, settings from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+            expect(ts.map((t: any) => [t.status, t.settings.infra_complete])).toEqual([["active", true]])
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and role = 'owner' and deleted_at is null`, [ts[0].id, applicant.id])).toHaveLength(1)
+          })
+          it("N-a: when the half-built business cannot be discarded, every retry is refused BEFORE a seat is written (business_setup_incomplete), and the inspection lists it", async () => {
+            const { app, decide } = await approval("own_store")
+            const upd = jest.spyOn(tenants(), "updateTenants").mockRejectedValueOnce(new Error("boom"))
+            const del = jest.spyOn(tenants(), "softDeleteTenants").mockRejectedValue(new Error("cannot discard"))
+            try {
+              await decide()
+              for (let i = 0; i < 2; i++) {
+                const r = await decide()
+                expect([r.status, JSON.stringify(r.data).includes("business_setup_incomplete")]).toEqual([409, true])
+              }
+            } finally { upd.mockRestore(); del.mockRestore() }
+            const ts = await row(c(), `select id, status from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [app.id])
+            expect(ts.map((t: any) => t.status)).toEqual(["suspended"])
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and deleted_at is null`, [ts[0].id])).toHaveLength(0)
+            const r: any = await inspectAccountDeletions(c(), { graceMs: 0 })
+            expect(r.ownerless.opaque_ids.incomplete_tenants).toEqual([ts[0].id])
+          })
+          it("N-c: a business that carries ANOTHER application is never seated for this applicant (deterministic replay: the route's own handle check misses)", async () => {
+            const first = await approval("own_store")
+            expect((await first.decide()).status).toBe(200)
+            const [ta] = await row(c(), `select id, handle from foulad_tenant where deleted_at is null and settings->>'approval_application_id' = ?`, [first.app.id])
+            const second = await approval("own_store")
+            const real = tenants().listTenants.bind(tenants())
+            const spy = jest.spyOn(tenants(), "listTenants").mockImplementationOnce((async () => []) as any)
+            let r: any
+            try { r = await second.decide({ handle: ta.handle }) } finally { spy.mockRestore() }
+            expect([r.status, JSON.stringify(r.data).includes("business_collision")]).toEqual([409, true])
+            expect(await row(c(), `select 1 from foulad_tenant_member where tenant_id = ? and actor_id = ? and deleted_at is null`, [ta.id, second.applicant.id])).toHaveLength(0)
+            expect((await row(c(), `select status from foulad_vendor_application where id = ?`, [second.app.id]))[0].status).toBe("pending")
+            void real
+          })
+          it("N-d: a failure AFTER the decision is committed (audit, notifications) never reports the approved application as failed: 200 with notices_pending", async () => {
+            const { app, decide } = await approval("own_store")
+            const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+            const real = gov.createAuditLogs.bind(gov)
+            const spy = jest.spyOn(gov, "createAuditLogs").mockImplementation(((...a: any[]) => ((a[0] as any)?.capability === "platform.applications.decide" ? Promise.reject(new Error(`boom ${EMAIL}`)) : (real as any)(...a))) as any)
+            let r: any
+            try { r = await decide() } finally { spy.mockRestore() }
+            expect(r.status).toBe(200)
+            expect(r.data.notices_pending).toBe(true)
+            expect(r.data.application.status).toBe("approved")
+            expect(JSON.stringify(r.data)).not.toContain("boom")
+            expect((await decide()).status).toBe(409)   // already decided: not decided twice
+            expect(app.id).toBeTruthy()
+          })
+          it("N-e: activateOwnedTenant refuses a business whose infrastructure is incomplete or that has no owner seat, and leaves it suspended", async () => {
+            const t: any = await provisionTenant(c(), { handle: `ne${Date.now()}${++seq}`, name: "N-e", status: "suspended", settings: { pending_owner: true } } as any)
+            await tenants().updateTenants({ id: t.tenant.id, settings: { ...(t.tenant.settings ?? {}), infra_complete: false } })
+            await expect(activateOwnedTenant(c(), t.tenant.id)).rejects.toMatchObject({ details: { reason: "business_setup_incomplete" } })
+            await tenants().updateTenants({ id: t.tenant.id, settings: { ...(t.tenant.settings ?? {}), infra_complete: true } })
+            await expect(activateOwnedTenant(c(), t.tenant.id)).rejects.toMatchObject({ details: { reason: "owner_seat_missing" } })
+            expect((await row(c(), `select status from foulad_tenant where id = ?`, [t.tenant.id]))[0].status).toBe("suspended")
           })
           it("N5: the inspection lists a seat whose vendor no longer exists (opaque seat id)", async () => {
             const tid = await market()

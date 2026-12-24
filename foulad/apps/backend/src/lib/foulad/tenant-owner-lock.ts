@@ -128,18 +128,68 @@ export async function vendorOfApproval(container: any, tenantId: string, applica
 }
 
 /**
- * Rolls back a vendor created for an approval whose owner seat or activation failed: the seat is removed FIRST (never a seat with a
- * dangling vendor), then the vendor. If the seat cannot be removed the vendor is kept (suspended) so the seat is never dangling, and the
- * retry reuses both. Failures are logged and audited (ids only).
+ * Rolls back ONLY what the failing call itself created for a vendor approval: the seat it wrote (by id), and then the vendor it created
+ * (never an adopted vendor, never an ACTIVE one, never a seat that existed before). The seat goes first, so a seat never points at a
+ * missing vendor; if the seat cannot be removed the vendor is kept so the retry reuses both. Failures are logged and audited (ids only).
  */
-export async function rollBackVendorApproval(container: any, vendorId: string, tenantId: string, actorId: string) {
+export async function rollBackVendorApproval(container: any, o: { vendorId: string; tenantId: string; seatId?: string | null; vendorCreated: boolean }) {
   try {
-    const svc = container.resolve(TENANT_MODULE)
-    const seats = await svc.listTenantMembers({ tenant_id: tenantId, actor_type: "user", actor_id: actorId, vendor_id: vendorId }, { take: 50 })
-    if (seats.length) await svc.deleteTenantMembers(seats.map((m: any) => m.id))
+    const [v] = await container.resolve(MARKETPLACE_MODULE).listVendors({ id: o.vendorId }, { take: 1 })
+    if (!v || v.status === "active") return false
+    if (o.seatId) await container.resolve(TENANT_MODULE).deleteTenantMembers([o.seatId])
   } catch (e: any) {
-    await ownerlessAlert(container, "vendor", vendorId, tenantId, "owner_seat_not_removed", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
+    await ownerlessAlert(container, "vendor", o.vendorId, o.tenantId, "owner_seat_not_removed", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
     return false
   }
-  return removeOwnerlessVendor(container, vendorId, tenantId)
+  if (!o.vendorCreated) return false
+  return removeOwnerlessVendor(container, o.vendorId, o.tenantId)
+}
+
+/**
+ * Serializes everything that decides ONE application (several callers, a double click, a client retry): the lock is a transaction-scoped
+ * advisory lock taken with try-lock, so a waiting caller never holds a database connection while it waits. Gives up after `waitMs`
+ * with a retryable 409 `approval_in_progress`. Errors from `fn` pass through unchanged.
+ */
+export async function withApplicationLock<T>(container: any, applicationId: string, fn: () => Promise<T>, waitMs = 30_000): Promise<T> {
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const started = Date.now()
+  for (;;) {
+    let ran = false
+    let out: T | undefined
+    await pg.transaction(async (trx: any) => {
+      const got = (await trx.raw("select pg_try_advisory_xact_lock(hashtextextended(?, 0)) as ok", [`sedra:approval:${applicationId}`])).rows[0]?.ok
+      if (!got) return
+      ran = true
+      out = await fn()
+    })
+    if (ran) return out as T
+    if (Date.now() - started > waitMs) throw new FouladError("conflict", "This application is being decided. Try again in a moment", { reason: "approval_in_progress", retryable: true })
+    await new Promise((r) => setTimeout(r, 75 + Math.floor(Math.random() * 75)))
+  }
+}
+
+/** Removes a business that was never completed (soft delete: its handle becomes free). Never throws; a failure is logged and audited. */
+export async function discardTenant(container: any, tenantId: string) {
+  try {
+    await container.resolve(TENANT_MODULE).softDeleteTenants([tenantId])
+    return true
+  } catch (e: any) {
+    await ownerlessAlert(container, "tenant", tenantId, tenantId, "incomplete_not_discarded", `${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
+    return false
+  }
+}
+
+/**
+ * provisionTenant, but a business left INCOMPLETE by an earlier failed attempt of the SAME application (`isOwn`) and holding no person
+ * seat is discarded and built again, so a retry converges instead of dead-ending. Anything else incomplete is returned as is (the
+ * caller refuses it before seating).
+ */
+export async function provisionCompleting<R extends { tenant: any }>(container: any, provision: () => Promise<R>, isOwn: (settings: any) => boolean): Promise<R> {
+  const r = await provision()
+  const st: any = r.tenant?.settings ?? {}
+  if (!st[PENDING_OWNER] || st.infra_complete || !isOwn(st)) return r
+  const seats = await container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: r.tenant.id, actor_type: "user" }, { take: 1 })
+  if (seats.length) return r
+  if (!(await discardTenant(container, r.tenant.id))) return r
+  return provision()
 }

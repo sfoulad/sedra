@@ -1,4 +1,4 @@
-import { activateOwnedTenant, createUserSeat, PENDING_OWNER, suspendIfOwnerless } from "../tenant-owner-lock"
+import { activateOwnedTenant, createUserSeat, PENDING_OWNER, provisionCompleting, suspendIfOwnerless } from "../tenant-owner-lock"
 import { errorClass, stableError } from "../safe-error"
 import { assertAccountActive } from "../account-deleted"
 import crypto from "crypto"
@@ -341,7 +341,8 @@ async function provisionBusinessInner(c: C, actor: Actor, idempotencyKey: string
       await s.updateOnboardingApplications({ id: app.id, data: { ...app.data, reserved_handle: handle } })
     }
     // 2. Business, storefront channel, stock location, shipping, publishable key, website address (idempotent by handle).
-    const r = await provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true, onboarding: { application_id: app.id } }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null })
+    // A business left incomplete by an earlier failed attempt of THIS application (no seat) is discarded and built again: the retry converges.
+    const r = await provisionCompleting(c, () => provisionTenant(c, { handle, status: "suspended", settings: { [PENDING_OWNER]: true, onboarding: { application_id: app.id } }, name: d.business!.name!, default_locale: d.business!.default_locale ?? country.default_locale, currency_code: d.business!.currency_code ?? country.currency_code, timezone: d.business!.timezone ?? country.timezone, industry: d.business!.industry ?? null }), (st) => st.onboarding?.application_id === app.id)
     const tenant = r.tenant
     const owner = settingsOf(tenant).onboarding?.application_id
     // Only a business stamped with THIS application is ever suspended or activated by this call (never another applicant's).

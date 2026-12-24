@@ -21,7 +21,7 @@ export async function audit(container: any, actor: Actor, tenantId: string | nul
   try {
     await container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs(auditRow(actor, tenantId, action, actionClass, input, result))
   } catch (e: any) {
-    try { container.resolve("logger")?.error?.(`[sedra] admin audit write failed: ${e?.message ?? e}`) } catch { /* no logger */ }
+    try { container.resolve("logger")?.error?.(`[sedra] admin audit write failed: ${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`) } catch { /* no logger */ }
   }
 }
 
