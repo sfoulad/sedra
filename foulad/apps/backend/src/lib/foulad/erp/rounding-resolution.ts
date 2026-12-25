@@ -211,20 +211,33 @@ export type RoundingItem = {
   resolution?: { resolved_at: string; resolved_by: string; reason: string }
 }
 
-/** One-fil items of a business for reconciliation: open mismatches, invoice differences hidden by the invoice tolerance, and resolved ones. Tenant-scoped, read-only. */
+/**
+ * A "matched" row is an item only when the invoice tolerance hides a difference of exactly one fil (analyseRounding). Decided in SQL so the
+ * report never loads a business's whole reconciled history; the figures are the ones coreFilsOf reads, and an unreadable one is not an item.
+ */
+// No literal question mark: the query builder reads one as a binding placeholder.
+const DECIMAL_SQL = `'^-{0,1}[0-9]{1,12}(\\.[0-9]{1,3}){0,1}$'`
+const num = (expr: string) => `case when btrim(${expr}) ~ ${DECIMAL_SQL} then btrim(${expr})::numeric end`
+const CORE_SQL = `case type
+  when 'order.invoiced' then ${num("meta->'core'->>'expected_invoice_total'")}
+  when 'payment.captured' then ${num("payload->>'amount'")} - case when payload->>'psp_fee' is null then 0 else ${num("payload->>'psp_fee'")} end
+  else ${num("payload->>'amount'")} end`
+const HIDDEN_ONE_FIL_SQL = `abs(${num("meta->'reconcile'->>'erp_amount'")} - ${CORE_SQL}) = 0.001`
+
+/** One-fil items of a business for reconciliation: open mismatches, invoice differences hidden by the invoice tolerance, and resolved ones. Tenant-scoped, read-only, bounded. */
 export async function roundingDiscrepancyItems(c: any, tenantId: string): Promise<{ items: RoundingItem[]; count: number; open_count: number; has_more: boolean }> {
   const { rows } = await pg(c).raw(
-    `select event_id, type, source_id, status, payload, meta from foulad_erp_outbox
+    `select event_id, type, source_id, status, payload, meta, count(*) over ()::int as total,
+            count(*) filter (where meta->'rounding_resolution'->>'state' is distinct from '${ROUNDING_STATE}') over ()::int as open_total
+       from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and status = 'applied' and type = any(?) and meta->'reconcile' is not null
-        and (meta->'rounding_resolution' is not null or meta->'reconcile'->>'status' = 'mismatch' or meta->'reconcile'->>'status' = 'matched')
-      order by created_at asc, id asc`, [tenantId, [...ROUNDING_RESOLVABLE_TYPES]])
+        and (meta->'rounding_resolution' is not null or meta->'reconcile'->>'status' = 'mismatch' or (meta->'reconcile'->>'status' = 'matched' and ${HIDDEN_ONE_FIL_SQL}))
+      order by created_at asc, id asc limit ?`, [tenantId, [...ROUNDING_RESOLVABLE_TYPES], ROUNDING_DISCREPANCY_ITEMS_LIMIT])
   const all: RoundingItem[] = []
   for (const r of rows) {
     const a = analyseRounding(r)
     const res = resolutionOf(r)
     const status = obj(r.meta)?.reconcile?.status
-    // Resolved rows are always listed; an open mismatch is listed whatever its figures; a "matched" row only when it hides a one-fil difference (the invoice tolerance).
-    if (!res && status !== "mismatch" && !a.ok) continue
     const f = a.ok || a.figures ? a.figures! : null
     const payload = obj(r.payload) ?? {}
     all.push({
@@ -235,5 +248,6 @@ export async function roundingDiscrepancyItems(c: any, tenantId: string): Promis
       ...(res ? { resolution: { resolved_at: res.resolved_at, resolved_by: res.actor_id, reason: res.reason } } : {}),
     })
   }
-  return { items: all.slice(0, ROUNDING_DISCREPANCY_ITEMS_LIMIT), count: all.length, open_count: all.filter((i) => i.state !== ROUNDING_STATE).length, has_more: all.length > ROUNDING_DISCREPANCY_ITEMS_LIMIT }
+  const count = Number(rows[0]?.total ?? 0)
+  return { items: all, count, open_count: Number(rows[0]?.open_total ?? 0), has_more: count > all.length }
 }
