@@ -4,7 +4,7 @@ import "./capabilities"
 import { describeCapability, listCapabilities, type Capability } from "./registry"
 import { CAPABILITY_EXEMPT, COVERAGE_NOTES, ROUTE_COVERAGE } from "./mcp-coverage"
 import { PERMISSIONS } from "./permissions"
-import { machineRefused } from "./merchant-only"
+import { LISTED_THOUGH_REFUSED, machineRefused } from "./merchant-only"
 import { ACCESS, type Access } from "./ai-connections"
 import { presetScopes } from "./ai-authorization"
 import { CLASS_LABEL, GATEWAY_META_TOOLS, MCP_CLASS_LABEL, classifyCapability, connectionActor, domainRollup, reconcile, toolNameOf, type McpClass, type UnavailableClass } from "./mcp-reconcile"
@@ -77,7 +77,7 @@ export function renderMcpCoverage(suites: readonly E2eSuite[]): string {
     const approval = c.humanApproval ? "AI: approval, runs as the approving person" : c.action === "sensitive" ? "AI: approval" : c.apiClientApproval ? `AI: approval for ${c.apiClientApproval.reason}; dry_run + idempotency` : c.action === "read" ? "-" : "dry_run + idempotency"
     const tests = suites.filter(([, src]) => src.includes(`"${c.name}"`) || src.includes(`'${c.name}'`) || src.includes(`/${c.name}`)).map(([n]) => n)
     const r = routesFor(c.name)
-    return `| ${c.name.split(".")[0]} | \`${c.name}\` | yes${r.length ? ` (${r.map((x) => `\`${x}\``).join(", ")})` : " (invoke)"} | yes | ${mcp} | ${role} | ${approval} | ${exempt ?? (c.humanOnly ? "people only" : aiRefused(c) ? "Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app." : "-")} | ${tests.join(", ") || "-"} |`
+    return `| ${c.name.split(".")[0]} | \`${c.name}\` | yes${r.length ? ` (${r.map((x) => `\`${x}\``).join(", ")})` : " (invoke)"} | yes | ${mcp} | ${role} | ${approval} | ${exempt ?? (c.humanOnly ? "people only" : aiRefused(c) ? LISTED_THOUGH_REFUSED.has(c.name) ? "Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions" : "Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app." : "-")} | ${tests.join(", ") || "-"} |`
   })
   const cls = classificationRows()
   const rec = (a: Access) => reconcile(accessActor(a), DOC_ENV)
@@ -111,6 +111,8 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 | Not usable | ${asst.unavailable.length} | ${ro.unavailable.length} | classified in the table below |
 | Gateway session tools (not capabilities) | ${GATEWAY_META_TOOLS.length} | ${GATEWAY_META_TOOLS.length} | \`mcp-gateway/src/index.ts\` GATEWAY_TOOLS |
 | Exposed MCP tools | ${asst.tools.length} | ${ro.tools.length} | usable capabilities + session tools |
+
+Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): ${[...LISTED_THOUGH_REFUSED].map((n) => `\`${n}\``).join(", ")}. They are counted as usable and exposed above, and classified as intentionally prohibited below.
 
 Not usable by an Assistant connection, by class: ${(Object.keys(CLASS_LABEL) as UnavailableClass[]).map((k) => `${CLASS_LABEL[k]} ${byClass.get(k) ?? 0}`).join("; ")}. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (\`pipeline.ts\`).
 

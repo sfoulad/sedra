@@ -40,6 +40,17 @@ export function offeredTo(actor: Actor, cap: Pick<Capability, "platformOnly">) {
 export const machineRefused = (cap: Pick<Capability, "permission" | "machineAccess" | "humanApproval">) => !!cap.permission && !cap.machineAccess && !cap.humanApproval
 
 /**
+ * Tools that machineRefused would hide but that are already in the published MCP tool baseline
+ * (tools/e2e/mcp-tools-baseline.json). Removing a published tool is a breaking change under the additive-only rule, so
+ * they stay listed; they remain refused when called (403 missing_permission) and are classified as people-only.
+ * Hiding one needs an owner decision and a baseline change. Add nothing here without that decision.
+ */
+export const LISTED_THOUGH_REFUSED: ReadonlySet<string> = new Set(["customers.notes.update"])
+/** True for a machine-refused capability that stays listed only for baseline compatibility. */
+export const listedThoughRefused = (cap: Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "humanApproval">>) =>
+  !!cap.name && LISTED_THOUGH_REFUSED.has(cap.name) && machineRefused({ permission: cap.permission, machineAccess: cap.machineAccess, humanApproval: cap.humanApproval })
+
+/**
  * The role a credential needs for a capability: `minRole`, or the higher `machineMinRole` that a machineAccess capability
  * sets for non-user actors (pipeline.ts refuses a lower role with tenant_forbidden). Only narrows what is listed.
  */
@@ -52,11 +63,11 @@ export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capabilit
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
   if (!offeredTo(actor, cap)) return false
   if (!hasScope(actor, cap.scope)) return false
   if (cap.humanOnly && actor.type !== "user") return false
-  if (actor.type !== "user" && machineRefused(cap)) return false
+  if (actor.type !== "user" && machineRefused(cap) && !LISTED_THOUGH_REFUSED.has(cap.name ?? "")) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true
   const floor = machineRoleFloor(actor, cap)
   return Object.entries(actor.memberships ?? {}).some(

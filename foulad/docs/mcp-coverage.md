@@ -19,13 +19,15 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 | Registered capabilities | 347 | 347 | `defineCapability` |
 | Release flag on | 347 | 347 | `registry.ts` isCapabilityEnabled |
 | Offered (not platform-only) | 344 | 344 | `merchant-only.ts` offeredTo |
-| Usable by the connection | 293 | 110 | `merchant-only.ts` usableBy |
+| Usable by the connection | 294 | 110 | `merchant-only.ts` usableBy |
 | of which approval or proposal only | 62 | 0 | `registry.ts` requires_approval |
-| Not usable | 51 | 234 | classified in the table below |
+| Not usable | 50 | 234 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
-| Exposed MCP tools | 295 | 112 | usable capabilities + session tools |
+| Exposed MCP tools | 296 | 112 | usable capabilities + session tools |
 
-Not usable by an Assistant connection, by class: intentionally human-only 34; platform-only 0; missing permission (role or scope) 17; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
+Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
+
+Not usable by an Assistant connection, by class: intentionally human-only 34; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
 
 ## Classification of every merchant capability (owner classes)
 
@@ -179,7 +181,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `customers.history` | Read-only | Intentionally prohibited | - |
 | `customers.kind.set` | Direct execution permitted | Intentionally prohibited | - |
 | `customers.list` | Read-only | Read-only | - |
-| `customers.notes.update` | Intentionally prohibited | Intentionally prohibited | people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission customers.manage |
+| `customers.notes.update` | Intentionally prohibited | Intentionally prohibited | people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision. |
 | `customers.relationship.set` | Human approval required | Intentionally prohibited | - |
 | `customers.search` | Read-only | Read-only | - |
 | `delivery.options.create` | Direct execution permitted | Intentionally prohibited | part needs approval: adding an enabled delivery option |
@@ -526,7 +528,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | customers | `customers.history` | yes (`GET customers/[id]/history`) | yes | yes | manager | - | - | http:customer-block-enforcement, http:customer-relationship-controls |
 | customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, qa-fixtures, http:customer-classification |
-| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | merchant-ai, http:customer-relationship-controls |
+| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions | merchant-ai, http:customer-relationship-controls |
 | customers | `customers.relationship.set` | yes (`POST customers/[id]/relationship`) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-block-enforcement, http:customer-relationship-controls |
 | customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |
 | delivery | `delivery.options.create` | yes (invoke) | yes | yes | manager | AI: approval for adding an enabled delivery option; dry_run + idempotency | - | core, merchant-ai |

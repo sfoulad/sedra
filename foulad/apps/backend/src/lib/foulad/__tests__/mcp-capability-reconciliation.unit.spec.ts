@@ -10,7 +10,7 @@ import { MCP_CLASS_LABEL, RUNTIME_GATES, classifyCapability, gateOn, type McpCla
 import { accountingSetupWritesEnabled } from "../accounting-setup"
 import { bankAllocationEnabled } from "../erp/bank-allocation-state"
 import { VAT_PAYMENT_EMITTER_ENV, vatPaymentEmitterEnabled } from "../erp/purchasing"
-import { machineRefused, machineRoleFloor } from "../merchant-only"
+import { LISTED_THOUGH_REFUSED, machineRefused, machineRoleFloor } from "../merchant-only"
 import { ACCESS, type Access } from "../ai-connections"
 import { ROLE_RANK, hasScope } from "../authz"
 
@@ -57,7 +57,7 @@ describe.each(ACCESSES)("MCP reconciliation: %s connection", (access) => {
     for (const c of r.usable) {
       expect({ n: c.name, humanOnly: !!c.humanOnly }).toEqual({ n: c.name, humanOnly: false })
       expect({ n: c.name, platformOnly: !!c.platformOnly }).toEqual({ n: c.name, platformOnly: false })
-      expect({ n: c.name, needsPeoplePermission: machineRefused(c) }).toEqual({ n: c.name, needsPeoplePermission: false })
+      expect({ n: c.name, needsPeoplePermission: machineRefused(c) && !LISTED_THOUGH_REFUSED.has(c.name) }).toEqual({ n: c.name, needsPeoplePermission: false })
       expect({ n: c.name, scope: hasScope(actor, c.scope) }).toEqual({ n: c.name, scope: true })
       if (c.tenantScoped) expect({ n: c.name, role: ROLE_RANK[ACCESS[access].role] >= ROLE_RANK[machineRoleFloor(actor, c)] }).toEqual({ n: c.name, role: true })
       if (c.feature) expect(r.enabled).toContain(c)
@@ -159,7 +159,7 @@ describe("owner classification: one class per capability", () => {
     const by = new Map(reconcile(accessActor("assistant"), DOC_ENV).registry.map((c) => [c.name, c]))
     for (const r of rows) {
       const c = by.get(r.capability)!, k = r.assistant.class
-      const live = k === "read_only" || k === "direct" || k === "approval"
+      const live = (k === "read_only" || k === "direct" || k === "approval") || LISTED_THOUGH_REFUSED.has(r.capability) && exposed.has(r.capability)
       // A capability is exposed exactly when it is usable and its runtime gate is on; a gated one is "disabled", not hidden.
       if (k === "disabled") expect(r.assistant.gate).toBeTruthy()
       else expect({ n: r.capability, live: live }).toEqual({ n: r.capability, live: exposed.has(r.capability) })
@@ -168,6 +168,23 @@ describe("owner classification: one class per capability", () => {
       if (k === "direct") expect(c.action).not.toBe("read")
       if (c.humanOnly || c.platformOnly) expect(k).toBe("prohibited")
     }
+  })
+
+  it("the listed-though-refused allowlist is minimal: only published-baseline tools, each people-only, each still refused", () => {
+    const base = JSON.parse(fs.readFileSync(path.join(FOULAD, "tools/e2e/mcp-tools-baseline.json"), "utf8"))
+    const published = JSON.stringify(base)
+    for (const name of LISTED_THOUGH_REFUSED) {
+      const c = rows.find((x) => x.capability === name)!
+      expect(published).toContain(toolNameOf(name)) // in the published baseline: hiding it would be a breaking change
+      expect(c.assistant.class).toBe("prohibited") // still people-only
+      expect(machineRefused(reconcile(accessActor("assistant"), DOC_ENV).registry.find((x) => x.name === name)!)).toBe(true) // the pipeline still refuses every machine call
+    }
+  })
+
+  it("no tool hidden from an Assistant is in the published baseline (hiding a published tool is a breaking change)", () => {
+    const published = fs.readFileSync(path.join(FOULAD, "tools/e2e/mcp-tools-baseline.json"), "utf8")
+    const hidden = reconcile(accessActor("assistant"), DOC_ENV).unavailable.map((u) => toolNameOf(u.cap.name)).filter((t) => published.includes(`"${t}"`))
+    expect(hidden).toEqual([])
   })
 
   it("money stays proposal-only for AI: payments are approval or prohibited, never direct", () => {

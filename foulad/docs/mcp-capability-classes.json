@@ -1849,7 +1849,7 @@
    "assistant": {
     "class": "prohibited",
     "rule": "people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)",
-    "note": "Needs the business permission customers.manage"
+    "note": "Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision."
    },
    "read_only": {
     "class": "prohibited",

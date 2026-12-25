@@ -416,6 +416,7 @@ Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad
   `ai-authorization.ts` through `issueApiClient`). Owner-only capabilities (team and permissions, connections, payment
   gateway settings, domains, subscription changes, reversing bank matches) therefore stay with people, and the sensitive
   payments scope (`payments:sensitive`) is never granted (`presetScopes`). The page explains the effect under Access. The cap is unchanged by this work, and no written rationale for it was found in the code history, ADR 0015 or the policy documents; the page copy only describes what the cap does (owner decision: confirm or reword).
+- **Listed but refused**: `customers_notes_update` stays in the tool list only because it is in the published baseline (removing a published tool is a breaking change); it needs the people permission `customers.manage`, so every assistant call is refused with 403 `missing_permission`. The consent page does not count it as something the assistant can do. Hiding it needs an owner decision and a baseline change (`LISTED_THOUGH_REFUSED` in `merchant-only.ts`).
 - **Error pages** say what happened (session expired, request blocked because it did not come from this page,
   Sedra unavailable, not configured, invalid request, credential not accepted) and show a random reference
   (`XXXX-XXXX-XXXX-XXXX`). The gateway logs it with a fixed reason code as

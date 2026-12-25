@@ -1,3 +1,4 @@
+import { LISTED_THOUGH_REFUSED } from "./merchant-only"
 import type { Role, Scope } from "./authz"
 import { connectionActor, reconcile } from "./mcp-reconcile"
 
@@ -72,6 +73,8 @@ export function consentCoverage(scopes: readonly Scope[], role: Role, env: NodeJ
   let tools = 0
   for (const c of r.usable) {
     if (c.name === "approvals.revise" && !canPropose) continue
+    // Listed only for baseline compatibility and always refused: not something the connection can do, so not presented.
+    if (LISTED_THOUGH_REFUSED.has(c.name)) continue
     tools++
     const kind = kindOf(c), area = areaOf(c.name)
     addTo(areas, area, kind)

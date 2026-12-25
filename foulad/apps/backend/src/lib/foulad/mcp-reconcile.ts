@@ -1,6 +1,6 @@
 import { ROLE_RANK, hasScope, type Actor, type Role, type Scope } from "./authz"
 import { listCapabilities, isCapabilityEnabled, type Capability } from "./registry"
-import { machineRefused, machineRoleFloor, offeredTo, usableBy } from "./merchant-only"
+import { LISTED_THOUGH_REFUSED, listedThoughRefused, machineRefused, machineRoleFloor, offeredTo, usableBy } from "./merchant-only"
 import { moduleOfCapability } from "./business-modules"
 import { CAPABILITY_EXEMPT, COVERAGE_NOTES } from "./mcp-coverage"
 
@@ -57,7 +57,7 @@ export function whyUnavailable(actor: Actor, cap: Capability<any>, env: NodeJS.P
     const reached = Object.values(actor.memberships ?? {}).some((r: Role) => ROLE_RANK[r] >= ROLE_RANK[floor])
     if (!reached) return { class: "missing_permission", rule: `minimum role ${floor} is above the role of this connection (ai-connections.ts ACCESS${floor !== cap.minRole ? "; registry machineMinRole, pipeline.ts" : ""})`, detail: `Needs role ${floor}` }
   }
-  if (actor.type !== "user" && machineRefused(cap)) return { class: "missing_permission", rule: `people permission ${cap.permission} (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)`, detail: `Needs the business permission ${cap.permission}` }
+  if (actor.type !== "user" && machineRefused(cap) && !LISTED_THOUGH_REFUSED.has(cap.name)) return { class: "missing_permission", rule: `people permission ${cap.permission} (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)`, detail: `Needs the business permission ${cap.permission}` }
   return null
 }
 
@@ -125,6 +125,10 @@ export type Classification = { class: McpClass; rule: string; gate?: string; not
 
 export function classifyCapability(actor: Actor, cap: Capability<any>, env: NodeJS.ProcessEnv = process.env): Classification {
   const v = whyUnavailable(actor, cap, env)
+  // Listed for baseline compatibility only: the call is always refused, so it is people-only, not usable.
+  if (!v && actor.type !== "user" && listedThoughRefused(cap)) {
+    return { class: "prohibited", rule: `people permission ${cap.permission} (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)`, note: "Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision." }
+  }
   if (v) {
     if (v.class === "feature_disabled") return { class: "disabled", rule: v.rule, gate: `release flag ${cap.feature}`, note: v.detail }
     if (v.class === "mcp_gap") return { class: "missing", rule: v.rule, note: v.detail }
