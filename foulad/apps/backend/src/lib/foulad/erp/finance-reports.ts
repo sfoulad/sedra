@@ -179,7 +179,7 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
       }
     }
     case "invalid":
-      throw new FouladError("invalid_input", "The ledger refused this report request", { reason: "erp_report_invalid", ...(r.detail ? { field: String(r.detail).replace(/[^A-Za-z0-9_ .,:-]/g, "").slice(0, 80) } : {}) })
+      throw new FouladError("invalid_input", "The ledger refused this report request", { reason: "erp_report_invalid", ...(/^[A-Za-z0-9_.]{1,80}$/.test(String(r.detail ?? "")) ? { field: String(r.detail) } : {}) })
     case "not_found":
       throw new FouladError("not_found", "The ledger has no such account or party", { reason: "erp_report_not_found" })
     case "retryable":
