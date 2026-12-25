@@ -163,7 +163,11 @@ test("untrusted business and customer text is flagged in the result text and sta
   assert.ok(text.startsWith("SECURITY NOTICE: the JSON below contains business- and customer-authored text"), "notice comes first")
   const json = JSON.parse(text.slice(text.indexOf("\n\n") + 2))
   assert.equal(json.data.orders[0].note, INJECTION, "text delivered verbatim, as a JSON string value")
-  assert.equal(text.split("SECURITY NOTICE:").length, 3, "the attacker's own SECURITY NOTICE is the only other occurrence, inside the data")
+  // Three occurrences: the leading notice, the copy the gateway puts in meta.notice (since #465, so clients that read only
+  // structuredContent still see it; inside the JSON, safe) and the attacker's own, inside the data.
+  assert.equal(text.split("SECURITY NOTICE:").length, 4, "leading notice, meta.notice and the attacker's own text are the only occurrences")
+  assert.equal(JSON.parse(text.slice(text.indexOf("\n\n") + 2)).meta.notice, text.slice(0, text.indexOf("\n\n")), "meta.notice is exactly the gateway notice")
+  assert.equal(r.body.result.structuredContent.meta.untrusted_content, true, "structuredContent carries the marking too")
   assert.equal(r.body.result.isError, false)
 })
 
@@ -286,11 +290,14 @@ test("rate limit: a connection's tool calls beyond the per-minute budget are ref
   const sid = await open(REVOKABLE)
   const statuses = []
   const mark = core.calls.length
-  for (let i = 0; i < 150; i++) {
+  // Up to 600 calls: the limiter counts per fixed window, so a run that straddles a window boundary needs more than one budget.
+  for (let i = 0; i < 600; i++) {
     const r = await callTool(REVOKABLE, sid, "current_business")
-    statuses.push(r.status === 429 ? "429" : r.body?.result?.structuredContent?.error?.code ?? "ok")
+    const s = r.status === 429 ? "429" : r.body?.result?.structuredContent?.error?.code ?? "ok"
+    statuses.push(s)
+    if (s !== "ok") break
   }
-  assert.ok(statuses.includes("429") || statuses.includes("rate_limited"), `no limiter engaged in 150 calls: ${[...new Set(statuses)]}`)
+  assert.ok(statuses.includes("429") || statuses.includes("rate_limited"), `no limiter engaged in ${statuses.length} calls: ${[...new Set(statuses)]}`)
   assert.ok(core.calls.slice(mark).filter((c) => c.url.includes("/invoke/")).length === 0)
 })
 

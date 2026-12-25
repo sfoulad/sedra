@@ -172,7 +172,7 @@ test("a token minted for a Sedra connection never works as another connection's,
   const [idA] = a.body.access_token.split(":"), [idB, grantB, secretB] = b.body.access_token.split(":")
   assert.notEqual(idA, idB)
   assert.equal((await H.mcpCall(env, `${idA}:${grantB}:${secretB}`, H.rpc("ping"))).status, 401, "A's connection id with B's grant")
-  assert.equal((await H.mcpCall(env, b.body.access_token.slice(0, -1) + "x", H.rpc("ping"))).status, 401, "tampered secret")
+  assert.equal((await H.mcpCall(env, b.body.access_token.slice(0, -1) + (b.body.access_token.endsWith("x") ? "y" : "x"), H.rpc("ping"))).status, 401, "tampered secret (the last character always differs; a fixed replacement equalled the real one 1 time in 64)")
   assert.equal((await H.mcpCall(env, b.body.refresh_token, H.rpc("ping"))).status, 401, "a refresh token is not an access token")
 })
 
