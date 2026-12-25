@@ -1,3 +1,4 @@
+import { vendViews } from "../vend-view"
 import { inventoryByVariant } from "../inventory-by-variant"
 import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
@@ -414,7 +415,7 @@ defineCapability({
   name: "devices.vends.list",
   returnsUntrustedContent: true,
   title: "List vending transactions",
-  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices.",
+  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices. Each carries its order: order_id and order_display_id (the order number). A vend has no order until payment is confirmed, so order_id is null with order_reference_reason not_paid_yet, cancelled_before_payment or order_not_found (paid but the order cannot be found) instead of a silent null.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -422,7 +423,7 @@ defineCapability({
   input: z.object({ status: z.enum(["created", "paid", "dispensed", "dispense_failed", "refund_requested", "refunded", "cancelled"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
     const rows = await ctx.container.resolve(DEVICE_MODULE).listVendTransactions({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
+    return vendViews(ctx.container, rows)
   },
 })
 
