@@ -36,8 +36,9 @@ claude mcp add --transport http foulad-os https://mcp.sedra.one --header "Author
 ## 2c. ChatGPT
 
 See [chatgpt.md](chatgpt.md): connection steps, what the consent page shows, how to revoke, limits, and a table of what
-has and has not been verified. In short, ChatGPT (Pro plan) connected over OAuth and passed read-only live tests; writes,
-approvals through ChatGPT, isolation, revocation and account deletion are not yet verified.
+has and has not been verified. In short, ChatGPT connected to `https://mcp.sedra.one` over OAuth on Sedra's own Pro account (25 December 2026) and
+passed read-only live tests; writes,
+approvals through ChatGPT, isolation, removal and revocation, and account deletion are not yet verified.
 
 ## 2d. Any other MCP client (Gemini, local models, future tools)
 
