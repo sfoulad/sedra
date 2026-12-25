@@ -155,7 +155,15 @@ function subjects(v: any): any {
     out.id = null
     if ("label" in out) out.label = null
   }
-  return out
+  return alertSummary(out)
+}
+/** The engine writes an opened alert's summary with the subject's label: for a party it is rebuilt from the task ref. */
+function alertSummary(out: any): any {
+  if (out.action !== "workforce_alert_opened" && out.type !== "alert_workforce_alert_opened") return out
+  const ref = (out.refs ?? out.details?.refs)?.[0]
+  if (ref && ref.type !== "customer" && !(ref.type === "recurring_expense" && ref.id === null)) return out
+  const subject = ref ? `: ${ref.type}${ref.id ? ` ${ref.id}` : ""}` : ""
+  return { ...out, summary: `${out.details?.title?.en ?? "Alert opened"}${subject}` }
 }
 
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
