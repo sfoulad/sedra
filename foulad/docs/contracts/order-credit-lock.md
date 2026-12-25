@@ -50,6 +50,7 @@ before `withOrderCreditLock` returns), so the next holder sees it.
 | ERP credit event: `order.cancelled` | `emitOrderCancelled` | none | order credit lock around `creditHeld` and the enqueue |
 | Held-event release | `releaseHeldEvents` execute (`release-held.ts`) | rows `FOR UPDATE` | order credit locks of the bound rows' orders (sorted, on the release transaction) BEFORE the row locks, then the plan again |
 | Customer return/cancel requests | `customer-requests.ts` (`orders.customer_requests.*`) | n/a | not a credit path: a request only changes the request's status; the credit follows through `orders.refund`, `orders.cancel` or a Medusa return, which are covered |
+| Merchant confirmation of a customer return's receipt | `return-receipt.ts` (`orders.returns.confirm_receipt`, permission `orders.returns.receive`, people only) | order key (`orderCreditKey(tenant, order)`), the whole receipt (Medusa's begin, receive, dismiss and confirm workflows, the ledger entry) inside one hold | one receipt per return: a second receipt of received lines is `409 already_received` and creates no stock movement or credit; the credit note follows through `order.return_received` and `emitOrderReturned`, whose cap (`credit_exceeds_invoice`) is unchanged and runs under the same key |
 | Reconciliation | `finance.reconciliation` | read only | read only |
 
 Not covered (no order invoice, or outside this application's code): reservation (booking) refunds and cancellations (their own
@@ -159,7 +160,7 @@ customer who owns the order, at the business of the request's publishable key; a
 missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
 platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
 (`order.return_received`; `emitOrderReturned` also skips a return that has no `received_at`). Merchant STAFF (non-platform-administrators)
-have no receipt path today: that is a gap for the owner, not built here.
+confirm receipt through the capability `orders.returns.confirm_receipt` (below), not through these routes.
 
 A PLAIN request is not harmless either: it commits an order change (items, the return shipping method, the order's total that the credit cap reads),
 and concurrent plain requests on one order all committed. So the route is locked for EVERY request that reaches it (entry `/store/returns`,

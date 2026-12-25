@@ -8,6 +8,7 @@ import { withOrderCreditLock } from "../order-credit-lock"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { assertCanTransact } from "../onboarding/verification"
+import { assertCustomerNotBlocked } from "../customer-block"
 import { setOrderMetadataKey } from "../order-metadata"
 import { settleCancelRequests } from "../customer-requests"
 import { identifyStaffContact, requireStaffActor } from "../staff-identification"
@@ -57,10 +58,12 @@ defineCapability({
   }).strict().refine((b) => !(b.contact && b.guest), "send contact or guest, not both"),
   preview: async (ctx, i) => {
     if (i.bill_to === "business" && !i.customer_id) throw new FouladError("invalid_input", "bill_to business needs customer_id", { reason: "business_customer_required" })
+    if (i.customer_id) await assertCustomerNotBlocked(ctx.container, ctx.tenantId!, { customerId: i.customer_id })
     if (!i.customer_id) {
       requireStaffActor(ctx.actor)
       const c = i.contact ?? i.guest
       if (!c?.phone && !c?.email) await identifyStaffContact(ctx.container, ctx.tenantId!, c) // throws staff_identification_required
+      await assertCustomerNotBlocked(ctx.container, ctx.tenantId!, { email: c?.email, phone: c?.phone })
     }
     return { items: i.items.length, customer: i.customer_id ?? "identified by the contact entered (linked only when it matches a verified contact of an existing customer of this business)", payment: "not paid (record payment separately when it is confirmed)" }
   },
@@ -96,6 +99,8 @@ defineCapability({
       const id = await identifyStaffContact(c, ctx.tenantId!, contact)
       email = id.email; contactPhone = id.phone; identity = id.identity; customerId = id.customer_id; matchedBy = id.matched_by
     }
+    // Customer block: no new order for a customer this business blocked, selected or typed (email or phone), on every channel (app, API, MCP).
+    await assertCustomerNotBlocked(c, ctx.tenantId!, { customerId, email, phone: contactPhone })
     let billTo: { name: string } | null = null
     if (i.bill_to === "business") {
       const [rel] = await c.resolve(TENANT_MODULE).listCustomerRelationships({ tenant_id: ctx.tenantId!, customer_id: i.customer_id }, { take: 1 })

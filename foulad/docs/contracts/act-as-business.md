@@ -98,7 +98,7 @@ the capability pipeline. The administrator's identity and the impersonation sess
   record or reverse refunds, issue refunds, create orders, or write finance, accounting, banking, purchasing, VAT or
   subscription data. The capability is refused: `403`, code `forbidden`, `error.details.reason: act_as_financial_write`,
   and the refusal is audited with the grant. The financial permission keys (`payments.record`, `payments.confirm`,
-  `payments.refund_record`, `payments.reverse`, `expenses.record`, `invoices.issue`, `banking.manage`,
+  `payments.refund_record`, `payments.reverse`, `orders.returns.receive`, `expenses.record`, `invoices.issue`, `banking.manage`,
   `purchasing.manage`, `vat.manage`) are reported `allowed: false`, `source: act_as_restricted` in the permission
   listings. Reads of the same data stay allowed. Apple: hide or disable these actions while a grant is active. A registry test fails when a new non-read capability
   whose name or title mentions payment, refund, payout, commission, invoice, expense, bank, billing, subscription or

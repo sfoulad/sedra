@@ -21,6 +21,7 @@ import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "..
 import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
 import { refuseCustomerCookieSession, storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
+import { assertCartCustomerNotBlocked, assertCustomerNotBlocked } from "../lib/foulad/customer-block"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
@@ -142,6 +143,28 @@ async function commercialCartGuard(req: MedusaRequest, res: MedusaResponse, next
       }
     }
     await assertCartCommercial(req.scope, cartId, "checkout", tenants)
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
+/**
+ * Customer block (docs/contracts/customer-relationship-controls.md): a customer blocked by a business in the cart gets no payment session and no
+ * completion there, before any money moves. A cart that already became an order, or whose payment is authorized, is left alone (allowPaid).
+ */
+async function customerBlockCartGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const pc = req.path.includes("/payment-collections/")
+    const cartId = pc ? await cartOfPaymentCollection(req.scope, req.params.id) : req.params.id
+    if (cartId) {
+      const { data } = await (req.scope as any).resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } })
+      if (!(data as any[])[0]?.order_id) await assertCartCustomerNotBlocked(req.scope, cartId, await tenantsOfCart(req.scope, cartId), { allowPaid: !pc })
+    } else if (pc) {
+      // A booking deposit's collection has no cart: the booking's business and customer decide.
+      const [b] = await (req.scope as any).resolve(BOOKING_MODULE).listBookings({ payment_collection_id: req.params.id }, { take: 1 })
+      if (b) await assertCustomerNotBlocked(req.scope, b.tenant_id, { customerId: b.customer_id, email: b.guest?.email, phone: b.guest?.phone })
+    }
     next()
   } catch (e) {
     sendError(res, e)
@@ -370,8 +393,8 @@ export default defineMiddlewares({
     { matcher: "/store/foulad/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
-    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
+    { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
     // A phone session's own email for a cart (the account's older email never reaches orders or payments).
     { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
     { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },

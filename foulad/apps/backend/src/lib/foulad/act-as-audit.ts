@@ -17,11 +17,11 @@ export const isActingIn = (actor: Actor, tenantId: string) => actor.actingAs?.te
  * details.reason act_as_financial_write): payments, refunds, expenses, invoices, banking, purchasing, VAT, accounting,
  * subscription changes and manual orders. Reads, including reports, stay available.
  */
-export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "payments.complete_paid_session", "expenses.record", "invoices.issue", "banking.manage", "banking.reconcile", "purchasing.manage", "vat.manage", "finance.documents.download"] as const
+export const ACT_AS_DENIED_PERMISSIONS = ["payments.record", "payments.confirm", "payments.refund_record", "payments.reverse", "orders.returns.receive", "payments.complete_paid_session", "expenses.record", "invoices.issue", "banking.manage", "banking.reconcile", "purchasing.manage", "vat.manage", "finance.documents.download"] as const
 const FINANCIAL_CAPABILITY = /^(payments|finance|accounting|subscription)\./
 /** Money writes whose names do not start with a financial domain. Everything here is refused while acting. */
 export const ACT_AS_FINANCIAL_EXTRA = [
-  "orders.refund", "orders.create",
+  "orders.refund", "orders.create", "orders.returns.confirm_receipt", // physical receipt of a return restocks and credits the invoice: never while acting
   "orders.customer_requests.decide", // accepts returns and cancellations that lead to refunds
   "bookings.payment.record", "marketplace.vendors.set_commission",
 ] as const
