@@ -26,7 +26,7 @@ const REVIEWED_IDEMPOTENT_WRITES = [
   "bookings_start", "business_profile_update", "calendar_events_delete", "calendar_preferences_set",
   "campaigns_cancel", "campaigns_update", "catalog_categories_update", "catalog_prices_bulk_update",
   "catalog_products_delete", "catalog_products_update", "catalog_variants_delete", "catalog_variants_update",
-  "checkout_settings_set", "customers_contact_update", "customers_kind_set", "customers_notes_update",
+  "checkout_settings_set", "customers_contact_update", "customers_kind_set", "customers_notes_update", "customers_relationship_set",
   "delivery_options_delete", "delivery_options_update", "devices_config_update", "finance_bank_accounts_upsert",
   "finance_budgets_set", "finance_cost_centers_upsert", "finance_departments_upsert", "finance_expenses_delete",
   "finance_expenses_update", "finance_purchase_orders_cancel", "finance_purchase_orders_update",
