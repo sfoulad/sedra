@@ -8,7 +8,7 @@ Status: enforced in Core's pipeline (`lib/foulad/scope-policy.ts`, called from `
 | --- | --- | --- | --- |
 | read | `<domain>:read` | Read data. Changes nothing. | Every connection. The "read only" access level is exactly the `:read` scopes. |
 | write | `<domain>:write` | Execute a change directly. | "Assistant" access level; custom scope lists. |
-| propose | `proposals:create` | Create an approval request (a proposal) for a person to decide. Executes nothing. | Not part of any preset; granted in a custom scope list for a propose-only assistant. Any holder of a write scope also holds it (so existing assistants are unchanged). |
+| propose | `proposals:create` | Create an approval request (a proposal) for a person to decide. Executes nothing. | Part of the Assistant preset (it lists every grantable scope but `payments:sensitive`) and of custom scope lists, never of Read only. A propose-only assistant is a custom list of read scopes plus this one. Any holder of a write scope also holds it for `approvals.revise`, so existing assistants keep answering requests for changes. |
 | approve | none | A signed-in person decides an approval request. `decideApproval` refuses every non-person actor. | People only. No scope grants it and none may be added (the gate fails if a scope or capability named for approving appears). |
 
 Also: `payments:sensitive` (never in an assistant preset; the propose scope never satisfies it), and people-only scopes (`platform:write`, never grantable; the propose scope never satisfies a capability that declares one).
@@ -46,6 +46,10 @@ Scope, minimum role and business permission are separate checks and all must pas
 - consent invariant: a capability whose input mentions consent or terms is human-only, or carries `consentEffect: "withdraw_only"` and its input only accepts `false`. AI cannot grant customer consent;
 - restricted financial operations (`payments.*`, `payments:sensitive`, refunds, reversals) are people-only, machine-refused, a proposal or approval-gated, never a direct AI write;
 - a small ratchet (`KNOWN_GAPS`) of documented gaps that must be removed when fixed.
+
+## Compatibility and the owner decision
+
+Stored scope lists are explicit and are not rewritten. Existing Assistant connections hold neither `customers:write` nor `proposals:create`, so for them: `customers.kind.set`, `customers.business.create`, `customers.relationship.set` and `customers.contact.update` stop working until the owner grants `customers:write`, and `customers.notes.update` leaves the tool list (a published tool that was always refused to assistants). `proposals:create` is global: a connection that holds it can create an approval request for any capability whose write scope it lacks (not `payments:sensitive`, not people-only scopes), always decided by a person. Options for the owner: (a) re-consent (disconnect and connect again; a console key uses its change request), or (b) a one-time backfill that adds `customers:write` to active connections that already hold `customers:read` and a write scope, which preserves what they could already do. Option (b) is a data change and was not made.
 
 ## Known follow-ups (not changed here)
 

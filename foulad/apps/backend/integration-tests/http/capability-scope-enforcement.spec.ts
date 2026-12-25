@@ -79,6 +79,18 @@ medusaIntegrationTestRunner({
         expect(rows.filter((r: any) => r.status !== "denied")).toEqual([])
       })
 
+      it("the other doors agree: the legacy /foulad/agent alias refuses the same way, and the Sedra app invoke route does not accept a connection credential at all", async () => {
+        const before = await dataChecksum()
+        for (const name of NINE) {
+          const legacy = await api.post(`/foulad/agent/invoke/${name}`, { tenant: "scopeco", input: {}, idempotency_key: crypto.randomUUID() }, as(ctx.ro.token))
+          expect([legacy.status, legacy.data?.error?.message ?? ""]).toEqual([403, expect.stringMatching(/^Missing scope /)])
+          const app = await api.post(`/sedra/app/invoke/${name}`, { tenant: "scopeco", input: {}, idempotency_key: crypto.randomUUID() }, as(ctx.ro.token))
+          expect([401, 403]).toContain(app.status)
+          expect(app.data?.status).not.toBe("success")
+        }
+        expect(await dataChecksum()).toEqual(before)
+      })
+
       it("the capability catalog lists no write tool as usable to a read-only credential", async () => {
         const r = await api.get("/sedra/agent/capabilities", as(ctx.ro.token))
         expect(r.status).toBe(200)

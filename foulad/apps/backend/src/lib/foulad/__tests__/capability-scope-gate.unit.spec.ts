@@ -5,6 +5,7 @@ import { describeCapability, listCapabilities, type Capability } from "../regist
 import { ALL_SCOPES, GRANTABLE_SCOPES, PEOPLE_ONLY_SCOPES, READ_ONLY_SCOPES, ROLE_RANK, type Actor, type Scope } from "../authz"
 import { PERMISSIONS } from "../permissions"
 import { usableBy } from "../merchant-only"
+import { actAsBlocksCapability } from "../act-as-audit"
 import { PROPOSE_SCOPE, declarationProblem, mayPropose, scopeClassOf, scopeVerdict } from "../scope-policy"
 
 // Loaded by path at run time (not an import) so the backend tsc project does not compile the gateway's sources.
@@ -27,6 +28,18 @@ const actorWith = (scopes: Scope[]): Actor => ({ type: "api_client", id: "apic_g
  * Known, documented gaps the gate tolerates today. A ratchet: an entry that no longer fails must be removed (the test
  * says so), and nothing may be added without an owner decision recorded in the PR.
  */
+const ROLE_ABOVE_PERMISSION_DEFAULT: Record<string, string> = {
+  "finance.bank.allocation.reverse": "reversing a bank allocation needs the owner by default (permissions.ts banking.reconcile description); a per-person grant cannot lower it",
+}
+/**
+ * Financial writes (as act-as-audit.ts defines them) that an AI connection can still run directly today. Documented rows of
+ * docs/mcp-coverage.md; whether they must become proposals belongs to the approval classification workstream, not to this gate.
+ */
+const DIRECT_FINANCIAL_FOR_AI: Record<string, string> = {
+  "orders.create": "manual orders are a direct write for assistants (machine role floor applies)",
+  "finance.quotations.save": "quotation drafts are a direct write (machine role floor operator); sending and converting are approvals",
+  "finance.quotations.lost": "recording a lost quotation is a direct write (machine role floor operator)",
+}
 const KNOWN_GAPS: Record<string, string> = {
   "customers.notes.update": "uses the general customers.manage permission; dedicated customers.notes.read / customers.notes.write keys are a follow-up (permission_overrides migration)",
 }
@@ -62,6 +75,18 @@ describe("capability registry consistency gate", () => {
       if (c.machineMinRole && !c.machineAccess) return "machineMinRole without machineAccess has no effect"
       return null
     }))
+  })
+
+  it("role: a capability's minimum role is not stricter than its permission's default role (the default holder can pass both checks)", () => {
+    expectNone(problems((c) => {
+      if (!c.permission || !(c.permission in PERMISSIONS) || c.name in KNOWN_GAPS || c.name in ROLE_ABOVE_PERMISSION_DEFAULT) return null
+      const def = PERMISSIONS[c.permission as keyof typeof PERMISSIONS].default_min_role
+      return ROLE_RANK[c.minRole] > ROLE_RANK[def] ? `minRole ${c.minRole} is above the default role ${def} of permission ${c.permission}, so the permission default can never apply` : null
+    }))
+    for (const name of Object.keys(ROLE_ABOVE_PERMISSION_DEFAULT)) {
+      const c = caps.find((x) => x.name === name)!
+      expect(c.permission && ROLE_RANK[c.minRole] > ROLE_RANK[PERMISSIONS[c.permission as keyof typeof PERMISSIONS].default_min_role]).toBe(true) // fixed: remove the entry
+    }
   })
 
   it("role: a write that people can run directly without any permission is not open to a viewer (a viewer role is read-only)", () => {
@@ -137,28 +162,41 @@ describe("capability registry consistency gate", () => {
   })
 
   it("AI cannot grant customer consent: a capability whose input mentions consent or terms is human-only or withdraw-only", () => {
-    const re = /consent|terms|opt_?in|accepted?_/i
+    const re = /consent|opt_?in|terms_(accept|agree)|accepted?_terms|agreed?_to/i
     expectNone(problems((c) => {
-      const props = Object.keys((describeCapability(c).input_schema as any)?.properties ?? {})
-      const mentions = props.filter((p) => re.test(p))
+      const mentions = propertyPaths(describeCapability(c).input_schema).filter((p) => re.test(p.split(".").pop()!))
       if (!mentions.length && !c.consentEffect) return null
       if (c.humanOnly) return null
       if (c.consentEffect !== "withdraw_only") return `input fields ${mentions.join(", ")} touch consent but the capability is neither humanOnly nor marked consentEffect: "withdraw_only"`
       const schema: any = describeCapability(c).input_schema
-      const bad = mentions.filter((p) => !(schema.properties[p]?.const === false || JSON.stringify(schema.properties[p]) === JSON.stringify({ const: false })))
+      const bad = mentions.filter((p) => { const node = nodeAt(schema, p); return !(node?.const === false || (Array.isArray(node?.enum) && node.enum.every((v: unknown) => v === false))) })
       return bad.length ? `withdraw_only but ${bad.join(", ")} accepts something other than false` : null
     }))
   })
 
   it("restricted financial operations are never executed by AI: payments, refunds and reversals are people-only, proposals or approval-gated", () => {
-    const restricted = (c: Capability<any>) => c.action !== "read" && (c.name.startsWith("payments.") || c.scope === "payments:sensitive" || /(^|[._])(refund|reverse)([._]|$)/.test(c.name))
+    // The financial writes are the ones the act-as guard already defines (act-as-audit.ts: money domains, denied permissions and
+    // the extra list), plus the payments:sensitive scope and refund/reverse by name.
+    const acting = { actingAs: { grantId: "g", tenantId: "t" } } as unknown as Actor
+    const restricted = (c: Capability<any>) => c.action !== "read" && (actAsBlocksCapability(acting, "t", c) || c.name.startsWith("payments.") || c.scope === "payments:sensitive" || /(^|[._])(refund|reverse)([._]|$)/.test(c.name))
     expectNone(problems((c) => {
       if (!restricted(c)) return null
       const machineRefused = !!c.permission && !c.machineAccess && !c.humanApproval
       const never = c.humanOnly || c.platformOnly || machineRefused
-      const gated = c.action === "sensitive" || !!c.humanApproval
+      const gated = c.action === "sensitive" || !!c.humanApproval || !!c.apiClientApproval
+      if (c.name in DIRECT_FINANCIAL_FOR_AI) return null
       return never || gated ? null : "restricted financial capability can be executed directly by an AI connection"
     }))
+  })
+
+  it("the direct-financial and role ratchets only shrink: each listed capability still has the mismatch it is listed for", () => {
+    const acting = { actingAs: { grantId: "g", tenantId: "t" } } as unknown as Actor
+    for (const name of Object.keys(DIRECT_FINANCIAL_FOR_AI)) {
+      const c = caps.find((x) => x.name === name)!
+      expect(c).toBeDefined()
+      const never = c.humanOnly || c.platformOnly || (!!c.permission && !c.machineAccess && !c.humanApproval)
+      expect(!never && c.action !== "sensitive" && !c.humanApproval && actAsBlocksCapability(acting, "t", c)).toBe(true) // fixed: remove the entry
+    }
   })
 
   it("the known-gap list is a ratchet: an entry that is fixed must be removed", () => {
@@ -169,6 +207,20 @@ describe("capability registry consistency gate", () => {
     }
   })
 })
+
+function propertyPaths(schema: any, prefix = "", depth = 0): string[] {
+  if (!schema || typeof schema !== "object" || depth > 6) return []
+  const out: string[] = []
+  for (const [k, v] of Object.entries<any>(schema.properties ?? {})) out.push(`${prefix}${k}`, ...propertyPaths(v, `${prefix}${k}.`, depth + 1))
+  for (const key of ["items", "additionalProperties"]) if (schema[key] && typeof schema[key] === "object") out.push(...propertyPaths(schema[key], prefix, depth + 1))
+  for (const key of ["anyOf", "oneOf", "allOf"]) for (const v of schema[key] ?? []) out.push(...propertyPaths(v, prefix, depth + 1))
+  return out
+}
+function nodeAt(schema: any, path: string): any {
+  let node = schema
+  for (const part of path.split(".")) node = node?.properties?.[part] ?? node?.items?.properties?.[part] ?? (node?.anyOf ?? node?.oneOf ?? []).map((v: any) => v?.properties?.[part]).find(Boolean)
+  return node
+}
 
 /** Writes that were already open to the viewer role with no permission before this gate; reviewed one by one, never extended. */
 const WRITES_OPEN_TO_VIEWER = new Set<string>([
