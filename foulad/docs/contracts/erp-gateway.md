@@ -155,6 +155,10 @@ changed financial content. ERP returns no machine-readable "resolvable by" field
 is decided on 422 + code + event type; see "ERP confirmation still needed" below. Reachability: the Core `order.cancelled` event of this base has no amount
 fields, so ERP raises `credit_note_open` only once Core emits the amount-aware cancellation (not in this change).
 
+A cancellation after a standalone refund whose invoice carried no tax data (`tax_lines: []`, only its amount known) cannot be computed per sku: Core builds no event and holds the
+`order.cancelled` row with `held_cancel_prior_credit_unplaced` for a person, instead of a full credit note on top of the refund (invoice 10.000, refund 4.000, full cancellation 10.000 would credit 14.000).
+The reason is outside the release catalogue: it is never released automatically.
+
 #### `period_closed`: stays blocked, resolved only by a new audited event
 
 A 422 `period_closed` keeps the ORIGINAL event as the dead letter (`failed_permanent`, `meta.erp_code: period_closed`); Core never changes an accounting

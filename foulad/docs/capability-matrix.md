@@ -207,13 +207,13 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-346 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+347 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
 | (no module gate) | 253 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
-| commerce.physical | 51 | 0 | 9 |
+| commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
 | marketplace | 6 | 1 | 2 |
 | reservations | 30 | 2 | 1 |
