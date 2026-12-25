@@ -67,6 +67,25 @@ medusaIntegrationTestRunner({
         expect(s2.data.readiness.blocking_reasons.map((b: any) => b.code)).toEqual(expect.arrayContaining(["books_start_not_set", "financial_year_not_set"]))
       })
 
+      it("setup status and sync status tell one story: a business with the activation flags OFF is never reported as synced, and both say the same", async () => {
+        delete process.env.SEDRA_ERP_REAL_MERCHANT_ACTIVATION
+        const setup: any = await run(t.REAL, t.REAL.handle, "accounting.setup_status", {})
+        const sync: any = await run(t.REAL, t.REAL.handle, "accounting.sync_status", {})
+        expect(setup.ok).toBe(true)
+        expect(sync.ok).toBe(true)
+        expect(setup.data.state).toBe("not_eligible")
+        expect(sync.data.provisioning.state).toBe("none")
+        // A provisioned but not yet live business is not_available; a live merchant with real-merchant activation OFF reads not_activated (unit-tested).
+        expect(setup.data.overall).toMatchObject({ code: "not_eligible", needs_action: false, syncing_to_ledger: false })
+        expect(sync.data.overall).toEqual(setup.data.overall)
+        expect(setup.data.overall.message.en).toBeTruthy()
+        expect(setup.data.overall.message.ar).toBeTruthy()
+        // A test business with the same flags is judged by the same function and also agrees in both.
+        const a: any = await run(t.A, t.A.handle, "accounting.setup_status", {})
+        const b: any = await run(t.A, t.A.handle, "accounting.sync_status", {})
+        expect(b.data.overall).toEqual(a.data.overall)
+      })
+
       it("configures the financial year and books start, then readiness completes the date blockers", async () => {
         on()
         const dry: any = await run(t.A, t.A.handle, "accounting.setup_configure", { fiscal_year_start: "07-01", books_start_date: "2026-01-01" }, { dry_run: true })
