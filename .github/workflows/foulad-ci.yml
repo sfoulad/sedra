@@ -139,6 +139,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
         run: node --test foulad/tools/guard/brand-name.test.mjs
+      - name: Backup rehearsal safety (local database only, no .env file reaches Medusa)
+        run: node --test foulad/tools/backup/rehearse.test.mjs
 
   backend-build:
     name: backend-build
