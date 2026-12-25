@@ -23,7 +23,7 @@ sum with the first order's currency. A business with BHD, USD and SAR orders got
 
 ## reports.sales_summary (Apple decodes some of this via Decimal3)
 
-Additive: `currencies` (array) and `mixed_currency` (bool). Per `currencies[]` entry, all money as decimal strings:
+Additive: `currencies` (array) and `mixed_currency` (bool); `compare_businesses` rows also carry `default_currency_code`. Per `currencies[]` entry, all money as decimal strings:
 
 ```json
 {
@@ -75,6 +75,21 @@ when mixed (the comparison is per currency inside `by_currency`).
 (now summed exactly), `finance.reconciliation`, `payments.summary`, `reports.sales_by_channel`, `reports.product_performance`
 (now summed exactly), `promotions.performance` (now summed exactly), the admin finance, analytics and overview routes. See
 `docs/currency-aggregation-audit.md`.
+
+## App API rollout (older app builds)
+
+`POST /sedra/app/invoke/:capability` is the only surface with this behaviour. MCP, the agent API and admin always get the
+shapes above.
+
+- A build that reads per-currency figures sends `X-Sedra-Currency-Reports: grouped` and gets the shapes above (legacy
+  money `null` when mixed; `by_day[].revenue` `null`; `top_products` `[]`).
+- Without the header (every iOS/macOS build up to 114), a mixed business's legacy money fields are filled from **one**
+  currency, labelled with it: the business's default currency if it sold in it, else the currency with most orders.
+  Counts (`orders`, per-day orders) stay totals. `vendors.list` `sales_30d` is the business default currency's sales or
+  `null`, because older builds label it with that currency. `currencies[]` and `mixed_currency` are unchanged.
+- **Limit:** older builds show only that one currency and do not necessarily show the `note`. Retire the fallback once
+  builds that send the header are the minimum in use.
+- `reports.daily_briefing` needs no fallback: its money fields are already optional in the app.
 
 ## Consumers inside Core
 

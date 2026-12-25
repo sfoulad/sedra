@@ -3,7 +3,9 @@ import "../../../../../lib/foulad/capabilities"
 import { appActor } from "../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../lib/foulad/authz"
 import { applyActAs } from "../../../../../lib/foulad/act-as"
-import { invoke } from "../../../../../lib/foulad/pipeline"
+import { invoke, resolveTenant } from "../../../../../lib/foulad/pipeline"
+import { clientReadsCurrencyReports } from "../../../../../lib/foulad/app-client"
+import { LEGACY_APP_REPORTS, legacyAppReport } from "../../../../../lib/foulad/currency-reports"
 import { getCapability } from "../../../../../lib/foulad/registry"
 import { sendError, statusFor } from "../../../../../lib/foulad/http"
 
@@ -21,6 +23,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (!platform) actor = await applyActAs(req.scope, actor, req.headers as any, session.sessionId)
     const b = (req.body ?? {}) as any
     const r = await invoke(req.scope, actor, { capability: req.params.capability, tenant: b.tenant, input: b.input, idempotency_key: b.idempotency_key ?? (req.headers["idempotency-key"] as string), dry_run: b.dry_run, reason: b.reason }, { channel: "app" })
+    // Older app builds cannot decode null legacy money fields: give them one currency's figures (never a combined total).
+    if (r.ok && r.data && LEGACY_APP_REPORTS.has(req.params.capability) && !clientReadsCurrencyReports(req.headers as any)) {
+      const tenant = b.tenant ? await resolveTenant(req.scope, b.tenant) : null
+      r.data = legacyAppReport(req.params.capability, r.data, tenant?.default_currency_code ?? null)
+    }
     res.setHeader("Cache-Control", "no-store")
     res.status(statusFor(r)).json(r)
   } catch (e) {

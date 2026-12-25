@@ -18,6 +18,8 @@ at the fix commit.
 | `lib/foulad/workforce/finance-loaders.ts:21` (used by recurring expenses, cash forecast) | Expense rows of every currency fed one total labelled with the business currency | Fixed: business-currency expenses only |
 | Workforce skills reading `reports.sales_summary` / `daily_briefing`: `sales-trend.ts`, `sales-anomaly-watch.ts`, `demand-outlook.ts`, `strategic-insights.ts`, `financial-health-watch.ts`, `discount-impact.ts`, `daily-briefing.ts` | Would read a null legacy field as 0 (false "sales fell 100 percent" alerts) | Fixed: skip with reason `mixed_currency`; the briefing prints per-currency lines |
 | `capabilities/intelligence.ts` `productPerformance` (`:84`), `finance.offline_summary` (`:221`); `capabilities/merchant-ops.ts` `promotions.performance` (`:272`) | Already grouped per currency, but summed with floats | Fixed: exact sums, same shape and types |
+| `admin/routes/sedra/page.tsx` | Showed `sales_30d.revenue` labelled with the business default, with BHD-or-2 decimals | Fixed: one labelled figure per currency, each with its own decimals |
+| `lib/foulad/workforce/skills/discount-impact.ts` | Added discount totals across currencies before looking at the currency | Fixed: skips with `mixed_currency` |
 
 ## Checked, already correct (grouped by currency, exact)
 
@@ -46,6 +48,9 @@ at the fix commit.
 | `workforce/finance-forecast.ts`, `inventory-replenishment-plan.ts` | Single business-currency inputs (ERP and catalog costs) |
 | `subscriptions/refunds.ts:65,502`, `shopper-phone/admin.ts:34` | One invoice (one currency) / USD cost estimates |
 | Unit counts (`total_units_stocked`, notification totals, byte totals) | Not money |
+
+| `lib/foulad/erp/feed.ts` inbound reconciliation totals | Sums feed amounts of all currencies on both Core and ERP sides to compare them; a match flag only, never returned as a figure. Not changed (needs a per-currency ERP contract) |
+| MCP widgets / output schemas, storefront | The gateway declares no output schema or widget for these reports; the storefront reads none of them |
 
 ## Exchange rates
 
