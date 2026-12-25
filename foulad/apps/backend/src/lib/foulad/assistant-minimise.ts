@@ -127,8 +127,40 @@ function preparedAction(a: any) {
 }
 
 /** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
+/**
+ * Structured subjects in specialist and memory reads ({type, id, label}, subject keys, task refs): a label or an id that
+ * is a party's name is withheld. Opaque customer ids, record numbers and product or category labels stay.
+ */
+const GENERIC_CUSTOMER_LABELS = new Set(["Repeated no-shows", "Repeat contact"])
+const OPAQUE_CUSTOMER = /^cus_[A-Za-z0-9]+$/
+const NAMED_KEY = [/^((?:finance\.)?recurring):s:/, /^((?:finance\.)?credit_(?:risk|exposure)):(?!cus_[A-Za-z0-9]+$)/]
+function subjectKey(key: unknown): unknown {
+  if (typeof key !== "string") return key
+  const m = NAMED_KEY.map((re) => re.exec(key)).find(Boolean)
+  return m ? m[1] : key
+}
+function subjects(v: any): any {
+  if (Array.isArray(v)) return v.map(subjects)
+  if (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype) return v
+  const out: any = {}
+  for (const [k, x] of Object.entries(v)) {
+    if (k === "subject_key") out[k] = subjectKey(x)
+    else if ((k === "subject_keys" || k === "would_open") && Array.isArray(x)) out[k] = x.map(subjectKey)
+    else out[k] = subjects(x)
+  }
+  if (out.type === "customer") {
+    if (typeof out.id === "string" && !OPAQUE_CUSTOMER.test(out.id)) out.id = null
+    if (typeof out.label === "string" && !GENERIC_CUSTOMER_LABELS.has(out.label)) out.label = null
+  } else if (out.type === "recurring_expense" && typeof out.id === "string" && out.id.startsWith("s:")) {
+    out.id = null
+    if ("label" in out) out.label = null
+  }
+  return out
+}
+
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
   if (isPerson(actor) || isWorkforce(actor)) return data
+  if (/^(workforce|memory|office|business|operations)\./.test(capability)) data = subjects(data)
   if (capability === "approvals.list") {
     return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
   }
