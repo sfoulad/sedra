@@ -151,6 +151,7 @@ defineCapability({
 
 defineCapability({
   name: "marketplace.vendor_orders.list",
+  returnsUntrustedContent: true,
   title: "List vendor order shares",
   description: "Per-vendor shares of marketplace orders (items, subtotal, commission, payout, status). Vendors see only their own; operators can filter by vendor.",
   action: "read",
@@ -413,6 +414,7 @@ defineCapability({
 
 defineCapability({
   name: "reports.sales_by_channel",
+  returnsUntrustedContent: true,
   title: "Sales by selling channel",
   description: "Sales of the selected business split by its own channels (website, machines), each marketplace it sells in (order shares, commission, amount payable to the business) and bookings by channel. Decimal amounts. Marketplace payouts are reported, not transferred.",
   action: "read",
