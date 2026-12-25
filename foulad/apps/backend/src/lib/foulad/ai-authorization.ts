@@ -85,13 +85,16 @@ export function cimdDomain(clientId?: string | null): string | null {
  * serve other paths, such as an open redirect, that are not its client's document). Add an entry only from the
  * platform's own published documentation. The gateway keeps the same list (apps/mcp-gateway/src/security.ts).
  */
-export type PinnedClient = { platform: string; domain: string; redirect_uris: string[]; loopback?: boolean }
+export type PinnedClient = { platform: string; domain: string; redirect_uris: string[]; loopback?: boolean; /** The gateway also re-fetches and compares the document (it attests only when that passes). */ confirm?: boolean }
 export const VERIFIED_CIMD_CLIENTS: Record<string, PinnedClient> = {
   // Claude (claude.ai web, desktop and mobile apps). Fetched from claude.ai over TLS with redirects refused on
   // 2026-11-30: client_id equals its URL and the only redirect is the callback below.
   "https://claude.ai/oauth/mcp-oauth-client-metadata": { platform: "Claude", domain: "claude.ai", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] },
   // Claude Code (CLI). Loopback callbacks on any port (RFC 8252), so only host and path are pinned.
   "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude Code", domain: "claude.ai", redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"], loopback: true },
+  // ChatGPT (OpenAI): stable client_id and stable callback, https://developers.openai.com/apps-sdk/build/auth. The gateway
+  // confirms the published document before it attests this client_id. Per-app forms are deliberately not pinned.
+  "https://chatgpt.com/oauth/client.json": { platform: "ChatGPT", domain: "chatgpt.com", redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], confirm: true },
 }
 
 /**
