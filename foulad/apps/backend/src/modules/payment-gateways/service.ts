@@ -100,7 +100,7 @@ function make(gatewayId: "tap" | "credimax" | "benefit", mode: Mode) {
         id: r.provider_ref,
         status: PaymentSessionStatus.PENDING,
         // Payment session data is visible to the shopper: only public references, never credentials (sanitized).
-        data: sanitizeDetail({ gateway: gatewayId, mode, tenant_id: tenantId, account_id: account.id, reference: sessionId, provider_ref: r.provider_ref, redirect_url: redirect, return_url: returnTo, amount, currency_code: currency, ...(r.extra ?? {}) }),
+        data: sanitizeDetail({ gateway_status: null, gateway: gatewayId, mode, tenant_id: tenantId, account_id: account.id, reference: sessionId, provider_ref: r.provider_ref, redirect_url: redirect, return_url: returnTo, amount, currency_code: currency, ...(r.extra ?? {}) }),
       }
     }
 
@@ -285,10 +285,12 @@ export class OfflinePaymentProvider extends AbstractPaymentProvider<Record<strin
     if (!(OFFLINE_METHOD_IDS as string[]).includes(method)) throw fail("Unknown offline payment method")
     const tenantId = await tenantOfSession(c, sessionId)
     // Recorded payments (staff, any enabled-or-not method) skip the checkout rules; customers' choices are checked.
-    if (!data.recorded) {
+    // Only the session context says so: request handlers build the context, shoppers only ever supply `data`.
+    const recorded = (input.context as any)?.sedra_recorded === true
+    if (!recorded) {
       try { await assertCheckoutMethod(c, tenantId, method, sessionId) } catch (e: any) { throw fail(e?.message ?? "Payment method not available") }
     }
-    return { id: `off_${sessionId}`, status: PaymentSessionStatus.PENDING, data: { offline: true, method, tenant_id: tenantId, recorded: !!data.recorded, amount: num(input.amount), currency_code: String(input.currency_code).toLowerCase() } }
+    return { id: `off_${sessionId}`, status: PaymentSessionStatus.PENDING, data: { offline: true, method, tenant_id: tenantId, recorded, amount: num(input.amount), currency_code: String(input.currency_code).toLowerCase() } }
   }
   async authorizePayment(input: AuthorizePaymentInput): Promise<AuthorizePaymentOutput> {
     // A promise to pay, not a payment: authorized, never captured here.
