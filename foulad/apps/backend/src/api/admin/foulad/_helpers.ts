@@ -1,3 +1,4 @@
+import { assertAccountActive } from "../../../lib/foulad/account-deleted"
 import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http"
 import { actorFromUser } from "../../../lib/foulad/actor"
 import { FouladError } from "../../../lib/foulad/errors"
@@ -11,6 +12,8 @@ import { audit } from "../../../lib/foulad/admin-audit"
  */
 export async function adminActor(req: AuthenticatedMedusaRequest) {
   if (req.auth_context?.actor_type !== "user") throw new FouladError("unauthenticated", "Admin user session required")
+  // A person whose account deletion has started is refused here too (the Medusa admin JWT outlives the app session).
+  await assertAccountActive(req.scope, req.auth_context.actor_id)
   const raw = await actorFromUser(req.scope, req.auth_context.actor_id)
   if (!raw.platformAdmin) return withRequestContext(raw)
   const actor: Actor = { ...raw, platformRole: true, context: "platform" }

@@ -20,6 +20,8 @@ import type { Actor } from "./authz"
 import { hasTestIdentityFlag, markTestIdentity, TEST_IDENTITY_FLAG } from "./production-metrics"
 import { assertQaActorMayAct, isQaScopedBusiness, partitionInvitationsForQaIdentity } from "./qa-scope"
 import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
+import { isOnlyOwnerOfKind, withTenantOwnerLock } from "./tenant-owner-lock"
+import { assertAccountActive } from "./account-deleted"
 import { adminLinkRequired, appleEmailAuthoritative, asciiEmail, claimTrue, emailProven, googleEmailAuthoritative, identityRowProves, ilikeExact, linkRequired, PROVEN_EMAIL_KEY, providerEmail } from "./identity-policy"
 export { adminLinkRequired, appleEmailAuthoritative, emailProven, googleEmailAuthoritative, ilikeExact, linkRequired } from "./identity-policy"
 
@@ -280,7 +282,7 @@ export async function userEmailProven(container: Container, user: { id: string; 
 }
 
 /** Whether the user ever unlinked a sign-in method (audited as me.identities.unlink). Fails closed on errors. */
-async function hasUnlinked(container: Container, userId: string) {
+export async function hasUnlinked(container: Container, userId: string) {
   try {
     const [row] = await container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ actor_id: userId, capability: "me.identities.unlink" }, { take: 1 })
     return !!row
@@ -381,18 +383,30 @@ export async function acceptInvitation(container: Container, inv: any, userId: s
     await assertWithinLimit(container, inv.tenant_id, "staff", u.members)
   }
   if (existing) {
-    const previousRole = existing.role
-    // Every other role change keeps one owner; an invitation must not demote the last one either.
-    if (previousRole === "owner" && inv.role !== "owner") {
-      const owners = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", role: "owner" }, { take: 2 })
-      if (owners.length <= 1) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
-    }
-    await tenants.updateTenantMembers({ id: existing.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+    // Under the per-business owner lock (tenant-owner-lock.ts) the seat is read again and the last-owner rule re-checked, so an
+    // acceptance racing an account deletion or another demotion can never leave the business or vendor without an owner.
+    const previousRole = await withTenantOwnerLock(container, [inv.tenant_id], async () => {
+      await assertAccountActive(container, userId)
+      const [seat] = await tenants.listTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId }, { take: 1 })
+      if (!seat) throw new FouladError("conflict", "Your access to this business changed. Ask for a new invitation.", { reason: "membership_changed" })
+      // Every other role change keeps one owner; an invitation must not demote the last one either (nor move it to a vendor seat).
+      const leavesKind = seat.role === "owner" && (inv.role !== "owner" || (inv.vendor_id ?? null) !== (seat.vendor_id ?? null))
+      if (leavesKind && await isOnlyOwnerOfKind(tenants, seat, container)) throw new FouladError("conflict", "The last owner cannot be demoted. Make someone else an owner first.", { reason: "last_owner" })
+      await tenants.updateTenantMembers({ id: seat.id, role: inv.role, vendor_id: inv.vendor_id ?? null })
+      return seat.role as string
+    }, { userIds: [userId] })
     // An invitation that takes an owner down to another role also ends the AI connections they authorized here.
     const { losesAuthorizerRight, revokeConnectionsAuthorizedBy } = require("./ai-connections")
     if (losesAuthorizerRight(previousRole, { role: inv.role })) await revokeConnectionsAuthorizedBy(container, inv.tenant_id, userId, "owner_role_removed", actor)
   }
-  else await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
+  else {
+    // Seating a new member runs under the person's account lock and re-checks the deletion marker inside it: an acceptance racing an
+    // account deletion either happens before the marker (and the deletion removes the seat) or is refused.
+    await withTenantOwnerLock(container, [], async () => {
+      await assertAccountActive(container, userId)
+      await tenants.createTenantMembers({ tenant_id: inv.tenant_id, actor_type: "user", actor_id: userId, role: inv.role, vendor_id: inv.vendor_id ?? null })
+    }, { userIds: [userId] })
+  }
   await access.updateInvitations({ id: inv.id, status: "accepted", accepted_by: userId, accepted_at: new Date() })
   return { tenant_id: inv.tenant_id, vendor_id: inv.vendor_id, role: inv.role }
 }
@@ -547,6 +561,7 @@ export async function refreshSession(container: Container, refresh: string) {
     throw new FouladError("unauthenticated", "Invalid refresh token")
   }
   if (s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) throw new FouladError("unauthenticated", "Session expired")
+  await assertAccountActive(container, s.user_id)
   const next = `fos_rt_${crypto.randomBytes(32).toString("base64url")}`
   await access.updateAppSessions({ id: s.id, refresh_hash: sha(next), last_used_at: new Date() })
   // Remember the rotated-out token to detect reuse.
@@ -577,7 +592,7 @@ export async function revokeSession(container: Container, sessionId: string) {
 }
 
 /** Validates the Bearer access token and the live session; returns the full actor. */
-export async function appActor(container: Container, authorization?: string) {
+export async function appActor(container: Container, authorization?: string, opts: { allowDeleted?: boolean } = {}) {
   const token = authorization?.replace(/^Bearer\s+/i, "")
   if (!token) throw new FouladError("unauthenticated", "Sign in required")
   // ADR 0015: API and AI connection credentials never use the Sedra app API (403 on every app route).
@@ -590,6 +605,8 @@ export async function appActor(container: Container, authorization?: string) {
   }
   const [s] = await container.resolve(APP_ACCESS_MODULE).listAppSessions({ id: claims.sid }, { take: 1 })
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw new FouladError("unauthenticated", "Session revoked")
+  // An account that is being deleted (marker written first, account-deleted.ts) is signed out of everything except its own deletion retry.
+  if (!opts.allowDeleted) await assertAccountActive(container, claims.sub)
   const actor = await actorFromUser(container, claims.sub)
   // QA sessions are confined everywhere; developer sessions wherever developer sessions are restricted.
   if (s.provider === QA_SESSION_PROVIDER) return { actor: { ...(await confineToTestBusinesses(container, actor)), qaSession: true, qaSessionId: s.id }, sessionId: s.id }

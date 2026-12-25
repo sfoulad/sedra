@@ -7,6 +7,9 @@ import { devSessionsRestricted, isProduction } from "../test-accounts"
 import { appActor, userForIdentity, verifyDev } from "../app-auth"
 import { actorFromUser } from "../actor"
 
+// These fixtures have no database: the deletion marker lookup (real SQL, covered by the real-PostgreSQL account-deletion specs) is stubbed to "not deleted".
+jest.mock("../account-deleted", () => ({ isAccountDeleted: async () => false, assertAccountActive: async () => undefined }))
+
 /** Production is fail-closed: only a positively identified local process is development. */
 const RAILWAY = { RAILWAY_ENVIRONMENT: "production", RAILWAY_ENVIRONMENT_ID: "env", RAILWAY_PROJECT_ID: "prj", RAILWAY_SERVICE_ID: "svc" }
 

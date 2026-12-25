@@ -1,7 +1,7 @@
 import { chargebackEventId, ERP_PSP_PROVIDERS, isBhd, localDate, type Built, type ChargebackEvent, type SettledEvent } from "./events"
 
 /**
- * Settlement and chargeback-outcome contract, Core side (contracts issue 39, comment 7927043128: PROPOSAL v1, NOT confirmed by ERP).
+ * Settlement and chargeback-outcome contract, Core side (contracts issue 39, comment 7927043128; payout.settled detail ACCEPTED by ERP, comment 7958322728, sedra-erp#123 deployed; chargeback.resolved still a proposal).
  * Everything here is HELD: a payout.settled carrying gross / fee_total / adjustment, and every chargeback.resolved, is validated and built
  * but never enqueued (emit.ts answers `skipped: erp_not_deployed`) until ERP accepts the proposal. Money is never sourced from a provider API:
  * Tap has no dispute webhook, BENEFIT and Credimax expose no fee, settlement or dispute amounts. The only source is a value an operator typed
@@ -23,23 +23,42 @@ export const chargebackResolvedDependsOn = (disputeId: string) => chargebackEven
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 
-/** Fils (integer) of a signed 3-decimal string, or null. Exact: no float is involved. */
+/**
+ * Fils (integer) of a decimal string with exactly 3 places and at most 12 integer digits (ERP events.py SIGNED_FILS_RE, sedra-erp#123), or null.
+ * Exact: no float is involved. A leading minus is accepted only when `signed` is true (the adjustment); a float or an integer is never accepted.
+ */
 export function filsOf(v: unknown, signed = false): bigint | null {
-  const m = typeof v === "string" ? new RegExp(`^(${signed ? "-?" : ""}\\d{1,9})\\.(\\d{3})$`).exec(v) : null
+  const m = typeof v === "string" ? new RegExp(`^(${signed ? "-?" : ""}\\d{1,12})\\.(\\d{3})$`).exec(v) : null
   return m ? BigInt(m[1]) * 1000n + (m[1].startsWith("-") ? -1n : 1n) * BigInt(m[2]) : null
 }
-const filsOfNumber = (n: unknown): bigint | null => (typeof n === "number" && Number.isFinite(n) && Math.abs(n) < 1e9 && Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6 ? BigInt(Math.round(n * 1000)) : null)
+/** ERP `_money`: a positive number of at most 3 decimals, at most 1,000,000,000. */
+const filsOfNumber = (n: unknown): bigint | null => (typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e9 && Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6 ? BigInt(Math.round(n * 1000)) : null)
 
-/** gross - fee_total + adjustment = amount, exactly, when any of the three is present (gross and fee_total are then both required). */
+/** The three stable ERP codes of the settlement detail (sedra-erp erp-tax-registration.md); a violation string starts with the code, so the outbox failure reads `contract:<code>`. */
+export const SETTLEMENT_CODES = ["settlement_incomplete", "settlement_identity_mismatch", "settlement_fee_exceeds_gross"] as const
+export type SettlementCode = (typeof SETTLEMENT_CODES)[number]
+
+/**
+ * ERP's accepted payout.settled detail rules (sedra-erp#123, events.py `_settlement_detail`), in ERP's own order:
+ *   1. none of gross, fee_total, adjustment present: nothing to check (the old shape);
+ *   2. the amount itself is positive with at most 3 decimals (uncoded, checked by ERP before the detail);
+ *   3. gross and fee_total come together: otherwise `settlement_incomplete` (an adjustment alone, or with one of them, is incomplete);
+ *   4. each is a decimal string with exactly 3 places (gross and fee_total unsigned, adjustment signed; a float, an integer, 2 or 4 places: uncoded);
+ *   5. fee_total below gross, gross 0.000 included: `settlement_fee_exceeds_gross`;
+ *   6. gross - fee_total + adjustment equals amount exactly: `settlement_identity_mismatch`.
+ * Zero net is refused at step 2. fee_total carries only fees never booked through a capture psp_fee (ERP trusts Core; nothing here can check it).
+ */
 export function settlementIdentityViolation(ev: { amount?: unknown; gross?: unknown; fee_total?: unknown; adjustment?: unknown }): string | null {
   if (ev.gross === undefined && ev.fee_total === undefined && ev.adjustment === undefined) return null
-  if (ev.gross === undefined || ev.fee_total === undefined) return "gross: gross and fee_total are required together"
-  const gross = filsOf(ev.gross), fee = filsOf(ev.fee_total), adj = ev.adjustment === undefined ? 0n : filsOf(ev.adjustment, true), amount = filsOfNumber(ev.amount)
-  if (gross === null || gross <= 0n) return "gross: invalid"
-  if (fee === null || fee < 0n) return "fee_total: invalid"
+  const amount = filsOfNumber(ev.amount)
+  if (amount === null || amount <= 0n) return "amount: invalid"
+  if (ev.gross === undefined || ev.fee_total === undefined) return "settlement_incomplete: gross and fee_total are required together (adjustment needs both)"
+  const gross = filsOf(ev.gross), fee = filsOf(ev.fee_total), adj = ev.adjustment === undefined ? 0n : filsOf(ev.adjustment, true)
+  if (gross === null) return "gross: invalid"
+  if (fee === null) return "fee_total: invalid"
   if (adj === null) return "adjustment: invalid"
-  if (amount === null) return "amount: invalid"
-  return gross - fee + adj === amount ? null : "gross: gross - fee_total + adjustment must equal amount"
+  if (fee >= gross) return "settlement_fee_exceeds_gross: fee_total must be below gross"
+  return gross - fee + adj === amount ? null : "settlement_identity_mismatch: gross - fee_total + adjustment must equal amount"
 }
 
 /** Extra payout.settled rules (called from erpContractViolation after the base rules). */
@@ -70,7 +89,9 @@ export function buildSettledWithDetail(s: { provider: string; reference: string;
   if (s.gross !== undefined) ev.gross = String(s.gross)
   if (s.fee_total !== undefined) ev.fee_total = String(s.fee_total)
   if (s.adjustment !== undefined) ev.adjustment = String(s.adjustment)
-  return settlementIdentityViolation(ev) || !(amount > 0) ? { ok: false, reason: "invalid_amount" } : { ok: true, event: ev, core: undefined }
+  const violation = settlementIdentityViolation(ev)
+  if (violation) { const code = violation.split(":")[0]; return { ok: false, reason: (SETTLEMENT_CODES as readonly string[]).includes(code) ? (code as SettlementCode) : "invalid_amount" } }
+  return !(amount > 0) ? { ok: false, reason: "invalid_amount" } : { ok: true, event: ev, core: undefined }
 }
 
 export function buildChargebackResolvedEvent(d: { id: string; order_id: string; provider: string; outcome: string; amount: unknown; fee?: unknown; resolved_at: string | Date; reference?: string; currency?: unknown }, opts: { timeZone?: string }): Built<ChargebackResolvedEvent> {

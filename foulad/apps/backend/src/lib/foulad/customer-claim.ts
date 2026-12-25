@@ -4,6 +4,8 @@ import { FouladError } from "./errors"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { asciiEmail, ilikeExact } from "./identity-policy"
 import { consumeEmailCode, customerEmailProven, customerHasVerifiedContact, identitiesOf, mintCustomerToken, normEmail, provenHolderOf, requireRecentCustomerSignIn, startEmailSignIn } from "./customer-auth"
+import { customerBeingErased, erasingRefusal } from "./customer-erasing"
+import { eraseCustomer } from "./customers"
 import { emailCodeVerifyCheck, recordEmailCodeFailure } from "./email-code-limits"
 import { kvCount, kvIncrLocked, withLock } from "./onboarding/kv"
 import { customerAuthV2 } from "./customer-auth-v2"
@@ -149,7 +151,11 @@ export async function claimEarlierAccount(c: C, sessionCustomerId: string, autho
     const db = pg(c)
     const moved = [...new Set(mine.map((r) => r.auth_identity_id))]
     if (!moved.length) return refuse("no_session_method", new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" }))
-    await db.raw(`update auth_identity set app_metadata = jsonb_set(coalesce(app_metadata, '{}'::jsonb), '{customer_id}', to_jsonb(?::text)) where id = any(?) and deleted_at is null`, [target, moved])
+    const attach = (to: string) => db.raw(`update auth_identity set app_metadata = jsonb_set(coalesce(app_metadata, '{}'::jsonb), '{customer_id}', to_jsonb(?::text)) where id = any(?) and deleted_at is null`, [to, moved])
+    // Never join an account that is being erased (as signInIdentity: checked before and again after the write).
+    if (await customerBeingErased(c, target)) return refuse("account_deletion_in_progress", erasingRefusal())
+    await attach(target)
+    if (await customerBeingErased(c, target)) { await attach(sessionCustomerId); return refuse("account_deletion_in_progress", erasingRefusal()) }
     // The open cart follows the person (criterion 4): every unfinished cart of A is attached to B.
     const carts = await db.raw(`update cart set customer_id = ?, updated_at = now() where customer_id = ? and completed_at is null and deleted_at is null returning id`, [target, sessionCustomerId])
     await db.raw(`update customer_address set customer_id = ? where customer_id = ? and deleted_at is null`, [target, sessionCustomerId])
@@ -162,6 +168,11 @@ export async function claimEarlierAccount(c: C, sessionCustomerId: string, autho
     const savedFrom = fresh?.metadata?.sedra_carts ?? {}
     if (Object.keys(savedFrom).length) await customers.updateCustomers(target, { metadata: { ...(oldAccount.metadata ?? {}), sedra_carts: { ...(oldAccount.metadata?.sedra_carts ?? {}), ...savedFrom } } })
     await customers.softDeleteCustomers([sessionCustomerId])
+    // An erasure that began while the data was moving listed the sign-in methods and addresses before they arrived: run it again over them.
+    if (await customerBeingErased(c, target)) {
+      await eraseCustomer(c, target, "DELETE")
+      return refuse("account_deletion_in_progress", erasingRefusal())
+    }
     const claims: any = require("jsonwebtoken").decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) ?? {}
     const aiId = (authIdentityId && moved.includes(authIdentityId) ? authIdentityId : moved[0]) as string
     const provider = mine.find((r) => r.auth_identity_id === aiId)?.provider ?? ""
