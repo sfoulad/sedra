@@ -14,6 +14,7 @@ const GATEWAY_FIELDS = {
   tenant: { type: "string", description: "Business handle (e.g. my-store) or id (ten_...). Optional if a business was chosen with select_business." },
   idempotency_key: { type: "string", minLength: 8, maxLength: 128, description: "Required for writes. A unique key per intended change; retrying with the same key never repeats the change." },
   dry_run: { type: "boolean", description: "Preview the change without applying it." },
+  dry_run_nopreview: { type: "boolean", description: "Validate only: nothing is executed and no preview is returned." },
   reason: { type: "string", maxLength: 500, description: "Why this sensitive change is requested (shown to the human approver)." },
 } as const
 
@@ -56,14 +57,16 @@ export function toMcpTool(c: CapabilityDescriptor) {
     properties.idempotency_key = GATEWAY_FIELDS.idempotency_key
     required.push("idempotency_key")
   }
-  if (advertisesDryRun(c)) properties.dry_run = GATEWAY_FIELDS.dry_run
+  // dry_run stays in the schema of every write that had it (removing an argument is a breaking change, compat baseline);
+  // only the description says whether a preview exists.
+  if (c.requires_idempotency_key) properties.dry_run = advertisesDryRun(c) ? GATEWAY_FIELDS.dry_run : GATEWAY_FIELDS.dry_run_nopreview
   if (c.requires_approval) properties.reason = GATEWAY_FIELDS.reason
   const notes = [
     c.requires_approval ? ((c as any).approval_executes_as === "approver"
       ? "Proposal only: nothing is recorded. A person reviews and approves it in the Sedra app, and it is then recorded under their name."
       : "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in the Sedra app.") : null,
     c.assistant_approval ? `May create an approval request for a person to decide (${c.assistant_approval.reason}).` : null,
-    advertisesDryRun(c) ? "Supports dry_run." : null,
+    c.action !== "read" ? (advertisesDryRun(c) ? "Supports dry_run." : "dry_run has no preview here: the call is only validated, never executed.") : null,
     `Scope: ${c.scope}; minimum role: ${c.min_role}.`,
   ].filter(Boolean)
   return {

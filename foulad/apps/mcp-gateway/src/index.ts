@@ -228,10 +228,12 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
 
       const cat = await this.catalog(a)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
-      // Human-only and platform-only capabilities are never listed, so they are not callable either (defence in depth:
-      // Core refuses them too). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
-      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only && !c.human_only)
+      // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
+      // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
+      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
       if (!cap) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
+      // Never listed, and never forwarded: refused here with the same code and message Core gives (compat: not "unknown tool").
+      if (cap.human_only) return toToolResult(GATEWAY_ERRORS.human_only(), false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
       return toToolResult(r.json, cap.returns_untrusted_content, { enforceLimit: cap.action === "read" })
     })
@@ -284,7 +286,7 @@ const GUIDE = `# Working with Sedra
 - You act for an authorized person in ONE business. Sedra checks every call against their access.
 - Read first: reports_business_overview, catalog_products_search, orders_list, website_get.
 - Use only figures Sedra returns. Say "not available" rather than estimating. Keep currencies separate.
-- Writes need an idempotency_key. Use dry_run to preview on tools that offer it. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
+- Writes need an idempotency_key. dry_run is accepted everywhere and never executes; previews are available on tools that say so. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
 - Money is recorded only by people: payments_record, payments_confirm, payments_refund_record and payments_reverse called by you are PROPOSALS that a person approves in the Sedra app.
 - Website: website_schema then website_get (note draft_revision), website_update_draft with if_revision, website_preview_link, then ask the owner to publish (website_publish creates an approval).
 - Images: media_import_url (https link) or media_upload_url_create (PUT the file). Reuse library images (media_search). Write alt text in English and Arabic.

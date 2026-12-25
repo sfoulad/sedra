@@ -94,12 +94,14 @@ describe("MCP tools vs capability registry", () => {
     }
   })
 
-  it("dry_run is advertised if and only if the capability implements a preview", () => {
+  it("dry_run stays in every write's schema; the description says whether a preview exists (iff cap.preview)", () => {
     for (const { cap, d } of listed) {
       const t: any = toMcpTool(d as any)
-      const advertised = !!t.inputSchema.properties.dry_run
-      expect(advertised).toBe(cap.action !== "read" && typeof cap.preview === "function")
-      expect([cap.name, t.description.includes("Supports dry_run. Scope:")]).toEqual([cap.name, advertised])
+      if (cap.action === "read") { expect(t.inputSchema.properties.dry_run).toBeUndefined(); continue }
+      expect(t.inputSchema.properties.dry_run).toBeDefined()
+      const preview = typeof cap.preview === "function"
+      expect([cap.name, t.description.includes("Supports dry_run. Scope:") || t.description.includes("Supports dry_run.")]).toEqual([cap.name, preview])
+      expect([cap.name, t.description.includes("dry_run has no preview here")]).toEqual([cap.name, !preview])
     }
   })
 

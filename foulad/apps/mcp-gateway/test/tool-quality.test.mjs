@@ -5,6 +5,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { toMcpTool, toInvokeBody, mcpCapabilities } from "../src/tools.ts"
 import { OUTPUT_SCHEMA, GATEWAY_ERRORS, toToolResult, MAX_RESULT_BYTES } from "../src/tool-output.ts"
 import { isIdempotent, advertisesDryRun } from "../src/tool-hints.ts"
+import { readFileSync } from "node:fs"
 import { validTenantArg } from "../src/tool-args.ts"
 
 const cap = (name, action, extra = {}) => ({ name, title: name, description: "Does a thing. Supports dry_run.", action, scope: "catalog:read", min_role: "viewer", tenant_scoped: true, requires_approval: action === "sensitive", requires_idempotency_key: action !== "read", supports_dry_run: action !== "read", returns_untrusted_content: false, input_schema: { type: "object", properties: {} }, usable: true, ...extra })
@@ -23,18 +24,20 @@ test("approval-gated writes are destructive even when the name is neutral", () =
   assert.equal(toMcpTool(cap("catalog.products.create", "write")).annotations.destructiveHint, false)
 })
 
-test("dry_run is advertised only where Core has a preview; an older Core falls back to supports_dry_run", () => {
+test("dry_run stays in the schema of every write (additive-only); only the description says whether a preview exists", () => {
   const withPreview = toMcpTool(cap("a.update", "write", { dry_run_preview: true }))
   const without = toMcpTool(cap("a.update", "write", { dry_run_preview: false }))
   const legacy = toMcpTool(cap("a.update", "write"))
-  assert.ok(withPreview.inputSchema.properties.dry_run)
-  assert.ok(/Supports dry_run\./.test(withPreview.description))
-  assert.equal(without.inputSchema.properties.dry_run, undefined)
-  assert.ok(!/dry_run/.test(without.description), "Core's hand-written claim is removed too")
-  assert.ok(legacy.inputSchema.properties.dry_run)
+  assert.match(withPreview.inputSchema.properties.dry_run.description, /Preview the change/)
+  assert.match(withPreview.description, /Supports dry_run\./)
+  assert.ok(without.inputSchema.properties.dry_run, "never removed from a published tool")
+  assert.match(without.inputSchema.properties.dry_run.description, /Validate only/)
+  assert.match(without.description, /dry_run has no preview here: the call is only validated, never executed\./)
+  assert.doesNotMatch(without.description, /Supports dry_run/, "Core's hand-written claim is removed too")
+  assert.match(legacy.description, /Supports dry_run\./)
   assert.equal(toMcpTool(cap("a.get", "read")).inputSchema.properties.dry_run, undefined)
   assert.equal(advertisesDryRun(cap("a.get", "read")), false)
-  assert.equal((withPreview.description.match(/Supports dry_run/g) ?? []).length, 1)
+  assert.equal((withPreview.description.match(/dry_run/g) ?? []).length, 1)
 })
 
 test("a dry_run sent to a tool that does not advertise it is still forwarded: it never executes", () => {
@@ -113,4 +116,17 @@ test("part-gated capabilities are destructive and say they may create an approva
   const t = toMcpTool(cap("finance.quotations.send", "write", { assistant_approval: { reason: "sending a quotation releases its prices to a customer" } }))
   assert.equal(t.annotations.destructiveHint, true)
   assert.match(t.description, /May create an approval request for a person to decide \(sending a quotation/)
+})
+
+test("human-only capabilities are refused with Core's own code and message (not 'unknown tool'), never listed", () => {
+  const e = GATEWAY_ERRORS.human_only()
+  assert.equal(e.error.code, "forbidden")
+  assert.match(e.error.message, /reserved for signed-in humans/)
+  assert.ok(e.error.user_message.en && e.error.user_message.ar)
+  const out = toToolResult(e, false)
+  assert.equal(out.isError, true)
+  assert.match(out.content[0].text, /reserved for signed-in humans/)
+  assert.deepEqual(mcpCapabilities([cap("team.permissions.list", "read", { human_only: true })]), [])
+  const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8")
+  assert.match(src, /if \(cap\.human_only\) return toToolResult\(GATEWAY_ERRORS\.human_only\(\), false\)/)
 })

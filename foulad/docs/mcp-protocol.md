@@ -48,7 +48,7 @@ migration small. Optional features below are never required for a legacy client.
 | --- | --- | --- | --- |
 | `outputSchema` plus `structuredContent` | Core spec. Servers MUST conform to a declared schema; a tool returning structured content SHOULD also return the JSON as text (tools page 2026-07-28). OpenAI recommends an output schema (https://developers.openai.com/apps-sdk/build/mcp-server) | Implement now, additive: one envelope schema valid for every status (success, dry_run, pending_approval, replayed, error and gateway-made errors). Typed `data` per capability is deferred: Core has no per-capability output schemas | `content[0].text` unchanged, so clients ignoring the schema see no difference |
 | Tool annotations | Hints, untrusted unless the server is trusted. OpenAI and Anthropic directory checks require `readOnlyHint`, `destructiveHint`, `openWorldHint` (https://developers.openai.com/apps-sdk/build/mcp-server, https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy) | Implement now: `idempotentHint` was always true; made meaningful | Annotations never replace server-side checks |
-| `dry_run` | Sedra convention, not MCP | Advertise only where a real preview exists; Core still honours `dry_run` on every write (safe: nothing executes) | A call with `dry_run` to a tool that does not advertise it is still a dry run |
+| `dry_run` | Sedra convention, not MCP | Argument stays on every write (additive-only); the description says where a real preview exists and otherwise that the call is only validated; Core honours `dry_run` on every write (nothing executes) | Removing it is an owner decision with a compat-baseline change |
 | Elicitation (form, URL) | Core client feature; in `2026-07-28` delivered through multi round-trip results (https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation) | Deferred. Sedra's human steps (approvals, sign-in, money) already happen in the Sedra app. URL mode is the only fit for sensitive steps and needs a modern-era transport | Tool-based: `pending_approval` envelope with `approval_id`; `approvals_list`, `approvals_revise` |
 | Tasks and background work | Official extension `io.modelcontextprotocol/tasks`; both sides must opt in (https://modelcontextprotocol.io/extensions/tasks/overview). Client support: UNVERIFIED (matrix cells could not be read) | Deferred. No Sedra tool is long-running: writes either finish or become approvals | Approvals are the durable handle |
 | Progress and cancellation | Core utilities, request-scoped | Not needed: calls are short; the edge rate limit and Core timeouts apply | None |
@@ -96,9 +96,10 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
   something irreversible). `idempotentHint` is true for reads and set/replace writes (update, delete, publish, cancel,
   state transitions) and false for creates and records, even though every write takes an `idempotency_key`.
   `openWorldHint` is true for URL imports.
-- `dry_run` is advertised (schema field and the note "Supports dry_run.") only where Core implements a preview
-  (`dry_run_preview` in the capability descriptor; an older Core falls back to `supports_dry_run`). A `dry_run` sent to any
-  write is still a dry run: nothing executes.
+- `dry_run` is accepted by every write (removing an argument from a published tool is a breaking change). Preview is
+  available on the tools whose description says "Supports dry_run." (Core implements a preview: `dry_run_preview` in the
+  capability descriptor; an older Core falls back to `supports_dry_run`). On the others the description says the call is
+  only validated and never executed. Removing the argument later is an owner decision with a compat-baseline change.
 - Errors and approvals: an error has a stable `error.code`, `message`, optional `details.reason` and a bilingual
   `user_message` (Core and gateway alike: `rate_limited`, `not_found`, `invalid_input`, `result_too_large`,
   `upstream_error`). A pending approval is `status: pending_approval` with `approval_id`, `data.preview` and
@@ -106,9 +107,8 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
 - Results are never silently truncated. A result over 256 KiB is refused with `result_too_large` and a hint to narrow
   the request (filters, limit, cursor); pagination (cursor, `has_more`) is owned by Core.
 - Measured on the current registry (308 tools): `tools/list` is 579 KB, of which the output schema adds 127 KB (about 0.4 KB
-  per tool). 40 of 163 writes have no real preview and no longer advertise `dry_run` (they still accept it and never
-  execute); the server instructions say to dry-run "on tools that offer it". Whether to keep dry_run advertised on
-  every write for the rehearsal it gives (validation and policy gate) is an owner decision.
+  per tool). 40 of 163 writes have no real preview: they keep the `dry_run` argument and their description says it only validates
+  (never executes); the server instructions say to dry-run "on tools that offer a preview".
 - Untrusted content: capabilities that return business- or customer-authored text are flagged; the notice is in the text
   and in `structuredContent.meta`.
 
@@ -116,8 +116,8 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
 
 - Core: `src/lib/foulad/__tests__/mcp-tools-drift.unit.spec.ts` runs the gateway's `toMcpTool` over the real registry and
   fails on: a human-only or platform-only capability listed; a missing title, output schema or annotation; a read that is
-  not read-only, idempotent and non-destructive; a sensitive or approval-gated tool not marked destructive; `dry_run`
-  advertised without a preview (or the reverse); a write without `idempotency_key`; a description over the length budget.
+  not read-only, idempotent and non-destructive; a sensitive or approval-gated tool not marked destructive; a write without the `dry_run`
+  argument or whose description disagrees with `cap.preview`; a write without `idempotency_key`; a description over the length budget.
 - Gateway: `test/tool-quality.test.mjs` (hints, dry_run, output schema validated with the SDK's JSON Schema validator for
   every status, size cap, error shapes, tenant argument) next to `tool-annotations.test.mjs` and
   `tool-list-changed.test.mjs`.

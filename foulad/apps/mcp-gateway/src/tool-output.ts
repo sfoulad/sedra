@@ -30,6 +30,8 @@ export function gatewayError(code: string, message: string, user_message: UserMe
 export const GATEWAY_ERRORS = {
   rate_limited: () => gatewayError("rate_limited", "Too many tool calls; slow down.", { en: "Too many requests. Wait a moment and try again.", ar: "طلبات كثيرة جدًا. انتظر قليلًا ثم حاول مرة أخرى." }),
   not_found: (name: string) => gatewayError("not_found", `Unknown tool ${name}`, { en: "This tool does not exist or is not available to this connection.", ar: "هذه الأداة غير موجودة أو غير متاحة لهذا الاتصال." }),
+  // Same code and message Core's pipeline gives ("forbidden", "This operation is reserved for signed-in humans"); the acceptance suite pins it.
+  human_only: () => gatewayError("forbidden", "This operation is reserved for signed-in humans", { en: "This is done by a person in the Sedra app, not by an assistant.", ar: "يقوم بهذا الإجراء شخص في تطبيق Sedra وليس المساعد." }, { reason: "human_only" }),
   invalid_input: (message: string) => gatewayError("invalid_input", message, { en: "The request was not valid. Check the fields and try again.", ar: "الطلب غير صالح. تحقق من الحقول وحاول مرة أخرى." }),
   result_too_large: (bytes: number, limit: number) =>
     gatewayError("result_too_large", `The result is ${bytes} bytes, over the ${limit} byte limit. Narrow the request (filters, a smaller limit or a cursor).`, { en: "The result is too large to return. Narrow the request.", ar: "النتيجة كبيرة جدًا. ضيّق الطلب." }, { bytes, limit }),
