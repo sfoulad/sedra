@@ -22,7 +22,7 @@ const writes = { scope: "storefront:write" as const, tenantScoped: true, feature
 const peopleDecide = { reason: "Cancelling or retrying a campaign is a person's decision", when: () => true }
 
 defineCapability({
-  name: "calendar.upcoming", title: "Upcoming commerce events",
+  name: "calendar.upcoming", returnsUntrustedContent: true, title: "Upcoming commerce events",
   description: "Upcoming national, religious and commercial events (GCC-first) and the business's own events for a period (default: the next 120 days), in the business's preferred countries or one country. Each item has its dates, local timezone, campaign window (starts_at, ends_at), status (confirmed, tentative or cancelled; Hijri dates are tentative until confirmed), tier, days_until and suggested campaign packs. For the business's own events, event_id is the id that calendar.events.create returns and calendar.events.delete accepts (null for Sedra's events and the business anniversary).",
   action: "read", minRole: "viewer", ...common,
   input: z.object({ from: day.optional(), to: day.optional(), country: z.enum(["BH", "SA", "AE", "KW", "QA", "OM"]).optional() }).strict(),
@@ -30,7 +30,7 @@ defineCapability({
 })
 
 defineCapability({
-  name: "calendar.preferences.get", title: "Calendar preferences",
+  name: "calendar.preferences.get", returnsUntrustedContent: true, title: "Calendar preferences",
   description: "The business's calendar preferences: countries (default: its own country, then the rest of the GCC), hidden events, lead days and the maximum discount a proposal may suggest (none by default).",
   action: "read", minRole: "viewer", ...common, input: z.object({}).strict(),
   handler: async (ctx) => preferencesOf(ctx.container, ctx.tenantId!),
@@ -84,7 +84,7 @@ defineCapability({
 })
 
 defineCapability({
-  name: "campaigns.history", title: "Campaign history",
+  name: "campaigns.history", returnsUntrustedContent: true, title: "Campaign history",
   description: "The campaign's audit trail: every state change with who made it, through which channel, why and when.",
   action: "read", minRole: "viewer", ...common,
   input: z.object({ id: z.string().max(60) }).strict(),

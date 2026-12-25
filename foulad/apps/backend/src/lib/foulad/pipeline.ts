@@ -1,3 +1,4 @@
+import { isValidTenantRef } from "./tenant-ref"
 import crypto from "crypto"
 import { z } from "zod"
 import { TENANT_MODULE } from "../../modules/tenant"
@@ -130,6 +131,7 @@ export async function invoke(
 
     if (cap.tenantScoped) {
       if (!req.tenant) return await fail(new FouladError("tenant_required", "This capability requires a business (tenant) id or handle"), "denied")
+      if (!isValidTenantRef(req.tenant)) return await fail(new FouladError("invalid_input", "tenant must be a business handle or id (a short plain string)", { reason: "invalid_tenant" }), "denied")
       const t = await resolveTenant(container, req.tenant)
       // QA scope (qa-scope.ts): a test credential's seat outside the permanent QA businesses is refused at request time.
       if (t && actor.qaBlockedTenants?.includes(t.id)) {

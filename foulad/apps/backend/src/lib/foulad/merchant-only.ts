@@ -32,17 +32,45 @@ export function offeredTo(actor: Actor, cap: Pick<Capability, "platformOnly">) {
 }
 
 /**
+ * A capability that needs a business permission (people hold those per person; machines never do, permissions.ts
+ * hasPermission) and grants machines neither `machineAccess` nor a `humanApproval` proposal path. The pipeline refuses
+ * every machine call to it with 403 missing_permission, so it is not offered to credentials at all (ADR 0015: the tool
+ * list does not include tools the connection always refuses). Never widens anything: people are unaffected.
+ */
+export const machineRefused = (cap: Pick<Capability, "permission" | "machineAccess" | "humanApproval">) => !!cap.permission && !cap.machineAccess && !cap.humanApproval
+
+/**
+ * Tools that machineRefused would hide but that are already in the published MCP tool baseline
+ * (tools/e2e/mcp-tools-baseline.json). Removing a published tool is a breaking change under the additive-only rule, so
+ * they stay listed; they remain refused when called (403 missing_permission) and are classified as people-only.
+ * Hiding one needs an owner decision and a baseline change. Add nothing here without that decision.
+ */
+export const LISTED_THOUGH_REFUSED: ReadonlySet<string> = new Set(["customers.notes.update"])
+/** True for a machine-refused capability that stays listed only for baseline compatibility. */
+export const listedThoughRefused = (cap: Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "humanApproval">>) =>
+  !!cap.name && LISTED_THOUGH_REFUSED.has(cap.name) && machineRefused({ permission: cap.permission, machineAccess: cap.machineAccess, humanApproval: cap.humanApproval })
+
+/**
+ * The role a credential needs for a capability: `minRole`, or the higher `machineMinRole` that a machineAccess capability
+ * sets for non-user actors (pipeline.ts refuses a lower role with tenant_forbidden). Only narrows what is listed.
+ */
+export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capability, "minRole"> & Partial<Pick<Capability, "machineAccess" | "machineMinRole">>) =>
+  actor.type !== "user" && cap.machineAccess && cap.machineMinRole && ROLE_RANK[cap.machineMinRole] > ROLE_RANK[cap.minRole] ? cap.machineMinRole : cap.minRole
+
+/**
  * "usable" in the capability catalog (and so in the MCP tool list): the credential holds the scope, the capability
- * is not reserved for people or platform administrators, and for a business capability at least one of the
+ * is not reserved for people or platform administrators, is not one that needs a people permission machines never hold (machineRefused), and for a business capability at least one of the
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware">) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
   if (!offeredTo(actor, cap)) return false
   if (!hasScope(actor, cap.scope)) return false
   if (cap.humanOnly && actor.type !== "user") return false
+  if (actor.type !== "user" && machineRefused(cap) && !LISTED_THOUGH_REFUSED.has(cap.name ?? "")) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true
+  const floor = machineRoleFloor(actor, cap)
   return Object.entries(actor.memberships ?? {}).some(
-    ([tenantId, role]) => ROLE_RANK[role] >= ROLE_RANK[cap.minRole] && (cap.vendorAware || !actor.vendorScopes?.[tenantId])
+    ([tenantId, role]) => ROLE_RANK[role] >= ROLE_RANK[floor] && (cap.vendorAware || !actor.vendorScopes?.[tenantId])
   )
 }

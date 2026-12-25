@@ -158,6 +158,7 @@ defineCapability({
 
 defineCapability({
   name: "website.versions.list",
+  returnsUntrustedContent: true,
   title: "Website version history",
   description: "Published versions of the website (newest first) with who published them and when.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,

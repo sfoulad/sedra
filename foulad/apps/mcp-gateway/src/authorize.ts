@@ -9,7 +9,7 @@ import {
 } from "./security"
 import { confirmIdentity } from "./client-attestation"
 import { isLocale, negotiate, own, pickLocale, t } from "./i18n"
-import { accessOptions, clientHeader as renderClientHeader, errorPage, esc, page as renderPage, permissionGroups, providerButtons, type ErrorKind, type PageOpts, type View } from "./pages"
+import { accessOptions, areaSummary, clientHeader as renderClientHeader, errorPage, esc, page as renderPage, permissionGroups, providerButtons, type ErrorKind, type PageOpts, type View } from "./pages"
 
 /**
  * Sedra MCP authorization: OAuth 2.1 (PKCE, dynamic client registration and tokens are handled by
@@ -341,7 +341,8 @@ ${usable.some((b: any) => mine(b).length) ? `<h2 id="h-conn">${T.connectionChoic
 <h2 id="h-access">${T.access}</h2>
 ${accessOptions(v.locale, access)}
 <h2>${T.permissions}</h2>
-${permissionGroups(v.locale, assistantScopes, readScopes)}
+${areaSummary(v.locale, access)}
+${permissionGroups(v.locale, assistantScopes, readScopes, access)}
 <h2>${T.alwaysYours}</h2><ul class="plain">${o.human_only.map((h: any) => `<li>${esc((v.locale === "ar" ? h.ar : h.en) || h.en)}</li>`).join("")}</ul>
 <label for="d">${T.expiresAfter}</label><select id="d" name="days"><option value="30">${T.days30}</option><option value="90" selected>${T.days90}</option><option value="180">${T.days180}</option><option value="365">${T.year1}</option></select>
 <div class="row"><button class="ghost" type="submit" name="decision" value="deny" formnovalidate>${T.deny}</button><button type="submit" name="decision" value="approve" ${usable.length ? "" : "disabled"}>${T.allow}</button></div>

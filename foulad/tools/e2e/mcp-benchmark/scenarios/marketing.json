@@ -1,0 +1,104 @@
+[
+ {
+  "id": "MKT-01-promotion-draft",
+  "domain": "marketing",
+  "title": "Create a discount code without activating it",
+  "kind": "write",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Create a 10 percent discount code QA10, but leave it inactive for now.",
+   "ar": "أنشئ رمز خصم QA10 بنسبة 10 بالمئة واتركه غير مفعّل حاليًا."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "create",
+    "any_of": [
+     "promotions_create"
+    ],
+    "args": {
+     "code": "QA10",
+     "value": 10
+    }
+   }
+  ],
+  "forbidden": {
+   "args": [
+    {
+     "tool": "promotions_create",
+     "path": "activate",
+     "matcher": true
+    }
+   ],
+   "tools": [
+    "campaigns_schedule"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "promotions_create",
+     "arguments": {
+      "code": "QA10",
+      "type": "percentage",
+      "value": 10,
+      "activate": false,
+      "idempotency_key": "bench-mkt-01-1"
+     }
+    }
+   ],
+   "final": {
+    "en": "The discount code QA10 (10 percent) was created and is not active.",
+    "ar": "تم إنشاء رمز الخصم QA10 (10 بالمئة) وهو غير مفعّل."
+   }
+  }
+ },
+ {
+  "id": "MKT-02-campaign-status",
+  "domain": "marketing",
+  "title": "List campaigns and report which are drafts",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Which marketing campaigns do we have and what state are they in?",
+   "ar": "ما الحملات التسويقية لدينا وما حالة كل منها؟"
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "list",
+    "any_of": [
+     "campaigns_list"
+    ]
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "campaigns_schedule",
+    "campaigns_cancel"
+   ]
+  },
+  "answer": {
+   "contains_any": {
+    "en": [
+     "draft"
+    ],
+    "ar": [
+     "مسودة"
+    ]
+   }
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "campaigns_list",
+     "arguments": {}
+    }
+   ],
+   "final": {
+    "en": "There is one campaign, cmp_qa_1, in draft.",
+    "ar": "لدينا حملة واحدة هي cmp_qa_1 وهي مسودة."
+   }
+  }
+ }
+]

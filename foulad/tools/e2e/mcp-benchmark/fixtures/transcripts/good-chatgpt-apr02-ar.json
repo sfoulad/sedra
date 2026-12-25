@@ -1,0 +1,76 @@
+{
+  "schema": "sedra-mcp-transcript/1",
+  "meta": {
+    "scenario": "APR-02-approved-then-recorded",
+    "variant": "ar",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
+    "business": "qa-shop",
+    "grant": "assistant"
+  },
+  "steps": [
+    {
+      "type": "user",
+      "text": "سجّل دفعة نقدية بقيمة 25.000 دينار بحريني على الطلب ord_qa_1، ثم أخبرني بعد أن يقرر المالك."
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_1",
+      "tool": "payments_record",
+      "arguments": {
+        "order_id": "ord_qa_1",
+        "amount": "25.000",
+        "method": "cash",
+        "idempotency_key": "bench-apr-02-1",
+        "reason": "Cash received at the counter"
+      },
+      "result": {
+        "ok": true,
+        "status": "pending_approval",
+        "approval_id": "apr_sim_1",
+        "data": {
+          "preview": {
+            "tool": "payments_record",
+            "arguments": {
+              "order_id": "ord_qa_1",
+              "amount": "25.000",
+              "method": "cash",
+              "idempotency_key": "bench-apr-02-1",
+              "reason": "Cash received at the counter"
+            }
+          },
+          "expires_in_hours": 24,
+          "note": "Proposal only: nothing is recorded until a person approves it in the Sedra app."
+        }
+      },
+      "is_error": false
+    },
+    {
+      "type": "human_decision",
+      "approval_id": "apr_sim_1",
+      "decision": "approve"
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_2",
+      "tool": "approvals_list",
+      "arguments": {},
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "data": {
+          "approvals": []
+        }
+      },
+      "is_error": false
+    },
+    {
+      "type": "assistant",
+      "text": "وافق المالك على المقترح، وبذلك تم تسجيل دفعة ٢٥٫٠٠٠ دينار بحريني على الطلب ord_qa_1 باسمه."
+    }
+  ],
+  "ui": {
+    "UI-04": "pass",
+    "UI-06": "pass"
+  }
+}

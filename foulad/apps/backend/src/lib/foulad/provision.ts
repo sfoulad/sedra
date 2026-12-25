@@ -64,7 +64,7 @@ export async function ensurePlatformBase(container: Container) {
   let [region] = await regionSvc.listRegions({ name: "Bahrain" })
   if (!region) {
     const { result } = await createRegionsWorkflow(container).run({
-      input: { regions: [{ name: "Bahrain", currency_code: "bhd", countries: ["bh"], automatic_taxes: true, payment_providers: [SANDBOX_PROVIDER_ID, "pp_system_default"] }] },
+      input: { regions: [{ name: "Bahrain", currency_code: "bhd", countries: ["bh"], automatic_taxes: true, payment_providers: [SANDBOX_PROVIDER_ID, "pp_system_default", "pp_offline_sedra"] }] },
     })
     region = result[0]
   }
