@@ -32,8 +32,8 @@ export function clientSupportsPhoneOtp(headers: Headers): boolean {
 export const APP_CURRENCY_REPORTS_HEADER = "x-sedra-currency-reports"
 
 /** No header (every build up to 114): the temporary legacy handling in currency-reports.ts applies. */
-export function clientReadsCurrencyReports(headers: Headers): boolean {
-  return one(headers[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase() === "grouped"
+export function clientReadsCurrencyReports(headers: Headers | undefined): boolean {
+  return one((headers ?? {})[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase() === "grouped"
 }
 
 /**
