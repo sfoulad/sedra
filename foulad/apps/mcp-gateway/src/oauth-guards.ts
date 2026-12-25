@@ -63,3 +63,25 @@ export const grantableScopes = (requested: readonly string[] | undefined) => {
   const ok = (requested ?? []).filter((s) => (SUPPORTED_SCOPES as readonly string[]).includes(s))
   return ok.length ? [...new Set(ok)] : ["sedra"]
 }
+
+/**
+ * Daily budget for the anonymous endpoints that write KV (each POST /register and each GET /authorize stores a record).
+ * The per-IP limiter alone allows 30 a minute from one address, far over the 1,000 a day free KV write allowance, so the
+ * anonymous flow also has its own budget: past it, new registrations and authorizations are refused with 503 until the
+ * next UTC day, while open sessions, refreshes and every authenticated request are untouched (they never pass here).
+ * The budget is counted per isolate (no extra Durable Object request per call), so the total across isolates is at most
+ * budget x isolates; ANON_DAILY_BUDGET (default 150) is a vars override. A global count needs the usage object to
+ * return anonymous totals (follow-up).
+ */
+const anon = { day: "", n: 0 }
+export function anonBudgetRefusal(request: Request, env: { ANON_DAILY_BUDGET?: string }, now = Date.now()): Response | null {
+  const path = new URL(request.url).pathname
+  const starts = (request.method === "POST" && path === "/register") || (request.method === "GET" && path === "/authorize")
+  if (!starts) return null
+  const day = new Date(now).toISOString().slice(0, 10)
+  if (anon.day !== day) { anon.day = day; anon.n = 0 }
+  const budget = Number(env.ANON_DAILY_BUDGET ?? "150")
+  if (++anon.n > (Number.isFinite(budget) && budget > 0 ? budget : 150)) return json(503, "temporarily_unavailable", "Sedra is at capacity for new connections today. Try again later.", { "retry-after": "3600" })
+  return null
+}
+export const resetAnonBudget = () => { anon.day = ""; anon.n = 0 }

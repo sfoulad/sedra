@@ -17,7 +17,7 @@ import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, t
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
-import { authorizeGuard, registerGuard } from "./oauth-guards"
+import { anonBudgetRefusal, authorizeGuard, registerGuard } from "./oauth-guards"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -35,6 +35,8 @@ export interface Env {
   OAUTH_PROVIDER: any
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
   /** Per-IP limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
+  /** Optional override of the per-isolate daily budget for POST /register and GET /authorize (default 150). */
+  ANON_DAILY_BUDGET?: string
   ANON_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
@@ -394,6 +396,9 @@ export default {
     // authorization claims; open sessions, token refreshes and every other request are never touched.
     const full = capacityGate(request, rawEnv)
     if (full) return full
+    // Anonymous KV-writing starts have their own daily budget (oauth-guards.ts): they can never exhaust the allowance.
+    const anonFull = anonBudgetRefusal(request, rawEnv)
+    if (anonFull) return anonFull
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":

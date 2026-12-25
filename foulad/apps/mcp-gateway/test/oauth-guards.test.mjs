@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { dcrProblem, registerGuard, authorizeGuard, grantableScopes, DCR_LIMITS } from "../src/oauth-guards.ts"
+import { anonBudgetRefusal, resetAnonBudget, dcrProblem, registerGuard, authorizeGuard, grantableScopes, DCR_LIMITS } from "../src/oauth-guards.ts"
 
 const post = (body, headers = {}) => new Request("https://mcp.sedra.one/register", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.5", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) })
 const limiter = (n) => { let c = 0; return { limit: async () => ({ success: ++c <= n }) } }
@@ -56,4 +56,18 @@ test("MCP-SEC-03: only supported scopes reach the grant", () => {
   assert.deepEqual(grantableScopes(["admin"]), ["sedra"])
   assert.deepEqual(grantableScopes(undefined), ["sedra"])
   assert.deepEqual(grantableScopes([]), ["sedra"])
+})
+
+test("MCP-SEC-02: anonymous KV-writing starts have a daily budget; everything else is never counted", async () => {
+  resetAnonBudget()
+  const env = { ANON_DAILY_BUDGET: "3" }
+  const reg = () => new Request("https://mcp.sedra.one/register", { method: "POST" })
+  const day = Date.UTC(2026, 11, 25)
+  for (let i = 0; i < 3; i++) assert.equal(anonBudgetRefusal(reg(), env, day), null)
+  const refused = anonBudgetRefusal(reg(), env, day)
+  assert.equal(refused.status, 503)
+  assert.equal(anonBudgetRefusal(new Request("https://mcp.sedra.one/authorize?x=1"), env, day).status, 503, "shared budget")
+  for (const r of [new Request("https://mcp.sedra.one/token", { method: "POST" }), new Request("https://mcp.sedra.one/mcp", { method: "POST" }), new Request("https://mcp.sedra.one/authorize/consent", { method: "POST" })]) assert.equal(anonBudgetRefusal(r, env, day), null)
+  assert.equal(anonBudgetRefusal(reg(), env, day + 86_400_000), null, "a new UTC day clears it")
+  resetAnonBudget()
 })
