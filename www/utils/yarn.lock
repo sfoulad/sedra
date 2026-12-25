@@ -1097,6 +1097,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@isaacs/nonrecursive-glob-match@npm:^1.1.11":
+  version: 1.1.11
+  resolution: "@isaacs/nonrecursive-glob-match@npm:1.1.11"
+  checksum: 10c0/8cd13bb1dc8c2e63bc17fa04e61b35ebe87730ebf33242e92db7967df9b5b569d5256c176045da6f89bd368fa6b65af07d3b81bf1907f23ca250280037504277
+  languageName: node
+  linkType: hard
+
 "@jercle/yargonaut@npm:1.1.5":
   version: 1.1.5
   resolution: "@jercle/yargonaut@npm:1.1.5"
@@ -4409,6 +4416,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"brace-expansion@npm:^5.1.6":
+  version: 5.1.6
+  resolution: "brace-expansion@npm:5.1.6"
+  dependencies:
+    balanced-match: "npm:^4.0.2"
+  checksum: 10c0/853d067337ae8a971ef55c0883d7145b3eba1582fb673de8933ba6215868dfb1ba299081549a98e4d80a84efdb81bc5dfd4d6657c26892ffc59f3da8d6969314
+  languageName: node
+  linkType: hard
+
 "braces@npm:^3.0.3":
   version: 3.0.3
   resolution: "braces@npm:3.0.3"
@@ -5441,7 +5457,7 @@ __metadata:
     dotenv: "npm:^16.3.1"
     eslint: "npm:8.56.0"
     fdir: "npm:^6.5.0"
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     minimatch: "npm:^11.0.1"
     openapi-types: "npm:^12.1.3"
     pluralize: "npm:^8.0.0"
@@ -6401,14 +6417,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:14.0.2":
-  version: 14.0.2
-  resolution: "glob@npm:14.0.2"
+"glob@npm:14.0.6":
+  version: 14.0.6
+  resolution: "glob@npm:14.0.6"
   dependencies:
-    minimatch: "npm:^11.0.0"
+    minimatch: "npm:^11.0.5"
     minipass: "npm:^7.1.3"
     path-scurry: "npm:^3.0.0"
-  checksum: 10c0/30e6d02930d281d1879048ac4631648491aa5e60d84fe4195b048f88545f341766a3e2ab05d0a9d59457bd8905720925d20a0491654feeb7fc68568177e8d8e4
+  checksum: 10c0/5b8621a6a363abc630de0a542f0f8d0a919a0a5e154626b5fdf1e97425e8709783b0b27cc1eb9d65a5ce097db84e904fe50f8f1dc8c0579c49583c0ac30f8ac7
   languageName: node
   linkType: hard
 
@@ -7487,13 +7503,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:^11.0.0, minimatch@npm:^11.0.1":
+"minimatch@npm:^11.0.1":
   version: 11.0.4
   resolution: "minimatch@npm:11.0.4"
   dependencies:
     "@isaacs/nonrecursive-glob-match": "npm:^1.0.3"
     brace-expansion: "npm:^5.0.12"
   checksum: 10c0/e342a036ce841615715727957c644df8fb167137035e7ec380c5dbd637a47dd10ba33b2e25ff3a8dd01c6483624cdd1942de5bafb5f4a342b450343bb63e29dc
+  languageName: node
+  linkType: hard
+
+"minimatch@npm:^11.0.5":
+  version: 11.0.23
+  resolution: "minimatch@npm:11.0.23"
+  dependencies:
+    "@isaacs/nonrecursive-glob-match": "npm:^1.1.11"
+    brace-expansion: "npm:^5.1.6"
+  checksum: 10c0/7d30253e642ee2fd197a00bdb2c426ef3bca427173ce2165ff52087d00937b9734db9b62491bcd058c2257c82cb7bc93dd808d3331fb528c077b6da2bb8d05fa
   languageName: node
   linkType: hard
 
@@ -8350,7 +8376,7 @@ __metadata:
     "@types/node": "npm:^20.12.10"
     chalk: "npm:^5.3.0"
     commander: "npm:^11.1.0"
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     react-docgen: "npm:^7.0.1"
     resolve: "npm:^1.22.8"
     ts-node: "npm:^10.9.1"
@@ -8734,7 +8760,7 @@ __metadata:
     "@types/node": "npm:^20.12.10"
     "@types/randomcolor": "npm:^0.5.8"
     chalk: "npm:^5.3.0"
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     randomcolor: "npm:^0.6.2"
     ts-node: "npm:^10.9.1"
     typescript: "npm:^6.0.3"
@@ -9356,7 +9382,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "typedoc-config@workspace:packages/typedoc-config"
   dependencies:
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     types: "npm:*"
   peerDependencies:
     typedoc: 0.28.x
@@ -9400,7 +9426,7 @@ __metadata:
     "@types/eslint": "npm:^9.6.1"
     "@types/node": "npm:^20.12.10"
     eslint: "npm:^9.13.0"
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     minimatch: "npm:^11.0.1"
     types: "npm:*"
     typescript: "npm:^6.0.3"
@@ -9452,7 +9478,7 @@ __metadata:
     "@types/eslint": "npm:^8.56.6"
     "@types/node": "npm:^20.12.10"
     eslint: "npm:^8.53.0"
-    glob: "npm:14.0.2"
+    glob: "npm:14.0.6"
     types: "npm:*"
     typescript: "npm:^6.0.3"
     utils: "npm:*"
