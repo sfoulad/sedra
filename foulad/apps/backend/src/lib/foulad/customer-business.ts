@@ -135,6 +135,7 @@ async function relOf(c: any, tenantId: string, customerId: string) {
   return rel ?? null
 }
 
+import { assertRecordWritable } from "./customer-record-guard"
 async function assertRelated(c: any, tenantId: string, customerId: string) {
   if (!(await TenantScope.hasCustomer(c, tenantId, customerId))) throw new FouladError("not_found", "Customer not found")
 }
@@ -161,6 +162,7 @@ type Save = { kind?: CustomerKind; profile?: Partial<BusinessProfileInput>; reas
 export async function saveClassification(c: any, actor: Actor, tenantId: string, customerId: string, p: Save) {
   assertManager(actor, tenantId)
   await assertRelated(c, tenantId, customerId)
+  await assertRecordWritable(c, tenantId, customerId)
   const rel = await relOf(c, tenantId, customerId)
   const profile = p.profile ? cleanProfile(p.profile) : {}
   const kind = p.kind ?? (rel?.customer_kind as CustomerKind | undefined) ?? "retail"
@@ -289,6 +291,7 @@ export type ContactPatch = { first_name?: string | null; last_name?: string | nu
 export async function updateBusinessCustomerContact(c: any, actor: Actor, tenantId: string, customerId: string, p: ContactPatch) {
   assertManager(actor, tenantId)
   await assertRelated(c, tenantId, customerId)
+  await assertRecordWritable(c, tenantId, customerId)
   const customers = c.resolve(Modules.CUSTOMER)
   const [cu] = await customers.listCustomers({ id: customerId }, { take: 1 })
   if (!cu) throw new FouladError("not_found", "Customer not found")
