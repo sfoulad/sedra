@@ -23,6 +23,7 @@ const MONEY_FIELD = /(^|_)(price|prices|amount|amounts|value|values|fee|fees|dep
 /** Documented exemptions: capabilities whose money-named input never changes what customers pay. */
 const PRICE_EXEMPT: Record<string, string> = {
   "finance.quotations.save": "A draft quotation binds nothing and charges nobody; its prices reach a customer only through finance.quotations.send, which always needs a person's approval for API clients.",
+  "finance.erp_report": "Read-only ledger report (action read, nothing is written or charged). Its amount filter (expense_duplicates only) is a search value to find existing expenses of that amount before a draft is recorded; it never sets a price or an amount that is booked, and recording an expense stays finance.expenses.create, a person's approval.",
   "memory.objectives.save": "Business Workspace objectives: baseline, target and current values are KPI figures (for example monthly sales) that are recorded and reported, never charged to customers; an assistant's objective stays proposed until a person activates it.",
 }
 
