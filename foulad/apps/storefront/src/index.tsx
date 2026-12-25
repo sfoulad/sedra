@@ -669,7 +669,7 @@ app.get("/cart", async (c) => {
   const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
   const titles = lp.titles
   if (!cart || !cart.items?.length) {
-    return c.html(<Layout ctx={ctx} title={ctx.t.cart} noindex><EmptyState id="cart-empty" heading={ctx.t.empty_cart_title} text={ctx.t.empty_cart_text} action={{ href: "/products", label: ctx.t.continue_shopping }} /></Layout>)
+    return c.html(<Layout ctx={ctx} title={ctx.t.cart} noindex>{err ? <div class="alert" role="alert">{err}</div> : null}<EmptyState id="cart-empty" heading={ctx.t.empty_cart_title} text={ctx.t.empty_cart_text} action={{ href: "/products", label: ctx.t.continue_shopping }} /></Layout>)
   }
   return c.html(
     <Layout ctx={ctx} title={`${ctx.t.cart} · ${ctx.tenant.name}`} noindex>

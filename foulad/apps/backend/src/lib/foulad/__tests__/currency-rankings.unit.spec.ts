@@ -8,8 +8,10 @@ const t = (id: string, currency_code: string, total: string) => ({ id, currency_
 
 describe("best sellers", () => {
   const rows = [p("yen", "jpy", 1, 5000), p("tea", "bhd", 9, 100.125), p("cup", "bhd", 2, 100.126), p("pen", "usd", 5, 7)]
-  it("ranks revenue within each currency, never across, with the limit per currency", () => {
-    expect(rankProducts(rows, "revenue", 1).map((r) => r.title)).toEqual(["cup", "yen", "pen"])
+  it("ranks revenue within each currency, never across, and never exceeds the limit", () => {
+    expect(rankProducts(rows, "revenue", 3).map((r) => r.title)).toEqual(["cup", "yen", "pen"])
+    expect(rankProducts(rows, "revenue", 10).map((r) => r.title)).toEqual(["cup", "tea", "yen", "pen"])
+    expect(rankProducts(rows, "revenue", 2).map((r) => r.title)).toEqual(["cup", "yen"])
   })
   it("keeps one plain ranking for a single currency and for units", () => {
     expect(rankProducts(rows.filter((r) => r.currency_code === "bhd"), "revenue", 5).map((r) => r.title)).toEqual(["cup", "tea"])

@@ -171,7 +171,7 @@ defineCapability({
 defineCapability({
   name: "reports.product_performance",
   title: "Product performance",
-  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded). A revenue ranking is made within each currency (limit applies to each); amounts in different currencies are never compared.",
+  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded). A revenue ranking is made within each currency (limit bounds the whole list, shared between currencies); amounts in different currencies are never compared.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), sort: z.enum(["revenue", "units"]).default("revenue"), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, i) => {

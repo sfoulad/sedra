@@ -26,7 +26,7 @@ at the fix commit.
 | Where | Finding | Status |
 |---|---|---|
 | `lib/foulad/erp/feed.ts` inbound reconciliation | Amounts of all currencies added on both sides; a row matched on the number alone | Fixed: compared per currency (`totals.feed.*.by_currency`); with an ERP that predates it and several currencies, counts and rows only |
-| `capabilities/intelligence.ts` `productPerformance` sort by revenue | Ranked amounts of different currencies against each other | Fixed: ranked within each currency; `limit` applies per currency |
+| `capabilities/intelligence.ts` `productPerformance` sort by revenue | Ranked amounts of different currencies against each other | Fixed: ranked within each currency; `limit` bounds the whole list, shared between currencies |
 | `lib/foulad/reporting.ts` `salesTransactions` sort by total; `lib/foulad/analytics.ts` `salesByBusiness` | Same | Fixed: currency first, then amount |
 | `lib/foulad/workforce/finance-loaders.ts` cash forecast | Instalments of a foreign-currency plan added to ledger-currency cash | Fixed: those invoices are counted from their ledger-currency open balance |
 | `lib/foulad/workforce/skills/receivables-followup.ts` | Instalment amount shown without its currency | Fixed |

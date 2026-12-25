@@ -36,7 +36,7 @@ export type InvokeResult = {
   data?: unknown
   approval_id?: string
   error?: ReturnType<FouladError["toJSON"]>
-  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[] }
+  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true }
 }
 
 const UNTRUSTED_NOTICE =
