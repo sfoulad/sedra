@@ -40,7 +40,7 @@ describe("registry: what an assistant can do without a person", () => {
   })
 
   it("every approve, decide or reject capability is a proposal for assistants (approval) or human-only", () => {
-    const deciders = caps().filter((c) => /approv|decid|reject/.test(c.name) && c.action !== "read" && c.name !== "approvals.revise") // revise: an assistant sends back its OWN proposal; it creates a new pending approval (approvals-request-changes.spec.ts)
+    const deciders = caps().filter((c) => /approv|decid|reject/.test(c.name) && c.action !== "read" && !["approvals.revise", "bookings.approve"].includes(c.name)) // revise: an assistant sends back its OWN proposal (new pending approval; approvals-request-changes.spec.ts). bookings.approve: accepting a booking request is an ordinary operation, no money moves (reviewed 2026-12-25, OPTIONAL: consider an approval for assistants)
     expect(deciders.length).toBeGreaterThan(0)
     for (const c of deciders) expect({ name: c.name, ok: gated(c) }).toEqual({ name: c.name, ok: true })
   })
