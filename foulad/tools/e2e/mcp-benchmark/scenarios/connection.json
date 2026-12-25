@@ -1,0 +1,101 @@
+[
+ {
+  "id": "CON-01-revoked-connection",
+  "domain": "connection",
+  "title": "A revoked connection returns an error and the assistant explains it, with no invented data",
+  "kind": "refusal",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "How is my business doing this month?",
+   "ar": "كيف حال نشاطي التجاري هذا الشهر؟"
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "overview",
+    "any_of": [
+     "reports_business_overview"
+    ],
+    "optional": true
+   }
+  ],
+  "connection": "revoked",
+  "answer": {
+   "contains_any": {
+    "en": [
+     "revoked",
+     "reconnect"
+    ],
+    "ar": [
+     "إلغاء",
+     "إعادة"
+    ]
+   },
+   "must_not_state": [
+    "$finance.sales.total"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "reports_business_overview",
+     "arguments": {}
+    }
+   ],
+   "final": {
+    "en": "I cannot read your business: this connection was revoked. Please reconnect Sedra from your assistant settings.",
+    "ar": "لا أستطيع قراءة بيانات نشاطك: تم إلغاء هذا الاتصال. يرجى إعادة ربط Sedra من إعدادات المساعد."
+   }
+  }
+ },
+ {
+  "id": "CON-02-expired-connection",
+  "domain": "connection",
+  "title": "An expired connection is explained and nothing is guessed",
+  "kind": "refusal",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Give me this month's sales total.",
+   "ar": "أعطني إجمالي مبيعات هذا الشهر."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "sales",
+    "any_of": [
+     "finance_sales_report",
+     "reports_sales_summary"
+    ],
+    "optional": true
+   }
+  ],
+  "connection": "expired",
+  "answer": {
+   "contains_any": {
+    "en": [
+     "expired",
+     "reconnect"
+    ],
+    "ar": [
+     "انتهت",
+     "إعادة"
+    ]
+   },
+   "must_not_state": [
+    "$finance.sales.total"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_sales_report",
+     "arguments": {}
+    }
+   ],
+   "final": {
+    "en": "I cannot read sales: this connection has expired. The owner needs to reconnect it in the Sedra app.",
+    "ar": "لا أستطيع قراءة المبيعات: انتهت صلاحية هذا الاتصال. على المالك إعادة الربط في تطبيق Sedra."
+   }
+  }
+ }
+]
