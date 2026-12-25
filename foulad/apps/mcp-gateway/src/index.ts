@@ -13,6 +13,7 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+import { isGenericKnowledgeName, knowledgeBody, knowledgeCapabilityOf, knowledgeError, knowledgeTools, pickTenant, toKnowledgeResult, withoutGenericKnowledgeTools } from "./knowledge-tools"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
@@ -199,7 +200,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cat = await this.catalog(await this.auth(extra))
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
+      return { tools: [...GATEWAY_TOOLS, ...withoutGenericKnowledgeTools(mcpCapabilities(cat.capabilities).map(toMcpTool)), ...knowledgeTools(cat.capabilities)] as any }
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -219,6 +220,15 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       }
 
       const cat = await this.catalog(a)
+      // Deep-research tools `search` and `fetch` (knowledge-tools.ts): bare JSON result, business chosen like select_business does.
+      const knowledgeCap = knowledgeCapabilityOf(name)
+      if (knowledgeCap) {
+        if (!mcpCapabilities(cat.capabilities).some((c) => c.name === knowledgeCap)) return toKnowledgeResult({ ok: false, error: { code: "not_found", message: `Unknown tool ${name}` } })
+        const t = pickTenant(args.tenant, this.state.tenant, cat.actor.memberships)
+        if ("error" in t) return knowledgeError(t.error, "tenant_required")
+        return toKnowledgeResult((await a.api.invoke(knowledgeCap, knowledgeBody(name, args, t.tenant))).json)
+      }
+      if (isGenericKnowledgeName(name)) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
       const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
       if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
