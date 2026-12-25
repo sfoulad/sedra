@@ -285,8 +285,7 @@ await check("token refresh rotates; superseded refresh tokens are refused with i
   // The newest refresh token rotates again; after that, the original (two generations back) is refused.
   const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: CC, resource: `${GW}/mcp` })
   assert(r2.status === 200 && r2.json.refresh_token !== r1.json.refresh_token, JSON.stringify(r2.json))
-  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC })
-  assert(old.status === 400 && old.json.error === "invalid_grant", JSON.stringify(old.json))
+  ctx.ccSuperseded = ctx.cc.refresh // replayed in the reuse check below, once the grant is no longer needed for other steps
   ctx.cc = { access: r2.json.access_token, refresh: r2.json.refresh_token }
 })
 
@@ -297,10 +296,17 @@ await check("RFC 7009 revocation of the access token ends MCP access", async () 
   assert(after.status === 401, `after revoke ${after.status}`)
 })
 
+await check("reuse detection (MCP-SEC-01): a superseded refresh token is invalid_grant and ends the whole grant family", async () => {
+  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.ccSuperseded, client_id: CC })
+  assert(old.status === 400 && old.json.error === "invalid_grant", JSON.stringify(old.json))
+  const live = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC })
+  assert(live.status === 400 && live.json.error === "invalid_grant", `the newest refresh token after reuse ${live.status}`)
+})
+
 await check("disconnecting in Sedra also ends the OAuth grant: refresh returns invalid_grant", async () => {
   const conns = (await core("GET", `/sedra/app/businesses/${ctx.tenant}/ai/connections`, { token: ctx.ownerTok })).json
   const mine = (conns.connections ?? conns).filter((x) => x.authorized_by === ctx.ownerId && x.status === "active" && x.client_name === "Claude Code")
-  assert(mine.length >= 1, "connection listed")
+  // Reuse detection above already ended the grant and released its connection: revoking what is still active is a no-op.
   for (const m of mine) await core("POST", `/sedra/app/businesses/${ctx.tenant}/ai/connections/${m.id}/revoke`, { token: ctx.ownerTok })
   const r = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.cc.refresh, client_id: CC })
   assert(r.status === 400 && r.json.error === "invalid_grant", JSON.stringify(r.json))

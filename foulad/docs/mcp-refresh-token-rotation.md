@@ -80,6 +80,12 @@ Two extra Durable Object requests per refresh (`refresh_check`, `replay_put`) pl
 connection. No new binding, variable, dependency or Cloudflare change. The grace window (60 s) ticket lifetime
 (120 s) and pending wait (10 s) are constants in `claim.ts`.
 
+## Acceptance harnesses
+`tools/e2e/mcp-acceptance.mjs` (O3), `mcp-oauth-acceptance.mjs` and `mcp-merchant-acceptance-production.mjs` replayed a
+refresh token two generations old on their working grant and then kept using that grant. That relied on the defect
+(a replayed superseded token leaving the family alive). They now replay on a dedicated grant (O3b, M6b) or as the last
+use of the grant, and assert that the family is dead afterwards.
+
 ## Tests
 `apps/mcp-gateway/test/refresh-rotation.test.mjs` (real library, real object class, real parallelism).
 PR 458 holds `refresh reuse ... FINDING MCP-SEC-01` as a todo AND a test that pins the old behaviour (previous token
