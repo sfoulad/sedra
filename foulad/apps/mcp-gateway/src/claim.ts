@@ -28,12 +28,15 @@ type Entry = { v?: string; exp?: number | null; gone?: number }
  * grant record itself, so the check and the write are one atomic step (refresh-rotation.ts has the policy):
  *  - epoch: number of committed rotations; a ticket is only valid at the epoch it was issued in
  *  - rotAt: time of the last rotation (start of the grace window for the token it replaced)
- *  - consumed: refresh token ids that are dead for good (superseded, or already used for the grace retry)
+ *  - consumed: refresh token ids that are dead for good (superseded, or rotated a second time)
+ *  - replay: the response of the last rotation, sealed with the request that asked for it, for duplicates of it
  *  - tickets: refresh token ids that passed the token endpoint's check and may commit one rotation at that epoch
  */
-type Rotation = { epoch: number; rotAt: number; consumed: string[]; tickets: Record<string, { kind: "cur" | "grace"; epoch: number; at: number }> }
+type Rotation = { epoch: number; rotAt: number; consumed: string[]; tickets: Record<string, { kind: "cur" | "grace"; epoch: number; at: number }>; replay?: { h: string; sealed: string } }
 const GRACE_MS = 60_000
 const TICKET_MS = 120_000
+/** A rotation this recent may still be producing its response: a duplicate waits for it instead of rotating again. */
+const PENDING_MS = 10_000
 const CONSUMED_MAX = 256
 const rtKey = (grantKey: string) => `rt:${grantKey}`
 const isGrantKey = (k: string) => GRANT_KEY.test(k)
@@ -81,7 +84,7 @@ export class AuthzClaim {
   }
 
   /** One operation on the grant/token copy. `state`: live (value), gone (deleted or expired) or unknown (not here). */
-  private async kv(op: { op: "get" | "put" | "delete" | "keys" | "refresh_check"; key?: string; value?: string; exp?: number | null; prefix?: string; hash?: string; client?: string | null; grant?: string | null }) {
+  private async kv(op: { op: "get" | "put" | "delete" | "keys" | "refresh_check" | "replay_put" | "replay_get"; sealed?: string; key?: string; value?: string; exp?: number | null; prefix?: string; hash?: string; client?: string | null; grant?: string | null }) {
     const s = this.state.storage, now = Date.now()
     if (op.op === "keys") {
       const rows = await s.list<Entry>({ prefix: `kv:${op.prefix ?? ""}` })
@@ -91,6 +94,7 @@ export class AuthzClaim {
     }
     const key = String(op.key)
     if (op.op === "refresh_check") return this.refreshCheck(key, String(op.hash), op.client ?? null, op.grant ?? null, now)
+    if (op.op === "replay_put" || op.op === "replay_get") return this.replay(key, String(op.hash), op.sealed, now)
     const e = await s.get<Entry>(`kv:${key}`)
     if (op.op === "get") {
       if (!e) return { state: "unknown" }
@@ -149,8 +153,9 @@ export class AuthzClaim {
    * The token endpoint's check of a presented refresh token against its grant, in one atomic step with the bookkeeping
    * (this object handles one request at a time between storage awaits):
    *  - the current token: passes, with a ticket for one rotation
-   *  - the previous token, within GRACE_MS of the rotation that replaced it, never used before, by the grant's own
-   *    client: passes once (a lost response, a retry), with a grace ticket
+   *  - the previous token, within GRACE_MS of the rotation that replaced it, by the grant's own client (a lost
+   *    response, a retry, a parallel refresh): that rotation's response again ("replay"), or "pending" while it is
+   *    being produced; a grace ticket only if it was never stored
    *  - a token that was superseded (consumed), or the previous one past the window: REUSE. The whole grant family
    *    (grant and all access tokens) is ended here, and the connection released in Sedra.
    *  - anything else (never issued, grant gone): passes; the library refuses it (no revocation, so a made-up token is
@@ -196,13 +201,29 @@ export class AuthzClaim {
     }
     if (h === g.refreshTokenId) return ticket("cur")
     const spent = rt.consumed.includes(h)
-    if (h === g.previousRefreshTokenId && !spent) {
-      if (now - rt.rotAt > GRACE_MS) return reuse("grace_expired")
+    if (h === g.previousRefreshTokenId) {
+      // rotAt 0: a grant from before this state, whose rotation time is unknown; its previous token gets one grace rotation.
+      if (rt.rotAt !== 0 && now - rt.rotAt > GRACE_MS) return reuse("grace_expired")
       if (!client || client !== g.clientId) return { decision: "deny", reason: "client_mismatch" }
+      // A duplicate or retry of the last rotation gets that rotation's own response, so no second token exists.
+      if (rt.replay?.h === h) return { decision: "replay", sealed: rt.replay.sealed }
+      if (rt.rotAt !== 0 && (spent || now - rt.rotAt < PENDING_MS)) return { decision: "pending" }
+      // The response was never stored (the request that rotated failed afterwards).
       return ticket("grace")
     }
-    if (spent || h === g.previousRefreshTokenId) return reuse("consumed")
+    if (spent) return reuse("consumed")
     return { decision: "pass" }
+  }
+
+  /** Stores, or reads, the sealed response of the rotation that consumed refresh token `h`, while it is the last one. */
+  private async replay(grantKey: string, h: string, sealed: string | undefined, now: number) {
+    const e = await this.state.storage.get<Entry>(`kv:${grantKey}`)
+    if (!isGrantKey(grantKey) || !this.live(e, now) || JSON.parse(e!.v!).previousRefreshTokenId !== h) return {}
+    const rt = await this.rotation(grantKey)
+    if (rt.rotAt === 0 || now - rt.rotAt > GRACE_MS) return {}
+    if (sealed === undefined) return rt.replay?.h === h ? { sealed: rt.replay.sealed } : {}
+    await this.state.storage.put(rtKey(grantKey), { ...rt, replay: { h, sealed } } satisfies Rotation)
+    return {}
   }
 
   /**

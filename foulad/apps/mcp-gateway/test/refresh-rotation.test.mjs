@@ -98,7 +98,7 @@ async function setup({ guard = true } = {}) {
   const ctx = { waitUntil() {}, passThroughOnException() {} }
   const as = async (req) => {
     if (!guard) return server.fetch(req, env, ctx)
-    return (await M.tokenEndpointGate(env, req)) ?? (await M.withRotationConflict(() => server.fetch(req, env, ctx)))
+    return (await M.tokenEndpointGate(env, req)) ?? (await M.withRotation(env, req, () => server.fetch(req.clone(), env, ctx)))
   }
   const reg = async (name = "QA") => (await (await as(new Request(`${ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) }))).json()).client_id
   const s = { raw, env, server, as, hooks, clientId: await reg(), otherClientId: await reg("Other"), tokens: [] }
@@ -180,20 +180,15 @@ test("reuse detection (the MCP-SEC-01 scenario): a rotated-out token replayed la
   assert.equal(await releasedOnce(s, c.userId), 1, "Sedra releases the connection exactly once")
 })
 
-test("reuse detection: the previous token after the grace window, and a second use of it inside the window, are reuse", async () => {
-  let s = await setup(), c = await connect(s)
+test("reuse detection: the previous token after the grace window is reuse, and retries do not extend the window", async () => {
+  const s = await setup(), c = await connect(s)
   const a = await refresh(s, c.rt); assert.equal(a.status, 200)
-  advance(61_000)
-  assert.equal((await refresh(s, c.rt)).status, 400, "past the window")
+  advance(40_000)
+  assert.equal((await refresh(s, c.rt)).status, 200, "a retry inside the window")
+  advance(21_000)
+  assert.equal((await refresh(s, c.rt)).status, 400, "61 s after the rotation")
   assert.equal((await refresh(s, a.json.refresh_token)).status, 400, "the family is gone")
   assert.equal(audit("mcp_refresh_reuse_detected").at(-1).reason, "grace_expired")
-  s = await setup(); c = await connect(s)
-  const a2 = await refresh(s, c.rt)
-  const retry = await refresh(s, c.rt) // the one allowed retry
-  assert.equal(retry.status, 200)
-  assert.equal((await refresh(s, c.rt)).status, 400, "the previous token works once")
-  assert.equal((await refresh(s, retry.json.refresh_token)).status, 400, "and the second use ended the family")
-  assert.equal((await refresh(s, a2.json.refresh_token)).status, 400)
 })
 
 test("a made-up refresh token under a real grant is invalid_grant and revokes nothing (no denial of service lever)", async () => {
@@ -209,16 +204,52 @@ test("a made-up refresh token under a real grant is invalid_grant and revokes no
 
 /* -------------------------------------------------------------------- retry compatibility */
 
-test("client retry after a lost response (timeout): the same token once within the window is accepted and the client ends with one live chain", async () => {
+test("client retry after a lost response (timeout): the same request inside the window gets the same response, so one chain exists", async () => {
   const s = await setup()
   const c = await connect(s)
-  const lost = await refresh(s, c.rt); assert.equal(lost.status, 200) // the response never reached the client
+  const lost = await refresh(s, c.rt); assert.equal(lost.status, 200)
   advance(20_000)
   const retry = await refresh(s, c.rt)
   assert.equal(retry.status, 200)
-  assert.notEqual(retry.json.refresh_token, lost.json.refresh_token)
-  assert.equal((await refresh(s, retry.json.refresh_token)).status, 200, "the retried chain continues")
+  assert.deepEqual(retry.json, lost.json)
+  assert.equal(s.hooks.refreshes, 1, "nothing was rotated a second time")
+  assert.equal((await refresh(s, retry.json.refresh_token)).status, 200)
   assert.equal(audit("mcp_refresh_reuse_detected").length, 0)
+})
+
+test("a duplicate arriving after the first committed: the client that kept the FIRST response keeps its grant", async () => {
+  const s = await setup()
+  const c = await connect(s)
+  const first = await refresh(s, c.rt), duplicate = await refresh(s, c.rt)
+  assert.equal(duplicate.json.refresh_token, first.json.refresh_token)
+  advance(3600_000)
+  assert.equal((await refresh(s, first.json.refresh_token)).status, 200)
+  assert.equal(audit("mcp_refresh_reuse_detected").length, 0)
+})
+
+test("a duplicate with a different scope gets no tokens and revokes nothing; the stored response is not readable", async () => {
+  const s = await setup()
+  const c = await connect(s)
+  const a = await refresh(s, c.rt)
+  const other = await refresh(s, c.rt, { scope: "sedra" })
+  assert.equal(other.status, 400)
+  assert.equal(other.json.refresh_token, undefined)
+  const stored = JSON.stringify([...s.raw.AUTHZ_CLAIM.objects.get(`kv:${c.userId}`).data].filter(([k]) => k.startsWith("rt:")))
+  assert.ok(stored.includes("enc:v1:") && !stored.includes(a.json.refresh_token) && !stored.includes(a.json.access_token))
+  assert.equal((await refresh(s, a.json.refresh_token)).status, 200)
+})
+
+test("a rotation whose response could not be stored: a later retry still rotates once inside the window", async () => {
+  const s = await setup()
+  const c = await connect(s)
+  const lost = await refresh(s, c.rt)
+  const data = s.raw.AUTHZ_CLAIM.objects.get(`kv:${c.userId}`).data
+  for (const [k, v] of data) if (k.startsWith("rt:")) delete v.replay
+  advance(15_000)
+  const retry = await refresh(s, c.rt)
+  assert.equal(retry.status, 200)
+  assert.notEqual(retry.json.refresh_token, lost.json.refresh_token)
+  assert.equal((await refresh(s, retry.json.refresh_token)).status, 200)
 })
 
 test("the grace retry is bound to the grant's own client: another client with the same token is refused, the grant survives", async () => {
@@ -240,43 +271,37 @@ test("client mismatch on the current token: invalid_grant from the library and t
 
 /* -------------------------------------------------------------------- concurrency */
 
-test("two simultaneous refreshes with the same token: exactly one success, one invalid_grant, one live family, grant not revoked", async () => {
+test("two overlapping refreshes with the same token: both get the one rotation, neither has to reconnect", async () => {
   const s = await setup()
   const c = await connect(s)
   s.hooks.refresh = barrier(2) // both are past the gate and the library's read of the grant before either writes
   const [x, y] = await Promise.all([refresh(s, c.rt), refresh(s, c.rt)])
-  assert.deepEqual([x.status, y.status].sort(), [200, 400])
-  const win = x.status === 200 ? x : y, lose = x.status === 200 ? y : x
-  assert.equal(lose.json.error, "invalid_grant")
-  assert.equal(lose.json.access_token, undefined)
+  assert.deepEqual([x.status, y.status], [200, 200])
+  assert.deepEqual(x.json, y.json)
   assert.equal(s.hooks.refreshes, 2, "both really ran the library's refresh")
-  assert.ok(await valid(s, win.json.access_token))
+  assert.ok(await valid(s, x.json.access_token))
   assert.equal(audit("mcp_refresh_conflict").length, 1)
-  assert.equal(audit("mcp_refresh_reuse_detected").length, 0, "a duplicate request does not revoke the family")
-  const next = await refresh(s, win.json.refresh_token)
-  assert.equal(next.status, 200, "the winner's chain is the only one and it works")
-  const live = [...s.raw.OAUTH_KV.m.keys()].filter((k) => k.startsWith("token:"))
-  assert.ok(live.length >= 1)
+  assert.equal(audit("mcp_refresh_reuse_detected").length, 0)
+  assert.equal((await refresh(s, x.json.refresh_token)).status, 200)
 })
 
-test("eight simultaneous refreshes with the same token: exactly one success", async () => {
+test("eight simultaneous refreshes with the same token: one refresh token exists", async () => {
   const s = await setup()
   const c = await connect(s)
   s.hooks.refresh = barrier(8)
   const rs = await Promise.all(Array.from({ length: 8 }, () => refresh(s, c.rt)))
-  assert.equal(rs.filter((r) => r.status === 200).length, 1)
-  assert.equal(rs.filter((r) => r.status === 400).length, 7)
+  assert.deepEqual(rs.map((r) => r.status), Array(8).fill(200))
+  assert.equal(new Set(rs.map((r) => r.json.refresh_token)).size, 1)
 })
 
-test("simultaneous refresh with the current token and a retry with the previous token (grace): one success only", async () => {
+test("simultaneous refresh with the current token and a retry with the previous token: one new rotation only", async () => {
   const s = await setup()
   const c = await connect(s)
   const a = await refresh(s, c.rt)
-  s.hooks.refresh = barrier(2)
-  const rs = await Promise.all([refresh(s, a.json.refresh_token), refresh(s, c.rt)])
-  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 400])
-  const win = rs.find((r) => r.status === 200)
-  assert.equal((await refresh(s, win.json.refresh_token)).status, 200)
+  const [next, retry] = await Promise.all([refresh(s, a.json.refresh_token), refresh(s, c.rt)])
+  assert.equal(next.status, 200)
+  assert.deepEqual(retry.json, a.json, "the retry is given the rotation it asked for, nothing new")
+  assert.equal((await refresh(s, next.json.refresh_token)).status, 200)
 })
 
 test("race: a revocation while a refresh is in flight wins; the refresh cannot bring the grant or a token back", async () => {
@@ -377,6 +402,18 @@ test("scope only narrows on refresh: a request for more than the grant holds nev
 })
 
 /* -------------------------------------------------------------------- storage, legacy, failure */
+
+test("a previous token from before the object kept grants rotates once instead of revoking at once", async () => {
+  const s = await setup()
+  const c = await connect(s)
+  const a = await refresh(s, c.rt)
+  s.raw.AUTHZ_CLAIM.objects.clear() // the rotation happened before this state existed
+  const retry = await refresh(s, c.rt)
+  assert.equal(retry.status, 200)
+  assert.equal(audit("mcp_refresh_reuse_detected").length, 0)
+  assert.equal((await refresh(s, retry.json.refresh_token)).status, 200)
+  assert.notEqual(retry.json.refresh_token, a.json.refresh_token)
+})
 
 test("a grant the connection's object has never seen (issued before it kept grants) is imported at its first refresh and is covered as well", async () => {
   const s = await setup()

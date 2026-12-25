@@ -19,17 +19,20 @@ store the gateway has. Workers KV cannot compare and set, so the gateway does no
    presented token's SHA-256 id with the grant record and the rotation record `rt:<grant key>`
    (epoch, last rotation time, consumed ids, tickets):
    - current token: allowed, with a ticket for one rotation at the current epoch
-   - previous token, once, within 60 s of the rotation that replaced it, by the grant's own client: allowed (grace)
-   - a consumed token, or the previous token past 60 s or used before: REUSE
+   - previous token within 60 s of the rotation that replaced it, by the grant's own client: answered with that
+     rotation's own response (replay), so no new token is made
+   - a consumed token, or the previous token past 60 s: REUSE
    - client mismatch on the grace path: `invalid_grant`, nothing revoked
    - anything never issued: left to the library (`invalid_grant`), nothing revoked
    - object unreachable: 503 `temporarily_unavailable` (never allowed on a guess)
 2. **Compare and set** at the library's write of the grant (same object, same step as the bookkeeping). A rotation
    (change of `refreshTokenId`) is accepted only with a ticket of the current epoch for the token it consumes; it
-   spends the tickets, bumps the epoch, and moves the superseded ids to `consumed` (a grace rotation consumes both
-   the previous and the current token). A refused write never reaches KV and the client gets `invalid_grant`
-   (`RotationConflict`, mapped in `index.ts` by `withRotationConflict`). The loser of a race is NOT revoked: a
-   duplicate request is not proof of theft.
+   spends the tickets, bumps the epoch, and moves the superseded ids to `consumed`. A refused write never reaches
+   KV (`RotationConflict`); the loser of a race waits (up to 5 s) for the winner's response and is given it, or gets
+   a retryable 503 (`withRotation`). The winning response is kept until the next rotation, encrypted with a key
+   derived from the presented refresh token, client credentials, scope and resource, so storage alone cannot read it
+   and a request that differs gets no tokens (`invalid_request`, nothing revoked). If it was never stored, a retry
+   after 10 s and inside the window rotates once more.
 3. **Revocation cannot be undone.** Writes to a deleted grant, or to a token of a deleted grant, are refused, and
    deleting a grant also ends all its stored access tokens in the same step. A refresh that was in flight during a
    revocation (RFC 7009, Sedra disconnect, reuse detection) ends with `invalid_grant` and leaves nothing live.
@@ -45,8 +48,8 @@ as reuse.
 | Threat | Result |
 |---|---|
 | Stolen refresh token replayed after the client rotated | REUSE: family ended, owner sees the connection disconnected, attacker holds nothing |
-| Thief rotates first, client then presents its (now superseded) token | within 60 s it takes the one grace retry (thief's chain consumed, the thief's next refresh is REUSE); after 60 s REUSE at once |
-| Two simultaneous refreshes | one success, one `invalid_grant`, one chain |
+| Thief rotates first, client then presents its (now previous) token | within 60 s both hold the same chain, and the second to rotate it outside the window is REUSE; after 60 s REUSE at once |
+| Two simultaneous refreshes | both get the same response, one chain |
 | Refresh racing a revocation or reuse detection | revocation wins, no token survives |
 | Made-up token under a real grant | `invalid_grant`, nothing revoked (no denial of service lever) |
 | Attacker with a stolen token deliberately triggers REUSE | the user must reconnect. Inherent to RFC 9700 4.14.2; requires holding a real token |
@@ -55,17 +58,16 @@ Scope only narrows on refresh (library `downscope`; tested). Access tokens of a 
 the object is read first (consistent-kv.ts) and tool calls are checked by Core with the Sedra credential on every call.
 
 ## Client compatibility (ChatGPT, Claude)
-Both rotate on use and may retry a refresh after a timeout. A retry of the SAME token after a lost response within 60 s
-succeeds once and the client continues with the retried chain (tested). A second retry, or a retry after 60 s, ends
-the grant: the person reconnects. A client that sends two refreshes in parallel gets one `invalid_grant` for the
-loser; the winner's chain is intact. Behaviour of the real clients is UNVERIFIED here (no network); the 60 s window
-follows the proposal.
+Both rotate on use and may retry a refresh after a timeout. The same request repeated within 60 s, after or during
+the first, gets the same tokens, so it does not matter which response the client keeps (tested). The same token after
+60 s ends the grant: the person reconnects. Behaviour of the real clients is UNVERIFIED here (no network); the 60 s
+window follows the proposal.
 
 ## Residual risk
-- Inside the 60 s window a thief replaying a just-rotated token gets one chain; detection happens at the owner's next
-  refresh (REUSE), not at the thief's use.
+- Inside the 60 s window a thief replaying a just-rotated token, with the same client credentials and parameters, gets
+  the tokens the client got; detection happens when one of them presents a token the other has already rotated.
 - Grants issued before the object kept grants are imported from KV at their first refresh (KV may serve a copy up to
-  60 s old for them); a legacy previous token has no rotation time, so it counts as past the window.
+  60 s old for them); a legacy previous token has no rotation time, so it may rotate once, as it could before.
 - Access tokens already issued live until expiry (1 h) unless the family is ended; they only reach tools through
   the Sedra credential, which Core refuses once the connection is released.
 
@@ -74,9 +76,9 @@ A gate-time read followed by the library is check-then-act across a Sedra call; 
 therefore only issues tickets, and the object's compare-and-set at the write decides.
 
 ## Cost and bindings
-One extra Durable Object request per refresh (`refresh_check`) plus one small `rt:` write; about one refresh an hour per
-connection. No new binding, variable, dependency or Cloudflare change. The grace window (60 s) and ticket lifetime
-(120 s) are constants in `claim.ts`.
+Two extra Durable Object requests per refresh (`refresh_check`, `replay_put`) plus small `rt:` writes; about one refresh an hour per
+connection. No new binding, variable, dependency or Cloudflare change. The grace window (60 s) ticket lifetime
+(120 s) and pending wait (10 s) are constants in `claim.ts`.
 
 ## Tests
 `apps/mcp-gateway/test/refresh-rotation.test.mjs` (real library, real object class, real parallelism).
