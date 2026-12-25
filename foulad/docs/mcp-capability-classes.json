@@ -5133,7 +5133,8 @@
    "min_role": "manager",
    "assistant": {
     "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: Discarding the draft throws away unpublished work and cannot be undone"
    },
    "read_only": {
     "class": "prohibited",
@@ -5251,7 +5252,8 @@
    "min_role": "manager",
    "assistant": {
     "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: Cancelling removes a scheduled publish a person approved"
    },
    "read_only": {
     "class": "prohibited",
