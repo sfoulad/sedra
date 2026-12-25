@@ -36,8 +36,8 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | Class | Assistant | Read only |
 | --- | --- | --- |
 | Read-only | 145 | 109 |
-| Direct execution permitted | 86 | 0 |
-| Human approval required | 57 | 0 |
+| Direct execution permitted | 82 | 0 |
+| Human approval required | 61 | 0 |
 | Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
 | Intentionally prohibited | 51 | 235 |
@@ -52,14 +52,14 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | bookings | no | 10 | 17 | 1 | 0 | 0 | 2 |
 | business | yes | 6 | 1 | 0 | 0 | 0 | 0 |
 | calendar | yes | 2 | 3 | 0 | 0 | 0 | 0 |
-| campaigns | no | 6 | 6 | 1 | 0 | 0 | 1 |
+| campaigns | no | 6 | 4 | 3 | 0 | 0 | 1 |
 | catalog | yes | 4 | 6 | 3 | 0 | 0 | 0 |
 | checkout | yes | 1 | 0 | 1 | 0 | 0 | 0 |
 | customers | no | 4 | 2 | 2 | 0 | 0 | 1 |
 | delivery | yes | 1 | 3 | 0 | 0 | 0 | 0 |
 | devices | yes | 2 | 1 | 0 | 0 | 0 | 0 |
 | domains | no | 1 | 1 | 0 | 0 | 0 | 1 |
-| finance | no | 22 | 4 | 24 | 3 | 0 | 1 |
+| finance | no | 22 | 2 | 26 | 3 | 0 | 1 |
 | inventory | yes | 3 | 2 | 0 | 0 | 0 | 0 |
 | locations | yes | 0 | 1 | 0 | 0 | 0 | 0 |
 | marketplace | no | 3 | 1 | 0 | 0 | 0 | 2 |
@@ -146,7 +146,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `calendar.preferences.get` | Read-only | Read-only | - |
 | `calendar.preferences.set` | Direct execution permitted | Intentionally prohibited | part needs approval: The maximum discount limits every future offer proposal; a person sets it |
 | `calendar.upcoming` | Read-only | Read-only | - |
-| `campaigns.cancel` | Direct execution permitted | Intentionally prohibited | part needs approval: Cancelling or retrying a campaign is a person's decision |
+| `campaigns.cancel` | Human approval required | Intentionally prohibited | - |
 | `campaigns.create` | Direct execution permitted | Intentionally prohibited | - |
 | `campaigns.get` | Read-only | Read-only | - |
 | `campaigns.history` | Read-only | Read-only | - |
@@ -157,7 +157,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `campaigns.opportunities.list` | Read-only | Read-only | - |
 | `campaigns.packs.list` | Read-only | Read-only | - |
 | `campaigns.preview_link` | Direct execution permitted | Intentionally prohibited | - |
-| `campaigns.retry` | Direct execution permitted | Intentionally prohibited | part needs approval: Cancelling or retrying a campaign is a person's decision |
+| `campaigns.retry` | Human approval required | Intentionally prohibited | - |
 | `campaigns.schedule` | Human approval required | Intentionally prohibited | - |
 | `campaigns.update` | Direct execution permitted | Intentionally prohibited | - |
 | `catalog.categories.create` | Direct execution permitted | Intentionally prohibited | - |
@@ -236,13 +236,13 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `finance.purchases.status` | Read-only | Intentionally prohibited | - |
 | `finance.purchases.suppliers` | Read-only | Intentionally prohibited | - |
 | `finance.purchases.suppliers.upsert` | Human approval required | Intentionally prohibited | - |
-| `finance.quotations.convert` | Direct execution permitted | Intentionally prohibited | part needs approval: converting a quotation commits the business to the customer |
+| `finance.quotations.convert` | Human approval required | Intentionally prohibited | - |
 | `finance.quotations.get` | Read-only | Intentionally prohibited | - |
 | `finance.quotations.list` | Read-only | Intentionally prohibited | - |
 | `finance.quotations.lost` | Direct execution permitted | Intentionally prohibited | - |
 | `finance.quotations.pdf` | Read-only | Intentionally prohibited | - |
 | `finance.quotations.save` | Direct execution permitted | Intentionally prohibited | - |
-| `finance.quotations.send` | Direct execution permitted | Intentionally prohibited | part needs approval: sending a quotation releases its prices to a customer |
+| `finance.quotations.send` | Human approval required | Intentionally prohibited | - |
 | `finance.reconciliation` | Read-only | Intentionally prohibited | - |
 | `finance.sales_report` | Read-only | Read-only | - |
 | `finance.transactions` | Read-only | Read-only | - |

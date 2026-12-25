@@ -1,8 +1,23 @@
 import { z } from "zod"
 import { featureEnabled } from "./feature-flags"
 import type { Actor, Role, Scope } from "./authz"
+import { APPROVAL_POLICIES } from "./approval-policy"
 
 export type ActionClass = "read" | "write" | "sensitive"
+
+/**
+ * What a non-person identity (AI assistant, integration, device, workflow or native-AI actor) may do with a capability.
+ * People keep the behaviour of the legacy flags (`action: "sensitive"`, `humanApproval`): a policy never narrows a person.
+ *  - direct         executes now (audited, idempotent); an input-dependent part may still need approval (`apiClientApproval`)
+ *  - approval       only creates an approval request; a person decides in the Sedra app
+ *  - human_only     never offered to a machine: people do it in the app (refused to every non-person)
+ *  - prohibited_ai  no AI identity of any kind may run or propose it, whatever scope or flag a connection holds
+ * Class "confirm" (a second call with a server-bound token) is NOT part of this type: it waits for an owner decision.
+ */
+export type ApprovalClass = "direct" | "approval" | "human_only" | "prohibited_ai"
+/** Why a capability sits where it does; CI floors (approval-policy-floor.unit.spec.ts) read these tags. */
+export type RiskTag = "money" | "ledger" | "billing" | "destructive" | "publish" | "external_comm" | "pii_change" | "consent" | "privilege" | "declaration"
+export type ApprovalPolicy = { class: ApprovalClass; tags: readonly RiskTag[]; reason: string }
 
 export type CapabilityContext = {
   container: any
@@ -63,6 +78,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
    * requesting client. People call it directly. `when` runs after input validation and must not change anything.
    */
   apiClientApproval?: { reason: string; when: (ctx: CapabilityContext, input: z.infer<I>) => boolean | Promise<boolean> }
+  /**
+   * Declared approval class for non-person identities (approval-policy.ts holds the reviewed table; every capability that is
+   * not a read gets exactly one entry, attached by defineCapability). Resolved in one place, resolveApprovalDecision, which
+   * can only add a restriction to the legacy flags above, never remove one. Additive 2026-12-25.
+   */
+  approvalPolicy?: ApprovalPolicy
   /** Why this capability is not offered to AI assistants / MCP (documented exemption; see mcp-coverage). */
   mcpExempt?: string
   /**
@@ -104,6 +125,12 @@ const registry = new Map<string, Capability<any>>()
 
 export function defineCapability<I extends z.ZodTypeAny>(cap: Capability<I>) {
   if (registry.has(cap.name)) throw new Error(`Duplicate capability ${cap.name}`)
+  // The reviewed table is the one source of declared classes; an inline policy next to a table entry would be a second source.
+  const declared = APPROVAL_POLICIES[cap.name]
+  if (declared) {
+    if (cap.approvalPolicy) throw new Error(`Capability ${cap.name} declares approvalPolicy inline and in approval-policy.ts`)
+    cap.approvalPolicy = declared
+  }
   registry.set(cap.name, cap)
   return cap
 }
@@ -143,6 +170,8 @@ export function describeCapability(cap: Capability<any>) {
     human_only: !!cap.humanOnly,
     platform_only: !!cap.platformOnly,
     requires_approval: cap.action === "sensitive" || !!cap.humanApproval,
+    // Additive: the declared approval class for non-person identities (see ApprovalClass); absent for reads.
+    ...(cap.approvalPolicy ? { approval_class: cap.approvalPolicy.class } : {}),
     ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
     // Additive: part-gated capabilities. The call by an assistant or integration may become an approval request (always,
     // or only for some inputs); requires_approval stays false for these, so clients that ignore this field are unchanged.

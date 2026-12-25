@@ -8,6 +8,7 @@ import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
 import { Actor, hasRole, vendorScopeIn } from "./authz"
 import { holdsScope, scopeError, scopeVerdict } from "./scope-policy"
+import { approvalClassDenial, isMachineProposal, resolveApprovalDecision } from "./approval-policy"
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
@@ -164,7 +165,7 @@ export async function invoke(
       if (actAsBlocksDownload(actor, t.id, cap, req.input)) {
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot download financial documents or party-level reports", { reason: "act_as_financial_download" }), "denied")
       }
-      const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
+      const proposal = isMachineProposal(cap, actor, !!opts.approvedExecution)
       // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
       if (cap.machineAccess && cap.machineMinRole && actor.type !== "user" && !hasRole(actor, t.id, cap.machineMinRole)) {
         return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.machineMinRole}`), "denied")
@@ -230,13 +231,19 @@ export async function invoke(
     let gate: Awaited<ReturnType<typeof policyGate>> = null
     const untrustedFor = () => ({ ...(cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}), ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) })
 
-    // Whether this call would only create an approval request instead of executing. The write-class check below needs it, so a
-    // connection that holds only the propose scope can never execute (also not as a dry run).
-    const wouldPropose = async () => cap.action === "sensitive" || (!!cap.humanApproval && actor.type !== "user") || (!opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input)))
-    if (cap.action !== "read" && !opts.approvedExecution && !holdsScope(actor, cap.scope) && !(await wouldPropose())) {
+    // The one decision point (approval-policy.ts): execute, only create an approval request, or refuse. Memoised so the part gate
+    // (apiClientApproval.when) is evaluated at most once and only where it is needed: by the scope check below (for a connection
+    // without the write scope) and after the idempotency replay and the business-policy gate.
+    let decided: ReturnType<typeof resolveApprovalDecision> | null = null
+    const decide = () => (decided ??= resolveApprovalDecision({ cap, actor, ctx, input, approved: !!opts.approvedExecution }))
+    // A connection that holds only the propose scope can never execute (also not as a dry run).
+    if (cap.action !== "read" && !opts.approvedExecution && !holdsScope(actor, cap.scope) && (await decide()).mode !== "propose") {
       const dv = scopeVerdict(actor, cap, "direct")
       if (!dv.ok) return await fail(scopeError(dv), "denied")
     }
+    // Class floor (human_only, prohibited_ai) for non-persons: after every existing check, so their reasons stay unchanged.
+    const denial = cap.action !== "read" ? approvalClassDenial(cap, actor, !!opts.approvedExecution) : null
+    if (denial) return await fail(new FouladError("forbidden", denial.message, { reason: denial.reason }), "denied")
 
     if (cap.action !== "read" && req.dry_run) {
       // A dry run has no idempotency record, so it is evaluated here (the preview tells the assistant early).
@@ -269,15 +276,14 @@ export async function invoke(
     if (g.refusal) return g.refusal
     gate = g.gate
 
-    const asProposal = !!cap.humanApproval && actor.type !== "user"
-    // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
-    const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
+    const decision = cap.action === "read" ? ({ mode: "execute" } as const) : await decide()
+    const asProposal = decision.mode === "propose" && decision.machineProposal
     // A revision (approvals.revise) answers a proposal a person sent back: it must again be a proposal that waits for a person. If
     // the revised input would not need approval (part-gated capability whose gate is now false), refuse instead of running it.
-    if (opts.mustPropose && !(cap.action === "sensitive" || asProposal || partGated)) {
+    if (opts.mustPropose && decision.mode !== "propose") {
       return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
     }
-    if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
+    if (decision.mode === "propose" && !opts.approvedExecution) {
       const preview = cap.preview ? await cap.preview(ctx, input) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,

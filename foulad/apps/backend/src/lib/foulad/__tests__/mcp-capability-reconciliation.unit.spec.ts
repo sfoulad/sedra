@@ -163,7 +163,8 @@ describe("owner classification: one class per capability", () => {
       // A capability is exposed exactly when it is usable and its runtime gate is on; a gated one is "disabled", not hidden.
       if (k === "disabled") expect(r.assistant.gate).toBeTruthy()
       else expect({ n: r.capability, live: live }).toEqual({ n: r.capability, live: exposed.has(r.capability) })
-      if (k === "approval") expect(c.action === "sensitive" || !!c.humanApproval).toBe(true)
+      // Approval = a declared gate: sensitive, humanApproval, or an always-gated part gate declared class approval (finding F11).
+      if (k === "approval") expect(c.action === "sensitive" || !!c.humanApproval || (!!c.apiClientApproval && c.approvalPolicy?.class === "approval")).toBe(true)
       if (k === "read_only") expect(c.action).toBe("read")
       if (k === "direct") expect(c.action).not.toBe("read")
       if (c.humanOnly || c.platformOnly) expect(k).toBe("prohibited")
