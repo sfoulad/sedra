@@ -109,6 +109,18 @@ details>summary{cursor:pointer}
 .chip.w{border-color:var(--ink);color:var(--ink)}
 .gbody{padding:0 .875rem .875rem}.gbody .opt:first-child{margin-top:0}
 .perm .ro{display:none}
+.lv{display:none}
+.consent:has(input[name=access][value=assistant]:checked) .lv-assistant,.consent:has(input[name=access][value=read_only]:checked) .lv-read_only{display:block}
+.areas{list-style:none;margin:.5rem 0;padding:0;border:1px solid var(--line);border-radius:.75rem;background:#fff}
+.areas li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .75rem;padding:.5rem .875rem;font-size:.875rem}
+.areas li+li{border-top:1px solid var(--line)}
+.areas .an{font-weight:600}
+.covers{list-style:none;margin:.375rem 0 0;padding:0;font-size:.75rem;color:var(--muted)}
+.covers li{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem;padding:.125rem 0}
+.covers .an{font-weight:600;color:var(--ink)}
+.n{display:inline-block;padding:.05rem .5rem;border:1px solid var(--line-strong);border-radius:999px;font-size:.75rem;color:var(--muted)}
+.n.w{border-color:var(--ink);color:var(--ink)}.n.a{border-style:dashed;border-color:var(--ink);color:var(--ink)}
+.cap{margin-top:.5rem}
 .ronote{display:none}
 .tech{margin-top:1rem}.tech>summary{font-size:.875rem;color:var(--muted);min-height:44px;display:flex;align-items:center}
 .techlist{list-style:none;margin:.25rem 0 0;padding:0;font-size:.8125rem;color:var(--muted)}.techlist li{display:flex;flex-wrap:wrap;gap:.25rem .75rem;justify-content:space-between;padding:.375rem 0;border-top:1px solid var(--line)}
@@ -213,16 +225,36 @@ export function providerButtons(locale: Locale, p: Providers): { head: string; b
 
 /* ------------------------------------------------------------ consent: access and permissions */
 
-type AccessLevel = { key: string; label?: { en?: string; ar?: string }; default?: boolean }
-type ScopeInfo = { scope: string; en?: string; ar?: string; group?: string }
+/** What a tool kind count means: view = reads, change = the assistant writes itself, approval = only creates a request a person approves. */
+export type Cover = { area: string; read: number; write: number; approval: number }
+type AccessLevel = { key: string; label?: { en?: string; ar?: string }; default?: boolean; role?: string; areas?: Cover[]; scopes?: ScopeInfo[] }
+type ScopeInfo = { scope: string; en?: string; ar?: string; group?: string; covers?: Cover[] }
 
 export function accessOptions(locale: Locale, access: AccessLevel[]) {
   const T = t(locale)
   const known: Record<string, [string, string]> = { read_only: [T.readOnly, T.readOnlyHelp], assistant: [T.assistant, T.assistantHelp] }
   return `<div class="access" role="radiogroup" aria-labelledby="h-access">${access.map((a) => {
     const [title, help] = own(known, a.key) ?? [(locale === "ar" ? a.label?.ar : a.label?.en) ?? a.label?.en ?? a.key, ""]
-    return `<label class="opt"><input type="radio" name="access" value="${esc(a.key)}" ${a.default ? "checked" : ""} required><span><strong>${esc(title)}</strong>${help ? `<small>${esc(help)}</small>` : ""}</span></label>`
-  }).join("")}</div>`
+    const role = a.role ? own(T.roles, a.role) : undefined
+    return `<label class="opt"><input type="radio" name="access" value="${esc(a.key)}" ${a.default ? "checked" : ""} required><span><strong>${esc(title)}</strong>${help ? `<small>${esc(help)}</small>` : ""}${role ? `<small>${esc(T.worksAs(role))}</small>` : ""}</span></label>`
+  }).join("")}</div><details class="more cap"><summary>${T.capSummary}</summary><p class="kv">${T.capBody}</p></details>`
+}
+
+/** One line per area: "Finance and accounting  View 22  Change 4  Needs your approval 27" (zero kinds are left out). */
+const coverChips = (T: ReturnType<typeof t>, c: Cover) =>
+  [c.read ? `<span class="n">${T.kView} <bdi>${c.read}</bdi></span>` : "", c.write ? `<span class="n w">${T.kChange} <bdi>${c.write}</bdi></span>` : "", c.approval ? `<span class="n a">${T.kApprove} <bdi>${c.approval}</bdi></span>` : ""].join("")
+const areaName = (T: ReturnType<typeof t>, area: string) => esc(own(T.areas, area) ?? area)
+
+/**
+ * "What the assistant can do": per access level (the selected one is shown, CSS :has), each area with how many things
+ * the assistant can view, change itself, and only propose for your approval. Core computes the counts from the same
+ * rules as the MCP tool list. Absent from an older Core: nothing is rendered.
+ */
+export function areaSummary(locale: Locale, access: AccessLevel[]) {
+  const T = t(locale)
+  const levels = access.filter((a) => a.areas?.length)
+  if (!levels.length) return ""
+  return `<h2>${T.coverH}</h2><p class="kv">${T.coverIntro}</p>${levels.map((a) => `<ul class="areas lv lv-${esc(a.key)}">${a.areas!.map((c) => `<li><span class="an">${areaName(T, c.area)}</span><span class="chips">${coverChips(T, c)}</span></li>`).join("")}</ul>`).join("")}`
 }
 
 /**
@@ -232,7 +264,7 @@ export function accessOptions(locale: Locale, access: AccessLevel[]) {
  * restores it; the server ignores write permissions under read only either way. Scope identifiers are listed in a
  * collapsed "Technical details".
  */
-export function permissionGroups(locale: Locale, scopes: ScopeInfo[], readScopes: Set<string>) {
+export function permissionGroups(locale: Locale, scopes: ScopeInfo[], readScopes: Set<string>, levels: AccessLevel[] = []) {
   const T = t(locale)
   const groups = new Map<Group, ScopeInfo[]>()
   for (const x of scopes) {
@@ -240,11 +272,16 @@ export function permissionGroups(locale: Locale, scopes: ScopeInfo[], readScopes
     groups.set(g, [...(groups.get(g) ?? []), x])
   }
   const desc = (x: ScopeInfo) => esc((locale === "ar" ? x.ar : x.en) || x.en || x.scope)
+  // What this one permission opens up, per access level (Read only and Assistant differ: the role differs).
+  const covers = (x: ScopeInfo) => {
+    const per = levels.map((l) => [l.key, l.scopes?.find((s) => s.scope === x.scope)?.covers ?? []] as const).filter(([, c]) => c.length)
+    return per.length ? per.map(([k, c]) => `<ul class="covers lv lv-${esc(k)}">${c.map((r) => `<li><span class="an">${areaName(T, r.area)}</span>${coverChips(T, r)}</li>`).join("")}</ul>`).join("") : ""
+  }
   let i = 0
   const row = (x: ScopeInfo) => {
     const id = `sc-${i++}`
-    if (readScopes.has(x.scope)) return `<label class="opt perm r" for="${id}"><input id="${id}" type="checkbox" name="scope" value="${esc(x.scope)}" checked><span>${desc(x)}</span></label>`
-    return `<div class="perm w"><label class="opt live" for="${id}"><input id="${id}" type="checkbox" name="scope" value="${esc(x.scope)}" checked><span>${desc(x)}<small>${T.needsAssistant}</small></span></label><label class="opt ro"><input type="checkbox" disabled data-scope="${esc(x.scope)}"><span>${desc(x)}<small>${T.offReadOnly}</small></span></label></div>`
+    if (readScopes.has(x.scope)) return `<label class="opt perm r" for="${id}"><input id="${id}" type="checkbox" name="scope" value="${esc(x.scope)}" checked><span>${desc(x)}${covers(x)}</span></label>`
+    return `<div class="perm w"><label class="opt live" for="${id}"><input id="${id}" type="checkbox" name="scope" value="${esc(x.scope)}" checked><span>${desc(x)}<small>${T.needsAssistant}</small>${covers(x)}</span></label><label class="opt ro"><input type="checkbox" disabled data-scope="${esc(x.scope)}"><span>${desc(x)}<small>${T.offReadOnly}</small></span></label></div>`
   }
   const html = GROUP_ORDER.filter((g) => groups.has(g)).map((g) => {
     const items = groups.get(g)!
