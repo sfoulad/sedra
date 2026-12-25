@@ -181,7 +181,35 @@ medusaIntegrationTestRunner({
         const stored = await rows(t.a, o.id, ["refu_ctl_1"])
         const cancel = stored.find((r) => r.type === "order.cancelled")
         expect(cancel.payload.credit_amount).toBe("4.400")
+        expect(stored.concat(await rows(t.a, o.id, [o.id])).filter((r) => r.last_error_reason === "cancel_remainder_uncredited")).toHaveLength(0)
         expect(credited(stored, await posted(t.a, o.id))).toBe(11000)
+      })
+
+      it("an order amended DOWN after invoicing: the partial cancellation is held as before and the uncredited rest of the invoice is visible, never counted as a credit", async () => {
+        const o = await setup(t.b, "down", 2)
+        expect(await posted(t.b, o.id)).toBe(22000)
+        await refundRow("refu_down_1", "pay_down_1", 6.6)
+        expect((await emitPaymentRefunded(c(), "pay_down_1", null, ON)).map((x: any) => x.status)).toEqual(["created"])
+        await prepareEdit(o, 1)
+        expect((await confirmEdit(o)).status).toBe(200)
+        expect(await orderState(o.id)).toMatchObject({ qty: 1 })
+        expect((await emitOrderCancelled(c(), o.id, null, ON)).status).toBe("created")
+        await emitOrderCancelled(c(), o.id, null, ON)      // a replay records nothing twice
+        const stored = await rows(t.b, o.id, ["refu_down_1", o.id])
+        const partial = stored.find((r) => r.event_id === `ord_${o.id}:cancelled`)
+        expect(partial).toMatchObject({ status: "held", last_error_reason: "erp_amount_cancel_unconfirmed", payload: { credit_amount: "4.400" } })
+        const marker = (await pg().raw(`select event_id, status, last_error_reason, payload, meta from foulad_erp_outbox where tenant_id = ? and last_error_reason = 'cancel_remainder_uncredited' and source_id = ? and deleted_at is null`, [t.b.tenant.id, o.id])).rows
+        expect(marker).toHaveLength(1)
+        expect(marker[0]).toMatchObject({ event_id: `ord_${o.id}:cancel_uncredited`, status: "held", meta: { core: { currency: "BHD", invoice_total: "22.000", credited: "6.600", cancel_credit: "4.400", total: "11.000" } } })
+        expect(marker[0].payload.credit_amount).toBeUndefined()
+        expect(marker[0].payload.order_id).toBeUndefined()
+        expect(credited(stored, 22000)).toBe(11000)      // the refund and the partial only
+        const audits = (await pg().raw(`select result_summary from foulad_audit_log where tenant_id = ? and idempotency_key = ?`, [t.b.tenant.id, `ord_${o.id}:cancel_uncredited:held`])).rows
+        expect(audits).toHaveLength(1)
+        expect(audits[0].result_summary).toMatchObject({ total: "11.000" })
+        expect((await erpSyncStatus(c(), t.b.tenant.id, ON)).outbox.held_cancel_uncredited).toBe(1)
+        const report = buildRecoveryReport({ rows: await loadSlimRows(c(), t.b.tenant.id), tenants: [t.b.tenant], scope: { kind: "tenant", tenant_id: t.b.tenant.id } })
+        expect(report.by_cause.held_cancel_uncredited).toMatchObject({ count: 1, release_path: false, amounts: { BHD: "11.000" } })
       })
 
       it(`amendment then credits, ${RUNS} fresh orders: an order amended UP after invoicing never lets cancellations or returns credit beyond the recorded invoice`, async () => {
