@@ -1,0 +1,3 @@
+mcp: MCP Apps widget hosting (inert until a bundle is embedded)
+
+- Gateway only, additive, no flag change. Adds `ui://` resource serving (`resources/list`, `resources/read`, mime `text/html;profile=mcp-app`, strict empty CSP), tool `_meta` for three read-only tools (`approvals_list`, `reports_sales_summary`, `reports_inventory`), negotiated by the client's `io.modelcontextprotocol/ui` declaration (`WIDGETS` var: negotiated by default), a build-time embed script, and `/.well-known/openai-apps-challenge`. The widget slot is empty, so nothing changes for any client until the plugin's bundle is embedded. See `docs/mcp-apps-hosting.md`.

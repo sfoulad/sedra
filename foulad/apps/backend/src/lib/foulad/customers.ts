@@ -4,7 +4,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
-import { audit, auditInTransaction } from "./admin-audit"
+import { audit, auditInTransaction, auditStrict } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
@@ -183,7 +183,7 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   }
 }
 
-async function assertRelated(c: C, tenantId: string, customerId: string) {
+export async function assertRelated(c: C, tenantId: string, customerId: string) {
   if (!(await TenantScope.hasCustomer(c, tenantId, customerId))) throw new FouladError("not_found", "Customer not found")
 }
 
@@ -210,7 +210,7 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
     classification: classificationView(rel, actor, tenantId),
     business_suggestion: full && (rel?.customer_kind ?? "retail") === "retail" ? shopperSuggestion(cu) : null,
     relationship: {
-      status: rel?.status ?? "active", notes: rel?.notes ?? null, marketing_consent: rel?.marketing_consent ?? false,
+      status: rel?.status ?? "active", block_enforced: true, notes: rel?.notes ?? null, marketing_consent: rel?.marketing_consent ?? false,
       consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,
       communication_preferences: rel?.communication_preferences ?? {}, loyalty: rel?.loyalty ?? null,
       first_activity_at: act?.first_activity_at ?? null, last_activity_at: act?.last_activity_at ?? null,
@@ -220,24 +220,47 @@ export async function businessCustomer(c: C, actor: Actor, tenantId: string, cus
 }
 
 /** Reason codes for withdrawing consent or blocking a customer (audited; never shown to the customer). */
-export const CUSTOMER_CHANGE_REASONS = ["customer_request", "abuse", "fraud_risk", "chargeback_risk", "staff_error", "other"] as const
+export { CUSTOMER_CHANGE_REASONS }
+import { CUSTOMER_CHANGE_REASONS } from "./customer-change-reasons"
 
-export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; consent_source?: string; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked"; reason?: string }) {
-  // Marketing consent is given by the customer (account preferences). Staff can only record a withdrawal, with a reason.
+export { assertRecordWritable }
+import { assertRecordWritable } from "./customer-record-guard"
+
+export async function updateRelationship(c: C, actor: Actor, tenantId: string, customerId: string, p: { notes?: string | null; marketing_consent?: boolean; communication_preferences?: Record<string, boolean>; status?: "active" | "blocked"; reason?: string }) {
+  // Marketing consent is given by the customer (account preferences). Staff can only record a withdrawal, with a reason, and can only switch channels off.
   if (p.marketing_consent === true) throw new FouladError("forbidden", "Marketing consent can only be given by the customer. Staff can record a withdrawal.", { reason: "consent_customer_only" })
+  if (Object.values(p.communication_preferences ?? {}).some((v) => v !== false)) throw new FouladError("forbidden", "Only the customer can turn a channel on. Staff can turn a channel off.", { reason: "channel_customer_only" })
   if ((p.marketing_consent === false || p.status === "blocked") && !p.reason) throw new FouladError("invalid_input", "A reason is required to withdraw consent or block a customer", { reason: "reason_required", allowed: CUSTOMER_CHANGE_REASONS })
+  if (p.reason !== undefined && !(CUSTOMER_CHANGE_REASONS as readonly string[]).includes(p.reason)) throw new FouladError("invalid_input", "Unknown reason code", { reason: "reason_required", allowed: CUSTOMER_CHANGE_REASONS })
   await assertRelated(c, tenantId, customerId)
   const svc = c.resolve(TENANT_MODULE)
   const [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  // Before the create branch and for every field: an erased record stays erased, with or without a relationship row.
+  await assertRecordWritable(c, tenantId, customerId, rel ?? null)
+  // Withdrawing consent that is already withdrawn, or blocking an already blocked customer, changes nothing and is not audited again.
+  const consentChange = p.marketing_consent === false && !(rel && rel.marketing_consent === false)
+  const statusChange = !!p.status && p.status !== (rel?.status ?? "active")
+  const channels = Object.fromEntries(Object.entries(p.communication_preferences ?? {}).filter(([k, v]) => (rel?.communication_preferences ?? {})[k] !== v))
+  const changed: string[] = [...(p.notes !== undefined ? ["notes"] : []), ...(statusChange ? ["status"] : []), ...(consentChange ? ["marketing_consent"] : []), ...(Object.keys(channels).length ? ["communication_preferences"] : [])]
+  if (!changed.length) return businessCustomer(c, actor, tenantId, customerId)
   const patch: any = {
     ...(p.notes !== undefined ? { notes: p.notes } : {}),
-    ...(p.status ? { status: p.status } : {}),
-    ...(p.communication_preferences ? { communication_preferences: { ...(rel?.communication_preferences ?? {}), ...p.communication_preferences } } : {}),
-    ...(p.marketing_consent !== undefined ? { marketing_consent: p.marketing_consent, consent_updated_at: new Date(), consent_source: p.consent_source ?? `staff:${actor.id}` } : {}),
+    ...(statusChange ? { status: p.status } : {}),
+    ...(Object.keys(channels).length ? { communication_preferences: { ...(rel?.communication_preferences ?? {}), ...channels } } : {}),
+    // The source is set by the server from the actor; a client-supplied source is not accepted.
+    ...(consentChange ? { marketing_consent: false, consent_updated_at: new Date(), consent_source: `staff:${actor.id}` } : {}),
     updated_by: `${actor.type}:${actor.id}`,
   }
   const row = rel ? await svc.updateCustomerRelationships({ id: rel.id, ...patch }) : await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId, ...patch })
-  await audit(c, actor, tenantId, "customers.relationship.update", "write", { customer_id: customerId, fields: Object.keys(p), reason: p.reason ?? null }, { relationship_id: row.id })
+  try {
+    // Strict: a change that cannot be audited does not stand.
+    await auditStrict(c, actor, tenantId, "customers.relationship.update", "write",
+      { customer_id: customerId, fields: changed, reason: p.reason ?? null, ...(statusChange ? { status: p.status } : {}), ...(consentChange ? { consent_withdrawn: true } : {}) }, { relationship_id: row.id })
+  } catch (e) {
+    if (rel) await svc.updateCustomerRelationships({ id: rel.id, notes: rel.notes ?? null, status: rel.status, communication_preferences: rel.communication_preferences ?? {}, marketing_consent: rel.marketing_consent, consent_updated_at: rel.consent_updated_at ?? null, consent_source: rel.consent_source ?? null, updated_by: rel.updated_by ?? null })
+    else await svc.deleteCustomerRelationships(row.id)
+    throw new FouladError("unavailable", "The change could not be recorded in the audit log, so it was not applied. Try again.", { reason: "audit_unavailable", retryable: true })
+  }
   return businessCustomer(c, actor, tenantId, customerId)
 }
 
@@ -450,4 +473,54 @@ export async function reconcileCustomers(c: C, actor: Actor, dryRun = true) {
   }
   await audit(c, actor, null, "admin.customers.reconcile", dryRun ? "read" : "write", { dry_run: dryRun }, report)
   return report
+}
+
+/**
+ * The history of changes a business made to one customer's record (relationship, classification, contact), from the audit log, newest
+ * first, with the current consent and block state. Field names and reason codes only: never note text or contact values.
+ * Merchant-private and tenant-scoped in the query; a customer unrelated to the business is 404. People appear by id, assistants as "assistant".
+ */
+const HISTORY_CAPS: Record<string, { type: "relationship" | "classification" | "contact"; label: { en: string; ar: string } }> = {
+  "customers.relationship.update": { type: "relationship", label: { en: "Notes, consent or block status changed", ar: "تغيير الملاحظات أو الموافقة أو حالة الحظر" } },
+  "customers.kind.set": { type: "classification", label: { en: "Customer type or company details changed", ar: "تغيير نوع العميل أو بيانات الشركة" } },
+  "customers.consent.update": { type: "relationship", label: { en: "Customer changed their own marketing consent", ar: "غيّر العميل موافقته على التسويق بنفسه" } },
+  "customers.contact.update": { type: "contact", label: { en: "Contact details corrected", ar: "تصحيح بيانات التواصل" } },
+}
+export async function customerHistory(c: C, actor: Actor, tenantId: string, customerId: string, o: { limit: number; before?: string }) {
+  await assertRelated(c, tenantId, customerId)
+  // Cursor: "<time>|<id>" (time and id break ties); a plain time is accepted too.
+  const [bt, bid] = o.before ? o.before.split("|") : [undefined, undefined]
+  const before = bt ? new Date(bt) : null
+  if (bt && Number.isNaN(before!.getTime())) throw new FouladError("invalid_input", "before must be a date-time", { reason: "invalid_cursor" })
+  // Handler rows only: the pipeline writes its own row for the same call (raw input, free text); handler rows carry field names (fields / profile_fields).
+  const { rows } = await pg(c).raw(
+    `select id, created_at, to_char(created_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cur, capability, actor_type, actor_id, input_redacted from foulad_audit_log
+      where tenant_id = ? and capability = any(?) and status = 'success' and input_redacted->>'customer_id' = ? and deleted_at is null
+        and (input_redacted->'fields' is not null or input_redacted->'profile_fields' is not null)
+        ${bt ? (bid ? "and (created_at, id) < (?::timestamptz, ?)" : "and created_at < ?::timestamptz") : ""}
+      order by created_at desc, id desc limit ?`,
+    [tenantId, Object.keys(HISTORY_CAPS), customerId, ...(bt ? (bid ? [bt, bid] : [before!.toISOString()]) : []), o.limit + 1])
+  const page = rows.slice(0, o.limit)
+  const [rel] = await c.resolve(TENANT_MODULE).listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
+  const [act] = await activityByBusiness(c, customerId, tenantId)
+  return {
+    customer_id: customerId,
+    current: {
+      status: rel?.status ?? "active", block_enforced: true, marketing_consent: rel?.marketing_consent ?? false, consent_updated_at: rel?.consent_updated_at ?? null, consent_source: rel?.consent_source ?? null,
+      first_activity_at: act?.first_activity_at ?? null, last_activity_at: act?.last_activity_at ?? null,
+    },
+    events: page.map((r: any) => {
+      const i = r.input_redacted ?? {}
+      const blocked = i.status === "blocked" ? "blocked" : i.status === "active" ? "unblocked" : null
+      // Only reason codes from the list are returned: kind.set carries a free-text reason that must never reach the history.
+      const reason = typeof i.reason === "string" && (CUSTOMER_CHANGE_REASONS as readonly string[]).includes(i.reason) ? i.reason : null
+      return {
+        id: r.id, at: r.created_at, type: HISTORY_CAPS[r.capability].type, label: HISTORY_CAPS[r.capability].label,
+        fields: Array.isArray(i.fields) ? i.fields : Array.isArray(i.profile_fields) ? i.profile_fields : [],
+        ...(reason ? { reason } : {}), ...(blocked ? { status_change: blocked } : {}), ...(i.consent_withdrawn ? { consent_withdrawn: true } : {}), ...(i.consent_granted ? { consent_granted: true } : {}),
+        by: r.actor_type === "user" ? { type: "person", id: r.actor_id } : r.actor_type === "customer" ? { type: "customer" } : { type: "assistant" },
+      }
+    }),
+    next_cursor: rows.length > o.limit ? `${page[page.length - 1].cur}|${page[page.length - 1].id}` : null,
+  }
 }

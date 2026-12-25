@@ -6,6 +6,9 @@
  */
 const registered: any[] = []
 jest.mock("@medusajs/medusa/core-flows", () => ({ completeCartWorkflow: { hooks: { validate: (fn: any) => registered.push(fn) } } }))
+// The customer block has its own integration tests (customer-block-enforcement.spec.ts); here the hook only has to call it and map the refusal.
+const blockCheck = jest.fn(async (..._a: any[]) => undefined)
+jest.mock("../../../lib/foulad/customer-block", () => ({ assertCartCustomerNotBlocked: (...a: any[]) => blockCheck(...a) }))
 jest.mock("../../../lib/foulad/address/checkout-guard", () => ({ assertCartMayComplete: async () => undefined }))
 // The confirmation re-check (checkout-confirmation.ts) has its own tests; here the hook only has to call it.
 const stillConfirmed = jest.fn(async (..._a: any[]) => undefined)
@@ -82,6 +85,14 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
     tenantsOfCart.mockResolvedValue(["shop"])
     const cart = { id: "cart_1", customer_id: "cus_guest", customer: { has_account: false } }
     await expect(webhookCompletion(container(cart), cart)).resolves.toBeUndefined()
+  })
+  it("a customer blocked by a business in the cart is refused at webhook completion (customer_blocked), allowing an already paid cart", async () => {
+    const { customerBlockedError } = jest.requireActual("../../../lib/foulad/customer-block")
+    tenantsOfCart.mockResolvedValue(["shop"])
+    blockCheck.mockRejectedValueOnce(customerBlockedError())
+    const cart = { id: "cart_1", customer_id: "cus_guest", customer: { has_account: false } }
+    await expect(webhookCompletion(container(cart), cart)).rejects.toThrow(/Reason: customer_blocked/)
+    expect(blockCheck).toHaveBeenLastCalledWith(expect.anything(), "cart_1", ["shop"], { allowPaid: true })
   })
   it("existing explicit guest choice still completes as a guest", async () => {
     tenantsOfCart.mockResolvedValue(["legacy_guest"])
