@@ -24,7 +24,8 @@ const docs = new Map()
 const fetched = []
 globalThis.fetch = async (url, init) => {
   const u = String(url)
-  if (u.startsWith("https://api.sedra.test")) return core.handler(url, init)
+  const parsed = URL.canParse(u) ? new URL(u) : null
+  if (parsed && parsed.protocol === "https:" && parsed.host === "api.sedra.test") return core.handler(url, init)
   fetched.push(u)
   const d = docs.get(u)
   if (!d) return new Response("not found", { status: 404 })
@@ -381,7 +382,7 @@ test("CIMD: look-alike hosts (subdomain, punycode homograph, userinfo, port) nev
     const p = await cimdPage(cimd(id, cimdDoc(id)))
     assert.equal(p.status, 200, id)
     const host = new URL(id).hostname
-    assert.match(p.body, new RegExp(`published at <span class="host" dir="ltr">${host.replace(/\./g, "\\.")}</span>`), id)
+    assert.match(p.body, new RegExp(`published at <span class="host" dir="ltr">${host.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}</span>`), id)
     assert.ok(!/published at <span class="host" dir="ltr">chatgpt\.com<\/span>/.test(p.body), id)
   }
   for (const id of ["https://chatgpt.com@evil.example/c.json", "https://evil.example/c.json#x", "https://evil.example/../c.json", "https://evil.example", "http://evil.example/c.json"]) {
