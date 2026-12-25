@@ -10,6 +10,7 @@ import { notifyUsers } from "./push"
 import { isTestBusiness } from "./test-business"
 import { assertStaffPhone } from "./tenant-access"
 import { merchantOnlyActor } from "./merchant-only"
+import { consentCoverage } from "./ai-consent-coverage"
 
 /** Merchant View for consent (ADR 0015): only real memberships and roles count, never platform administration. */
 const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context: "merchant" })
@@ -27,7 +28,7 @@ const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context
 type C = any
 
 const OPERATOR_SCOPES = GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive")
-const presetScopes = (a: Access): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
+export const presetScopes = (a: Access, env: NodeJS.ProcessEnv = process.env): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES, env)
 
 export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
   "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },
@@ -37,15 +38,15 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
   "inventory:read": { en: "Read stock levels and locations", ar: "قراءة المخزون والمواقع", group: "inventory" },
   "inventory:write": { en: "Update stock and locations", ar: "تحديث المخزون والمواقع", group: "inventory" },
   "orders:read": { en: "Read orders (customer contacts are masked)", ar: "قراءة الطلبات (بيانات التواصل مخفية)", group: "orders" },
-  "orders:write": { en: "Update orders and shipping (cancellations need your approval)", ar: "تحديث الطلبات والشحن (الإلغاء يحتاج موافقتك)", group: "orders" },
-  "customers:read": { en: "Read customers (contact details masked)", ar: "قراءة العملاء (بيانات التواصل مخفية)", group: "customers" },
+  "orders:write": { en: "Update orders and shipping, and prepare finance, purchasing, bank and payment records (cancellations, money and accounting actions need your approval)", ar: "تحديث الطلبات والشحن وتجهيز سجلات المالية والمشتريات والبنك والمدفوعات (الإلغاء والإجراءات المالية والمحاسبية تحتاج موافقتك)", group: "orders" },
+  "customers:read": { en: "Read customers (contact details masked). Also lets the assistant add business customers and set a customer's type; changing contact details, consent or blocking needs your approval", ar: "قراءة العملاء (بيانات التواصل مخفية). يتيح أيضًا إضافة عملاء الأعمال وتحديد نوع العميل؛ وتعديل بيانات التواصل أو الموافقة أو الحظر يحتاج موافقتك", group: "customers" },
   "promotions:read": { en: "Read promotions", ar: "قراءة العروض", group: "marketing" },
   "promotions:write": { en: "Create and edit promotions", ar: "إنشاء العروض وتعديلها", group: "marketing" },
-  "reports:read": { en: "Read sales and business reports", ar: "قراءة التقارير", group: "reports" },
-  "storefront:read": { en: "Read the website and media", ar: "قراءة الموقع والوسائط", group: "website" },
+  "reports:read": { en: "Read sales, finance and accounting reports: invoices, expenses, purchasing, bank matching and VAT", ar: "قراءة تقارير المبيعات والمالية والمحاسبة: الفواتير والمصروفات والمشتريات والمطابقة البنكية وضريبة القيمة المضافة", group: "reports" },
+  "storefront:read": { en: "Read the website, media, domains and marketing campaigns (can create preview links)", ar: "قراءة الموقع والوسائط والنطاقات والحملات التسويقية (مع إنشاء روابط معاينة)", group: "website" },
   "storefront:write": { en: "Edit the website draft and media (publishing needs your approval)", ar: "تعديل مسودة الموقع والوسائط (النشر يحتاج موافقتك)", group: "website" },
   "payments:sensitive": { en: "Sensitive payment operations (never granted to AI assistants)", ar: "عمليات الدفع الحساسة (لا تمنح للمساعدين)", group: "payments" },
-  "operations:read": { en: "Read setup status, activity and approvals", ar: "قراءة حالة الإعداد والنشاط والموافقات", group: "business" },
+  "operations:read": { en: "Read setup status, activity and approvals (can answer a request for changes on its own proposals)", ar: "قراءة حالة الإعداد والنشاط والموافقات (مع الرد على طلبات التعديل على مقترحاتها)", group: "business" },
   "bookings:read": { en: "Read services, availability and bookings", ar: "قراءة الخدمات والمواعيد والحجوزات", group: "bookings" },
   "bookings:write": { en: "Manage bookings (cancellations need your approval)", ar: "إدارة الحجوزات (الإلغاء يحتاج موافقتك)", group: "bookings" },
   "memory:read": { en: "Read the business workspace: memory, goals, policies, plans, decisions and reviews", ar: "قراءة مساحة العمل: الذاكرة والأهداف والسياسات والخطط والقرارات والمراجعات", group: "workspace" },
@@ -55,6 +56,7 @@ export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }
 const HUMAN_ONLY = [
   { en: "Recording, confirming, refunding or reversing payments: AI can only propose; you approve in the Sedra app.", ar: "تسجيل المدفوعات أو تأكيدها أو ردها: المساعد يقترح فقط وأنت توافق في تطبيق سيدرا." },
   { en: "Publishing the website, price changes, deletions and cancellations need your approval.", ar: "نشر الموقع وتغيير الأسعار والحذف والإلغاء تحتاج موافقتك." },
+  { en: "Closing VAT periods, recording VAT payments, purchasing payments and bank matching are proposals you approve. Accounting corrections and recovery, team and permissions, and helpdesk settings are never available to AI.", ar: "إقفال فترات ضريبة القيمة المضافة وتسجيل دفعاتها ومدفوعات المشتريات والمطابقة البنكية هي مقترحات توافق عليها أنت. التصحيحات والاسترداد المحاسبي والفريق والصلاحيات وإعدادات خدمة العملاء لا تتاح للمساعد." },
   { en: "Team, credentials, payment gateway settings and business verification are never available to AI.", ar: "الفريق وبيانات الدخول وإعدادات بوابات الدفع وتوثيق النشاط لا تتاح للمساعد." },
 ]
 
@@ -192,10 +194,16 @@ export async function authorizationOptions(c: C, actorIn: Actor, ci: z.infer<typ
           .sort((x: any, y: any) => Number(y.authorized_by_me) - Number(x.authorized_by_me) || String(y.connected_at ?? "").localeCompare(String(x.connected_at ?? ""))),
       }
     }),
-    access_levels: (Object.keys(ACCESS) as Access[]).map((k) => ({
-      key: k, label: ACCESS[k].label, role: ACCESS[k].role, default: k === "read_only",
-      scopes: presetScopes(k).map((s) => ({ scope: s, ...SCOPE_INFO[s] })),
-    })),
+    // `areas` and each scope's `covers` (additive, 2026-12-25): what the level can actually do, per area, computed from the
+    // same rules as the MCP tool list, so the consent page never claims more or less than the tools it grants.
+    access_levels: (Object.keys(ACCESS) as Access[]).map((k) => {
+      const cov = consentCoverage(presetScopes(k), ACCESS[k].role)
+      return {
+        key: k, label: ACCESS[k].label, role: ACCESS[k].role, default: k === "read_only",
+        scopes: presetScopes(k).map((s) => ({ scope: s, ...SCOPE_INFO[s], covers: cov.byScope[s] ?? [] })),
+        areas: cov.areas, tools: cov.tools,
+      }
+    }),
     human_only: HUMAN_ONLY,
     expiry_days: { default: 90, min: 1, max: 365 },
   }

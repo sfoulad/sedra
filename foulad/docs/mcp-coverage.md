@@ -5,10 +5,430 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 
 - **Sedra app**: every capability is reachable through `POST /sedra/app/invoke/{capability}`; dedicated routes are listed.
 - **API**: Agent API `POST /sedra/agent/invoke/{capability}` (same pipeline).
-- **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
+- **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 344 merchant capabilities; 299 available to AI (69 only as approvals or proposals); 45 people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 344 merchant capabilities; 299 available to AI (69 only as approvals or proposals); 45 people only.
+
+## Reconciliation: what an AI connection can use
+
+Computed from the same code the Core capability catalog and the MCP gateway use (`lib/foulad/mcp-reconcile.ts`; `__tests__/mcp-capability-reconciliation.unit.spec.ts` asserts the invariants). An OAuth connection is capped at manager role for Assistant access (`ai-connections.ts` ACCESS) and viewer for Read only; it never holds platform administration.
+
+| Step | Assistant (manager) | Read only (viewer) | Rule |
+| --- | --- | --- | --- |
+| Registered capabilities | 347 | 347 | `defineCapability` |
+| Release flag on | 347 | 347 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 344 | 344 | `merchant-only.ts` offeredTo |
+| Usable by the connection | 294 | 110 | `merchant-only.ts` usableBy |
+| of which approval or proposal only | 62 | 0 | `registry.ts` requires_approval |
+| Not usable | 50 | 234 | classified in the table below |
+| Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
+| Exposed MCP tools | 296 | 112 | usable capabilities + session tools |
+
+Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
+
+Not usable by an Assistant connection, by class: intentionally human-only 34; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
+
+## Classification of every merchant capability (owner classes)
+
+One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyCapability; machine-readable copy: [mcp-capability-classes.json](mcp-capability-classes.json)). **Fully supported** is a domain property: a domain is fully supported when every capability in it is read-only, direct or approval (nothing prohibited, disabled or missing). Money actions stay proposal-only for AI: recording, confirming, refunding and reversing payments are in "Human approval required" or "Intentionally prohibited", never direct.
+
+| Class | Assistant | Read only |
+| --- | --- | --- |
+| Read-only | 145 | 109 |
+| Direct execution permitted | 86 | 1 |
+| Human approval required | 57 | 0 |
+| Available but currently disabled | 5 | 0 |
+| Missing implementation | 0 | 0 |
+| Intentionally prohibited | 51 | 234 |
+
+| Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| accounting | no | 4 | 0 | 1 | 2 | 0 | 4 |
+| address | yes | 1 | 0 | 0 | 0 | 0 | 0 |
+| ai | no | 0 | 0 | 0 | 0 | 0 | 4 |
+| approvals | yes | 1 | 1 | 0 | 0 | 0 | 0 |
+| billing | yes | 1 | 0 | 0 | 0 | 0 | 0 |
+| bookings | no | 10 | 17 | 1 | 0 | 0 | 2 |
+| business | yes | 6 | 1 | 0 | 0 | 0 | 0 |
+| calendar | yes | 2 | 3 | 0 | 0 | 0 | 0 |
+| campaigns | no | 6 | 6 | 1 | 0 | 0 | 1 |
+| catalog | yes | 4 | 6 | 3 | 0 | 0 | 0 |
+| checkout | yes | 1 | 0 | 1 | 0 | 0 | 0 |
+| customers | no | 4 | 2 | 2 | 0 | 0 | 1 |
+| delivery | yes | 1 | 3 | 0 | 0 | 0 | 0 |
+| devices | yes | 2 | 1 | 0 | 0 | 0 | 0 |
+| domains | no | 1 | 1 | 0 | 0 | 0 | 1 |
+| finance | no | 22 | 4 | 24 | 3 | 0 | 1 |
+| inventory | yes | 3 | 2 | 0 | 0 | 0 | 0 |
+| locations | yes | 0 | 1 | 0 | 0 | 0 | 0 |
+| marketplace | no | 3 | 1 | 0 | 0 | 0 | 2 |
+| media | yes | 6 | 5 | 0 | 0 | 0 | 0 |
+| memory | yes | 16 | 10 | 8 | 0 | 0 | 0 |
+| office | no | 3 | 1 | 0 | 0 | 0 | 5 |
+| operations | yes | 3 | 0 | 0 | 0 | 0 | 0 |
+| orders | no | 5 | 9 | 2 | 0 | 0 | 2 |
+| participation | no | 3 | 2 | 0 | 0 | 0 | 2 |
+| payments | no | 4 | 0 | 8 | 0 | 0 | 1 |
+| platform | yes | 2 | 0 | 0 | 0 | 0 | 0 |
+| promotions | yes | 2 | 3 | 1 | 0 | 0 | 0 |
+| reports | yes | 7 | 0 | 0 | 0 | 0 | 0 |
+| storefront | yes | 1 | 1 | 0 | 0 | 0 | 0 |
+| subscription | no | 1 | 0 | 0 | 0 | 0 | 2 |
+| support | no | 2 | 1 | 0 | 0 | 0 | 10 |
+| tax | yes | 1 | 0 | 0 | 0 | 0 | 0 |
+| team | no | 0 | 0 | 0 | 0 | 0 | 8 |
+| tenant | yes | 1 | 0 | 0 | 0 | 0 | 0 |
+| tenants | yes | 1 | 0 | 0 | 0 | 0 | 0 |
+| website | no | 10 | 5 | 5 | 0 | 0 | 1 |
+| workforce | no | 5 | 0 | 0 | 0 | 0 | 4 |
+
+| Capability | Assistant | Read only | Rule, flag or gate |
+| --- | --- | --- | --- |
+| `accounting.acknowledge_unrecoverable` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Giving up on a financial event is a person's decision; it is never offered to AI assistants or integrations. |
+| `accounting.opening_balances.capture` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ACCOUNTING_SETUP_WRITES; 409 accounting_setup_writes_disabled |
+| `accounting.opening_balances.list` | Read-only | Intentionally prohibited | - |
+| `accounting.recovery_report` | Read-only | Intentionally prohibited | - |
+| `accounting.requeue_event` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Recovery of a financial event is a person's decision after reading the dry run; it is never offered to AI assistants or integrations. |
+| `accounting.resolve_rounding` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them. |
+| `accounting.retry_failed` | Human approval required | Intentionally prohibited | - |
+| `accounting.setup_configure` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ACCOUNTING_SETUP_WRITES; 409 accounting_setup_writes_disabled |
+| `accounting.setup_status` | Read-only | Intentionally prohibited | - |
+| `accounting.supersede_blocked` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); An accounting correction in a closed period is decided and made by a person in the Sedra app; AI assistants may read the blocked items in the bank_reconciliation report but never correct them. |
+| `accounting.sync_status` | Read-only | Intentionally prohibited | - |
+| `address.resolve` | Read-only | Read-only | - |
+| `ai.device_tools.list` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
+| `ai.device_usage.record` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
+| `ai.device_usage.summary` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
+| `ai.routing_policy` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
+| `approvals.list` | Read-only | Read-only | - |
+| `approvals.revise` | Direct execution permitted | Direct execution permitted | - |
+| `billing.get` | Read-only | Intentionally prohibited | - |
+| `bookings.approve` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.assign` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.availability.search` | Read-only | Read-only | - |
+| `bookings.calendar` | Read-only | Read-only | - |
+| `bookings.cancel` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); AI assistants use bookings.cancel_request, which needs a person's approval. |
+| `bookings.cancel_request` | Human approval required | Intentionally prohibited | - |
+| `bookings.check_in` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.complete` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.confirm` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.exceptions.add` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.exceptions.remove` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.get` | Read-only | Read-only | - |
+| `bookings.hold` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.list` | Read-only | Read-only | - |
+| `bookings.locations.list` | Read-only | Read-only | - |
+| `bookings.locations.upsert` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.no_show` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.note` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.payment.record` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); AI assistants propose payments with payments.record, which a person approves. |
+| `bookings.report` | Read-only | Read-only | - |
+| `bookings.reschedule` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.resources.list` | Read-only | Read-only | - |
+| `bookings.resources.upsert` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.schedule.get` | Read-only | Read-only | - |
+| `bookings.schedule.set` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.services.list` | Read-only | Read-only | - |
+| `bookings.services.upsert` | Direct execution permitted | Intentionally prohibited | part needs approval: money terms of an existing service, a visible new service, or changing a service's visibility |
+| `bookings.staff.list` | Read-only | Read-only | - |
+| `bookings.staff.upsert` | Direct execution permitted | Intentionally prohibited | - |
+| `bookings.start` | Direct execution permitted | Intentionally prohibited | - |
+| `business.modules.list` | Read-only | Read-only | - |
+| `business.profile.get` | Read-only | Read-only | - |
+| `business.profile.update` | Direct execution permitted | Intentionally prohibited | part needs approval: changing the business's public contact details, brand, name or legal identity |
+| `business.sales_channels` | Read-only | Read-only | - |
+| `business.setup.status` | Read-only | Read-only | - |
+| `business.usage` | Read-only | Read-only | - |
+| `business.verification.status` | Read-only | Read-only | - |
+| `calendar.events.create` | Direct execution permitted | Intentionally prohibited | - |
+| `calendar.events.delete` | Direct execution permitted | Intentionally prohibited | - |
+| `calendar.preferences.get` | Read-only | Read-only | - |
+| `calendar.preferences.set` | Direct execution permitted | Intentionally prohibited | part needs approval: The maximum discount limits every future offer proposal; a person sets it |
+| `calendar.upcoming` | Read-only | Read-only | - |
+| `campaigns.cancel` | Direct execution permitted | Intentionally prohibited | part needs approval: Cancelling or retrying a campaign is a person's decision |
+| `campaigns.create` | Direct execution permitted | Intentionally prohibited | - |
+| `campaigns.get` | Read-only | Read-only | - |
+| `campaigns.history` | Read-only | Read-only | - |
+| `campaigns.list` | Read-only | Read-only | - |
+| `campaigns.opportunities.convert` | Direct execution permitted | Intentionally prohibited | - |
+| `campaigns.opportunities.dismiss` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Declining the marketing specialist's proposal is the merchant's decision in the Sedra app; assistants may read opportunities and convert them to draft campaigns. |
+| `campaigns.opportunities.get` | Read-only | Read-only | - |
+| `campaigns.opportunities.list` | Read-only | Read-only | - |
+| `campaigns.packs.list` | Read-only | Read-only | - |
+| `campaigns.preview_link` | Direct execution permitted | Intentionally prohibited | - |
+| `campaigns.retry` | Direct execution permitted | Intentionally prohibited | part needs approval: Cancelling or retrying a campaign is a person's decision |
+| `campaigns.schedule` | Human approval required | Intentionally prohibited | - |
+| `campaigns.update` | Direct execution permitted | Intentionally prohibited | - |
+| `catalog.categories.create` | Direct execution permitted | Intentionally prohibited | - |
+| `catalog.categories.list` | Read-only | Read-only | - |
+| `catalog.categories.update` | Direct execution permitted | Intentionally prohibited | - |
+| `catalog.prices.bulk_update` | Human approval required | Intentionally prohibited | - |
+| `catalog.products.create` | Direct execution permitted | Intentionally prohibited | part needs approval: creating a product as published |
+| `catalog.products.delete` | Human approval required | Intentionally prohibited | - |
+| `catalog.products.get` | Read-only | Read-only | - |
+| `catalog.products.search` | Read-only | Read-only | - |
+| `catalog.products.update` | Direct execution permitted | Intentionally prohibited | part needs approval: publishing a product |
+| `catalog.products.validate_text` | Read-only | Intentionally prohibited | - |
+| `catalog.variants.create` | Direct execution permitted | Intentionally prohibited | part needs approval: new variants of a published product |
+| `catalog.variants.delete` | Human approval required | Intentionally prohibited | - |
+| `catalog.variants.update` | Direct execution permitted | Intentionally prohibited | part needs approval: price changes |
+| `checkout.settings.get` | Read-only | Read-only | - |
+| `checkout.settings.set` | Human approval required | Intentionally prohibited | - |
+| `customers.business.create` | Direct execution permitted | Intentionally prohibited | - |
+| `customers.contact.update` | Human approval required | Intentionally prohibited | - |
+| `customers.get` | Read-only | Read-only | - |
+| `customers.history` | Read-only | Intentionally prohibited | - |
+| `customers.kind.set` | Direct execution permitted | Intentionally prohibited | - |
+| `customers.list` | Read-only | Read-only | - |
+| `customers.notes.update` | Intentionally prohibited | Intentionally prohibited | people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision. |
+| `customers.relationship.set` | Human approval required | Intentionally prohibited | - |
+| `customers.search` | Read-only | Read-only | - |
+| `delivery.options.create` | Direct execution permitted | Intentionally prohibited | part needs approval: adding an enabled delivery option |
+| `delivery.options.delete` | Direct execution permitted | Intentionally prohibited | part needs approval: removing a paid option while a cheaper one stays |
+| `delivery.options.list` | Read-only | Read-only | - |
+| `delivery.options.update` | Direct execution permitted | Intentionally prohibited | part needs approval: fee changes, enabling an option, or hiding a paid option while a cheaper one stays |
+| `devices.config.update` | Direct execution permitted | Intentionally prohibited | - |
+| `devices.list` | Read-only | Read-only | - |
+| `devices.vends.list` | Read-only | Read-only | - |
+| `domains.add` | Intentionally prohibited | Intentionally prohibited | minimum role owner is above the role of this connection (ai-connections.ts ACCESS); Needs role owner |
+| `domains.check` | Direct execution permitted | Intentionally prohibited | - |
+| `domains.list` | Read-only | Read-only | - |
+| `finance.assets.acquire` | Human approval required | Intentionally prohibited | - |
+| `finance.bank_accounts.upsert` | Human approval required | Intentionally prohibited | - |
+| `finance.bank_statements.import` | Human approval required | Intentionally prohibited | - |
+| `finance.bank.allocate` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ERP_BANK_ALLOCATION; bank allocation is beta and off until enabled |
+| `finance.bank.allocation.correct` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ERP_BANK_ALLOCATION; bank allocation is beta and off until enabled |
+| `finance.bank.allocation.reverse` | Intentionally prohibited | Intentionally prohibited | minimum role owner is above the role of this connection (ai-connections.ts ACCESS); Needs role owner |
+| `finance.bank.allocations` | Read-only | Intentionally prohibited | - |
+| `finance.bank.clear` | Human approval required | Intentionally prohibited | - |
+| `finance.bank.clearable` | Read-only | Intentionally prohibited | - |
+| `finance.bank.reconciliation_movements` | Read-only | Intentionally prohibited | - |
+| `finance.bank.statement_lines` | Read-only | Intentionally prohibited | - |
+| `finance.budgets.set` | Human approval required | Intentionally prohibited | - |
+| `finance.cost_centers.upsert` | Human approval required | Intentionally prohibited | - |
+| `finance.departments.upsert` | Human approval required | Intentionally prohibited | - |
+| `finance.erp_report` | Read-only | Intentionally prohibited | - |
+| `finance.expenses.create` | Human approval required | Intentionally prohibited | - |
+| `finance.expenses.delete` | Human approval required | Intentionally prohibited | - |
+| `finance.expenses.get` | Read-only | Intentionally prohibited | - |
+| `finance.expenses.list` | Read-only | Intentionally prohibited | - |
+| `finance.expenses.summary` | Read-only | Intentionally prohibited | - |
+| `finance.expenses.update` | Human approval required | Intentionally prohibited | - |
+| `finance.installments.outstanding` | Read-only | Intentionally prohibited | - |
+| `finance.invoices.document_link` | Read-only | Intentionally prohibited | - |
+| `finance.invoices.get` | Read-only | Intentionally prohibited | - |
+| `finance.invoices.list` | Read-only | Intentionally prohibited | - |
+| `finance.marketplace` | Read-only | Intentionally prohibited | - |
+| `finance.offline_summary` | Read-only | Read-only | - |
+| `finance.opening_receivables.import` | Human approval required | Intentionally prohibited | - |
+| `finance.purchase_orders.cancel` | Human approval required | Intentionally prohibited | - |
+| `finance.purchase_orders.create` | Human approval required | Intentionally prohibited | - |
+| `finance.purchase_orders.open` | Human approval required | Intentionally prohibited | - |
+| `finance.purchase_orders.receive` | Human approval required | Intentionally prohibited | - |
+| `finance.purchase_orders.update` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.advance` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.advance_allocate` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.invoice` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.pay` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.refund` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.return` | Human approval required | Intentionally prohibited | - |
+| `finance.purchases.status` | Read-only | Intentionally prohibited | - |
+| `finance.purchases.suppliers` | Read-only | Intentionally prohibited | - |
+| `finance.purchases.suppliers.upsert` | Human approval required | Intentionally prohibited | - |
+| `finance.quotations.convert` | Direct execution permitted | Intentionally prohibited | part needs approval: converting a quotation commits the business to the customer |
+| `finance.quotations.get` | Read-only | Intentionally prohibited | - |
+| `finance.quotations.list` | Read-only | Intentionally prohibited | - |
+| `finance.quotations.lost` | Direct execution permitted | Intentionally prohibited | - |
+| `finance.quotations.pdf` | Read-only | Intentionally prohibited | - |
+| `finance.quotations.save` | Direct execution permitted | Intentionally prohibited | - |
+| `finance.quotations.send` | Direct execution permitted | Intentionally prohibited | part needs approval: sending a quotation releases its prices to a customer |
+| `finance.reconciliation` | Read-only | Intentionally prohibited | - |
+| `finance.sales_report` | Read-only | Read-only | - |
+| `finance.transactions` | Read-only | Read-only | - |
+| `finance.vat.close_period` | Human approval required | Intentionally prohibited | - |
+| `finance.vat.record_payment` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ERP_VAT_PAYMENT_EMITTER; 409 vat_payment_disabled (fail closed, in preview too) |
+| `inventory.levels.bulk_set` | Direct execution permitted | Intentionally prohibited | - |
+| `inventory.levels.export` | Read-only | Read-only | - |
+| `inventory.levels.list` | Read-only | Read-only | - |
+| `inventory.levels.set` | Direct execution permitted | Intentionally prohibited | - |
+| `inventory.stock_locations.list` | Read-only | Read-only | - |
+| `locations.address.set` | Direct execution permitted | Intentionally prohibited | - |
+| `marketplace.participants.approve` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app. |
+| `marketplace.payouts.summary` | Read-only | Read-only | - |
+| `marketplace.vendor_orders.list` | Read-only | Read-only | - |
+| `marketplace.vendors.list` | Read-only | Intentionally prohibited | - |
+| `marketplace.vendors.set_commission` | Intentionally prohibited | Intentionally prohibited | scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants); Needs scope payments:sensitive |
+| `marketplace.vendors.set_status` | Direct execution permitted | Intentionally prohibited | - |
+| `media.delete` | Direct execution permitted | Intentionally prohibited | - |
+| `media.get` | Read-only | Read-only | - |
+| `media.import_url` | Direct execution permitted | Intentionally prohibited | - |
+| `media.library.get` | Read-only | Read-only | - |
+| `media.library.search` | Read-only | Read-only | - |
+| `media.replace_in_draft` | Direct execution permitted | Intentionally prohibited | - |
+| `media.search` | Read-only | Read-only | - |
+| `media.unused` | Read-only | Read-only | - |
+| `media.update` | Direct execution permitted | Intentionally prohibited | - |
+| `media.upload_url.create` | Direct execution permitted | Intentionally prohibited | - |
+| `media.usage` | Read-only | Read-only | - |
+| `memory.activity.list` | Read-only | Read-only | - |
+| `memory.assignments.list` | Read-only | Read-only | - |
+| `memory.assignments.save` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.context` | Read-only | Read-only | - |
+| `memory.decisions.decide` | Human approval required | Intentionally prohibited | - |
+| `memory.decisions.list` | Read-only | Read-only | - |
+| `memory.decisions.propose` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.entries.archive` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.entries.confirm` | Human approval required | Intentionally prohibited | - |
+| `memory.entries.get` | Read-only | Read-only | - |
+| `memory.entries.search` | Read-only | Read-only | - |
+| `memory.entries.write` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.handoff.write` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.objectives.list` | Read-only | Read-only | - |
+| `memory.objectives.progress` | Read-only | Read-only | - |
+| `memory.objectives.save` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.objectives.set_status` | Human approval required | Intentionally prohibited | - |
+| `memory.plans.decide` | Human approval required | Intentionally prohibited | - |
+| `memory.plans.get` | Read-only | Read-only | - |
+| `memory.plans.list` | Read-only | Read-only | - |
+| `memory.plans.save` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.policies.check` | Read-only | Read-only | - |
+| `memory.policies.decide` | Human approval required | Intentionally prohibited | - |
+| `memory.policies.list` | Read-only | Read-only | - |
+| `memory.policies.save` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.recommendations.list` | Read-only | Read-only | - |
+| `memory.recommendations.propose` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.recommendations.respond` | Human approval required | Intentionally prohibited | - |
+| `memory.reviews.complete` | Human approval required | Intentionally prohibited | - |
+| `memory.reviews.get` | Read-only | Read-only | - |
+| `memory.reviews.list` | Read-only | Read-only | - |
+| `memory.reviews.prepare` | Direct execution permitted | Intentionally prohibited | - |
+| `memory.settings.get` | Read-only | Read-only | - |
+| `memory.settings.set` | Human approval required | Intentionally prohibited | - |
+| `office.ai_run.start` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Starting a Sedra AI run spends the business's AI credits; a manager or owner starts it (or approves it) in the Sedra app. |
+| `office.ai_usage` | Read-only | Intentionally prohibited | - |
+| `office.assignment.report` | Direct execution permitted | Intentionally prohibited | - |
+| `office.assignments.cancel` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Cancelling Sedra AI work is a manager's or owner's decision in the Sedra app; assistants update their own tasks with memory.assignments.save. |
+| `office.assignments.create` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Starting Sedra's own AI work spends the business's AI credits; a manager or owner starts it in the Sedra app. Assistants plan work with memory.assignments.save. |
+| `office.assignments.retry` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra never retries expensive or non-idempotent work automatically; a manager or owner decides each retry in the Sedra app. |
+| `office.feed` | Read-only | Read-only | - |
+| `office.personalisation.get` | Read-only | Read-only | - |
+| `office.personalisation.set` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Specialists' names and looks are the merchant's own choice, made in the Sedra app. |
+| `operations.activity` | Read-only | Intentionally prohibited | - |
+| `operations.audit_log` | Read-only | Intentionally prohibited | - |
+| `operations.failed` | Read-only | Read-only | - |
+| `orders.accept` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.cancel` | Human approval required | Intentionally prohibited | - |
+| `orders.create` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.customer_requests.decide` | Human approval required | Intentionally prohibited | - |
+| `orders.customer_requests.get` | Read-only | Read-only | - |
+| `orders.customer_requests.list` | Read-only | Read-only | - |
+| `orders.customer_requests.update` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.delivery_location.get` | Read-only | Intentionally prohibited | - |
+| `orders.delivery.mark_delivered` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.fulfillment.create` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.get` | Read-only | Read-only | - |
+| `orders.list` | Read-only | Read-only | - |
+| `orders.note.update` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.prepare` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.ready` | Direct execution permitted | Intentionally prohibited | - |
+| `orders.refund` | Intentionally prohibited | Intentionally prohibited | scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants); Needs scope payments:sensitive |
+| `orders.returns.confirm_receipt` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Physical receipt is confirmed by a person who holds the goods and the explicit permission orders.returns.receive; AI assistants cannot confirm it and there is no proposal path (owner decision 2026-12-23). |
+| `orders.shipment.create` | Direct execution permitted | Intentionally prohibited | - |
+| `participation.apply` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Joining a marketplace is a commercial commitment made by the owner in the Sedra app. |
+| `participation.leave` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app. |
+| `participation.list` | Read-only | Read-only | - |
+| `participation.listings.list` | Read-only | Read-only | - |
+| `participation.listings.submit` | Direct execution permitted | Intentionally prohibited | - |
+| `participation.listings.unpublish` | Direct execution permitted | Intentionally prohibited | - |
+| `participation.marketplaces.list` | Read-only | Read-only | - |
+| `payments.accounts.list` | Read-only | Intentionally prohibited | - |
+| `payments.confirm` | Human approval required | Intentionally prohibited | - |
+| `payments.offline_methods.get` | Read-only | Read-only | - |
+| `payments.offline_methods.set` | Human approval required | Intentionally prohibited | - |
+| `payments.paid_session.complete` | Human approval required | Intentionally prohibited | - |
+| `payments.record` | Human approval required | Intentionally prohibited | - |
+| `payments.records.attach` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Payment receipts are private documents downloaded by authorized staff in the Sedra app. |
+| `payments.records.list` | Read-only | Read-only | - |
+| `payments.refund_external_confirm` | Human approval required | Intentionally prohibited | - |
+| `payments.refund_record` | Human approval required | Intentionally prohibited | - |
+| `payments.refund_record_external` | Human approval required | Intentionally prohibited | - |
+| `payments.reverse` | Human approval required | Intentionally prohibited | - |
+| `payments.summary` | Read-only | Intentionally prohibited | - |
+| `platform.capabilities` | Read-only | Read-only | - |
+| `platform.whoami` | Read-only | Read-only | - |
+| `promotions.create` | Direct execution permitted | Intentionally prohibited | part needs approval: creating an active promotion |
+| `promotions.delete` | Human approval required | Intentionally prohibited | - |
+| `promotions.list` | Read-only | Read-only | - |
+| `promotions.performance` | Read-only | Read-only | - |
+| `promotions.set_status` | Direct execution permitted | Intentionally prohibited | part needs approval: activating a promotion |
+| `promotions.update` | Direct execution permitted | Intentionally prohibited | part needs approval: making an active promotion larger or longer |
+| `reports.business_overview` | Read-only | Read-only | - |
+| `reports.compare_businesses` | Read-only | Read-only | - |
+| `reports.daily_briefing` | Read-only | Read-only | - |
+| `reports.inventory` | Read-only | Read-only | - |
+| `reports.product_performance` | Read-only | Read-only | - |
+| `reports.sales_by_channel` | Read-only | Read-only | - |
+| `reports.sales_summary` | Read-only | Read-only | - |
+| `storefront.content.get` | Read-only | Read-only | - |
+| `storefront.content.update` | Direct execution permitted | Intentionally prohibited | - |
+| `subscription.cancel` | Intentionally prohibited | Intentionally prohibited | scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants); Needs scope payments:sensitive |
+| `subscription.change` | Intentionally prohibited | Intentionally prohibited | scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants); Needs scope payments:sensitive |
+| `subscription.get` | Read-only | Intentionally prohibited | - |
+| `support.ai.set` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.conversations.create` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.conversations.escalate` | Intentionally prohibited | Intentionally prohibited | people permission support.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.manage |
+| `support.conversations.get` | Read-only | Read-only | - |
+| `support.conversations.list` | Read-only | Read-only | - |
+| `support.conversations.triage` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.conversations.update` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.drafts.discard` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.drafts.send` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.messages.send` | Direct execution permitted | Intentionally prohibited | - |
+| `support.messages.update` | Intentionally prohibited | Intentionally prohibited | people permission support.reply (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.reply |
+| `support.settings.get` | Intentionally prohibited | Intentionally prohibited | people permission support.view (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.view |
+| `support.settings.set` | Intentionally prohibited | Intentionally prohibited | people permission support.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Needs the business permission support.manage |
+| `tax.registration.get` | Read-only | Intentionally prohibited | - |
+| `team.invitations.create` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.invitations.list` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.invitations.revoke` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.members.list` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team member contact details stay with people; AI sees the team only through activity history. |
+| `team.members.remove` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.members.set_role` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.permissions.list` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `team.permissions.set` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Team membership and permissions are changed by people only (privilege escalation). |
+| `tenant.config.get` | Read-only | Read-only | - |
+| `tenants.list` | Read-only | Read-only | - |
+| `website.apply_template` | Direct execution permitted | Intentionally prohibited | - |
+| `website.diff` | Read-only | Read-only | - |
+| `website.discard_draft` | Direct execution permitted | Intentionally prohibited | - |
+| `website.generation_schema` | Read-only | Read-only | - |
+| `website.get` | Read-only | Read-only | - |
+| `website.preview_link` | Direct execution permitted | Intentionally prohibited | - |
+| `website.publish` | Human approval required | Intentionally prohibited | - |
+| `website.republish` | Human approval required | Intentionally prohibited | - |
+| `website.rollback` | Human approval required | Intentionally prohibited | - |
+| `website.schedule_publish` | Human approval required | Intentionally prohibited | - |
+| `website.schedule.cancel` | Direct execution permitted | Intentionally prohibited | - |
+| `website.schedule.get` | Read-only | Read-only | - |
+| `website.schema` | Read-only | Read-only | - |
+| `website.status` | Read-only | Read-only | - |
+| `website.themes.favourite` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. |
+| `website.themes.get` | Read-only | Read-only | - |
+| `website.themes.list` | Read-only | Read-only | - |
+| `website.unpublish` | Human approval required | Intentionally prohibited | - |
+| `website.update_draft` | Direct execution permitted | Intentionally prohibited | - |
+| `website.validate_draft` | Read-only | Intentionally prohibited | - |
+| `website.versions.list` | Read-only | Read-only | - |
+| `workforce.actions.get` | Read-only | Read-only | - |
+| `workforce.actions.run` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Running a prepared action is a person's decision in the Sedra app; assistants read the state with workforce.actions.get and can only propose the same capability themselves. |
+| `workforce.performance.get` | Read-only | Read-only | - |
+| `workforce.performance.targets.set` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Targets are the merchant's own management decision in the Sedra app; assistants read them with workforce.performance.get. |
+| `workforce.runs.list` | Read-only | Read-only | - |
+| `workforce.skills.configure` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Which specialist skills run, and how, is the merchant's decision in the Sedra app; assistants read them with workforce.skills.list. |
+| `workforce.skills.list` | Read-only | Read-only | - |
+| `workforce.skills.run` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Starting a specialist's run is a manager's or owner's act in the Sedra app; assistants read the results with workforce.runs.list. |
+| `workforce.specialists.status` | Read-only | Read-only | - |
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -108,7 +528,7 @@ Totals: 344 merchant capabilities; 299 available to AI (69 only as approvals or 
 | customers | `customers.history` | yes (`GET customers/[id]/history`) | yes | yes | manager | - | - | http:customer-block-enforcement, http:customer-relationship-controls |
 | customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, qa-fixtures, http:customer-classification |
-| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | merchant-ai, http:customer-relationship-controls |
+| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions | merchant-ai, http:customer-relationship-controls |
 | customers | `customers.relationship.set` | yes (`POST customers/[id]/relationship`) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-block-enforcement, http:customer-relationship-controls |
 | customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |
 | delivery | `delivery.options.create` | yes (invoke) | yes | yes | manager | AI: approval for adding an enabled delivery option; dry_run + idempotency | - | core, merchant-ai |
@@ -302,19 +722,19 @@ Totals: 344 merchant capabilities; 299 available to AI (69 only as approvals or 
 | subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.change` | yes (`POST subscription/change`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.get` | yes (`GET subscription`) | yes | yes | manager | - | - | http:subscription-lifecycle, http:subscription-refunds-qa |
-| support | `support.ai.set` | yes (`POST helpdesk/conversations/[id]/ai`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | qa-fixtures |
-| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/[id]/escalate`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.ai.set` | yes (`POST helpdesk/conversations/[id]/ai`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | qa-fixtures |
+| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/[id]/escalate`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
 | support | `support.conversations.get` | yes (`GET helpdesk/conversations/[id]`, `GET helpdesk/conversations/[id]/messages`) | yes | yes | viewer + support.view (default operator) | - | - | http:helpdesk-h2 |
 | support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | viewer + support.view (default operator) | - | AI assistants read (machine access). | - |
-| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/[id]/triage`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.conversations.update` | yes (`POST helpdesk/conversations/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
-| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/[id]/discard`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.drafts.send` | yes (`POST helpdesk/drafts/[id]/send`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/[id]/triage`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.conversations.update` | yes (`POST helpdesk/conversations/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/[id]/discard`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.drafts.send` | yes (`POST helpdesk/drafts/[id]/send`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
 | support | `support.messages.send` | yes (`POST helpdesk/conversations/[id]/messages`) | yes | yes | viewer + support.reply (default operator) | dry_run + idempotency | An AI assistant's call only creates a draft a person sends. | http:helpdesk-h1, http:helpdesk-h2 |
-| support | `support.messages.update` | yes (`POST helpdesk/messages/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | no (people only) | viewer + support.view (default operator) | - | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
+| support | `support.messages.update` | yes (`POST helpdesk/messages/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | no (people only) | viewer + support.view (default operator) | - | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
 | tax | `tax.registration.get` | yes (`GET vat/history`) | yes | yes | manager | - | The registration number is a format check, not verified by the authority. | - |
 | team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | account-deletion, app, booking, core, helpdesk, mcp, mcp-oauth, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, payments, qa-credentials-reissue, qa-fixtures, refund-proposals |
 | team | `team.invitations.list` | yes (invoke) | yes | no (exempt) | owner | - | Team membership and permissions are changed by people only (privilege escalation). | - |
