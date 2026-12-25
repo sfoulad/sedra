@@ -171,3 +171,29 @@ describe("re-review follow-ups", () => {
     await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/shared cache unavailable/)
   })
 })
+
+describe("receipt email, every session", () => {
+  const PLACEHOLDER = "phone.0123456789abcdef.abc123@customers.sedra.invalid"
+  it("a cart with the placeholder or no email cannot pay or complete, also by webhook", async () => {
+    for (const email of [PLACEHOLDER, ` ${PLACEHOLDER.toUpperCase()}`, "", null]) {
+      const w = world()
+      w.carts.cart_1.email = email
+      for (const source of ["cart", "payment_collection"] as const) {
+        const r = await run(phoneCheckoutEmailGuard(source), w, strong, { params: { id: source === "cart" ? "cart_1" : "paycol_1" }, aiId: "ai_code" })
+        expect([r.res.statusCode, r.res.body.code, r.next.mock.calls.length]).toEqual([400, "checkout_email_required", 0])
+      }
+      await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/checkout_email_required/)
+    }
+  })
+  it("the placeholder is refused on cart create and update; a real address is accepted", async () => {
+    const w = world()
+    const r = await run(markSessionEmail(), w, strong, { params: { id: "cart_1" }, body: { email: PLACEHOLDER }, aiId: "ai_code" })
+    expect([r.res.statusCode, r.next.mock.calls.length]).toEqual([400, 0])
+    expect((await run(markSessionEmail(), w, strong, { body: { email: "me@example.com" }, aiId: "ai_code" })).next).toHaveBeenCalled()
+  })
+  it("a payment collection without a cart is unaffected", async () => {
+    const w = world()
+    w.carts.cart_1.email = PLACEHOLDER
+    expect((await run(phoneCheckoutEmailGuard("payment_collection"), w, strong, { params: { id: "paycol_nocart" }, aiId: "ai_code" })).next).toHaveBeenCalled()
+  })
+})

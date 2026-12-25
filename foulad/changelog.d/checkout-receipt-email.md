@@ -1,0 +1,1 @@
+- Checkout: an order needs an email address that reaches the shopper. A cart with no email, or with the placeholder address of an account that has none, is answered `400 checkout_email_required` at payment session and completion, and the placeholder is refused on cart create and update.
