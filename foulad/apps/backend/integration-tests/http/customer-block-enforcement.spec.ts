@@ -158,6 +158,39 @@ medusaIntegrationTestRunner({
         expect((await run(A, "orders.create", { customer_id: cu.id, items: item(A) })).ok).toBe(true)
       })
 
+      it("phone matching is by canonical number: every spelling of the blocked number is refused on every path; another country's number is not", async () => {
+        const [s0, s1] = (await slots(serviceId)).map((s) => s.starts_at)
+        const item = [{ variant_id: prod[A.tenant.id].variant, quantity: 1 }]
+        const order = (phone: string, dry_run?: boolean) => run(A, "orders.create", { contact: { name: "L", phone }, items: item }, { dry_run })
+        await block(A)
+        const refused = { ok: false, error: { details: { reason: "customer_blocked" } } }
+        const spellings = ["33111222", "3311 1222", "+97333111222", "+973 3311 1222", "0097333111222", "00973 33 111 222", "97333111222", "(+973) 3311-1222"]
+        for (const phone of spellings) {
+          round++ // a fresh staff actor each time: the per-actor rate limit is not what is tested
+          expect({ phone, r: await order(phone) }).toMatchObject({ phone, r: refused })
+          expect({ phone, r: await order(phone, true) }).toMatchObject({ phone, r: refused })
+          expect({ phone, r: await run(A, "bookings.hold", { service_id: serviceId, location_id: locationId, starts_at: s0, contact: { phone, name: "L" } }) }).toMatchObject({ phone, r: refused })
+        }
+        round++
+        // Storefront guest cart: the shipping phone typed without the country code.
+        const guestCfg = { headers: { "x-publishable-api-key": A.publishable_key }, validateStatus: () => true }
+        const cart = await api.post("/store/carts", { region_id: A.region_id, email: "someone.new@sedra-it.invalid", shipping_address: { phone: "33111222", country_code: "bh" }, items: item, metadata: { sedra_test_checkout: true } }, guestCfg)
+        const pc = await api.post("/store/payment-collections", { cart_id: cart.data.cart.id }, guestCfg)
+        const session = await startSession(A, pc.data.payment_collection.id, guestCfg)
+        expect({ status: session.status, reason: reasonOf(session) }).toEqual({ status: 403, reason: "customer_blocked" })
+        await expect(validateCartCompletion({ input: { id: cart.data.cart.id }, cart: { id: cart.data.cart.id } }, { container: getContainer() })).rejects.toThrow(/customer_blocked/)
+        // The same local digits under another country code are another person.
+        for (const phone of ["+96633111222", "0097433111222", "+97133111222", "33111223"]) expect({ phone, ok: (await order(phone)).ok }).toEqual({ phone, ok: true })
+        expect((await run(A, "bookings.hold", { service_id: serviceId, location_id: locationId, starts_at: s1, contact: { phone: "+96633111222", name: "K" } })).ok).toBe(true)
+        round++
+        // A record held as local digits matches the international spelling; a record of another country is not matched by local digits.
+        await getContainer().resolve(Modules.CUSTOMER).updateCustomers(cu.id, { phone: "33111222" })
+        expect(await order("+97333111222")).toMatchObject(refused)
+        await getContainer().resolve(Modules.CUSTOMER).updateCustomers(cu.id, { phone: "+966 50 123 4567" })
+        expect(await order("00966501234567")).toMatchObject(refused)
+        expect((await order("0501234567")).ok).toBe(true)
+      })
+
       it("bookings: hold, confirm of an earlier hold and a deposit payment session are refused; reschedule of a confirmed booking and other businesses are not", async () => {
         const [s0, s1, s2] = (await slots(serviceId)).map((s) => s.starts_at)
         const heldBefore = await ok(A, "bookings.hold", { service_id: serviceId, location_id: locationId, starts_at: s0, customer_id: cu.id })

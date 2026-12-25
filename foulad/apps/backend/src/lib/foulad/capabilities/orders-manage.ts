@@ -63,6 +63,7 @@ defineCapability({
       requireStaffActor(ctx.actor)
       const c = i.contact ?? i.guest
       if (!c?.phone && !c?.email) await identifyStaffContact(ctx.container, ctx.tenantId!, c) // throws staff_identification_required
+      await assertCustomerNotBlocked(ctx.container, ctx.tenantId!, { email: c?.email, phone: c?.phone })
     }
     return { items: i.items.length, customer: i.customer_id ?? "identified by the contact entered (linked only when it matches a verified contact of an existing customer of this business)", payment: "not paid (record payment separately when it is confirmed)" }
   },
