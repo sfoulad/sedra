@@ -1,3 +1,4 @@
+import { returnedAddBack, returnedValue } from "./currency-reports"
 import { setImmediate as yieldToEventLoop, setTimeout as sleep } from "node:timers/promises"
 import { BigNumber, ContainerRegistrationKeys, MathBN, decorateCartTotals, isDefined, transformPropertiesToBigNumber, trimZeros } from "@medusajs/framework/utils"
 import { isTestBusiness } from "./test-business"
@@ -210,7 +211,7 @@ const byKey = <T>(rows: T[], key: (r: T) => string) => {
  * discount_total, shipping_total, tax_total and total, and the summary's original_order_total, paid_total and
  * refunded_total. Nothing else on these objects is valid or read (see the detail note below).
  */
-type OrderMoney = { total: any; paid0: any; ref0: any; gross: any; discounts: any; shipping: any; tax: any }
+type OrderMoney = { total: any; paid0: any; ref0: any; gross: any; discounts: any; shipping: any; tax: any; back?: { value: any; gross: any; discounts: any; tax: any } }
 
 /**
  * rawOf(createRawPropertiesFromBigNumber(o), k) for one field, without walking and copying the whole order: the
@@ -292,6 +293,23 @@ function engineFigures(order: any) {
     item_subtotal: new BigNumber(itemsSubtotal), discount_total: new BigNumber(discountTotal),
     shipping_total: new BigNumber(shippingTotal), tax_total: new BigNumber(MathBN.add(itemsTax, shippingTax)),
   }
+}
+
+/**
+ * For an order with returned units: their value, and what they add to gross, discounts and tax (the engine's figures
+ * without the returned quantities). Reports count them as sold up to the amount refunded (returnedAddBack).
+ */
+function returnedFigures(order: any) {
+  const value = returnedValue({ items: order.items.map((i: any) => ({
+    is_tax_inclusive: i.is_tax_inclusive, quantity: MathBN.convert(i.raw_quantity), unit_price: MathBN.convert(i.raw_unit_price),
+    tax_lines: i.tax_lines.map((t: any) => ({ rate: MathBN.convert(t.raw_rate) })),
+    adjustments: i.adjustments.map((a: any) => ({ amount: MathBN.convert(a.raw_amount), is_tax_inclusive: a.is_tax_inclusive })),
+    detail: { return_received_quantity: i.detail.raw_return_received_quantity, return_dismissed_quantity: i.detail.raw_return_dismissed_quantity },
+  })) })
+  if (!gt(value, 0)) return undefined
+  const sold = engineFigures(order)
+  const all = engineFigures({ ...order, items: order.items.map((i: any) => ({ ...i, detail: {} })) })
+  return { value, gross: sub(all.item_subtotal, sold.item_subtotal), discounts: sub(all.discount_total, sold.discount_total), tax: sub(all.tax_total, sold.tax_total) }
 }
 
 /** The figures the reports take from a decorated order (or from {} when the order was not found). */
@@ -382,16 +400,17 @@ async function orderMoney(c: C, chunk: string[]): Promise<Map<string, OrderMoney
           adjustments: (smAdjBy.get(`${r.id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount })),
         })),
       }
+      const back = returnedFigures(order)
       const sm = sumBy.get(o.id)?.[0]?.totals
       if (sm && sm.original_order_total !== undefined && sm.paid_total !== undefined && sm.refunded_total !== undefined) {
         // Usual case: the summary gives total, paid and refunded, so only four figures need computing.
         transformPropertiesToBigNumber(sm)
-        out.set(o.id, moneyOf({ summary: sm, ...engineFigures(order) }))
+        out.set(o.id, { ...moneyOf({ summary: sm, ...engineFigures(order) }), back })
       } else {
         // No (complete) summary: the reports fall back to computed order totals, so run the whole engine.
         if (sm) order.summary = sm
         decorateCartTotals(order)
-        out.set(o.id, moneyOf(order))
+        out.set(o.id, { ...moneyOf(order), back })
       }
     }
   }
@@ -445,18 +464,21 @@ function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
       for (const o of chunk) {
         await tick()
         const t = tenantOf.get(o.tenant_id) ?? {}
-        const { total, paid0, ref0, gross, discounts, shipping, tax } = money.get(o.id) ?? moneyOf({})
+        const { total, paid0, ref0, gross, discounts, shipping, tax, back } = money.get(o.id) ?? moneyOf({})
         const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
         const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: t.handle, settings: t.settings })
         const rev = reversals.get(o.id) ?? 0
         const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
+        // Returned goods count as sold up to the amount refunded; what is still owed stays the current total.
+        const added = back ? returnedAddBack(back.value, refunded) : 0
+        const share = (x: any) => (back ? MathBN.div(MathBN.mult(x, added), back.value) : 0)
         rows.push({
           kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: t.handle, business: t.name,
           channel: devices.has(o.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website",
           currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
           payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
           canceled: o.status === "canceled",
-          gross, discounts, refunds: refunded, shipping, tax, total, paid,
+          gross: add(gross, share(back?.gross)), discounts: add(discounts, share(back?.discounts)), refunds: refunded, shipping, tax: add(tax, share(back?.tax)), total, paid,
         })
       }
     }
@@ -534,7 +556,7 @@ const groupAgg = async (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r
 }
 
 export const SALES_DEFINITIONS = {
-  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations).",
+  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations). Returned goods count only up to the amount refunded.",
   discounts: "Promotion and discount amounts applied to orders.",
   refunds: "Amounts refunded on order payments in the period's orders (may include tax and shipping).",
   net_sales: "gross_sales - discounts - refunds.",
