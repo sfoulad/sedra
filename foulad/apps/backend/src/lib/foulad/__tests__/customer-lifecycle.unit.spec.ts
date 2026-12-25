@@ -148,7 +148,7 @@ describe("touchLastSignIn", () => {
 
 describe("transaction records are protected (owner 2026-12-02)", () => {
   it("the lifecycle runs only fixed named statements: the writes are the two allowlisted deletes, no statement names a transaction table", () => {
-    expect(Object.keys(LIFECYCLE_STATEMENTS).sort()).toEqual(["closureDue", "noticeCandidates", "signInAuditPurge", "smsCounterPurge"])
+    expect(Object.keys(LIFECYCLE_STATEMENTS).sort()).toEqual(["closureDue", "erasureStarted", "noticeCandidates", "signInAuditPurge", "smsCounterPurge"])
     for (const st of Object.values(LIFECYCLE_STATEMENTS) as { writes: string | null; sql: string }[]) {
       if (st.writes) expect(LIFECYCLE_WRITE_ALLOWLIST as readonly string[]).toContain(st.writes)
       else expect(st.sql.trim()).toMatch(/^select /i)

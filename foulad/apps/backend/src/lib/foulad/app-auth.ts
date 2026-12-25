@@ -282,7 +282,7 @@ export async function userEmailProven(container: Container, user: { id: string; 
 }
 
 /** Whether the user ever unlinked a sign-in method (audited as me.identities.unlink). Fails closed on errors. */
-async function hasUnlinked(container: Container, userId: string) {
+export async function hasUnlinked(container: Container, userId: string) {
   try {
     const [row] = await container.resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ actor_id: userId, capability: "me.identities.unlink" }, { take: 1 })
     return !!row
