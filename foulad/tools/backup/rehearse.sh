@@ -16,8 +16,8 @@ BACKEND="$HERE/../../apps/backend"
 die() { echo "rehearse: $1" >&2; exit 1; }
 [ -n "${DATABASE_URL:-}" ] || die "DATABASE_URL is not set"
 db_url() { node -e 'const u=new URL(process.argv[1]); u.pathname="/"+process.argv[2]; console.log(u.toString())' "$DATABASE_URL" "$1"; }
-HOST="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$DATABASE_URL")"
-case "$HOST" in localhost|127.0.0.1|"[::1]") ;; *) die "DATABASE_URL is not local; refusing" ;; esac
+DATABASE_URL="$(node "$HERE/local-url.mjs" "$DATABASE_URL")" || die "only a local database is allowed"
+unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS # libpq settings must not redirect it
 ADMIN="$(db_url postgres)"
 SRC="sedra_rehearsal_src_$$"; DST="sedra_rehearsal_dst_$$"
 W="$(mktemp -d)"
@@ -27,15 +27,17 @@ cleanup() {
 }
 trap cleanup EXIT
 createdb_() { psql "$ADMIN" -Xqv ON_ERROR_STOP=1 -c "create database $1"; }
-# Migrations and seeds run with a clean environment: no provider, payment, mail, storage or Redis setting can reach them.
+# Migrations and seeds run with a clean environment, in a copy of the backend that holds no .env file: no provider,
+# payment, mail, storage or Redis setting can reach them.
 medusa() { # medusa DB args...
   local db="$1"; shift
-  ( cd "$BACKEND" && env -i PATH="$PATH" HOME="$W" DATABASE_URL="$(db_url "$db")" MEDUSA_DISABLE_TELEMETRY=true NODE_ENV=development \
+  ( cd "$W/backend" && env -i PATH="$PATH" HOME="$W" DATABASE_URL="$(db_url "$db")" MEDUSA_DISABLE_TELEMETRY=true NODE_ENV=development \
       JWT_SECRET=rehearsal-only-jwt-secret-000000000 COOKIE_SECRET=rehearsal-only-cookie-secret-000000 \
       node node_modules/@medusajs/cli/cli.js "$@" ) >"$W/medusa.log" 2>&1 || { tail -30 "$W/medusa.log" >&2; die "medusa $1 failed"; }
 }
 counts() { bash "$HERE/fingerprint.sh" "$(db_url "$1")" >"$2"; }
 mkdir -p "$W/.config/medusa"; echo '{"telemetry":{"enabled":false}}' >"$W/.config/medusa/config.json"
+bash "$HERE/isolate-backend.sh" "$BACKEND" "$W/backend"
 START=$(date +%s)
 
 if [ -z "${BACKUP_FILE:-}" ]; then
