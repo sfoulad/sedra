@@ -169,6 +169,19 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
       rules,
     })) as any,
   })
+  // Free return option: a signed-in shopper can request a return of their own order (store-return-guard.ts). Staff confirm the receipt.
+  await createShippingOptionsWorkflow(container).run({
+    input: [{
+      name: "Return",
+      price_type: "flat",
+      provider_id: "manual_manual",
+      service_zone_id: fset.service_zones[0].id,
+      shipping_profile_id: shippingProfile.id,
+      type: { label: "Return", description: "Return items to the business", code: `${spec.handle}-return` },
+      prices: [{ currency_code: "bhd", amount: 0 }, { region_id: region.id, amount: 0 }],
+      rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "true", operator: "eq" }],
+    }] as any,
+  })
   await linkSalesChannelsToStockLocationWorkflow(container).run({ input: { id: location.id, add: [sc.id] } })
   const { result: [pk] } = await createApiKeysWorkflow(container).run({
     input: { api_keys: [{ title: `${spec.name} storefront`, type: "publishable", created_by: "foulad-provisioning" }] },
