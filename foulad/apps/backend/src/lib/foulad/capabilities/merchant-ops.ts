@@ -241,6 +241,7 @@ defineCapability({
 
 defineCapability({
   name: "participation.list",
+  returnsUntrustedContent: true,
   title: "Marketplace participation status",
   description: "This business's marketplace applications and memberships with status and commission rate.",
   action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
@@ -272,6 +273,7 @@ defineCapability({
 
 defineCapability({
   name: "participation.listings.list",
+  returnsUntrustedContent: true,
   title: "Marketplace listings",
   description: "This business's products and services listed in marketplaces, with moderation status.",
   action: "read", scope: "catalog:read", minRole: "viewer", tenantScoped: true,
@@ -307,6 +309,7 @@ defineCapability({
 
 defineCapability({
   name: "promotions.performance",
+  returnsUntrustedContent: true,
   title: "Promotion performance",
   description: "How each discount code performed in a period: orders that used it and the discount given, per currency, from real orders.",
   action: "read", scope: "promotions:read", minRole: "viewer", tenantScoped: true,
@@ -392,6 +395,7 @@ void Modules
 
 defineCapability({
   name: "business.sales_channels",
+  returnsUntrustedContent: true,
   title: "Sales channels",
   description: "Every channel the business sells through (own website, marketplaces, vending machines, …) with status, and whether it operates a marketplace.",
   action: "read", scope: "platform:read", minRole: "viewer", tenantScoped: true,
@@ -435,6 +439,7 @@ defineCapability({
 
 defineCapability({
   name: "checkout.settings.get",
+  returnsUntrustedContent: true,
   title: "Checkout settings",
   description: "How customers check out at this business. Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04): every online order needs a signed-in customer with a verified contact, enforced by the server on payment, cart completion and online bookings, and no business or assistant can change that. guest_checkout is always false once customer authentication v2 is on, policy reports sign_in_required, and source is platform; a stored guest_checkout=true from before is ignored (stored_guest_setting_ignored). Until v2 is switched on (policy guest_allowed_until_v2) the previous stored choice still applies. Also reports which customer sign-in methods are live (mobile number, Apple, Google; email code and password are retired for customers under v2). A required sign-in needs a verified contact; when no eligible method is available to shoppers, checkout is closed (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. Assisted and offline sales are recorded by staff with orders.create (customer identified by phone or email, no online login). vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,

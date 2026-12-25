@@ -10,11 +10,14 @@
 
 ### Platform health in the app (`GET /sedra/app/admin/health`, super admin)
 
-Per-service checks, cached for 30 s: `postgres`, `redis`, `background_jobs`, `mcp`, `website`, `developer_portal`,
+Per-service checks, cached for 30 s: `postgres`, `redis`, `background_jobs`, `database_backup`, `mcp`, `website`, `developer_portal`,
 `storefront_midad`, `storefront_market` and `backend_event_loop`. Statuses are measured and never smoothed: an HTTP
 probe is `degraded` above 2,500 ms and `down` on a 5xx, a timeout (4 s) or a network error. `overall` is the worst status.
 Probe latencies are measured with `performance.now()`.
 
+- **`database_backup`**: `degraded` when production has no backup configured, no run is recorded, the last run failed,
+  the last success is older than 26 hours, or a run has hung for over an hour. It is expected between a first deploy and
+  the first 02:30 run; `POST /admin/foulad/backups/run` records one at once.
 - **`backend_event_loop`** (Backend event loop): event-loop delay of the backend process
   (`perf_hooks.monitorEventLoopDelay`, 20 ms sampling): `p99_ms`, `max_ms`, `mean_ms`, `window_s`, `threshold_ms`.
   The monitor rotates every 30 s. `p99_ms` and `max_ms` are the worse of two 30 s windows, the current (partial) one and
@@ -275,6 +278,18 @@ order by decided_at;
 - Only rows decided within the last 30 minutes may be live decisions in progress: wait for those to finish, then run the query again.
 
 ## Restore
+
+Rehearse on a local machine first (synthetic data, or a real backup on an isolated one); it creates and drops only
+`sedra_rehearsal_*` databases:
+
+```bash
+bash foulad/tools/backup/rehearse.sh
+BACKUP_FILE=foulad-os-<ts>.dump.enc BACKUP_ENCRYPTION_KEY=<key> bash foulad/tools/backup/rehearse.sh
+```
+
+The second form restores the real backup and runs this checkout's pending migrations on the copy (check out the commit
+about to be deployed). It fails if a migration removes a table or rows. It needs `psql`, `pg_dump` and `pg_restore` at
+least as new as the server that made the backup (18 for production).
 
 ```bash
 # 1 fetch (Cloudflare account access required; the bucket is private)
