@@ -1,7 +1,7 @@
 import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson } from "./ai-disclosure"
 
 /**
- * Field-level data minimisation for ledger report results, applied by the pipeline to every actor that is
+ * Field-level data minimisation for finance, approval and Helpdesk results, applied by the pipeline to every actor that is
  * not a person signed in to Sedra (AI assistants, integrations, Sedra AI, workflow specialists). No scope, role or
  * connection permission lifts it, and it does not depend on what an assistant is told. People's views are unchanged.
  *
@@ -59,11 +59,49 @@ const RULES: Record<string, Rule | ((data: any) => Rule)> = {
     keepNames: (d) => d?.report === "fixed_assets",
   }),
   "finance.installments.outstanding": PARTY,
+  "finance.invoices.list": PARTY,
+  "finance.invoices.get": PARTY,
+  "finance.quotations.save": { text: /^notes$/ },
+  "finance.quotations.send": { text: /^notes$/ },
+  "finance.quotations.lost": { text: /^notes$/ },
+  "finance.quotations.convert": { text: /^notes$/ },
+  "finance.quotations.list": { text: /^notes$/ },
+  "finance.quotations.get": { text: /^notes$/ },
+  "finance.expenses.create": PARTY,
+  "finance.expenses.update": PARTY,
+  "finance.expenses.list": PARTY,
+  "finance.expenses.get": PARTY,
+  "finance.purchases.suppliers": PARTY,
+  "finance.purchases.suppliers.upsert": PARTY,
+  "finance.purchases.status": PARTY,
+  "finance.bank.clearable": PARTY,
+  "finance.bank.statement_lines": { text: /^(description|reference)$/ },
+  "finance.bank.allocations": { text: /^note$/ },
+  "finance.bank.reconciliation_movements": { text: /^(description|reference|note)$/ },
+  "finance.reconciliation": { text: /^note$/ },
+  "payments.records.list": { text: /^(note|reason)$/ },
+  "accounting.opening_balances.list": PARTY,
+}
+
+/** Helpdesk: the customer's identity only (message text is what a reply is drafted from; team names are the business's). */
+function helpdesk(v: any): any {
+  if (Array.isArray(v)) return v.map(helpdesk)
+  if (!v || typeof v !== "object" || v instanceof Date) return v
+  const out: Record<string, any> = {}
+  for (const [k, x] of Object.entries(v)) out[k] = helpdesk(x)
+  if (v.type === "customer" || (v as any).party === "customer") {
+    for (const k of ["display_name", "username"]) if (k in out) out[k] = null
+  }
+  return out
 }
 
 /** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
   if (isPerson(actor)) return data
+  if (capability === "approvals.list") {
+    return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
+  }
+  if (capability.startsWith("support.conversations.") || capability.startsWith("support.messages.")) return helpdesk(data)
   const r = RULES[capability]
   if (!r || data === null || data === undefined) return data
   const rule = typeof r === "function" ? r(data) : r
@@ -72,5 +110,5 @@ export function minimiseForAssistant(capability: string, actor: any, data: unkno
 
 /** A text search over names or registration numbers would confirm them one guess at a time: assistants use ids. */
 export function assertAssistantSearchInput(capability: string, actor: any, input: any): void {
-  if (capability === "finance.erp_report") assertAssistantLookup(actor, input?.q, CUSTOMER_LOOKUP)
+  if (capability === "finance.erp_report" || capability === "finance.purchases.suppliers") assertAssistantLookup(actor, input?.q, CUSTOMER_LOOKUP)
 }

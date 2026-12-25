@@ -10,7 +10,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 /**
- * Field-level minimisation of ledger report results (assistant-minimise.ts): enforced by the pipeline
+ * Field-level minimisation of finance, approval and Helpdesk results (assistant-minimise.ts): enforced by the pipeline
  * for every role and every connection permission, never for a signed-in person.
  */
 const SECRET = ["Fatima Ali", "فاطمة علي", "200000000000002", "f@example.com", "+97333000000", "Road 1, Manama", "Transfer from Fatima"]
@@ -82,5 +82,37 @@ describe("assistants never receive party identity, whatever the role or connecti
   it("an asset register keeps asset names", () => {
     const d = { report: "fixed_assets", data: { rows: [{ name: "Espresso machine" }] } }
     expect(minimiseForAssistant("finance.erp_report", { type: "api_client" }, d)).toEqual(d)
+  })
+})
+
+describe("other finance, approval and Helpdesk results", () => {
+  const ai = { type: "api_client" }
+  const s = (cap: string, d: unknown) => JSON.stringify(minimiseForAssistant(cap, ai, d))
+
+  it("invoices, quotations, expenses, suppliers, bank lines and payment records", () => {
+    const cases: Array<[string, unknown]> = [
+      ["finance.invoices.list", { items: [{ id: "inv_1", customer_name: SECRET[0] }] }],
+      ["finance.quotations.get", { quotation: { customer: { customer_id: "cus_1", name: SECRET[0] }, notes: SECRET[6], lines: [{ description: "Oak desk" }] } }],
+      ["finance.expenses.get", { supplier: SECRET[0], supplier_vat_number: SECRET[2], history: [{ changes: { supplier: { from: null, to: SECRET[0] } } }], created_by: { id: "u1", name: "Staff Member" } }],
+      ["finance.purchases.suppliers", { suppliers: [{ supplier_id: "s1", name: SECRET[0], name_ar: SECRET[1], vat_number: SECRET[2], email: SECRET[3], phone: SECRET[4], billing_address: SECRET[5] }] }],
+      ["finance.bank.statement_lines", { lines: [{ description: SECRET[6], reference: SECRET[6] }] }],
+      ["payments.records.list", { records: [{ note: SECRET[6], reference: "BEN-1", reversed: { reason: SECRET[6] } }] }],
+      ["finance.installments.outstanding", { instalments: [{ customer: SECRET[0] }] }],
+      ["approvals.list", [{ capability: "finance.purchases.suppliers.upsert", preview: { name_en: "Fatima Ali", vat_number: SECRET[2], email: SECRET[3], phone: SECRET[4] } }]],
+    ]
+    for (const [cap, data] of cases) for (const secret of SECRET) expect([cap, s(cap, data)]).not.toEqual([cap, expect.stringContaining(secret)])
+    expect(s("finance.quotations.get", cases[1][1])).toContain("Oak desk")
+    expect(s("finance.expenses.get", cases[2][1])).toContain("Staff Member")
+  })
+
+  it("Helpdesk hides the customer's identity and keeps the message and team names", () => {
+    const out = s("support.conversations.get", {
+      parties: [{ type: "customer", id: "cus_1", display_name: SECRET[0], username: "fatima" }, { type: "business", display_name: "Shop" }],
+      messages: [{ sender: { party: "customer", type: "user", display_name: SECRET[0] }, text: "Where is my order?" }],
+    })
+    expect(out).not.toContain(SECRET[0])
+    expect(out).not.toContain("fatima")
+    expect(out).toContain("Shop")
+    expect(out).toContain("Where is my order?")
   })
 })
