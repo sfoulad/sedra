@@ -773,14 +773,14 @@ const withoutNotReadySince = (meta: any) => ({ ...(meta ?? {}), erp_not_ready_si
 
 const notSuperseded = (r: any) => !r?.meta?.superseded_by
 
-/** Refund cap: the refunds already pending, sent or applied for the order plus this one may not exceed the invoice total. Exact BHD units, never floats. */
+/** Refund cap: the refunds already pending, sent, applied or held (recorded, still to be sent) for the order plus this one may not exceed the invoice total. Exact BHD units, never floats. */
 export async function refundCapRefusal(tenantId: string, row: any, db: any): Promise<string | null> {
   const orderId = row.payload?.order_id
   if (typeof orderId !== "string" || !orderId) return "order_unknown"
   const { rows: inv } = await db.raw(`select meta->'core'->>'expected_invoice_total' as total from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null and status <> 'skipped' limit 1`, [tenantId, `ord_${orderId}:invoiced`])
   const total = toUnits(inv[0]?.total, "BHD")
   if (total === null) return "invoice_total_unknown"
-  const { rows: others } = await db.raw(`select payload->>'amount' as amount from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status in ('pending','sent','applied') and event_id <> ?`, [tenantId, orderId, row.event_id])
+  const { rows: others } = await db.raw(`select payload->>'amount' as amount from foulad_erp_outbox where tenant_id = ? and deleted_at is null and type = 'payment.refunded' and payload->>'order_id' = ? and status in ('pending','sent','applied','held') and event_id <> ?`, [tenantId, orderId, row.event_id])
   let sum = toUnits(row.payload?.amount, "BHD")
   if (sum === null) return "amount_unreadable"
   for (const o of others) { const u = toUnits(o.amount, "BHD"); if (u === null) return "amount_unreadable"; sum += u }

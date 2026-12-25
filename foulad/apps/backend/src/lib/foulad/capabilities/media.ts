@@ -81,6 +81,7 @@ defineCapability({
 
 defineCapability({
   name: "media.usage",
+  returnsUntrustedContent: true,
   title: "Media storage usage",
   description: "How much of the business's media storage allowance is used (bytes, number of images).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
@@ -90,6 +91,7 @@ defineCapability({
 
 defineCapability({
   name: "media.unused",
+  returnsUntrustedContent: true,
   title: "Unused images",
   description: "Images in the library that the website (draft, published and recent versions) and products no longer use, with the space they take.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
