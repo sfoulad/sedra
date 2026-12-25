@@ -54,7 +54,7 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
        join foulad_tenant t on t.id = l.foulad_tenant_id
       where ${VALID_ORDER} and ${NOT_TEST} and o.created_at >= ? and o.created_at < ?
       group by 1, 2, 3, 4
-      order by sum(${money("raw_current_order_total")}) desc`,
+      order by o.currency_code, sum(${money("raw_current_order_total")}) desc`,
     [o.from.toISOString(), o.to.toISOString()]
   )
   return rows
