@@ -83,7 +83,7 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
       }
     }
   }
-  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size, ...(r.revenue.invalid ? { invalid_amounts: r.revenue.invalid } : {}) }))
   rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
   return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
 }
@@ -231,7 +231,8 @@ defineCapability({
     }
     const methods = [...by.values()].map((a) => {
       const { _p, _r, _v, ...rest } = a
-      return { ...rest, payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      const bad = _p.invalid + _r.invalid + _v.invalid
+      return { ...rest, ...(bad ? { invalid_amounts: bad } : {}), payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
     return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }

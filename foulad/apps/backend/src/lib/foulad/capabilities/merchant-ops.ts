@@ -336,7 +336,7 @@ defineCapability({
         }
       }
     }
-    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code) })), orders_considered: ids.length }
+    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code), ...(x.discount_total.invalid ? { invalid_amounts: x.discount_total.invalid } : {}) })), orders_considered: ids.length }
   },
 })
 

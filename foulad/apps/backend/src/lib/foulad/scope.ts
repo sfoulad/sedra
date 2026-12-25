@@ -149,6 +149,12 @@ export async function vendorOrderShares(ctx: { container: Container; tenantId: s
 export async function assertScopedOrder(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }, orderId: string) {
   const o = await TenantScope.assertOrder(ctx.container, ctx.tenantId!, orderId)
   const shares = await vendorOrderShares(ctx)
+  if (shares && !shares.has(orderId) && shares.truncated) {
+    // The capped share map may not hold an older order: look the share up directly instead of failing closed on a gap.
+    const mk = ctx.container.resolve(MARKETPLACE_MODULE)
+    const [own] = await mk.listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId, order_id: orderId }, { take: 1 })
+    if (own) return o
+  }
   if (shares && !shares.has(orderId)) throw new FouladError("not_found", `Order ${orderId} not found in this business`)
   return o
 }

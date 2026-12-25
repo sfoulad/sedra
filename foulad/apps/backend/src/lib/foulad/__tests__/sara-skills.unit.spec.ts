@@ -295,14 +295,14 @@ describe("richer prepared actions (financial intelligence)", () => {
     expect(fix.input.changes).toEqual([{ variant_id: "variant_1", amount: expected }])
     expect(fix.preview.en).toContain(`${shown} to ${expected}`)
   })
-  it("low-margin product: a catalog price with a non-numeric amount is skipped, never turned into a price", async () => {
+  it("low-margin product: the matched catalog price with a non-numeric amount is skipped, never turned into a price", async () => {
     const { ctx, skill } = fake("sales.discount_impact", {
       "promotions.performance": { promotions: [] }, "reports.sales_summary": { revenue: 1000, currency_code: "bhd" },
       "finance.erp_report": { available: true, data: { rows: [{ sku: "OUD-1", qty: "10", revenue: "100.000", cogs: "92.000", margin_percent: 8 }], total_discount_given: "0.000" } },
-      "catalog.products.search": { products: [{ variants: [{ id: "variant_1", sku: "OUD-1", prices: [{ amount: 10, currency_code: "bhd" }, { amount: "n/a", currency_code: "usd" }] }] }] },
+      "catalog.products.search": { products: [{ variants: [{ id: "variant_1", sku: "OUD-1", prices: [{ amount: "n/a", currency_code: "bhd" }] }] }] },
     })
     const ev = await skill.evaluate!(ctx)
-    expect(adviceOf(ev.breaches[0]).prepared[0].input.changes).toEqual([{ variant_id: "variant_1", amount: "11.500" }])
+    expect(adviceOf(ev.breaches[0]).prepared.map((p: any) => p.capability)).toEqual(["memory.assignments.save"])
   })
   it("low-margin product: no catalog match means a task only, never a guessed price", async () => {
     const { ctx, skill } = fake("sales.discount_impact", {

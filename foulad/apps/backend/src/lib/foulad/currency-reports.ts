@@ -112,6 +112,8 @@ export function compareRow(t: any, s: ReturnType<typeof summariseSales>) {
     default_currency_code: t.default_currency_code ?? null,
     currency_code: s.mixed_currency ? null : s.currency_code ?? t.default_currency_code,
     orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value,
+    // Additive, only when true: the figures are the newest orders of a currency that had more in the period.
+    ...(s.truncated ? { truncated: true } : {}),
   }
 }
 

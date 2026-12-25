@@ -449,8 +449,9 @@ function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
         const { total, paid0, ref0, gross, discounts, shipping, tax } = money.get(o.id) ?? moneyOf({})
         const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
         const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: t.handle, settings: t.settings })
-        const rev = reversals.get(o.id) ?? "0"
-        const paid = MathBN.sub(paid0, rev), refunded = MathBN.sub(ref0, rev)
+        const rev = reversals.get(o.id)
+        const hasRev = rev !== undefined && !MathBN.eq(rev, 0)
+        const paid = hasRev ? MathBN.sub(paid0, rev!) : paid0, refunded = hasRev ? MathBN.sub(ref0, rev!) : ref0
         rows.push({
           kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: t.handle, business: t.name,
           channel: devices.has(o.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website",

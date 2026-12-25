@@ -1,6 +1,6 @@
 import { MathBN } from "@medusajs/framework/utils"
 import { InvalidMoneyError, Sum, UNKNOWN_CURRENCY, averageMoney, boundedPages, exact, fixedMoney, groupByCurrency, normalizeCurrency, pctChange, sameCurrency } from "../currency-totals"
-import { briefingFigures, briefingWindow, compareByCurrency, legacyAppReport, payoutLines, summariseSales, withAov } from "../currency-reports"
+import { briefingFigures, briefingWindow, compareByCurrency, compareRow, legacyAppReport, payoutLines, summariseSales, withAov } from "../currency-reports"
 import { reversalsByOrder } from "../offline-payments"
 
 /** R3 follow-up: exact decimal arithmetic in reports, currency-key normalisation, non-numeric money. QA data only. */
@@ -239,5 +239,14 @@ describe("summariseSales truncated is a real value", () => {
     const s = summariseSales([ord("bhd", "1.000"), ord("usd", "9.00", { status: "canceled" })], FROM, TO)
     expect(s.mixed_currency).toBe(false)
     expect(s).toMatchObject({ currency_code: "bhd", orders: 1, canceled_orders: 1 })
+  })
+})
+
+describe("compare_businesses carries truncated", () => {
+  it("a business whose read hit the cap says so; others stay as before", () => {
+    const cut = compareRow({ handle: "a", name: "A" }, summariseSales([ord("bhd", "1.000")], FROM, TO, { truncated: true, truncated_currencies: ["bhd"] }))
+    expect(cut).toMatchObject({ orders: 1, truncated: true })
+    const whole = compareRow({ handle: "b", name: "B" }, summariseSales([ord("bhd", "1.000")], FROM, TO))
+    expect(whole).not.toHaveProperty("truncated")
   })
 })

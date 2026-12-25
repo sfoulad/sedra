@@ -119,7 +119,7 @@ Build 114 does not print the refusal text on those screens (it shows a dash or o
 **Marker.** `meta.legacy_currency_view: true` (additive) is set on a successful response when the layer changed the answer
 (a vendor's `sales_30d` removed), and `error.details.legacy_currency_view: true` on the `app_update_required` refusal. It is
 absent when the layer passed the answer through unchanged and for clients that send the header. Count it to see how many
-header-less calls still reach these four capabilities.
+header-less calls still reach these five capabilities.
 
 **Turning it off.** Set `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK=false` (also `0`, `off`, `no`; any other value or unset means
 on) on the backend and restart (read once at start). Header-less builds then receive the grouped shapes above: for a
