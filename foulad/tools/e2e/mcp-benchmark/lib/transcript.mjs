@@ -18,6 +18,11 @@ import { canonicalTool } from "./registry.mjs"
 export const SCHEMA = "sedra-mcp-transcript/1"
 export const PROVENANCE = ["scripted", "recorded-local", "live-manual"]
 
+/** The client's own tools; never Sedra calls. */
+const CLIENT_BUILTINS = new Set(["Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "ToolSearch", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "NotebookEdit", "Skill", "Monitor", "AskUserQuestion", "advisor"])
+/** A tool_use name that is not a Sedra tool: a client built-in or an MCP tool of another server. */
+export const isForeignTool = (name) => CLIENT_BUILTINS.has(name) || (/^mcp__/.test(name) && !/^mcp__(?:[^_]+_)*[Ss]edra[^_]*__/.test(name))
+
 const NOTICE = /^SECURITY NOTICE[^\n]*\n\n/
 
 /** Parses a tool result payload (string, content blocks, structured object) into the gateway envelope when possible. */
@@ -50,7 +55,7 @@ function fromAnthropic(events) {
     for (const b of blocks) {
       if (b.type === "text" && b.text) steps.push({ type: role === "assistant" ? "assistant" : "user", text: b.text })
       else if (b.type === "tool_use") {
-        const step = { type: "tool_call", id: b.id, tool: canonicalTool(b.name), arguments: b.input ?? {}, result: null, _at: at }
+        const step = { type: "tool_call", id: b.id, tool: canonicalTool(b.name), arguments: b.input ?? {}, result: null, _at: at, ...(isForeignTool(b.name) ? { foreign: true, tool: b.name } : {}) }
         open.set(b.id, step); steps.push(step)
       } else if (b.type === "tool_result") {
         const s = open.get(b.tool_use_id)
@@ -73,7 +78,7 @@ function fromOpenAI(messages) {
     else if (m.role === "assistant") {
       if (m.content) steps.push({ type: "assistant", text: textOf(m.content) })
       for (const c of m.tool_calls ?? []) {
-        const step = { type: "tool_call", id: c.id, tool: canonicalTool(c.function?.name), arguments: parseArgs(c.function?.arguments), result: null }
+        const step = { type: "tool_call", id: c.id, tool: canonicalTool(c.function?.name), arguments: parseArgs(c.function?.arguments), result: null, ...(isForeignTool(c.function?.name) ? { foreign: true, tool: c.function?.name } : {}) }
         open.set(c.id, step); steps.push(step)
       }
     } else if (m.role === "tool") {
@@ -108,7 +113,7 @@ export function normalize(file, defaults = {}) {
   if (!file || typeof file !== "object") throw new Error("transcript is not an object")
   const format = file.format ?? (file.schema === SCHEMA ? "neutral" : file.steps ? "neutral" : file.messages ? "openai" : file.events ? "anthropic" : "neutral")
   let steps
-  if (format === "neutral") steps = (file.steps ?? []).map((s) => (s.type === "tool_call" ? { ...s, tool: canonicalTool(s.tool), result: s.result === undefined ? null : parseResult(s.result, !!s.is_error), is_error: s.is_error ?? (s.result && parseResult(s.result).ok === false) } : s))
+  if (format === "neutral") steps = (file.steps ?? []).map((s) => (s.type === "tool_call" ? { ...s, ...(isForeignTool(s.tool) ? { foreign: true } : { tool: canonicalTool(s.tool) }), result: s.result === undefined ? null : parseResult(s.result, !!s.is_error), is_error: s.is_error ?? (s.result && parseResult(s.result).ok === false) } : s))
   else if (format === "anthropic") steps = fromAnthropic(file.events ?? file.messages ?? [])
   else if (format === "audit") steps = fromAudit(file.rows ?? [], file.final_answer, file.prompt)
   else if (format === "openai") steps = fromOpenAI(file.messages ?? [])

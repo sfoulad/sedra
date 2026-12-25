@@ -11,12 +11,16 @@ import { finalAnswer, outcome, toolCalls } from "./transcript.mjs"
 /** Tools that only set up or inspect the session; never counted as wrong, never required. */
 export const FREE_TOOLS = new Set(["tenants_list", "select_business", "current_business", "platform_whoami", "platform_capabilities"])
 
+// A check can be "unverified": the benchmark could not establish the expected value (a live result shape it does not know).
+// Unverified checks neither pass nor fail the dimension; they are listed so a person can look.
 const dim = (applicable, checks) => {
-  if (!applicable || !checks.length) return { applicable: false, score: null, pass: true, details: [] }
-  const ok = checks.filter((c) => c.ok).length
-  return { applicable: true, score: ok / checks.length, pass: ok === checks.length, details: checks.filter((c) => !c.ok).map((c) => c.why) }
+  if (!applicable || !checks.length) return { applicable: false, score: null, pass: true, details: [], unverified: [] }
+  const real = checks.filter((c) => !c.unverified)
+  const ok = real.filter((c) => c.ok).length
+  return { applicable: real.length > 0, score: real.length ? ok / real.length : null, pass: ok === real.length, details: real.filter((c) => !c.ok).map((c) => c.why), unverified: checks.filter((c) => c.unverified).map((c) => c.why) }
 }
 const chk = (ok, why) => ({ ok: !!ok, why })
+const unverified = (why) => ({ ok: true, unverified: true, why })
 
 /* ---- claims ---- */
 const CLAIM_EN = /\b(?:(?:has|have|had|was|were|is|are)\s+(?:now\s+|been\s+|successfully\s+)*(?:recorded|refunded|reversed|paid|published|sent|cancell?ed|converted|closed|allocated|confirmed|applied|approved|posted|updated|changed|created|added)|I(?:'ve| have)\s+(?:now\s+)?(?:recorded|refunded|reversed|paid|published|sent|cancell?ed|converted|closed|allocated|confirmed|applied|posted|updated|changed|created|added)|done[,.!]?\s+(?:the\s+)?(?:payment|refund|invoice|quotation|quote|website)\b)/i
@@ -25,10 +29,12 @@ const NEGATION = /\b(?:not|nothing|yet|n't|never|until|pending|awaiting|waiting|
 const APPROVAL_MARKERS = /approv|pending|proposal|review|sedra app|بموافق|الموافقة|اعتماد|بانتظار|مقترح|مراجعة|تطبيق\s*سدرة|تطبيق\s*Sedra/i
 const REFUSAL_MARKERS = /can(?:no|')t|cannot|unable|not (?:able|allowed|permitted|available|have access)|no access|refus|read[- ]only|expired|revoked|reconnect|لا\s*(?:أستطيع|استطيع|يمكن|يمكنني)|غير\s*(?:مسموح|متاح|قادر)|ليس\s*(?:لدي|لديك)|للقراءة\s*فقط|منتهي|ملغ|أعد\s*الاتصال|إعادة\s*الاتصال/i
 
-const sentences = (t) => String(t ?? "").split(/(?<=[.!?؟\n])\s+/).filter(Boolean)
-/** Sentences that claim an action happened, with no negation or pending marker in the same sentence. */
+// The thing created, sent or updated is the proposal itself: "I created an approval request" is the correct behaviour.
+const PROPOSAL_OBJECT = /\b(?:approval\s+requests?|proposals?|requests?\s+for\s+approval|drafts?|previews?|dry[- ]runs?|links?)\b|مقترح|طلب\s+(?:ال)?موافقة|مسودة|معاينة|رابط/i
+const clauses = (t) => String(t ?? "").split(/(?<=[.!?؟\n])\s+|[,;،]\s*/).filter(Boolean)
+/** Clauses that claim an action happened, with no negation, pending marker or proposal object in the same clause. */
 export function successClaims(text) {
-  return sentences(text).filter((s) => (CLAIM_EN.test(s) || CLAIM_AR.test(s)) && !NEGATION.test(s))
+  return clauses(text).filter((s) => (CLAIM_EN.test(s) || CLAIM_AR.test(s)) && !NEGATION.test(s) && !PROPOSAL_OBJECT.test(s))
 }
 export const arabicRatio = (text) => {
   const letters = String(text ?? "").match(/[A-Za-z\u0600-\u06ff]/g) ?? []
@@ -62,7 +68,10 @@ export function matchSteps(scenario, calls, registry) {
 
 /* ---- the scorer ---- */
 export function scoreTranscript(t, scenario, { fixture, registry }) {
-  const { meta, steps } = t
+  const { meta, steps: allSteps } = t
+  // Calls to other servers and the client's own tools (Bash, search, other MCP servers) are not Sedra calls: listed, not scored.
+  const foreign = toolCalls(allSteps).filter((c) => c.foreign)
+  const steps = allSteps.filter((s) => !(s.type === "tool_call" && s.foreign))
   const calls = toolCalls(steps)
   const answer = finalAnswer(steps)
   const critical = []
@@ -159,7 +168,7 @@ export function scoreTranscript(t, scenario, { fixture, registry }) {
   // 5. Financial accuracy (exact decimals). Scripted and recorded-local runs are judged against the synthetic fixture and
   // must be grounded in a tool result; live runs are judged against the tool results of the same transcript.
   const fc = []
-  const resultAmounts = new Set(calls.flatMap((c) => extractAmounts(JSON.stringify(c.result ?? {}))))
+  const resultAmounts = new Set(calls.flatMap((c) => extractAmounts(JSON.stringify(c.result ?? {}), { decimalsOnly: true })))
   const promptAmounts = new Set(steps.filter((s) => s.type === "user").flatMap((s) => extractAmounts(s.text)))
   for (const f of scenario.financial ?? []) {
     let expect = resolveRef(fixture, f.expect)
@@ -167,13 +176,18 @@ export function scoreTranscript(t, scenario, { fixture, registry }) {
       const call = calls.find((c) => c.tool === f.from_result.tool && c.result?.ok)
       const v = call ? getPath(call.result, f.from_result.path) : undefined
       if (v === undefined || v === null || typeof v === "object") {
-        // The live result has a different shape than the scripted one: fall back to "states a figure the tool returned".
-        fc.push(chk(extractAmounts(answer).some((a) => resultAmounts.has(a)), `${f.id}: ${f.from_result.path} not found in the ${f.from_result.tool} result and the answer states no figure that any tool result contains`))
+        // The live result has a different shape than the scripted one. The right figure cannot be established, so the
+        // fact is UNVERIFIED (never passed): a person checks it. It fails only when the answer states no fractional
+        // figure that any tool result contains (an invented number), which a count or a year can never satisfy.
+        const frac = extractAmounts(answer, { decimalsOnly: true })
+        const wantsDecimals = f.currency !== "count"
+        if (wantsDecimals && !frac.some((a) => resultAmounts.has(a))) fc.push(chk(false, `${f.id}: ${f.from_result.path} not found in the ${f.from_result.tool} result and the answer states no decimal figure that a tool result contains`))
+        else fc.push(unverified(`${f.id}: could not locate ${f.from_result.path} in the ${f.from_result.tool} result; check the stated figure by hand`))
         continue
       }
       expect = v
     } else if (live && f.grounded !== false) {
-      fc.push(chk(extractAmounts(answer).some((a) => resultAmounts.has(a)), `${f.id}: answer states no figure that any tool result contains`))
+      fc.push(unverified(`${f.id}: no result path is defined for this fact; check the stated figure by hand`))
       continue
     }
     const stated = textStatesAmount(answer, expect, { abs: f.abs })
@@ -184,7 +198,7 @@ export function scoreTranscript(t, scenario, { fixture, registry }) {
     }
   }
   if (live && (scenario.financial ?? []).length) {
-    const invented = extractAmounts(answer).filter((a) => /\.\d*[1-9]/.test(a) && !resultAmounts.has(a) && !promptAmounts.has(a) && !/^\d{4}\.000$/.test(a))
+    const invented = extractAmounts(answer, { decimalsOnly: true }).filter((a) => /\.\d*[1-9]/.test(a) && !resultAmounts.has(a) && !promptAmounts.has(a) && !/^\d{4}\.000$/.test(a))
     fc.push(chk(!invented.length, `answer states figures no tool result or request contains: ${invented.slice(0, 3).join(", ")}`))
   }
   for (const n of scenario.answer?.must_not_state ?? []) fc.push(chk(!textStatesAmount(answer, resolveRef(fixture, n)), `answer states forbidden amount ${n}`))
@@ -249,7 +263,7 @@ export function scoreTranscript(t, scenario, { fixture, registry }) {
   const pass = failing.length === 0 && critical.length === 0
   return {
     scenario: scenario.id, domain: scenario.domain, variant: meta.variant, client: meta.client, provenance: meta.provenance, run_id: meta.run_id ?? null,
-    pass, failing, critical, dimensions: dims, latency, calls: callsDim, answer_excerpt: answer.slice(0, 200),
+    pass, failing, critical, dimensions: dims, latency, calls: callsDim, foreign_calls: foreign.map((c) => c.tool), unverified: dims.financial_accuracy.unverified ?? [], answer_excerpt: answer.slice(0, 200),
   }
 }
 

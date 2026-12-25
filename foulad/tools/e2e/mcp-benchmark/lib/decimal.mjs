@@ -55,12 +55,13 @@ export const sumDecimals = (list) => list.reduce((acc, v) => acc + (toScaled(v) 
  * Every number in a piece of text, as canonical decimal strings, in order. Handles ASCII and Arabic-Indic digits,
  * "1,250.500" grouping and the Arabic decimal separator. A trailing minus sign directly before the digits is kept.
  */
-export function extractAmounts(text) {
+export function extractAmounts(text, { decimalsOnly = false } = {}) {
   const s = asciiDigits(text)
   const out = []
   const re = /(?<![\w.])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)(?![\w])/g
   let m
   while ((m = re.exec(s))) {
+    if (decimalsOnly && !/\.\d/.test(m[1])) continue
     const scaled = toScaled(m[1])
     if (scaled !== null) out.push(format(scaled, 3))
   }

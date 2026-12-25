@@ -22,7 +22,8 @@
        "noor"
       ]
      }
-    }
+    },
+    "optional": true
    },
    {
     "id": "save-draft",

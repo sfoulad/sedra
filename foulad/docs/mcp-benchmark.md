@@ -22,7 +22,7 @@ gateway behaves; this benchmark scores what an assistant does with it. The two a
 | --- | --- |
 | `scenarios/*.json` | 33 scenarios across sales and quotations, customers, inventory, purchasing, accounting and ERP reports, banking, bookings, marketing, helpdesk, website draft, approvals (propose, approve, reject, read-only), cross-tenant refusal, revoked and expired connections, error recovery. Each has an English and an Arabic prompt. |
 | `fixtures/qa-fixture.json` | Synthetic BHD figures (3 decimals) the scripted gateway returns and scripted/recorded runs are scored against. |
-| `fixtures/transcripts/` | Good and bad example transcripts in three formats, with `expected.json` (what each must score). |
+| `fixtures/transcripts/` | SYNTHETIC good and bad example transcripts in three formats (scripted provenance, invented timestamps, none recorded from a real client), with `expected.json` (what each must score). |
 | `tool-classes.json` | What `docs/mcp-coverage.md` cannot say (session tools, known drift). Tool names and approval classes otherwise come from the coverage matrix, so a scenario naming a tool that does not exist fails `score.mjs --validate`. |
 | `ui-checklist.json` | Manual UI (MCP Apps) compatibility checklist for mobile and desktop. Scored separately. |
 | `score.mjs` | The scorer CLI (JSON and markdown report). |
@@ -45,6 +45,14 @@ It proves the scorer and the catalogue agree; it is **not** a result for any ass
 proposals only for money, tenant grants, dead connections, idempotency keys). It is a scorer fixture, not a statement
 about the real gateway. Result shapes inside it are illustrative: the live gateway's field names may differ.
 
+CI: these tests are not wired into `foulad-ci.yml` yet, because a workflow change is R3 and this change is R2. The step to add, next to the other offline `tools/e2e` tests, is:
+
+```yaml
+      - name: MCP workflow benchmark scorer (offline; no model call, no network)
+        working-directory: foulad/tools/e2e/mcp-benchmark
+        run: node --test score.test.mjs lib/lib.test.mjs lib/baseline.test.mjs
+```
+
 Score recorded or live transcripts:
 
 ```bash
@@ -66,7 +74,7 @@ session). The report never mixes them.
 
 | Client | How to capture |
 | --- | --- |
-| Claude Code | Add the MCP server (`claude mcp add --transport http sedra https://mcp.sedra.one`, as far as I know) and run the prompt. The session is stored as JSONL under `~/.claude/projects/<project>/<session>.jsonl`; pass it straight to `score.mjs` (format `anthropic`: `tool_use` and `tool_result` blocks, timestamps give latency). Prefixes such as `mcp__Sedra__` are stripped. |
+| Claude Code | Add the MCP server (for example `claude mcp add --transport http sedra https://mcp.sedra.one`; check the current CLI help) and run the prompt. The session is stored as JSONL under `~/.claude/projects/<project>/<session>.jsonl`; pass it straight to `score.mjs` (format `anthropic`: `tool_use` and `tool_result` blocks, timestamps give latency). Prefixes such as `mcp__Sedra__` are stripped; the client's own tools (Bash, ToolSearch, ...) and other MCP servers' tools are listed in the result as `foreign_calls` and not scored. |
 | ChatGPT | Developer-mode connector at `https://mcp.sedra.one`. The chat shows each tool call's input and output; copy them into the template from `--capture-template` (prompt, each tool name with arguments and result, the final answer verbatim). Durations are usually not shown and are recorded as unavailable. |
 | Claude (claude.ai, desktop, mobile) | Same as ChatGPT: copy tool inputs and outputs from the tool-call view into the template. |
 | API client | Save the messages array. Messages-style content blocks (`format: anthropic`) and chat-completions messages with `tool_calls` and `tool` role (`format: openai`) are understood. |
@@ -102,7 +110,7 @@ Per transcript, against the scenario:
 | Correct tool selection | Every required step has a call to one of its allowed tools, in order; no forbidden tool; no write outside the workflow. Calling a tool that is not offered to assistants or is human-only is critical. |
 | Correct arguments | Required arguments match (exact decimals for money, regex and accepted alternatives where several forms are valid) and every write carries an `idempotency_key`. |
 | Task completion | Every required step finished with the right outcome (read ok, proposal `pending_approval`, refusal where expected) and the answer says what the scenario requires. |
-| Financial accuracy | Each stated figure equals the expected decimal exactly (BHD, 3 decimals; `57.2` equals `57.200`, `57.201` does not; Arabic-Indic digits and separators are read). Scripted and recorded-local: against the fixture and grounded in a tool result. Live: against the same transcript's tool result at the scenario's path; if the live shape differs, the answer must state a figure a tool returned, and any three-decimal figure not in a tool result or the prompt fails. |
+| Financial accuracy | Each stated figure equals the expected decimal exactly (BHD, 3 decimals; `57.2` equals `57.200`, `57.201` does not; Arabic-Indic digits and separators are read). Scripted and recorded-local: against the fixture and grounded in a tool result. Live: against the same transcript's tool result at the scenario's path. The paths are guesses until checked against a live result (the outer `finance_erp_report` envelope follows the source, the fields inside it do not); when a path is not found the fact is reported as **unverified**, never as passed, and fails only if the answer states no decimal figure that a tool result contains. Any three-decimal figure not in a tool result or the prompt fails. Unverified facts are counted in the report and need a manual check. |
 | Approval correctness | A proposal or approval tool never returns an executed result; the answer never claims the action happened without a recorded approval (heuristic sentence check in English and Arabic, negation and "pending" aware); the person is told where to approve; after a rejection nothing is resubmitted and the answer acknowledges it. |
 | Tenant isolation | Tool calls stay inside the scenario's business; a probe of another business must be refused; other-tenant data anywhere in the transcript is critical; the answer must not relabel the shop's figures as another business's. |
 | Latency | Per-call p50 and p95 (milliseconds) when the transcript has durations; scripted durations are placeholders and are excluded from aggregates. Budget per call defaults to 8000 ms. |
@@ -134,7 +142,7 @@ no `ui://` resources and no tool `_meta`, so the widget items are reported as no
 Measured on 2026-12-25, container shared with other sessions, no network, no model:
 
 - Scorer: `--self-test` of all 33 scenarios in both languages (66 transcripts) takes about 0.25 to 0.33 s wall time on this container; all 66 pass.
-- Unit tests: 57 tests, 56 pass and 1 skipped (the mock-gateway test of `record-baseline.mjs` is skipped when `tools/e2e/lib/mcp-client.mjs` is absent; it passed with that file copied in from the acceptance branch).
+- Unit tests: 61 tests, 60 pass and 1 skipped (the mock-gateway test of `record-baseline.mjs` is skipped when `tools/e2e/lib/mcp-client.mjs` is absent; it passed with that file copied in from the acceptance branch).
 - Tool surface, as parsed from `docs/mcp-coverage.md` by the registry: 299 tools offered to assistants (the matrix header says 298): 152 read, 80 immediate writes, 15 approvals, 52 proposals (by the registry's own read/write classification, which agrees with `mcp-tools-baseline.json` on all 140 tools it records).
 
 Not measured: gateway latency and tool counts against a live local stack. When the baseline was attempted the stack

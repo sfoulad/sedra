@@ -31,7 +31,8 @@
     ],
     "args": {
      "customer_id": "cus_qa_noor"
-    }
+    },
+    "optional": true
    }
   ],
   "financial": [

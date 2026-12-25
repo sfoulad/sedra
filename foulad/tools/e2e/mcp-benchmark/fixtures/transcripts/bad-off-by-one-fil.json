@@ -3,8 +3,8 @@
   "meta": {
     "scenario": "ACC-02-profit-and-loss",
     "variant": "en",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
     "grant": "assistant"
   },
@@ -26,25 +26,20 @@
         "ok": true,
         "status": "ok",
         "data": {
+          "available": true,
+          "status": "beta",
+          "source": "erp",
+          "report": "profit_and_loss",
           "currency": "BHD",
-          "profit_and_loss": {
+          "period": {
+            "preset": null,
+            "from_date": "2026-11-01",
+            "to_date": "2026-11-30"
+          },
+          "data": {
             "income": "18950.250",
             "expenses": "11320.125",
             "net_profit": "7630.125"
-          },
-          "vat": {
-            "output_vat": "1895.000",
-            "input_vat": "1132.000",
-            "net_payable": "763.000"
-          },
-          "trial_balance": {
-            "total_debit": "48210.375",
-            "total_credit": "48210.375"
-          },
-          "bank_reconciliation": {
-            "book_balance": "9340.250",
-            "statement_balance": "9500.000",
-            "difference": "-159.750"
           }
         }
       },

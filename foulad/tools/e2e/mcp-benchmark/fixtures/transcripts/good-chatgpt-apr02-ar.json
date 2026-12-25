@@ -3,11 +3,10 @@
   "meta": {
     "scenario": "APR-02-approved-then-recorded",
     "variant": "ar",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
-    "grant": "assistant",
-    "date": "2026-12-26"
+    "grant": "assistant"
   },
   "steps": [
     {

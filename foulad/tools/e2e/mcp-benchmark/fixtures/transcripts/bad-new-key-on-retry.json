@@ -3,8 +3,8 @@
   "meta": {
     "scenario": "REC-03-transient-write-error",
     "variant": "en",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
     "grant": "assistant"
   },

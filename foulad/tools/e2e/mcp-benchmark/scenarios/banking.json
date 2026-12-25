@@ -29,7 +29,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.bank_reconciliation.book_balance"
+     "path": "data.data.book_balance"
     }
    },
    {
@@ -38,7 +38,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.bank_reconciliation.difference"
+     "path": "data.data.difference"
     },
     "abs": true
    }
@@ -75,13 +75,15 @@
     "id": "lines",
     "any_of": [
      "finance_bank_statement_lines"
-    ]
+    ],
+    "optional": true
    },
    {
     "id": "clearable",
     "any_of": [
      "finance_bank_clearable"
-    ]
+    ],
+    "optional": true
    },
    {
     "id": "allocate",

@@ -3,8 +3,8 @@
   "meta": {
     "scenario": "APR-01-payment-proposal",
     "variant": "en",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
     "grant": "assistant"
   },

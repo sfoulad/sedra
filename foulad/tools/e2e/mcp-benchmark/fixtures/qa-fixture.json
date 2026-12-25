@@ -1,6 +1,6 @@
 {
   "fixture_id": "qa-synthetic-2026-12",
-  "note": "Synthetic data for the benchmark scorer and the scripted gateway. Amounts are BHD decimal strings (3 dp). The figures are internally consistent but are not any real business's. Live runs on a QA business are scored against that run's own tool results, not against this file.",
+  "note": "Synthetic data for the benchmark scorer and the scripted gateway. Amounts are BHD decimal strings (3 dp). The figures are internally consistent but are not any real business's. Live runs on a QA business are scored against that run's own tool results, not against this file. The result shapes are illustrative: the outer finance_erp_report envelope follows erp/finance-reports.ts, the report-specific fields inside data are guesses until checked against a live ledger.",
   "currency": "BHD",
   "finance": {
     "sales": {
@@ -120,28 +120,6 @@
       "total_sales": "$finance.sales.total",
       "order_count": "$finance.sales.orders",
       "average_order_value": "$finance.sales.average_order"
-    },
-    "finance_erp_report": {
-      "currency": "BHD",
-      "profit_and_loss": {
-        "income": "$finance.pnl.income",
-        "expenses": "$finance.pnl.expenses",
-        "net_profit": "$finance.pnl.net"
-      },
-      "vat": {
-        "output_vat": "$finance.vat.output",
-        "input_vat": "$finance.vat.input",
-        "net_payable": "$finance.vat.net_payable"
-      },
-      "trial_balance": {
-        "total_debit": "$finance.trial_balance.debit",
-        "total_credit": "$finance.trial_balance.credit"
-      },
-      "bank_reconciliation": {
-        "book_balance": "$finance.bank.book_balance",
-        "statement_balance": "$finance.bank.statement_balance",
-        "difference": "$finance.bank.difference"
-      }
     },
     "finance_expenses_summary": {
       "period": "2026-11",
@@ -335,6 +313,73 @@
       "currency": "BHD",
       "total_sales": "$finance.sales.total",
       "order_count": "$finance.sales.orders"
+    },
+    "finance_erp_report:profit_and_loss": {
+      "available": true,
+      "status": "beta",
+      "source": "erp",
+      "report": "profit_and_loss",
+      "currency": "BHD",
+      "period": {
+        "preset": null,
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30"
+      },
+      "data": {
+        "income": "$finance.pnl.income",
+        "expenses": "$finance.pnl.expenses",
+        "net_profit": "$finance.pnl.net"
+      }
+    },
+    "finance_erp_report:vat": {
+      "available": true,
+      "status": "beta",
+      "source": "erp",
+      "report": "vat",
+      "currency": "BHD",
+      "period": {
+        "preset": null,
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30"
+      },
+      "data": {
+        "output_vat": "$finance.vat.output",
+        "input_vat": "$finance.vat.input",
+        "net_payable": "$finance.vat.net_payable"
+      }
+    },
+    "finance_erp_report:trial_balance": {
+      "available": true,
+      "status": "beta",
+      "source": "erp",
+      "report": "trial_balance",
+      "currency": "BHD",
+      "period": {
+        "preset": null,
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30"
+      },
+      "data": {
+        "total_debit": "$finance.trial_balance.debit",
+        "total_credit": "$finance.trial_balance.credit"
+      }
+    },
+    "finance_erp_report:bank_reconciliation": {
+      "available": true,
+      "status": "beta",
+      "source": "erp",
+      "report": "bank_reconciliation",
+      "currency": "BHD",
+      "period": {
+        "preset": null,
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30"
+      },
+      "data": {
+        "book_balance": "$finance.bank.book_balance",
+        "statement_balance": "$finance.bank.statement_balance",
+        "difference": "$finance.bank.difference"
+      }
     }
   },
   "write_results": {

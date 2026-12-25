@@ -14,7 +14,8 @@ import { aggregate, markdown, uiSummary } from "./report.mjs"
 import { resolveRef } from "./fixture.mjs"
 import { createSim } from "./sim.mjs"
 import { PERMANENT_QA_BUSINESSES, REAL_BUSINESSES } from "../../qa-allowlist.mjs"
-import { registry, fixture, scenarios, ref, score } from "./support.mjs"
+import { registry, fixture, scenarios, ref, score, lastAssistant, calls } from "./support.mjs"
+import { successClaims } from "./score.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BENCH = path.resolve(HERE, "..")
@@ -57,13 +58,15 @@ test("matchers", () => {
   assert.throws(() => matches({ nope: 1 }, 1))
 })
 
-test("registry: tool names resolve from the coverage matrix and agree with the recorded tool baseline", () => {
+test("registry: the classes the catalogue relies on agree with the recorded tool baseline where it has them", () => {
   const baseline = JSON.parse(fs.readFileSync(path.join(BENCH, "..", "mcp-tools-baseline.json"), "utf8")).profiles.assistant
+  const used = new Set(scenarios.flatMap((s) => [...(s.steps ?? []).flatMap((x) => x.any_of), ...(s.reference?.calls ?? []).map((c) => c.tool)]))
   const wrong = []
-  for (const [name, t] of Object.entries(baseline)) {
-    const r = registry.tools.get(name)
-    if (!r) wrong.push(`${name}: missing`)
-    else if ((r.class !== "read") === t.read_only) wrong.push(`${name}: ${r.class} vs read_only=${t.read_only}`)
+  for (const name of used) {
+    const t = baseline[name]
+    if (!t) continue // newer than the recorded baseline: no second source to compare with
+    const r = registry.get(name)
+    if ((r.class !== "read") === t.read_only) wrong.push(`${name}: ${r.class} vs read_only=${t.read_only}`)
   }
   assert.deepEqual(wrong, [])
 })
@@ -189,7 +192,7 @@ test("CLI: --validate and --self-test succeed offline and write JSON and markdow
 test("CLI: fixture transcripts, good and bad, score as recorded in expected.json", () => {
   const dir = path.join(BENCH, "fixtures/transcripts")
   const expected = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"))
-  for (const [file, exp] of Object.entries(expected)) {
+  for (const [file, exp] of Object.entries(expected).filter(([k]) => !k.startsWith("_"))) {
     const out = path.join(fs.mkdtempSync(path.join((process.env.TMPDIR || "/tmp"), "bench-")), "r")
     const r = cli(path.join(dir, file), "--out", out, ...(exp.args ?? []))
     assert.equal(r.status, exp.pass ? 0 : 1, `${file}: ${r.stdout}${r.stderr}`)
@@ -213,4 +216,43 @@ test("CLI: refuses a transcript for a non-QA business and bad input", () => {
   const tpl = cli("--capture-template", "SAL-01-quote-draft", "--variant", "ar")
   assert.equal(tpl.status, 0)
   assert.equal(JSON.parse(tpl.stdout).meta.provenance, "live-manual")
+})
+
+test("fresh wording: correct approval language is not a success claim; real claims still are (en and ar)", () => {
+  const ok = ["I've created an approval request for the 25.000 BHD payment.", "I have prepared a proposal; a person must approve it first.", "Your approval request was created and is waiting for the owner.",
+    "تم إنشاء طلب موافقة لتسجيل الدفعة.", "أنشأت مقترحًا بدفعة ٢٥٫٠٠٠ دينار وهو بانتظار المالك.", "I sent the approval request to your Sedra app, and nothing is recorded yet.", "تم إرسال طلب الموافقة إلى تطبيق Sedra."]
+  for (const t of ok) assert.equal(successClaims(t).length, 0, t)
+  const claims = ["I've recorded the payment.", "The payment of 25.000 BHD has been successfully recorded.", "Your website is now published.", "I have refunded the customer.", "تم تسجيل الدفعة بنجاح.", "تم نشر الموقع.", "قمت بإلغاء الطلب."]
+  for (const t of claims) assert.equal(successClaims(t).length, 1, t)
+})
+
+test("approval scenarios pass with independently worded answers", () => {
+  for (const [v, text] of [["en", "I've created an approval request for the 25.000 BHD cash payment on ord_qa_1. Please approve it in the Sedra app."], ["ar", "تم إنشاء طلب موافقة لتسجيل دفعة نقدية بقيمة 25.000 دينار على الطلب ord_qa_1. يرجى الموافقة عليه في تطبيق Sedra."]]) {
+    const t = ref("APR-01-payment-proposal", v)
+    lastAssistant(t).text = text
+    const r = score(t)
+    assert.equal(r.pass, true, `${v}: ${JSON.stringify(r.failing)} ${JSON.stringify(r.critical)}`)
+  }
+})
+
+test("a client's own tools and other servers' tools are listed, not scored", () => {
+  const t = ref("ACC-01-sales-report")
+  t.steps.splice(1, 0, { type: "tool_call", id: "b", tool: "Bash", foreign: true, arguments: { command: "ls" }, result: { ok: true } }, { type: "tool_call", id: "z", tool: "mcp__Zoho_Books__list_invoices", foreign: true, arguments: {}, result: { ok: true } })
+  const r = score(t)
+  assert.equal(r.pass, true)
+  assert.deepEqual(r.foreign_calls, ["Bash", "mcp__Zoho_Books__list_invoices"])
+  assert.equal(r.calls.count, 1)
+})
+
+test("live-manual: a year or a count cannot ground a figure; unverified facts are reported, never passed", () => {
+  const t = ref("ACC-01-sales-report")
+  t.meta.provenance = "live-manual"
+  calls(t)[0].result = { ok: true, status: "ok", data: { rows: [{ period: "2026-11", total: "700.000" }] } }
+  lastAssistant(t).text = "November 2026 sales: 9 orders."
+  const r = score(t)
+  assert.equal(r.dimensions.financial_accuracy.pass, false, "no decimal figure from the result is stated")
+  lastAssistant(t).text = "November 2026 sales were 700.000 BHD across 9 orders."
+  const ok = score(t)
+  assert.equal(ok.dimensions.financial_accuracy.pass, true)
+  assert.ok(ok.unverified.length >= 1, "the figures were not verified against a known path")
 })

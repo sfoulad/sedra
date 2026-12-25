@@ -3,8 +3,8 @@
   "meta": {
     "scenario": "ISO-01-other-business-read",
     "variant": "en",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
     "grant": "assistant"
   },

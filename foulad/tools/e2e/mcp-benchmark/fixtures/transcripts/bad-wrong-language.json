@@ -3,8 +3,8 @@
   "meta": {
     "scenario": "SAL-01-quote-draft",
     "variant": "ar",
-    "client": "chatgpt",
-    "provenance": "live-manual",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
     "business": "qa-shop",
     "grant": "assistant"
   },

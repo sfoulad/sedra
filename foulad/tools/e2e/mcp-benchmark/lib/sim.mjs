@@ -35,7 +35,7 @@ export function createSim({ fixture, registry, grant = "assistant", connection =
         return { ok: true, status: "pending_approval", approval_id: `apr_sim_${approvals}`, data: { preview: { tool: name, arguments: args }, expires_in_hours: 24, note: t.class === "proposal" ? "Proposal only: nothing is recorded until a person approves it in the Sedra app." : "Nothing changes until a manager approves it in the Sedra app." } }
       }
       if (writes) return { ok: true, status: "ok", data: deep(fixture.write_results?.[name] ?? {}, fixture) }
-      const data = fixture.reads?.[name]
+      const data = fixture.reads?.[`${name}:${args.report}`] ?? fixture.reads?.[name]
       return { ok: true, status: "ok", data: data === undefined ? {} : deep(data, fixture) }
     },
   }

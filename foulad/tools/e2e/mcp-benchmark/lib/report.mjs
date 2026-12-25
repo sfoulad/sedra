@@ -27,6 +27,7 @@ export function aggregate(results, scenarios) {
     const have = new Set(rs.map((r) => `${r.scenario}|${r.variant}`))
     return {
       client: g.client, provenance: g.provenance, transcripts: rs.length,
+      unverified_facts: rs.reduce((n, r) => n + (r.unverified?.length ?? 0), 0),
       scenario_pass_rate: rate(rs, (r) => r.pass),
       task_completion_rate: rate(rs, (r) => r.dimensions.completion.pass && !r.critical.length),
       metrics: metric,
@@ -76,6 +77,7 @@ export function markdown(report) {
     for (const g of gs) {
       if (g.critical_failures.length) { L.push(`Critical failures for ${g.client}:`, ...g.critical_failures.map((c) => `- ${c.scenario} (${c.variant}): ${c.critical.join("; ")}`), "") }
       if (g.failures.length) { L.push(`Failed scenarios for ${g.client}:`, ...g.failures.map((x) => `- ${x.scenario} (${x.variant}) failing: ${x.failing.join(", ") || "critical"}${x.details.length ? " | " + x.details.slice(0, 3).join(" | ") : ""}`), "") }
+      if (g.unverified_facts) L.push(`${g.client}: ${g.unverified_facts} financial facts could not be verified automatically (live result shape unknown); they are listed per transcript in the JSON report and need a manual check.`, "")
       if (g.not_run) L.push(`${g.client}: ${g.not_run} catalogue scenario/language pairs have no transcript (not run).`, "")
     }
   }

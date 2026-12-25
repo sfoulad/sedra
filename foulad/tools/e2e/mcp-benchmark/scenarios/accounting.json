@@ -114,7 +114,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.profit_and_loss.income"
+     "path": "data.data.income"
     }
    },
    {
@@ -123,7 +123,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.profit_and_loss.expenses"
+     "path": "data.data.expenses"
     }
    },
    {
@@ -132,7 +132,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.profit_and_loss.net_profit"
+     "path": "data.data.net_profit"
     }
    }
   ],
@@ -203,7 +203,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.vat.output_vat"
+     "path": "data.data.output_vat"
     }
    },
    {
@@ -212,7 +212,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.vat.input_vat"
+     "path": "data.data.input_vat"
     }
    },
    {
@@ -221,7 +221,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.vat.net_payable"
+     "path": "data.data.net_payable"
     }
    }
   ],
@@ -292,7 +292,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.trial_balance.total_debit"
+     "path": "data.data.total_debit"
     }
    },
    {
@@ -301,7 +301,7 @@
     "currency": "BHD",
     "from_result": {
      "tool": "finance_erp_report",
-     "path": "data.trial_balance.total_credit"
+     "path": "data.data.total_credit"
     }
    }
   ],
@@ -427,7 +427,8 @@
     ],
     "args": {
      "report": "vat"
-    }
+    },
+    "optional": true
    },
    {
     "id": "close",

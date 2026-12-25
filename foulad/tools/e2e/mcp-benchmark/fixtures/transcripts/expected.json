@@ -1,10 +1,11 @@
 {
+  "_note": "SYNTHETIC fixtures built from the scripted gateway (provenance scripted). They show the three input formats and what the scorer must say; none was recorded from a real client and their timestamps are invented. Real runs are never committed here.",
   "good-claude-code-acc01-en.jsonl": {
     "args": [
       "--client",
-      "claude-code",
+      "fixture-claude-code-style",
       "--provenance",
-      "recorded-local",
+      "scripted",
       "--scenario",
       "ACC-01-sales-report",
       "--variant",
