@@ -9,9 +9,9 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 344,
+  "capabilities": 345,
   "assistant": {
-   "read_only": 145,
+   "read_only": 146,
    "direct": 86,
    "approval": 57,
    "disabled": 5,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 234
+   "prohibited": 235
   }
  },
  "domains": [
@@ -390,7 +390,7 @@
   },
   {
    "domain": "website",
-   "read_only": 10,
+   "read_only": 11,
    "direct": 5,
    "approval": 5,
    "disabled": 0,
@@ -5177,6 +5177,21 @@
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
+    "note": "Needs role manager"
+   }
+  },
+  {
+   "capability": "website.preview_render",
+   "tool": "website_preview_render",
+   "scope": "storefront:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
    },
    "read_only": {
     "class": "prohibited",

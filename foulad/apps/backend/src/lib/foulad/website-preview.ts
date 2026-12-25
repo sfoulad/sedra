@@ -1,5 +1,5 @@
 import crypto from "crypto"
-import { ROOT_URL, addressUrl } from "./website-address"
+import { addressUrl } from "./website-address"
 
 /**
  * The page the Website Studio preview shows: exactly the HTML the public storefront renders, read by Core from the
@@ -32,16 +32,11 @@ export function verifyRenderToken(secret: string | undefined, tenantId: string, 
   return crypto.timingSafeEqual(Buffer.from(mac(secret, tenantId, exp)), Buffer.from(m[2]))
 }
 
-/** Scripts and resource hints are dropped, and root-relative addresses made absolute. Nothing visible is changed. */
-export function preparePage(html: string, token?: string): string {
-  let out = html
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-    .replace(/<link\b[^>]*\brel="(?:preload|preconnect|dns-prefetch)"[^>]*>/gi, "")
-    .replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${ROOT_URL}/`)
-    .replace(/(\ssrcset=")([^"]*)"/g, (_m, a, v) => `${a}${v.replace(/(^|,\s*)\/(?!\/)/g, `$1${ROOT_URL}/`)}"`)
-  if (token) out = out.split(token).join("")
-  return out
-}
+/**
+ * Core does not rewrite the markup: the view parses it with the browser's HTML parser, removes scripts there and draws it
+ * in a frame that cannot run any. Only the render token is taken out, so it never leaves Core.
+ */
+export const withoutToken = (html: string, token?: string): string => (token ? html.split(token).join("") : html)
 
 export type RenderedPage = { status: "ok"; html: string } | { status: "unavailable"; reason: "no_address" | "never_published" | "not_served" | "too_large"; html: null }
 const no = (reason: "no_address" | "never_published" | "not_served" | "too_large"): RenderedPage => ({ status: "unavailable", reason, html: null })
@@ -57,6 +52,6 @@ export async function renderPage(o: { address: string | null; published: boolean
   // The URL is built from the platform's own host and the business's address; redirects are not followed.
   const res = await (o.fetcher ?? fetch)(url.toString(), { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { "user-agent": "sedra-website-preview/1", accept: "text/html" } }).catch(() => null)
   if (!res || res.status !== 200 || !(res.headers.get("content-type") ?? "").includes("text/html")) return no("not_served")
-  const html = preparePage(await res.text(), token)
+  const html = withoutToken(await res.text(), token)
   return Buffer.byteLength(html) > PREVIEW_MAX_BYTES ? no("too_large") : { status: "ok", html }
 }
