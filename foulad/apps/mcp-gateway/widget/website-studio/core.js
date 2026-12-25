@@ -42,7 +42,8 @@
   var STUDIO_CALLS = ["website_get", "website_schema", "website_diff", "website_versions_list", "website_validate_draft", "website_preview_render", "website_themes_list", "website_themes_get", "media_search", "media_get", "media_library_search", "media_library_get", "media_usage"].concat(Object.keys(WRITES))
 
   var panels = []
-  var pending = {}
+  // A Map, so an id sent by the host can only ever find a reply handler the shell registered.
+  var pending = new Map()
   var seq = 0
   var tenant
   var listeners = []
@@ -51,12 +52,12 @@
   function request(method, params) {
     return new Promise(function (resolve, reject) {
       var id = ++seq
-      var timer = setTimeout(function () { delete pending[id]; reject({ code: "timeout", message: method + " timed out" }) }, 45000)
-      pending[id] = function (m) {
+      var timer = setTimeout(function () { pending.delete(id); reject({ code: "timeout", message: method + " timed out" }) }, 45000)
+      pending.set(id, function (m) {
         clearTimeout(timer)
         if (m.error) reject({ code: "host_error", message: String(m.error.message || method + " failed") })
         else resolve(m.result || {})
-      }
+      })
       post({ id: id, method: method, params: params })
     })
   }
@@ -64,7 +65,11 @@
   window.addEventListener("message", function (e) {
     var m = e.data
     if (e.source !== window.parent || !m || m.jsonrpc !== "2.0") return
-    if (m.method === undefined) { var p = pending[m.id]; if (p) { delete pending[m.id]; p(m) } return }
+    if (m.method === undefined) {
+      var reply = pending.get(m.id)
+      if (typeof reply === "function") { pending.delete(m.id); reply(m) }
+      return
+    }
     if (m.id !== undefined) {
       // Requests from the host: ping and teardown.
       post(m.method === "ping" || m.method === "ui/resource-teardown" ? { id: m.id, result: {} } : { id: m.id, error: { code: -32601, message: "Method not found" } })
