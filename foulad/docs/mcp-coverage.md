@@ -16,16 +16,16 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 
 | Step | Assistant (manager) | Read only (viewer) | Rule |
 | --- | --- | --- | --- |
-| Registered capabilities | 344 | 344 | `defineCapability` |
-| Release flag on | 344 | 344 | `registry.ts` isCapabilityEnabled |
-| Offered (not platform-only) | 341 | 341 | `merchant-only.ts` offeredTo |
+| Registered capabilities | 345 | 345 | `defineCapability` |
+| Release flag on | 345 | 345 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 342 | 342 | `merchant-only.ts` offeredTo |
 | Usable by the connection | 292 | 110 | `merchant-only.ts` usableBy |
 | of which approval or proposal only | 61 | 0 | `registry.ts` requires_approval |
-| Not usable | 49 | 231 | classified in the table below |
+| Not usable | 50 | 232 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
 | Exposed MCP tools | 294 | 112 | usable capabilities + session tools |
 
-Not usable by an Assistant connection, by class: intentionally human-only 33; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
+Not usable by an Assistant connection, by class: intentionally human-only 34; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
 
 ## Classification of every merchant capability (owner classes)
 
@@ -38,7 +38,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | Human approval required | 57 | 0 |
 | Available but currently disabled | 4 | 0 |
 | Missing implementation | 0 | 0 |
-| Intentionally prohibited | 49 | 231 |
+| Intentionally prohibited | 50 | 232 |
 
 | Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | memory | yes | 16 | 10 | 8 | 0 | 0 | 0 |
 | office | no | 3 | 1 | 0 | 0 | 0 | 5 |
 | operations | yes | 3 | 0 | 0 | 0 | 0 | 0 |
-| orders | no | 5 | 9 | 2 | 0 | 0 | 1 |
+| orders | no | 5 | 9 | 2 | 0 | 0 | 2 |
 | participation | no | 3 | 2 | 0 | 0 | 0 | 2 |
 | payments | no | 4 | 0 | 8 | 0 | 0 | 1 |
 | platform | yes | 2 | 0 | 0 | 0 | 0 | 0 |
@@ -329,6 +329,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `orders.prepare` | Direct execution permitted | Intentionally prohibited | - |
 | `orders.ready` | Direct execution permitted | Intentionally prohibited | - |
 | `orders.refund` | Intentionally prohibited | Intentionally prohibited | scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants); Needs scope payments:sensitive |
+| `orders.returns.confirm_receipt` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Physical receipt is confirmed by a person who holds the goods and the explicit permission orders.returns.receive; AI assistants cannot confirm it and there is no proposal path (owner decision 2026-12-23). |
 | `orders.shipment.create` | Direct execution permitted | Intentionally prohibited | - |
 | `participation.apply` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Joining a marketplace is a commercial commitment made by the owner in the Sedra app. |
 | `participation.leave` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app. |

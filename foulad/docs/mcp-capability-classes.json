@@ -9,14 +9,14 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 341,
+  "capabilities": 342,
   "assistant": {
    "read_only": 144,
    "direct": 87,
    "approval": 57,
    "disabled": 4,
    "missing": 0,
-   "prohibited": 49
+   "prohibited": 50
   },
   "read_only": {
    "read_only": 109,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 231
+   "prohibited": 232
   }
  },
  "domains": [
@@ -265,7 +265,7 @@
    "approval": 2,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 1,
+   "prohibited": 2,
    "fully_supported": false
   },
   {
@@ -4066,6 +4066,22 @@
     "class": "prohibited",
     "rule": "scope payments:sensitive is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
     "note": "Needs scope payments:sensitive"
+   }
+  },
+  {
+   "capability": "orders.returns.confirm_receipt",
+   "tool": "orders_returns_confirm_receipt",
+   "scope": "orders:write",
+   "min_role": "operator",
+   "assistant": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Physical receipt is confirmed by a person who holds the goods and the explicit permission orders.returns.receive; AI assistants cannot confirm it and there is no proposal path (owner decision 2026-12-23)."
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Physical receipt is confirmed by a person who holds the goods and the explicit permission orders.returns.receive; AI assistants cannot confirm it and there is no proposal path (owner decision 2026-12-23)."
    }
   },
   {
