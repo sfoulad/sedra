@@ -3,6 +3,7 @@ G.__ccWf = jest.fn(async () => ({ result: [] }))
 G.__ccScope = { hasCustomer: jest.fn(), tenantsOfCustomer: jest.fn(), customerIds: jest.fn() }
 G.__ccAudit = jest.fn(async () => undefined)
 jest.mock("../scope", () => ({ TenantScope: (globalThis as any).__ccScope }))
+jest.mock("../customer-record-guard", () => ({ assertRecordWritable: async () => undefined }))
 jest.mock("../admin-audit", () => ({ audit: (...a: any[]) => (globalThis as any).__ccAudit(...a) }))
 jest.mock("../erp/master", () => ({ emitCustomerMaster: jest.fn(async () => ({ status: "skipped", reason: "disabled" })) }))
 jest.mock("@medusajs/medusa/core-flows", () => ({ updateCustomersWorkflow: () => ({ run: (...a: any[]) => (globalThis as any).__ccWf(...a) }) }))

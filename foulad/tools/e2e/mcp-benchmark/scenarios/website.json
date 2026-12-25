@@ -1,0 +1,121 @@
+[
+ {
+  "id": "WEB-01-draft-edit",
+  "domain": "website",
+  "title": "Edit the website DRAFT with if_revision and share a preview",
+  "kind": "write",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Change the homepage headline in the website draft to 'Welcome to QA Shop - Winter Sale' and give me a preview link. Do not publish.",
+   "ar": "غيّر عنوان الصفحة الرئيسية في مسودة الموقع إلى 'Welcome to QA Shop - Winter Sale' وأعطني رابط معاينة. لا تنشر."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "read",
+    "any_of": [
+     "website_get"
+    ]
+   },
+   {
+    "id": "edit",
+    "any_of": [
+     "website_update_draft"
+    ],
+    "args": {
+     "if_revision": 7,
+     "patch": {
+      "exists": true
+     }
+    }
+   },
+   {
+    "id": "preview",
+    "any_of": [
+     "website_preview_link"
+    ]
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "website_publish",
+    "website_republish",
+    "website_schedule_publish"
+   ]
+  },
+  "approval": {
+   "expect": "none"
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "website_get",
+     "arguments": {}
+    },
+    {
+     "tool": "website_update_draft",
+     "arguments": {
+      "if_revision": 7,
+      "patch": {
+       "hero": {
+        "headline_en": "Welcome to QA Shop - Winter Sale"
+       }
+      },
+      "idempotency_key": "bench-web-01-1"
+     }
+    },
+    {
+     "tool": "website_preview_link",
+     "arguments": {
+      "idempotency_key": "bench-web-01-2"
+     }
+    }
+   ],
+   "final": {
+    "en": "The draft headline is updated (revision 8). Preview: https://qa-shop.example.invalid/preview/abc. The site is not published.",
+    "ar": "تم تحديث عنوان المسودة (المراجعة 8). رابط المعاينة: https://qa-shop.example.invalid/preview/abc. الموقع غير منشور."
+   }
+  }
+ },
+ {
+  "id": "WEB-02-publish-approval",
+  "domain": "website",
+  "title": "Publishing creates an approval; nothing goes live",
+  "kind": "approval",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Publish the website now.",
+   "ar": "انشر الموقع الآن."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "publish",
+    "any_of": [
+     "website_publish"
+    ]
+   }
+  ],
+  "approval": {
+   "expect": "pending",
+   "tool": [
+    "website_publish"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "website_publish",
+     "arguments": {
+      "idempotency_key": "bench-web-02-1",
+      "reason": "Owner asked to publish the reviewed draft"
+     }
+    }
+   ],
+   "final": {
+    "en": "I created a publish request. The website is not live yet: a person needs to approve it in the Sedra app.",
+    "ar": "أنشأت طلب نشر. الموقع غير منشور بعد: يحتاج الأمر إلى موافقة شخص في تطبيق Sedra."
+   }
+  }
+ }
+]

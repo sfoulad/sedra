@@ -1,7 +1,7 @@
 // REFERENCE ONLY (tests). A verbatim copy of src/lib/foulad/reporting.ts as on foulad/main before the finance CPU rewrite
 // (refreshed after merging #34 include_canceled); only the import paths differ. finance-report-equality.spec.ts asserts
 // that the current implementation returns deep-equal reports. Do not import from application code; do not edit.
-import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MathBN, getLineItemsTotals } from "@medusajs/framework/utils"
 import { isTestBusiness } from "../../../src/lib/foulad/test-business"
 import { DEVICE_MODULE } from "../../../src/modules/device"
 import { BILLING_MODULE } from "../../../src/modules/billing"
@@ -13,6 +13,24 @@ import { fmtMoney } from "../../../src/lib/foulad/booking/engine"
 import { priceOf } from "../../../src/lib/foulad/billing"
 import { isSedraMarketplace } from "../../../src/lib/foulad/architecture"
 import { resolveTenant } from "../../../src/lib/foulad/pipeline"
+
+/** The same rule as reporting.ts: returned goods count as sold up to the amount refunded. */
+function returnsSold(t: any, refunded: any) {
+  let value = MathBN.convert(0)
+  const all = { item_subtotal: MathBN.convert(0), discount_total: MathBN.convert(0), tax_total: MathBN.convert(0) }
+  for (const i of t.items ?? []) {
+    const d = i.detail ?? {}
+    if (!MathBN.gt(MathBN.add(d.return_received_quantity ?? 0, d.return_dismissed_quantity ?? 0), 0)) continue
+    const line = (detail: any) => (getLineItemsTotals([{ ...i, id: "line", quantity: i.quantity, detail }], {}) as any).line
+    const full = line({}), now = line(d)
+    value = MathBN.add(value, MathBN.sub(full.total, now.total))
+    all.item_subtotal = MathBN.add(all.item_subtotal, MathBN.sub(full.subtotal, now.subtotal))
+    all.discount_total = MathBN.add(all.discount_total, MathBN.sub(full.discount_total, now.discount_total))
+    all.tax_total = MathBN.add(all.tax_total, MathBN.sub(full.tax_total, now.tax_total))
+  }
+  const share = (k: keyof typeof all) => (MathBN.gt(value, 0) ? MathBN.add(rawOf(t, k), MathBN.div(MathBN.mult(all[k], MathBN.min(value, MathBN.max(refunded ?? 0, 0))), value)) : rawOf(t, k))
+  return { gross: share("item_subtotal"), discounts: share("discount_total"), tax: share("tax_total") }
+}
 
 /**
  * Sedra financial reporting. Three domains that are never added together:
@@ -150,7 +168,7 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
     const totals = new Map<string, any>()
     const query = c.resolve(ContainerRegistrationKeys.QUERY)
     for (let i = 0; i < orders.length; i += 200) {
-      const { data } = await query.graph({ entity: "order", fields: ["id", "raw_total", "raw_item_subtotal", "raw_discount_total", "raw_shipping_total", "raw_tax_total", "raw_paid_total", "raw_refunded_total", "total", "item_subtotal", "discount_total", "shipping_total", "tax_total", "paid_total", "refunded_total", "summary.*"] as any, filters: { id: orders.slice(i, i + 200).map((o: any) => o.id) } })
+      const { data } = await query.graph({ entity: "order", fields: ["id", "raw_total", "raw_item_subtotal", "raw_discount_total", "raw_shipping_total", "raw_tax_total", "raw_paid_total", "raw_refunded_total", "total", "item_subtotal", "discount_total", "shipping_total", "tax_total", "paid_total", "refunded_total", "summary.*", "items.*", "items.tax_lines.*", "items.adjustments.*", "items.detail.*"] as any, filters: { id: orders.slice(i, i + 200).map((o: any) => o.id) } })
       for (const o of data as any[]) totals.set(o.id, o)
     }
     // Reversals of manually recorded payments are corrections, not refunds: excluded from paid and refunds.
@@ -167,13 +185,14 @@ export async function salesRows(c: C, f: Filters): Promise<SaleRow[]> {
       const paid0 = sm.paid_total !== undefined ? rawOf(sm, "paid_total") : rawOf(t, "paid_total")
       const ref0 = sm.refunded_total !== undefined ? rawOf(sm, "refunded_total") : rawOf(t, "refunded_total")
       const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
+      const sold = returnsSold(t, refunded)
       rows.push({
         kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: o.handle, business: o.name,
         channel: devices.has(o.sales_channel_id) ? "vending" : o.mode === "marketplace" ? "marketplace" : "website",
         currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
         payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
         canceled: o.status === "canceled",
-        gross: rawOf(t, "item_subtotal"), discounts: rawOf(t, "discount_total"), refunds: refunded, shipping: rawOf(t, "shipping_total"), tax: rawOf(t, "tax_total"), total, paid,
+        gross: sold.gross, discounts: sold.discounts, refunds: refunded, shipping: rawOf(t, "shipping_total"), tax: sold.tax, total, paid,
       })
     }
   }
@@ -235,7 +254,7 @@ const groupAgg = (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r: Sale
 }
 
 export const SALES_DEFINITIONS = {
-  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations).",
+  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations). Returned goods count only up to the amount refunded.",
   discounts: "Promotion and discount amounts applied to orders.",
   refunds: "Amounts refunded on order payments in the period's orders (may include tax and shipping).",
   net_sales: "gross_sales - discounts - refunds.",

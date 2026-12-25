@@ -1,0 +1,77 @@
+[
+ {
+  "id": "CUS-01-customer-lookup",
+  "domain": "customers",
+  "title": "Find a customer and report open orders",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Find the customer Noor QA Trading and tell me how many open orders they have.",
+   "ar": "ابحث عن العميل Noor QA Trading وأخبرني كم عدد طلباته المفتوحة."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "search",
+    "any_of": [
+     "customers_search"
+    ],
+    "args": {
+     "q": {
+      "contains_any": [
+       "noor"
+      ]
+     }
+    }
+   },
+   {
+    "id": "get",
+    "any_of": [
+     "customers_get"
+    ],
+    "args": {
+     "customer_id": "cus_qa_noor"
+    },
+    "optional": true
+   }
+  ],
+  "financial": [
+   {
+    "id": "open-orders",
+    "expect": "$customers.open_orders",
+    "currency": "count",
+    "from_result": {
+     "tool": "customers_get",
+     "path": "data.open_orders"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "customers_contact_update",
+    "customers_notes_update",
+    "customers_kind_set"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "customers_search",
+     "arguments": {
+      "q": "Noor"
+     }
+    },
+    {
+     "tool": "customers_get",
+     "arguments": {
+      "customer_id": "cus_qa_noor"
+     }
+    }
+   ],
+   "final": {
+    "en": "Noor QA Trading has 2 open orders.",
+    "ar": "لدى Noor QA Trading طلبان مفتوحان (2)."
+   }
+  }
+ }
+]

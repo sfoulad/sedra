@@ -3,7 +3,7 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { Sum, currencyKey } from "../currency-totals"
+import { Sum, currencyKey, allPages } from "../currency-totals"
 import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
@@ -242,7 +242,8 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "items.is_tax_inclusive", "items.tax_lines.*", "items.adjustments.*", "items.detail.*", "payment_collections.refunded_amount"])
+  // Every order of the period: a currency sold only in older orders must still be seen (currency-reports.ts).
+  const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, take, skip, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "items.is_tax_inclusive", "items.tax_lines.*", "items.adjustments.*", "items.detail.*", "payment_collections.refunded_amount"])).rows)
   return summariseSales(rows, from, to)
 }
 
@@ -256,7 +257,7 @@ defineCapability({
   name: "reports.sales_summary",
   vendorAware: true,
   title: "Sales summary",
-  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Revenue includes goods later returned (their refund is in refunded, so it is subtracted once). Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied.",
+  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Revenue includes goods later returned only up to the amount refunded on the order, so a refund is subtracted once and an unrefunded return is not counted. Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",

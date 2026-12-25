@@ -98,6 +98,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   customer_identification_required: { en: "To book for a customer, choose a customer of this business or enter the phone number or email they signed up with. Guest bookings are not allowed.", ar: "لإجراء حجز لعميل، اختر عميلًا من عملاء هذا النشاط التجاري أو أدخل رقم الهاتف أو البريد الإلكتروني الذي سجّل به. الحجز كضيف غير مسموح به." },
   // A booking recorded by staff for a customer who is not verifiably a customer of this business never takes an online payment (Guardian condition, owner decision 2026-12-04).
   staff_recorded_no_online_payment: { en: "This booking was recorded by staff and cannot be paid online. Record the payment in the Sedra app.", ar: "تم تسجيل هذا الحجز بواسطة الموظفين ولا يمكن دفعه عبر الإنترنت. سجّل الدفعة في تطبيق سيدرا." },
+  // Per-currency reports: an app build that cannot show a multi-currency total (currency-reports.ts, temporary).
+  app_update_required: { en: "Update Sedra to see this report: it has sales in more than one currency", ar: "حدّث تطبيق سيدرا لعرض هذا التقرير: يتضمن مبيعات بأكثر من عملة" },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
@@ -132,7 +134,14 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   contact_sales_required: { en: "This package is arranged with Sedra. Contact us to get it", ar: "هذه الباقة يتم الاتفاق عليها مع سيدرا. تواصل معنا للحصول عليها" },
   plan_not_available: { en: "This package is not available", ar: "هذه الباقة غير متاحة" },
   nothing_to_cancel: { en: "There is no paid subscription or trial to cancel", ar: "لا يوجد اشتراك مدفوع أو فترة تجريبية لإلغائها" },
-  email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },  // Approvals: request changes (docs/contracts/approvals-request-changes.md).
+  email_in_use: { en: "This email already belongs to another Sedra account", ar: "هذا البريد الإلكتروني مرتبط بحساب سيدرا آخر" },
+  // Customer relationship controls (docs/contracts/customer-relationship-controls.md).
+  consent_customer_only: { en: "Marketing consent can only be given by the customer. You can record a withdrawal", ar: "موافقة التسويق يمنحها العميل فقط. يمكنك تسجيل سحبها" },
+  reason_required: { en: "Choose a reason to block a customer or withdraw consent", ar: "اختر سببًا لحظر العميل أو سحب الموافقة" },
+  customer_blocked: { en: "This business cannot accept new orders or bookings from you right now. Please contact the business.", ar: "لا يمكن لهذا النشاط التجاري قبول طلبات أو حجوزات جديدة منك حاليًا. يرجى التواصل مع النشاط التجاري." },
+  channel_customer_only: { en: "Only the customer can turn a channel on. You can turn a channel off", ar: "العميل وحده يمكنه تفعيل القناة. يمكنك إيقافها" },
+  customer_erased: { en: "This customer asked for their data to be erased, so the record cannot be changed", ar: "طلب هذا العميل حذف بياناته، لذلك لا يمكن تعديل السجل" },
+  // Approvals: request changes (docs/contracts/approvals-request-changes.md).
   changes_required: { en: "Say what should change", ar: "اذكر ما الذي يجب تغييره" },
   changes_not_applicable: { en: "Only a proposal from an AI assistant can be sent back for changes", ar: "يمكن إعادة الاقتراح للتعديل فقط إذا كان من مساعد ذكاء اصطناعي" },
   changes_not_requested: { en: "No changes were requested on this proposal", ar: "لم يُطلب أي تعديل على هذا الاقتراح" },

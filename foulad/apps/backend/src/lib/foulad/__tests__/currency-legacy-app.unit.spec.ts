@@ -9,42 +9,34 @@ const order = (currency_code: string, total: string, day = 1) => ({
 })
 const mixed = () => summariseSales([order("bhd", "10.101", 1), order("bhd", "20.202", 1), order("jpy", "5000", 2)], FROM, TO)
 
-describe("older app builds: sales summary", () => {
-  it("fills the legacy fields from the business currency only, never a combined total", () => {
-    const out = legacyAppReport("reports.sales_summary", mixed(), "bhd")
-    expect(out).toMatchObject({ currency_code: "bhd", revenue: 30.303, net_revenue: 30.303, refunded: 0, average_order_value: 15.152, orders: 3, mixed_currency: true })
-    expect(out.by_day).toEqual([{ day: "2026-12-01", orders: 2, revenue: 30.303 }, { day: "2026-12-02", orders: 1, revenue: 0 }])
-    expect(out.top_products.map((p: any) => p.title)).toEqual(["Tea bhd"])
-    expect(out.currencies).toEqual(mixed().currencies)
-    expect(out.note).toContain("BHD only")
+const share = (currency_code: string, subtotal: string, vendor_id = "v1") => ({ vendor_id, currency_code, subtotal, commission: "1", payout: "2", status: "fulfilled" })
+
+describe("older app builds: a mixed-currency business gets no single figure", () => {
+  it("refuses the sales summary, comparison and payouts", () => {
+    expect(legacyAppReport("reports.sales_summary", mixed(), "bhd")).toEqual({ updateRequired: true })
+    const businesses = [compareRow({ handle: "a", name: "A", default_currency_code: "bhd" }, mixed())]
+    expect(legacyAppReport("reports.compare_businesses", { businesses }, null)).toEqual({ updateRequired: true })
+    // A BHD payout of zero pending must never stand in for USD still owed.
+    const { lines } = payoutLines([share("bhd", "10.100"), { ...share("usd", "1000.00"), status: "open" }])
+    expect(legacyAppReport("marketplace.payouts.summary", { vendors: lines }, "bhd")).toEqual({ updateRequired: true })
   })
-  it("uses the currency with most orders when the business currency has no sales", () => {
-    expect(legacyAppReport("reports.sales_summary", mixed(), "usd")).toMatchObject({ currency_code: "bhd", revenue: 30.303 })
-  })
-  it("keeps a zero-decimal currency exact", () => {
-    expect(legacyAppReport("reports.sales_summary", mixed(), "jpy")).toMatchObject({ currency_code: "jpy", revenue: 5000 })
-  })
-  it("leaves a single-currency business unchanged", () => {
-    const single = summariseSales([order("bhd", "1.005")], FROM, TO)
-    expect(legacyAppReport("reports.sales_summary", single, "bhd")).toBe(single)
+  it("keeps vendor sales only when all of them are in the business currency the old app labels them with", () => {
+    const rows = [vendorSalesByCurrency([share("bhd", "10.100")]), vendorSalesByCurrency([share("usd", "50.00"), share("bhd", "10.100")]), vendorSalesByCurrency([share("usd", "50.00")]), vendorSalesByCurrency([])]
+    const out: any = legacyAppReport("marketplace.vendors.list", rows, "bhd")
+    expect(out.data.map((v: any) => v.sales_30d)).toEqual([10.1, null, null, 0])
+    expect(out.data[1].sales_30d_by_currency).toEqual(rows[1].sales_30d_by_currency)
   })
 })
 
-describe("older app builds: comparison, payouts, vendors", () => {
-  it("fills only the mixed business row, from its own currency", () => {
-    const businesses = [compareRow({ handle: "a", name: "A", default_currency_code: "bhd" }, mixed())]
-    const out = legacyAppReport("reports.compare_businesses", { businesses, totals_by_currency: [] }, null)
-    expect(out.businesses[0]).toMatchObject({ currency_code: "bhd", revenue: 30.303, average_order_value: 15.152 })
+describe("older app builds: single-currency businesses are unchanged", () => {
+  it.each([["bhd", "1.005", 1.005], ["usd", "2.50", 2.5], ["jpy", "5000", 5000]])("%s, exact", (cur, total, value) => {
+    const single = summariseSales([order(cur, total)], FROM, TO)
+    expect(single.revenue).toBe(value)
+    expect(legacyAppReport("reports.sales_summary", single, "bhd")).toEqual({ updateRequired: false, data: single })
   })
-  const share = (currency_code: string, subtotal: string) => ({ vendor_id: "v1", currency_code, subtotal, commission: "1", payout: "2", status: "fulfilled" })
-  it("gives a mixed vendor payout line one currency's figures", () => {
-    const { lines } = payoutLines([share("usd", "50.00"), share("bhd", "10.100")])
-    const out = legacyAppReport("marketplace.payouts.summary", { vendors: lines, note: "n" }, "bhd")
-    expect(out.vendors[0]).toMatchObject({ currency_code: "bhd", sales: 10.1, commission: 1, payable: 2, pending: 0 })
-  })
-  it("shows vendor sales only in the business currency the old app labels it with", () => {
-    const rows = [{ ...vendorSalesByCurrency([share("usd", "50.00"), share("bhd", "10.100")]) }, { ...vendorSalesByCurrency([share("usd", "50.00")]) }, { ...vendorSalesByCurrency([]) }]
-    expect(legacyAppReport("marketplace.vendors.list", rows, "bhd").map((v: any) => v.sales_30d)).toEqual([10.1, null, 0])
+  it("payouts with vendors in different single currencies pass: every line carries its own code", () => {
+    const data = { vendors: payoutLines([share("bhd", "10.100"), share("usd", "50.00", "v2")]).lines }
+    expect(legacyAppReport("marketplace.payouts.summary", data, "bhd")).toEqual({ updateRequired: false, data })
   })
 })
 

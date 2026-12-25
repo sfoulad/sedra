@@ -6,6 +6,7 @@ import { currencyDecimals, refundFitsRemaining } from "../money-precision"
 import { bookingRefundKeys, sumAmounts, withRefundLock } from "../refund-lock"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
+import { assertCustomerNotBlocked } from "../customer-block"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
 import { customerAuthV2ForTenantId } from "../customer-auth-v2"
 import { customerIdentificationRequired, isLinkedCustomer, isStaffRecorded, staffRecordedNoOnlinePayment } from "./staff-customer"
@@ -116,6 +117,8 @@ export async function createHold(c: Ctx, inp: HoldInput) {
   }
   // Commercial lock: new reservations need a business that may transact (rescheduling an existing booking is kept).
   if (!inp.excludeBookingId) await assertCanTransact(c.container, c.tenantId, `booking:${inp.channel ?? "website"}`)
+  // Customer block: no new reservation for a customer this business blocked (a reschedule of an existing booking is kept).
+  if (!inp.excludeBookingId) await assertCustomerNotBlocked(c.container, c.tenantId, { customerId: inp.customerId, email: inp.guest?.email, phone: inp.guest?.phone })
   const avail = await computeSlots(c, { serviceId: inp.serviceId, locationId: inp.locationId, staffId: inp.staffId, onlyStart: inp.startsAt, now: inp.now, excludeBookingId: inp.excludeBookingId })
   const slot = avail.slots.find((s) => new Date(s.starts_at).getTime() === inp.startsAt.getTime())
   if (!slot) throw new FouladError("conflict", "That time is not available", { reason: "slot_unavailable" })
@@ -226,6 +229,8 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
   // D15 (flag on): no guest payment bypass, whoever calls (routes check the requester; this is the last stop for any caller).
   if (!booking.customer_id && (await customerAuthV2ForTenantId(c.container, booking.tenant_id ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to pay for this booking", { reason: "sign_in_required" })
   if (!tenantProviders.includes(providerId)) throw new FouladError("invalid_input", "Payment provider is not enabled for this business")
+  // Customer block: no new payment session for a customer this business blocked.
+  await assertCustomerNotBlocked(c.container, booking.tenant_id ?? c.tenantId, { customerId: booking.customer_id, email: booking.guest?.email, phone: booking.guest?.phone })
   // A real business never takes a sandbox deposit (the booking would be confirmed without payment).
   await assertSandboxProviderAllowed(c.container, [booking.tenant_id ?? c.tenantId], providerId)
   const pay = c.container.resolve(Modules.PAYMENT)
@@ -253,6 +258,8 @@ export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: {
     if (!ok) throw customerIdentificationRequired()
   }
   if (b.status !== "hold") throw new FouladError("conflict", `Booking is ${b.status}`)
+  // Customer block: a hold of a customer blocked since it was made is not confirmed (the hold expires; staff refund any deposit).
+  await assertCustomerNotBlocked(c.container, b.tenant_id ?? c.tenantId, { customerId: b.customer_id, email: b.guest?.email, phone: b.guest?.phone })
   if (b.hold_expires_at && new Date(b.hold_expires_at) < new Date()) {
     await transition(c, b.id, "expired", "system:hold-expiry")
     throw new FouladError("conflict", "The hold has expired; choose a time again", { reason: "hold_expired" })

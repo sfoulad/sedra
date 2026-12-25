@@ -76,23 +76,64 @@ when mixed (the comparison is per currency inside `by_currency`).
 (now summed exactly), `promotions.performance` (now summed exactly), the admin finance, analytics and overview routes. See
 `docs/currency-aggregation-audit.md`.
 
-## App API rollout (older app builds)
+## App API rollout (older app builds, temporary)
 
-`POST /sedra/app/invoke/:capability` is the only surface with this behaviour. MCP, the agent API and admin always get the
-shapes above.
+**Status: TEMPORARY.** The layer below exists only for app builds that do not yet send `X-Sedra-Currency-Reports: grouped`.
+It is one function (`legacyAppReport`, `lib/foulad/currency-reports.ts`), one flag (`LEGACY_CURRENCY_REPORTS_FALLBACK`,
+`lib/foulad/app-client.ts`) and one block in the app invoke route. Both carry a `REMOVE-WHEN:` comment.
 
-- A build that reads per-currency figures sends `X-Sedra-Currency-Reports: grouped` and gets the shapes above (legacy
-  money `null` when mixed; `by_day[].revenue` `null`; `top_products` `[]`).
-- Without the header (every iOS/macOS build up to 114), a mixed business's legacy money fields are filled from **one**
-  currency, labelled with it: the business's default currency if it sold in it, else the currency with most orders.
-  Counts (`orders`, per-day orders) stay totals. `vendors.list` `sales_30d` is the business default currency's sales or
-  `null`, because older builds label it with that currency. `currencies[]` and `mixed_currency` are unchanged.
-- **Limit:** older builds show only that one currency and do not necessarily show the `note`. Retire the fallback once
-  builds that send the header are the minimum in use.
-- `reports.daily_briefing` needs no fallback: its money fields are already optional in the app.
+`POST /sedra/app/invoke/:capability` (and its legacy twin `/foulad/app/...`, the same handler) and
+`GET /sedra/app/admin/overview` are the only surfaces with this behaviour. MCP, the agent API (`/sedra/agent`, `/foulad/agent`, used by the MCP gateway) and
+admin always get the shapes above, whatever headers they send. A build that reads per-currency figures sends
+`X-Sedra-Currency-Reports: grouped` and gets them too. Only the exact value `grouped` (any letter case, surrounding spaces
+ignored; for a repeated header the first value) opts in; any other value, an empty one, or no header is the older view.
+
+Without the header (every iOS/macOS build up to 114), a single-currency business is unchanged. For several currencies no
+single figure is served, because those builds would show it as the business total. The fields of a mixed-currency
+business, as an older build now sees them:
+
+| Capability | Without the header | What build 114 shows |
+|---|---|---|
+| `reports.sales_summary` (mixed) | 403 `forbidden`, `details.reason` `app_update_required`, `details.legacy_currency_view` true, en/ar `user_message`; no report data | business screen: "Sales, 30 days" and "Orders" read "-", also after an earlier successful load |
+| `marketplace.payouts.summary` (any vendor mixed) | same refusal | the "Owed to vendors" section is not shown, also after an earlier single-currency period |
+| `reports.compare_businesses` (any business mixed) | same refusal | not called by build 114 |
+| `marketplace.vendors.list` | `sales_30d` is `null` unless all of the vendor's sales are in the business's default currency (the label the app uses); `sales_30d_by_currency` and `mixed_currency` stay; `meta.legacy_currency_view` true when any vendor was changed | the vendor's sales line is omitted |
+| `GET /sedra/app/admin/overview` (any business mixed) | 200 without `sales`, with `legacy_currency_view: true` | platform sales totals, charts and the per-business figures are not shown |
+| `reports.daily_briefing` | not part of the layer: the shapes above (money `null` when mixed, `orders` is the all-currency count) | figure omitted or "-" |
+
+The status is 403 because those builds keep the last loaded figure after a failed reload for every status except 403 and
+404 (`Loadable.dropsStaleValue`). Currency detection reads every order of the period, not only the newest page
+(`truncated` is now always `false`). `by_business` rows are ordered by currency, then gross: amounts of different
+currencies are never ranked against each other.
+
+There is no longer any one-currency figure for a mixed-currency business, so there is no "primary currency" and no
+all-currency `orders` count printed beside one currency's money: a mixed report is refused whole. (An earlier revision of this
+branch chose one currency for old builds; that was removed and must not return.) The business's default currency is looked
+up only for `marketplace.vendors.list`, and only when `tenant` is a string; a failed or impossible lookup leaves the default
+empty (every vendor with sales is then shown without `sales_30d`) and never turns a successful read into an error.
+
+Build 114 does not print the refusal text on those screens (it shows a dash or omits the section).
+
+**Marker.** `meta.legacy_currency_view: true` (additive) is set on a successful response when the layer changed the answer
+(a vendor's `sales_30d` removed), and `error.details.legacy_currency_view: true` on the `app_update_required` refusal. It is
+absent when the layer passed the answer through unchanged and for clients that send the header. Count it to see how many
+header-less calls still reach these four capabilities.
+
+**Turning it off.** Set `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK=false` (also `0`, `off`, `no`; any other value or unset means
+on) on the backend and restart (read once at start). Header-less builds then receive the grouped shapes above: for a
+multi-currency business the legacy money fields are `null`, which builds up to 114 decode as required numbers, so those
+builds show an error or an empty screen instead of the refusal. Turn it off only when no supported build lacks the header.
+
+**Removal (REMOVE-WHEN).** Remove the layer (`legacyAppReport`, `LEGACY_APP_REPORTS`, the route block, the flag, its
+registry entry and these paragraphs) only when the minimum supported Sedra Apple build is greater than or equal to the first
+build that sends `X-Sedra-Currency-Reports: grouped`. **That build number is not known yet: Apple has been asked.** Record it
+here when Apple answers; do not guess it, and do not remove the layer before it is recorded.
 
 ## Consumers inside Core
 
 Workforce skills that read `reports.sales_summary` or `reports.daily_briefing` (sales trend, anomaly watch, demand outlook,
 strategic insights, financial health watch, discount impact, daily briefing) skip their judgement with reason
-`mixed_currency` instead of reading a null as zero. Expense skills consider business-currency expenses only.
+`mixed_currency` instead of reading a null as zero. The same skip applies when two compared periods (sales trend, strategic
+insights) each sold in one currency but not the same one. Expense skills consider business-currency expenses only; those left
+out appear as `excluded_currencies` (`[{ currency_code, count }]`, only when non-empty) in the decision, and in the cash forecast
+result. When a business has no currency on record only uncoded expenses are counted and every coded one is listed.

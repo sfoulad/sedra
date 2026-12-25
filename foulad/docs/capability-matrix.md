@@ -80,6 +80,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_ERP_RELEASE_HELD_ALLOWLIST` | Accounting (ERP) | activation | off (nothing releasable) | owner (Railway variable, redeploy) | Fail-closed allowlist of accounting.release_held: maps each hold reason to the event types that may be released, as reason:type/type;reason:type. Unset or empty releases nothing and refuses every call, preview included. Entries outside the code catalogue are dropped. Emitter flags (SEDRA_ERP_STANDALONE_REFUND, SEDRA_ERP_INVENTORY_EMITTER, SEDRA_ERP_PROCUREMENT) must also be on for their rows. Leave unset until the owner approves a specific release. |
 | `SEDRA_ERP_STANDALONE_REFUND` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of standalone payment.refunded (invoice_ref + tax_lines without external_refund). Off: such refunds are held (erp_not_deployed), never sent. Turn on only after ERP has merged and deployed the pair-only change. |
 | `SEDRA_ERP_VAT_PAYMENT_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands. |
+| `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK` | Platform | kill switch | on (only false, 0, off or no turns it off) | owner (Railway variable, redeploy) | Temporary. On by default: app builds that do not send X-Sedra-Currency-Reports: grouped get app_update_required for multi-currency sales, payout and comparison reports instead of a single figure. Set to false to turn the older-build handling off (those builds then get the grouped shapes, with null legacy money). Remove with the layer once the minimum supported app build sends the header. |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |
 | `SEDRA_NATIVE_AI` | Workspace and AI | activation | off | owner (Railway variable, redeploy) | Deploy-level kill switch for native AI; nothing runs unless it is exactly enabled. Also needs the database switch, allow-list, office activation, verified credits and ANTHROPIC_API_KEY. |
 | `SEDRA_PAYOUTS_ENABLED` | Payments | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Vendor payout recording (must be exactly 1). Owner decision 2026-11-29: off. |
@@ -207,20 +208,20 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-345 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+347 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
 | (no module gate) | 253 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
-| commerce.physical | 50 | 1 | 8 |
+| commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
 | marketplace | 6 | 1 | 2 |
 | reservations | 30 | 2 | 1 |
 
 ## 8. HTTP routes
 
-939 route files under `src/api`. Counts by prefix first; the full list follows.
+943 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -228,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 363 |
+| `/foulad/app` | 365 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -238,7 +239,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 363 |
+| `/sedra/app` | 365 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -443,7 +444,9 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/checkout-settings` GET, POST
 - `/foulad/app/businesses/:tenant/customers` GET, POST
 - `/foulad/app/businesses/:tenant/customers/:id` GET, PATCH, POST
+- `/foulad/app/businesses/:tenant/customers/:id/history` GET
 - `/foulad/app/businesses/:tenant/customers/:id/kind` POST, PUT
+- `/foulad/app/businesses/:tenant/customers/:id/relationship` POST
 - `/foulad/app/businesses/:tenant/dashboard` GET
 - `/foulad/app/businesses/:tenant/domains` GET, POST
 - `/foulad/app/businesses/:tenant/domains/:id/check` POST
@@ -877,7 +880,9 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/checkout-settings` 
 - `/sedra/app/businesses/:tenant/customers` 
 - `/sedra/app/businesses/:tenant/customers/:id` 
+- `/sedra/app/businesses/:tenant/customers/:id/history` 
 - `/sedra/app/businesses/:tenant/customers/:id/kind` 
+- `/sedra/app/businesses/:tenant/customers/:id/relationship` 
 - `/sedra/app/businesses/:tenant/dashboard` 
 - `/sedra/app/businesses/:tenant/domains` 
 - `/sedra/app/businesses/:tenant/domains/:id/check` 
@@ -1197,7 +1202,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-185 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+186 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1336,6 +1341,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_ERP_STARTS_PER_PASS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: starts per job pass. |
 | `SEDRA_ERP_VAT_PAYMENT_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands. |
 | `SEDRA_GOOGLE_WEB_CLIENT_ID` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Google web client id accepted for app sign-in. |
+| `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK` | Platform | kill_switch | on (only false, 0, off or no turns it off) | owner (Railway variable, redeploy) | Temporary. On by default: app builds that do not send X-Sedra-Currency-Reports: grouped get app_update_required for multi-currency sales, payout and comparison reports instead of a single figure. Set to false to turn the older-build handling off (those builds then get the grouped shapes, with null legacy money). Remove with the layer once the minimum supported app build sends the header. |
 | `SEDRA_LIVE_PAYMENT_MAX` | Payments | config | unset | owner (Railway variable, redeploy) | Per-charge cap in BHD; unset refuses every live charge. |
 | `SEDRA_LIVE_PAYMENTS_BUSINESSES` | Payments | config | unset | owner (Railway variable, redeploy) | Comma-separated tenant ids allowed live charges (handles never match). |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |

@@ -1,6 +1,7 @@
 import { defineSkill } from "../engine"
 import { fact } from "../advice"
 import { acct, addDays, approvalAction, money, monthOf, num, zadvice, zbreach, znotice, ztask } from "../finance-kit"
+import { splitExpensesByCurrency } from "../finance-loaders"
 import type { Breach } from "../types"
 
 /**
@@ -34,9 +35,13 @@ export default defineSkill({
     const from = addDays(monthStart, -92)
     const r: any = await ctx.tryCall("finance.expenses.list", { from_date: from, to_date: today, limit: 200 })
     if (!r.ok) return { breaches: [], decision: { expenses_available: false } }
-    const cur = String(ctx.tenant.currency ?? r.data?.expenses?.[0]?.currency_code ?? "").toUpperCase()
+    // The label is the business currency only, never taken from an expense row.
+    const cur = String(ctx.tenant.currency ?? "").toUpperCase()
     // Business currency only: expenses in another currency are never added to these totals or labelled with this currency.
-    const rows: any[] = (r.data?.expenses ?? []).filter((e: any) => Number.isFinite(num(e.amount)) && e.date && (!e.currency_code || String(e.currency_code).toUpperCase() === cur))
+    // They are reported in the decision (`excluded_currencies`), not dropped silently.
+    const { kept, excluded_currencies } = splitExpensesByCurrency<any>(r.data?.expenses ?? [], ctx.tenant.currency)
+    const excluded = excluded_currencies.length ? { excluded_currencies } : {}
+    const rows: any[] = kept.filter((e: any) => Number.isFinite(num(e.amount)) && e.date)
     const breaches: Breach[] = []
     const thisMonth = new Map<string, number>(), prior = new Map<string, number>(), label = new Map<string, string>()
     for (const e of rows) {
@@ -76,7 +81,7 @@ export default defineSkill({
       })
       breaches.push(zbreach(`expense_duplicate:${e.id}`, "expense", String(e.id), "warning", String(e.id), advice))
     }
-    return { breaches: breaches.slice(0, 10), decision: { expenses_available: true, rows: rows.length, flagged: breaches.length } }
+    return { breaches: breaches.slice(0, 10), decision: { expenses_available: true, rows: rows.length, flagged: breaches.length, ...excluded } }
   },
   notice: znotice({ en: "An expense looks unusual", ar: "مصروف يبدو غير معتاد" }, (n) => ({ en: `${n} expenses look unusual`, ar: `${n} مصروفات تبدو غير معتادة` }), "info"),
 })

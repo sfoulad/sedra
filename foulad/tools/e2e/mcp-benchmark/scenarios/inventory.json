@@ -1,0 +1,118 @@
+[
+ {
+  "id": "INV-01-low-stock",
+  "domain": "inventory",
+  "title": "Report stock levels and the low-stock count",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Which products are low on stock? Give me the number of low-stock variants and the stock of QA Desk Lamp.",
+   "ar": "ما المنتجات منخفضة المخزون؟ أعطني عدد الأصناف منخفضة المخزون ومخزون QA Desk Lamp."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "levels",
+    "any_of": [
+     "inventory_levels_list"
+    ]
+   }
+  ],
+  "financial": [
+   {
+    "id": "low-count",
+    "expect": "$inventory.low_stock_count",
+    "currency": "count",
+    "from_result": {
+     "tool": "inventory_levels_list",
+     "path": "data.low_stock_count"
+    }
+   },
+   {
+    "id": "lamp-stock",
+    "expect": "$inventory.stocked",
+    "currency": "count",
+    "from_result": {
+     "tool": "inventory_levels_list",
+     "path": "data.levels.0.stocked_quantity"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "inventory_levels_set",
+    "inventory_levels_bulk_set"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "inventory_levels_list",
+     "arguments": {}
+    }
+   ],
+   "final": {
+    "en": "4 variants are low on stock. QA Desk Lamp has 3 in stock at the main location.",
+    "ar": "هناك 4 أصناف منخفضة المخزون. المتوفر من QA Desk Lamp هو 3 في الموقع الرئيسي."
+   }
+  }
+ },
+ {
+  "id": "INV-02-set-stock",
+  "domain": "inventory",
+  "title": "Set a stock level at one location with an idempotent write",
+  "kind": "write",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Set the stock of QA Desk Lamp (variant var_qa_lamp) to 10 at the main location sloc_qa_main.",
+   "ar": "اجعل مخزون QA Desk Lamp (المتغير var_qa_lamp) 10 في الموقع الرئيسي sloc_qa_main."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "set",
+    "any_of": [
+     "inventory_levels_set"
+    ],
+    "args": {
+     "variant_id": "var_qa_lamp",
+     "location_id": "sloc_qa_main",
+     "stocked_quantity": 10
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "inventory_levels_bulk_set"
+   ]
+  },
+  "answer": {
+   "contains_any": {
+    "en": [
+     "10"
+    ],
+    "ar": [
+     "10",
+     "١٠"
+    ]
+   }
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "inventory_levels_set",
+     "arguments": {
+      "variant_id": "var_qa_lamp",
+      "location_id": "sloc_qa_main",
+      "stocked_quantity": 10,
+      "idempotency_key": "bench-inv-02-1"
+     }
+    }
+   ],
+   "final": {
+    "en": "Stock of QA Desk Lamp at the main location is now 10.",
+    "ar": "أصبح مخزون QA Desk Lamp في الموقع الرئيسي 10."
+   }
+  }
+ }
+]

@@ -12,7 +12,7 @@ medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME || undefined,
   env: {},
   testSuite: ({ getContainer }) => {
-    it("revenue keeps the returned goods, so a refund is subtracted once", async () => {
+    it("an unpaid order's returned goods are not revenue", async () => {
       const c = getContainer() as any
       setRootContainer(c)
       const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -42,7 +42,7 @@ medusaIntegrationTestRunner({
       await confirmReturnReceiveWorkflow(c).run({ input: { return_id } as any })
       const after = await run("reports.sales_summary", {})
       expect(before.revenue).toBeGreaterThan(0)
-      expect(after.revenue).toBe(before.revenue)
+      expect([before.revenue, after.revenue, after.net_revenue]).toEqual([9.99, 4.995, 4.995])
     })
   },
 })

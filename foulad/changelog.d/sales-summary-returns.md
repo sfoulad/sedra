@@ -1,3 +1,3 @@
-reports: sales summary subtracts a returned and refunded item once
+reports: a returned and refunded item is subtracted once
 
-- `reports.sales_summary` (and `reports.compare_businesses`) revenue now includes goods later returned; their refund stays in `refunded`, so `net_revenue` no longer subtracts them twice. No field changes.
+- `reports.sales_summary`, `reports.compare_businesses`, the finance sales report and platform analytics count returned goods as sold only up to the amount refunded on the order; the refund is reported as before. An unrefunded return is not counted. No field changes.

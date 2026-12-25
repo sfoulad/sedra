@@ -46,7 +46,7 @@ export async function listTenantOrders(ctx: any, filters: Record<string, any>, t
     f.id = wanted
   }
   const { result } = await getOrdersListWorkflow(ctx.container).run({
-    input: { fields, variables: { filters: f, skip, take, order: { created_at: "DESC" } } },
+    input: { fields, variables: { filters: f, skip, take, order: { created_at: "DESC", id: "DESC" } } },
   })
   const r = result as any
   let rows = r.rows ?? r
