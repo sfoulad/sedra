@@ -105,6 +105,10 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "POST website/preview-token": { capability: "website.preview_link" }, "POST website/publish": { capability: "website.publish" }, "POST website/rollback": { capability: "website.rollback" },
   "POST website/unpublish": { capability: "website.unpublish" }, "POST website/republish": { capability: "website.republish" },
   "GET website/versions": { capability: "website.versions.list" },
+  // Website Studio editor and design (docs/contracts/website-editor.md, website-design.md).
+  "POST website/edit": { capability: "website.edit" }, "POST website/design": { capability: "website.design.apply" }, "POST website/design/check": { capability: "website.contrast_check" },
+  "GET website/draft/history": { capability: "website.draft.history" }, "POST website/draft/undo": { capability: "website.draft.undo" }, "POST website/draft/redo": { capability: "website.draft.redo" },
+  "GET website/compare": { capability: "website.compare" }, "POST website/changes/accept": { capability: "website.changes.accept" }, "POST website/changes/discard": { capability: "website.changes.discard" },
   "GET website/themes": { capability: "website.themes.list" }, "GET website/themes/[id]": { capability: "website.themes.get" },
   "PUT website/themes/[id]/favourite": { capability: "website.themes.favourite" }, "DELETE website/themes/[id]/favourite": { capability: "website.themes.favourite" },
   "GET website/schedule": { capability: "website.schedule.get" }, "POST website/schedule": { capability: "website.schedule_publish" }, "POST website/schedule/cancel": { capability: "website.schedule.cancel" },

@@ -16,6 +16,9 @@ import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { availabilityView, publishedStateOf } from "./website-availability"
+import { APPROVED_ANIMATIONS, designTokenIssues, blockingFindings, designFindings } from "./website-design"
+import { mandatoryContinuityIssues, publishSafeguardIssues } from "./website-mandatory"
+import { HISTORY_KEY, diffKeys, readHistory, recordEdit, type History } from "./website-history"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
@@ -35,7 +38,7 @@ const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 const id = z.string().max(60)
 
 /** Shared presentation options for every section (all optional; the renderer has sensible defaults). */
-export const SECTION_ANIMATIONS = ["none", "fade", "rise", "zoom", "slide", "stagger"] as const
+export const SECTION_ANIMATIONS = APPROVED_ANIMATIONS
 const SectionStyle = z.object({
   background: z.enum(["default", "surface", "primary", "accent", "gradient", "dark"]).optional(),
   align: z.enum(["start", "center"]).optional(),
@@ -220,7 +223,13 @@ export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => 
 /** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
 export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
-export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
+/**
+ * `history` (Website Studio editor): how this write is recorded for undo and redo. Absent = a normal edit, recorded
+ * with the label "edit". "undo" and "redo" only move the cursor (the stack is not extended).
+ */
+export type DraftWriteOpts = { op?: "edit" | "undo" | "redo"; label?: string }
+
+export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy, opts: DraftWriteOpts = {}) {
   const site = await getSite(c, tenantId)
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
@@ -230,8 +239,45 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
+  const updated = await commitDraft(c, site, merged.data, { themeId: themeId ? theme.id : undefined, themeVersion: theme.version, changedBy, opts })
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
+}
+
+/**
+ * The one place a draft is written. Compare-and-swap on the draft document itself (jsonb equality in the UPDATE), so two
+ * editors who both read the same revision can never both win: the loser gets 409 revision_conflict with the current
+ * revision, never a silent overwrite. The edit history (undo/redo stack) is written in the same statement.
+ */
+async function commitDraft(c: C, site: any, next: SiteConfigT, o: { themeId?: string; themeVersion?: number; changedBy?: ChangedBy; opts: DraftWriteOpts }) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const revBefore = draftRevision(site.draft)
+  const prevHist: History = readHistory(site.draft_changed_by)
+  const op = o.opts.op ?? "edit"
+  const sets = ["draft = ?::jsonb", "updated_at = now()"]
+  const args: unknown[] = [JSON.stringify(next)]
+  if (o.themeId) { sets.push("theme_id = ?", "theme_version = ?"); args.push(o.themeId, o.themeVersion ?? 1) }
+  // One transaction: the compare-and-swap of the draft and the history that is bound to the revision it produced (the revision is
+  // fingerprinted from the stored jsonb, exactly as every reader sees it).
+  await pg.transaction(async (trx: any) => {
+    const res = await trx.raw(`update foulad_website set ${sets.join(", ")} where id = ? and draft = ?::jsonb returning draft`, [...args, site.id, JSON.stringify(site.draft)])
+    if (!(res?.rows?.length)) {
+      const [cur] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+      throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(cur?.draft) })
+    }
+    const stored = res.rows[0].draft
+    const d = diffKeys(site.draft, stored)
+    let hist: History = prevHist
+    if (op === "undo") hist = { ...prevHist, cursor: Math.max(0, prevHist.cursor - 1) }
+    else if (op === "redo") hist = { ...prevHist, cursor: Math.min(prevHist.entries.length, prevHist.cursor + 1) }
+    else if (d.keys.length || (o.themeId && o.themeId !== site.theme_id)) hist = recordEdit(prevHist, { op: "edit", label: o.opts.label ?? "edit", rev_before: revBefore, rev_after: draftRevision(stored), before: d.before, after: d.after, keys: d.keys, ...(o.themeId && o.themeId !== site.theme_id ? { theme_changed: true } : {}), by: o.changedBy ? { type: o.changedBy.type, id: o.changedBy.id, channel: o.changedBy.channel ?? null } : undefined })
+    const { [HISTORY_KEY]: _drop, ...prevBy } = (site.draft_changed_by ?? {}) as any
+    const by = { ...(o.changedBy ? { ...o.changedBy, at: new Date().toISOString() } : prevBy), [HISTORY_KEY]: hist }
+    await trx.raw("update foulad_website set draft_changed_by = ?::jsonb where id = ?", [JSON.stringify(by), site.id])
+  })
+  const [updated] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: site.id }, { take: 1 })
+  // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
+  await require("./theme-store").voidStaleSchedule(c, updated)
+  return updated
 }
 
 /** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
@@ -290,6 +336,9 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   const cfg = SiteConfig.parse(site.draft)
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
+  // Mandatory storefront components and accessibility, checked here so publish, rollback, republish and scheduled publish share them.
+  const unsafe = publishSafeguardIssues(site.published, cfg)
+  if (unsafe.length) throw new FouladError("conflict", "The draft cannot be published: it would remove a mandatory component or make mandatory text unreadable", { reason: "publish_safeguards_failed", issues: unsafe })
   const svc = c.resolve(WEBSITE_MODULE)
   const version = (site.published_version ?? 0) + 1
   await svc.createWebsiteVersions({ tenant_id: tenantId, version, theme_id: theme.id, theme_version: theme.version, config: cfg, published_by: actor, note: note ?? null })
@@ -844,7 +893,8 @@ export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy
 
 /* ------------------------------------------------------------------ validate (D7; docs/contracts/apple-fm.md) */
 
-export type ValidateDraftInput = { target?: GenerationTarget; patch: unknown; theme_id?: string | null; if_revision?: string | null; assisted_by?: AssistedBy | null }
+/** `strict_design` (Website Studio editor operations): accessibility findings on changed colours are errors for everyone, not only for AI. */
+export type ValidateDraftInput = { target?: GenerationTarget; patch: unknown; theme_id?: string | null; if_revision?: string | null; assisted_by?: AssistedBy | null; strict_design?: boolean }
 
 /** Compatibility problems with JSON pointers (same rules as checkCompat, which publish enforces). */
 function compatIssues(theme: Theme, cfg: SiteConfigT, active: Set<string>): DraftIssue[] {
@@ -958,8 +1008,14 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
       // Accessibility: text must reach 4.5:1. An error when an AI-assisted change sets colours; a warning otherwise.
       if (normalized.branding) {
         const colorsChanged = JSON.stringify(normalized.branding.colors ?? null) !== JSON.stringify(draft?.branding?.colors ?? null)
-        for (const x of brandingContrastIssues((merged.data as any).branding)) (ai && colorsChanged ? issues : warnings).push(x)
+        const strict = (ai || input.strict_design === true) && colorsChanged
+        for (const x of brandingContrastIssues((merged.data as any).branding)) (strict ? issues : warnings).push(x)
+        for (const f of blockingFindings(designFindings((merged.data as any).branding)).filter((x) => x.id === "muted_on_surface")) (strict ? issues : warnings).push({ pointer: f.pointer, code: "contrast_insufficient", message: f.message })
+        // Approved design tokens only (fonts, radius steps, artwork, gradient angle): the same rule for every actor and entry point.
+        issues.push(...designTokenIssues(draft?.branding, (merged.data as any).branding))
       }
+      // Legal notices cannot be removed or hidden by a draft change (the same set publish enforces).
+      issues.push(...mandatoryContinuityIssues(draft, merged.data))
       normalized = Object.fromEntries(Object.keys(normalized).map((k) => [k, (merged.data as any)[k]]))
     }
     limitList.push(...siteLimitIssues(limits, normalized))

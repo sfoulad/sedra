@@ -54,6 +54,8 @@ Exactly one shape, from `website.validate_draft` and the `update_draft` dry run:
 | Media | Images only from the media library (use `image_media_id` / `media_id`) | `unknown_media`, `url_not_in_media_library` |
 | Schema and technical | Every field, type and maximum in `website.schema`; theme and module compatibility; patch at most 64 KB, strings 5,000 characters, depth 12 | `invalid_type`, `invalid_union`, `too_big`, `too_small`, `unrecognized_keys`, `invalid_format`, `invalid_value`, `custom`, `unsupported_section`, `module_inactive`, `unknown_theme`, `theme_retired`, `too_large`, `too_long`, `too_deep`, `invalid_json` |
 | References | Products, categories and services of this business (and the vendor seat) | `unknown_reference` |
+| Design tokens | Fonts, radius steps, artwork and gradient angles from the closed catalogue (`docs/contracts/website-design.md`); applies to everyone | `token_not_approved` |
+| Mandatory components | Legal pages and footer policy links cannot be removed or hidden (`docs/contracts/website-editor.md`); also enforced on publish | `mandatory_component_removed`, `mandatory_component_hidden`, `accessibility_failed` |
 | Accessibility | Text contrast at least 4.5:1: `text` and `muted` on `background`, `text` on `surface`, button text on `primary` and `accent`. Error when an AI change sets colours; warning otherwise | `contrast_insufficient` |
 | Data integrity | Unique page slugs; `if_revision` (a stale one answers 409 on write, warning on validate) | `duplicate_slug`, `revision_conflict` |
 | Ownership (AI) | Only the keys in the table above | `key_not_allowed`, `profile_owned_key` |

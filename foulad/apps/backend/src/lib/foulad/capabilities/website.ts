@@ -9,8 +9,11 @@ import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
+import { editorContract } from "../website-editor"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
+import { publicChangedBy } from "../website-history"
+import { APPROVED_FONTS, designCatalog } from "../website-design"
 import { WEBSITE_MODULE } from "../../../modules/website"
 
 /** Website customization for the app, Agent API and MCP. Publishing is sensitive (human approval for AI). */
@@ -37,7 +40,7 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
   handler: async (ctx) => {
     const s = await ensureAddress(ctx.container, ctx.tenantId!)
-    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!), ...availabilityView(s) }
+    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: publicChangedBy(s.draft_changed_by), has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!), ...availabilityView(s) }
   },
 })
 
@@ -113,14 +116,14 @@ defineCapability({
   },
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
+const FONTS = { latin: [...APPROVED_FONTS.latin], arabic: [...APPROVED_FONTS.arabic] }
 
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
   description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion), feature icons, and the editing contract (which keys AI may change in the draft, the mandatory rules that are errors, the advisory mobile-first recommendations that are warnings, media fields and every validation code). Read this before a redesign.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract", "studio"]).default("all") }).strict(),
+  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract", "studio", "design", "editor"]).default("all") }).strict(),
   handler: async (_ctx, i) => {
     const js = (x: any) => { const o: any = z.toJSONSchema(x, { target: "draft-2020-12", io: "input" }); delete o.$schema; return o }
     const out: any = {
@@ -139,6 +142,9 @@ defineCapability({
     if (i.part === "all" || i.part === "contract") out.editing_contract = editingContract()
     // Additive (2026-12-02, proposed for Apple Build 17): stable ids, schema paths, tokens, section operations, theme switching.
     if (i.part === "all" || i.part === "studio") out.studio = studioContract()
+    // Additive (Website Studio editor and design): the closed design-token catalogue and the editor operation contract.
+    if (i.part === "all" || i.part === "design") out.design = designCatalog()
+    if (i.part === "all" || i.part === "editor") out.editor = editorContract()
     return out
   },
 })
@@ -199,7 +205,7 @@ defineCapability({
   input: z.object({}).strict(),
   handler: async (ctx) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
-    return { ...diffDraft(s.draft, s.published), draft_changed_by: s.draft_changed_by ?? null, draft_revision: draftRevision(s.draft), published_version: s.published_version }
+    return { ...diffDraft(s.draft, s.published), draft_changed_by: publicChangedBy(s.draft_changed_by), draft_revision: draftRevision(s.draft), published_version: s.published_version }
   },
 })
 
