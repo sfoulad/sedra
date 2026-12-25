@@ -4,6 +4,7 @@
  */
 ;(function () {
   "use strict"
+  var SITE_ORIGIN = "https://sedra.one"
   var DEVICES = { mobile: { width: 390, height: 844 }, tablet: { width: 768, height: 1024 }, desktop: { width: 1280, height: 800 } }
   function size(view) {
     var d = DEVICES[view.device] || DEVICES.mobile
@@ -29,6 +30,14 @@
     all("img[loading]", function (n) { n.setAttribute("loading", "eager") })
     all("style", function (n) {
       n.textContent = n.textContent.replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/g, function (_m, s) { return s === view.appearance ? "(min-width:0px)" : "(max-width:0px)" })
+    })
+    // Root-relative addresses (the storefront's own files) point at the public site; the view has no origin for them.
+    var absolute = function (v) { return /^\/(?!\/)/.test(v) ? SITE_ORIGIN + v : v }
+    all("img[src],source[src],video[poster],link[href]", function (n) {
+      ;["src", "href", "poster"].forEach(function (a) { if (n.hasAttribute(a)) n.setAttribute(a, absolute(n.getAttribute(a))) })
+    })
+    all("img[srcset],source[srcset]", function (n) {
+      n.setAttribute("srcset", n.getAttribute("srcset").split(",").map(function (c) { return absolute(c.trim()) }).join(", "))
     })
     var keep = doc.createElement("style")
     // Disabled controls and unlinked links keep their normal look, so the preview shows the page as customers see it.

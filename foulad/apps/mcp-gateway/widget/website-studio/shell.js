@@ -65,7 +65,7 @@
     if (!groups.length) ui.checks.appendChild(el("p", { class: "ok", text: t("pass") }))
     groups.forEach(function (k) {
       ui.checks.appendChild(el("h3", { "data-check": k, text: t(k) + " (" + report[k].length + ")" }))
-      ui.checks.appendChild(el("ul", {}, report[k].map(function (s) { return el("li", { text: s, dir: "auto" }) })))
+      ui.checks.appendChild(el("ul", {}, report[k].map(function (s) { return el("li", {}, [el("bdi", { text: s })]) })))
     })
     ui.checks.appendChild(el("p", { class: "muted", text: t("caveat") }))
   }
