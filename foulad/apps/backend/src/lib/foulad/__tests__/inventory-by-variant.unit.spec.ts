@@ -17,3 +17,30 @@ describe("inventoryByVariant", () => {
     expect(inventoryByVariant(rows).filter((v) => v.available_quantity <= 0)).toHaveLength(1)
   })
 })
+
+import { briefingLowStock } from "../inventory-by-variant"
+
+describe("briefingLowStock (daily briefing)", () => {
+  it("lists a multi-location variant once, with the summed quantity and a labelled per-location breakdown", () => {
+    const rows = [row("a", "l1", 1), row("a", "l2", 2), row("a", "l3", 0), row("b", "l1", 9)]
+    const r = briefingLowStock(rows, 5)
+    expect(r.count).toBe(1)
+    expect(r.items).toHaveLength(1)
+    expect(r.items[0]).toMatchObject({ variant_id: "a", available: 3 })
+    expect(r.items[0].available_by_location).toHaveLength(3)
+  })
+
+  it("does not list a variant that is low in one location but above the threshold in total", () => {
+    expect(briefingLowStock([row("a", "l1", 0), row("a", "l2", 8)], 5).items).toEqual([])
+  })
+
+  it("omits the breakdown for a single-location variant, sorts lowest first and caps the list while counting all", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`v${i}`, "l1", i % 6))
+    const r = briefingLowStock(rows, 5, 10)
+    expect(r.count).toBe(12)
+    expect(r.items).toHaveLength(10)
+    expect(r.items[0].available).toBe(0)
+    expect(r.items[0]).not.toHaveProperty("available_by_location")
+    expect(new Set(r.items.map((i: any) => i.variant_id)).size).toBe(10)
+  })
+})
