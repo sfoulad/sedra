@@ -13,10 +13,14 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
+import { validTenantArg } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
+import { WIDGET_ASSETS } from "./widget-assets"
+import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -55,6 +59,12 @@ export interface Env {
   LEGACY_REGISTRY_REFRESH_MINUTES?: string
   /** Set by the gateway per authorization-server request (never configured): the caller's cf-connecting-ip. */
   REQUEST_CLIENT_IP?: string | null
+  /** MCP Apps widgets: "negotiated" (default: only for clients that declare io.modelcontextprotocol/ui), "always" or "off". */
+  WIDGETS?: string
+  /** Optional widget sandbox origin (_meta.ui.domain), as OpenAI's submission asks for it. Unset: not sent. */
+  WIDGET_DOMAIN?: string
+  /** Optional token OpenAI issues for domain verification, served at /.well-known/openai-apps-challenge. */
+  OPENAI_APPS_CHALLENGE?: string
 }
 
 type Props = AuthProps
@@ -70,6 +80,7 @@ const GATEWAY_TOOLS = [
     title: "Select business context",
     description: "Sets the default business (tenant) for this session so later tools can omit the `tenant` argument. Use tenants_list to see which businesses you may operate.",
     inputSchema: { type: "object", properties: { tenant: { type: "string", description: "Business handle or id" } }, required: ["tenant"], additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Select business context", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -77,6 +88,7 @@ const GATEWAY_TOOLS = [
     title: "Show selected business",
     description: "Returns the business currently selected for this session, if any.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Show selected business", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ]
@@ -159,9 +171,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
   }
 
   /** The catalogue of the given credential (cached 60 s per credential). Callers always name the credential. */
-  private async catalog(a: { hash: string; api: FouladApi } | undefined): Promise<Catalog> {
+  private async catalog(a: { hash: string; api: FouladApi } | undefined, fresh = false): Promise<Catalog> {
     if (!a) throw new Error("Not authenticated")
-    if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
+    if (!fresh && this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
     this.catalog_ = { at: Date.now(), hash: a.hash, value }
     await this.noticeToolSetChange(value)
@@ -184,6 +196,12 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
   }
 
+  /** Whether this session gets widgets: the stored initialize request holds the client's declared capabilities. */
+  private async widgetsOn() {
+    const init: any = await this.getInitializeRequest().catch(() => undefined)
+    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS)
+  }
+
   async init() {
     // Business Workspace guidance only when this credential's catalogue offers memory.context (backend flag on).
     // Built before any handler is registered; McpAgent connects the transport to this.server after init().
@@ -196,10 +214,13 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
-      const cat = await this.catalog(await this.auth(extra))
+      // Fresh, not the 60 s cache: a permission narrowed in the app shows up on the very next tools/list.
+      const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
+      const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
+      // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
+      return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -207,7 +228,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult({ ok: false, status: "error", error: { code: "rate_limited", message: "Too many tool calls; slow down." } }, false)
+      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
+      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
+      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -215,15 +238,20 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         const r = await a.api.invoke("tenant.config.get", { tenant: args.tenant, input: {} })
         if (!r.json.ok) return toToolResult(r.json, false)
         this.setState({ tenant: r.json.data.handle })
-        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, false)
+        // The business name is business-authored text: flagged like any other untrusted content.
+        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, true)
       }
 
       const cat = await this.catalog(a)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
+      // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
+      // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
       const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
-      if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
+      if (!cap) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
+      // Never listed, and never forwarded: refused here with the same code and message Core gives (compat: not "unknown tool").
+      if (cap.human_only) return toToolResult(GATEWAY_ERRORS.human_only(), false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
-      return toToolResult(r.json, cap.returns_untrusted_content)
+      return toToolResult(r.json, cap.returns_untrusted_content, { enforceLimit: cap.action === "read" })
     })
 
     // Workspace text (resource, prompts) per request, from this caller's own catalogue.
@@ -236,6 +264,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         { uri: "sedra://guide", name: "How to work with Sedra", mimeType: "text/markdown", description: "Rules for operating a Sedra business through an AI assistant." },
         { uri: "sedra://whoami", name: "Current identity", mimeType: "application/json" },
         ...((await workspace(extra)) ? [WORKSPACE_RESOURCE] : []),
+        ...((await this.widgetsOn()) ? widgetResources(WIDGET_ASSETS) : []),
       ],
     }))
 
@@ -244,6 +273,11 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const json = (o: unknown) => ({ contents: [{ uri, mimeType: "application/json", text: JSON.stringify(o) }] })
       if (uri === "sedra://guide") return { contents: [{ uri, mimeType: "text/markdown", text: GUIDE }] }
       const a = await this.auth(extra)
+      // A widget holds no business data; it is served only to an authenticated session that is entitled to widgets.
+      if (uri.startsWith("ui://") && (await this.widgetsOn())) {
+        const w = readWidget(uri, WIDGET_ASSETS, this.env.WIDGET_DOMAIN)
+        if (w) return w
+      }
       const cat = await this.catalog(a)
       if (uri === "sedra://whoami") return json(cat.actor)
       if (uri === "sedra://capabilities") return json(cat.capabilities.filter((c) => !c.platform_only).map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
@@ -274,7 +308,7 @@ const GUIDE = `# Working with Sedra
 - You act for an authorized person in ONE business. Sedra checks every call against their access.
 - Read first: reports_business_overview, catalog_products_search, orders_list, website_get.
 - Use only figures Sedra returns. Say "not available" rather than estimating. Keep currencies separate.
-- Writes need an idempotency_key. Use dry_run to preview. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
+- Writes need an idempotency_key. dry_run is accepted everywhere and never executes; previews are available on tools that say so. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
 - Money is recorded only by people: payments_record, payments_confirm, payments_refund_record and payments_reverse called by you are PROPOSALS that a person approves in the Sedra app.
 - Website: website_schema then website_get (note draft_revision), website_update_draft with if_revision, website_preview_link, then ask the owner to publish (website_publish creates an approval).
 - Images: media_import_url (https link) or media_upload_url_create (PUT the file). Reuse library images (media_search). Write alt text in English and Arabic.
@@ -391,6 +425,8 @@ export default {
     // authorization claims; open sessions, token refreshes and every other request are never touched.
     const full = capacityGate(request, rawEnv)
     if (full) return full
+    const challenge = challengeResponse(request, rawEnv.OPENAI_APPS_CHALLENGE)
+    if (challenge) return challenge
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":

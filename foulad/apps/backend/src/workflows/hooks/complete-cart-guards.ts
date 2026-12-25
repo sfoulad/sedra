@@ -8,6 +8,9 @@ import { assertCartEmailAllowed } from "../../lib/foulad/phone-checkout-email"
 import { assertStillConfirmed } from "../../lib/foulad/checkout-confirmation"
 import { assertQaCheckoutAllowed } from "../../lib/foulad/qa-customer"
 import { customerAuthV2ForCart } from "../../lib/foulad/customer-auth-v2"
+import { assertCartCustomerNotBlocked } from "../../lib/foulad/customer-block"
+import { tenantsOfCart } from "../../lib/foulad/onboarding/commercial-gate"
+import { FouladError } from "../../lib/foulad/errors"
 
 /** The cart already became an order (webhook redelivery, retry): completion returns that order, nothing new is placed. */
 async function alreadyCompleted(container: any, id: string) {
@@ -29,6 +32,14 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   // order for a registered customer account, also when a payment webhook completes it. The HTTP route also checks
   // the requester (lib/foulad/checkout-sign-in-guards.ts). Not re-checked for a cart that already has its order.
   if (await alreadyCompleted(container, id)) return
+  // A customer blocked by a business in the cart cannot complete a new order there, also by webhook or server-side completion. A cart whose
+  // payment was already authorized completes (the customer paid before the block). Uses the cart's own identity (customer, email, phone).
+  try {
+    await assertCartCustomerNotBlocked(container, id, await tenantsOfCart(container, id), { allowPaid: true })
+  } catch (e) {
+    if (e instanceof FouladError) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${e.message} Reason: customer_blocked`)
+    throw e
+  }
   // A phone session's cart never completes with the account's older email it did not enter (also by webhook).
   try {
     await assertCartEmailAllowed(container, id)

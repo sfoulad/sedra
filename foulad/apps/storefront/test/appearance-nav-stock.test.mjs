@@ -78,7 +78,7 @@ test("logo in the page: dark uses logo_dark; system emits a prefers-color-scheme
   h = await page({ logo_url: logo, appearance: "dark", header: { style: "light" } })
   assert.match(h, /<img src="https:\/\/m\.test\/logo\.png"[^>]*class="logo-plate"/)
   h = await page({ appearance: "dark" })
-  assert.match(h, /<a class="logo"[^>]*>Tea House<\/a>/)
+  assert.match(h, /<a class="logo"[^>]*><bdi class="logo-name">Tea House<\/bdi><\/a>/)
   // Light: the regular logo, no plate, whatever logo_dark says.
   h = await page({ logo_url: logo, logo_dark: dark })
   assert.match(h, /<img src="https:\/\/m\.test\/logo\.png"/); assert.doesNotMatch(h, /class="logo-plate"|logo-dark\.png/)
