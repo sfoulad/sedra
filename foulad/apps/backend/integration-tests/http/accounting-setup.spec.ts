@@ -49,6 +49,10 @@ medusaIntegrationTestRunner({
         t.A = (await mk(`setup-a-${seq}`, true)).tenant
         t.B = (await mk(`setup-b-${seq}`, true)).tenant
         t.REAL = (await mk(`setup-real-${seq}`, false)).tenant
+        // A live merchant (not a test or QA business, demo data off): the case the platform activation flags decide.
+        const live = (await mk(`setup-live-${seq}`, false)).tenant
+        await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: live.id, settings: { ...(live.settings ?? {}), demo_data: false } })
+        t.LIVE = live
       })
 
       it("writes are refused while the switch is off; readiness is always readable and additive", async () => {
@@ -65,6 +69,33 @@ medusaIntegrationTestRunner({
         on()
         const s2: any = await run(t.A, t.A.handle, "accounting.setup_status", {})
         expect(s2.data.readiness.blocking_reasons.map((b: any) => b.code)).toEqual(expect.arrayContaining(["books_start_not_set", "financial_year_not_set"]))
+      })
+
+      it("setup status and sync status tell one story: a business with the activation flags OFF is never reported as synced, and both say the same", async () => {
+        delete process.env.SEDRA_ERP_REAL_MERCHANT_ACTIVATION
+        const setup: any = await run(t.REAL, t.REAL.handle, "accounting.setup_status", {})
+        const sync: any = await run(t.REAL, t.REAL.handle, "accounting.sync_status", {})
+        expect(setup.ok).toBe(true)
+        expect(sync.ok).toBe(true)
+        expect(setup.data.state).toBe("not_eligible")
+        expect(sync.data.provisioning.state).toBe("none")
+        // A provisioned business that is not live yet is not available for accounting.
+        expect(setup.data.overall).toMatchObject({ code: "not_eligible", needs_action: false, syncing_to_ledger: false })
+        expect(sync.data.overall).toEqual(setup.data.overall)
+        // A live merchant with the real-merchant activation flag OFF (the default): not switched on, nothing syncing, same words in both.
+        const liveSetup: any = await run(t.LIVE, t.LIVE.handle, "accounting.setup_status", {})
+        const liveSync: any = await run(t.LIVE, t.LIVE.handle, "accounting.sync_status", {})
+        expect(liveSetup.data).toMatchObject({ state: "not_eligible", reason: "paused" })
+        expect(liveSetup.data.overall).toMatchObject({ code: "not_activated", needs_action: false, syncing_to_ledger: false })
+        expect(liveSync.data.overall).toEqual(liveSetup.data.overall)
+        expect(liveSync.data.provisioning.state).toBe("none")
+        expect(liveSetup.data.overall.next_step.en).toMatch(/Nothing to do/)
+        expect(setup.data.overall.message.en).toBeTruthy()
+        expect(setup.data.overall.message.ar).toBeTruthy()
+        // A test business with the same flags is judged by the same function and also agrees in both.
+        const a: any = await run(t.A, t.A.handle, "accounting.setup_status", {})
+        const b: any = await run(t.A, t.A.handle, "accounting.sync_status", {})
+        expect(b.data.overall).toEqual(a.data.overall)
       })
 
       it("configures the financial year and books start, then readiness completes the date blockers", async () => {

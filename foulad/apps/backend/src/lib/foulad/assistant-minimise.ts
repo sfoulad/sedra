@@ -69,6 +69,7 @@ const RULES: Record<string, Rule | ((data: any) => Rule)> = {
   }),
   "finance.installments.outstanding": PARTY,
   "customers.get": CUSTOMER,
+  "customers.list": CUSTOMER,
   "customers.search": CUSTOMER,
   "customers.kind.set": CUSTOMER,
   "customers.business.create": CUSTOMER,

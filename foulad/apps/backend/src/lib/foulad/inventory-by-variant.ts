@@ -9,3 +9,21 @@ export function inventoryByVariant(rows: any[]) {
   }
   return [...by.values()]
 }
+
+/**
+ * Daily-briefing low-stock list: one entry per variant (never one per stock location), judged on the quantity
+ * summed across the business's locations, the same definition as reports.inventory and the business overview.
+ * `available` is the variant total; `locations` (per-location available, labelled) is only present when the variant
+ * is stocked in more than one location. Lowest stock first; ties keep their input order.
+ */
+export function briefingLowStock(rows: any[], threshold: number, limit = 10) {
+  const low = inventoryByVariant(rows).filter((v) => v.available_quantity <= threshold)
+  low.sort((a, b) => a.available_quantity - b.available_quantity)
+  return {
+    count: low.length,
+    items: low.slice(0, limit).map((v) => ({
+      product: v.product, variant: v.variant, sku: v.sku, variant_id: v.variant_id, available: v.available_quantity,
+      ...(v.locations.length > 1 ? { available_by_location: v.locations.map((l: any) => ({ location_id: l.location_id, available: l.available_quantity })) } : {}),
+    })),
+  }
+}

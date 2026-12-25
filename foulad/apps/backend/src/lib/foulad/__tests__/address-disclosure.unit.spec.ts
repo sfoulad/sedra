@@ -8,13 +8,14 @@ jest.mock("../scope", () => ({ TenantScope: { salesChannelIds: async () => ["sc_
 jest.mock("../offline-payments", () => ({ OFFLINE_PROVIDER_ID: "pp_offline", balanceOf: async () => ({ records: [] }), balanceView: () => null, orderPaymentSummaries: async () => new Map(), recordsView: () => [], decimalsOf: () => 3, OFFLINE_METHODS: [], checkoutOfflineMethods: async () => [] }))
 jest.mock("../order-queries", () => ({ orderMeta: async () => new Map(), findOrderIds: async () => ({ ids: ["order_1"], count: 1 }), orderHistory: async () => [] }))
 const customerProfile = {
-  customer: { id: "cus_1", first_name: "Layla", last_name: "Q.", email: "l***@example.com", phone: "*******0002", contact_masked: true, account_type: "registered" },
+  customer: { id: "cus_1", first_name: "Layla", last_name: "Q.", email: "l***@example.com", phone: "*******0002", contact_masked: true, account_type: "registered", has_account: true, created_at: "2026-11-01" },
   relationship: { status: "active", notes: null, marketing_consent: false },
   orders: [{ id: "order_1", display_id: 7, status: "pending" }], reservations: [],
 }
 jest.mock("../customers", () => ({
   businessCustomer: async () => customerProfile,
   businessCustomers: async () => ({ customers: [{ ...customerProfile.customer, full_name: "Layla Q.", orders_count: 1 }], count: 1, next_cursor: null }),
+  compactCustomerRows: jest.requireActual("../customers").compactCustomerRows,
   updateRelationship: async () => customerProfile,
 }))
 import { Modules } from "@medusajs/framework/utils"
@@ -102,9 +103,10 @@ describe("orders.get", () => {
 describe("customers.list / customers.get / customers.search / customers.notes.update", () => {
   it("customers.list: assistants get ids, account type and has_* only", async () => {
     const forAi = await run("customers.list", ai, { limit: 20, offset: 0 })
-    expect(forAi.customers[0]).toEqual({ id: "cus_1", first_name: null, last_name: null, email: null, has_email: true, phone: null, has_phone: true, has_account: true, created_at: "2026-11-01" })
+    expect(forAi.customers[0]).toEqual({ id: "cus_1", first_name: null, last_name: null, full_name: null, email: null, has_email: true, phone: null, has_phone: true, contact_masked: null, has_contact_masked: true, account_type: "registered", has_account: true, created_at: "2026-11-01", orders_count: 1 })
+    noPersonalData(forAi)
     const forPerson = await run("customers.list", person, { limit: 20, offset: 0 })
-    expect(forPerson.customers[0]).toEqual({ id: "cus_1", first_name: "Layla", last_name: "Q.", email: expect.stringContaining("*"), phone: expect.stringContaining("*"), has_account: true, created_at: "2026-11-01" })
+    expect(forPerson.customers[0]).toEqual({ id: "cus_1", first_name: "Layla", last_name: "Q.", full_name: "Layla Q.", email: expect.stringContaining("*"), phone: expect.stringContaining("*"), contact_masked: true, account_type: "registered", has_account: true, created_at: "2026-11-01", orders_count: 1 })
   })
   for (const [name, input] of [["customers.get", { customer_id: "cus_1" }], ["customers.search", { limit: 25 }], ["customers.notes.update", { customer_id: "cus_1", notes: null }]] as const) {
     it(`${name}: assistants get no names or contact values; people unchanged`, async () => {

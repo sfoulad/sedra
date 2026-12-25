@@ -236,3 +236,21 @@ immutable. An asset dated inside a filed VAT period is held (see the next sectio
 - Input: `limit` (1 to 100, default 50) and `before` (the `event_id` of the last item of the previous page; an unknown or foreign value is `invalid_input` with reason `invalid_cursor`).
 - Output: `{ status: "beta", source: "core", items, totals, outstanding, count, has_more, next_before }`. Item: `{ event_id, source_id, type, type_label{en,ar}, amount, currency, date, direction ("in" | "out"), direction_label{en,ar}, reconciliation_status ("outstanding"), reconciliation_status_label{en,ar} }`, newest first. `amount` is an exact decimal string (BHD 3 decimals, never rounded or a float; `null` when the stored value is not a decimal). `totals` and `outstanding.by_currency` are `[{ currency, count, in, out, net }]` over every movement of the business (not only the page), one entry per currency, never added across currencies; `outstanding.count` is the number of movements still not in the ledger and `outstanding.amount_unavailable` counts those without a usable amount.
 - Today every listed movement is `outstanding`: a skipped row is never cleared. Since refunds and chargebacks after the books start are sent to the ledger, only rows recorded earlier remain. No ledger identifier, host, secret, actor or stored payload is returned.
+
+## `overall`: one statement for setup and sync status (additive)
+
+`accounting.setup_status` and `accounting.sync_status` both carry `overall`, computed by one function (`erp/overall-status.ts`) from the same two facts, the setup status and the sync status, so they cannot disagree. Fields: `code`, `title`, `message` and `next_step` (English and Arabic; `next_step` is null when nothing is pending), `needs_action` and `syncing_to_ledger`.
+
+| code | Meaning | needs_action |
+| --- | --- | --- |
+| `platform_off` | The accounting kill switch is on; nothing is sent | no |
+| `not_activated` | Accounting is not switched on for real businesses yet (activation flags OFF): no ledger, nothing sent, not a fault | no |
+| `not_eligible` | Plan or country; upgrade for `not_in_plan` | only for `not_in_plan` |
+| `waiting_for_details` | Details missing before the ledger is created | yes |
+| `setting_up` / `paused` | Ledger being created / new setups paused | no |
+| `failed` / `suspended` | Retry with `accounting.retry_failed` / contact support | yes |
+| `needs_attention` | Ledger running with dead letters, blocked events or mismatches | yes |
+| `syncing` | Ledger running, events waiting to be sent | no |
+| `in_sync` | Ledger running and everything has reached it | no |
+
+It changes no activation flag or default and sends nothing. `sync_status.enabled: true` means only that the kill switch is not set; use `overall.syncing_to_ledger` to know whether events flow.

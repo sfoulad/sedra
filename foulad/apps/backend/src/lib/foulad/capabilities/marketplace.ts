@@ -16,6 +16,7 @@ import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
 import { allPages } from "../currency-totals"
 import { tenantInventory } from "./inventory"
+import { briefingLowStock } from "../inventory-by-variant"
 import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
 import { assertQaActorMayAct } from "../qa-scope"
@@ -364,7 +365,7 @@ defineCapability({
 defineCapability({
   name: "reports.daily_briefing",
   title: "Daily business briefing",
-  description: "One-call morning summary: today and yesterday vs the same days last week, orders waiting to be fulfilled, low-stock items and pending approvals. Times use Asia/Bahrain.",
+  description: "One-call morning summary: today and yesterday vs the same days last week, orders waiting to be fulfilled, low-stock variants (one entry per variant, quantity summed across locations; available_by_location only when stocked in several) and pending approvals. Times use Asia/Bahrain.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -386,7 +387,7 @@ defineCapability({
     ])
     const { rows: open } = await listTenantOrders(ctx, {}, 200, 0, ["id", "display_id", "status", "fulfillment_status", "created_at"])
     const toFulfill = open.filter((o: any) => o.status !== "canceled" && ["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status))
-    const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })
+    const lowStock = briefingLowStock(await tenantInventory(ctx), input.low_stock_threshold)
     const gov = ctx.container.resolve("foulad_agent_governance")
     const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
     const top: Record<string, number> = {}
@@ -399,7 +400,8 @@ defineCapability({
       today: fig.today,
       yesterday: { ...fig.yesterday, top_products: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, units]) => ({ title, units })) },
       to_fulfill: { count: toFulfill.length, oldest: toFulfill.slice(-3).map((o: any) => ({ id: o.id, display_id: o.display_id, created_at: o.created_at })) },
-      low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
+      low_stock: lowStock.items,
+      low_stock_count: lowStock.count,
       pending_approvals: pending,
     }
   },

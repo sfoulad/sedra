@@ -10,6 +10,7 @@ import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersed
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
+import { buildOverallStatus } from "../erp/overall-status"
 import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
@@ -29,20 +30,7 @@ const eventId = z.string().min(8).max(96).regex(/^(ord|pay|ret|ref|psp|cb|prd|cu
 defineCapability({
   name: "accounting.sync_status",
   title: "Accounting sync status",
-  description: "Shows whether the business's sales are reaching its accounting ledger: the ledger provisioning state (none, requested, provisioning, ready, suspended, failed) and step, the financial event outbox counts (pending, sent, applied, dead letter, blocked by a dead letter), the reconciliation counts against the ledger (matched, mismatch, missing) and the last error reason code. Read-only; contains no customer data.",
-  action: "read",
-  scope: "reports:read",
-  minRole: "manager",
-  tenantScoped: true,
-  feature: "erp_sync",
-  input: z.object({}).strict(),
-  handler: async (ctx) => erpSyncStatus(ctx.container, ctx.tenantId!),
-})
-
-defineCapability({
-  name: "accounting.setup_status",
-  title: "Accounting setup status",
-  description: "Where the business's accounting setup stands, in the merchant's words. Accounting is set up automatically in the background for eligible businesses (a Bahrain business trading in BHD whose plan includes accounting); this never needs a request. state: not_eligible (reason not_in_plan, not_bahrain, paused or not_available), waiting_for_details (missing lists each detail the ledger needs, such as the commercial registration number or a branch address with block, road and building, with where to complete it; it is picked up automatically within minutes of saving), setting_up (nothing is needed; reason paused while new setups are paused by the platform), ready (books_start_at is the date the books begin: earlier sales are not imported, and counted as skipped_pre_ledger; reconciliation_required counts refunds or chargebacks of earlier sales paid out after the books began, kept for reconciliation), failed (retry with accounting.retry_failed, which a manager approves) or suspended. Titles and messages are in English and Arabic. Contains no ledger identifiers, hosts or secrets. Read-only.",
+  description: "Shows whether the business's sales are reaching its accounting ledger: the ledger provisioning state (none, requested, provisioning, ready, suspended, failed) and step, the financial event outbox counts (pending, sent, applied, dead letter, blocked by a dead letter), the reconciliation counts against the ledger (matched, mismatch, missing) and the last error reason code, plus overall (code, title, message, next_step in English and Arabic: one plain statement, identical to the one in accounting.setup_status). Read-only; contains no customer data.",
   action: "read",
   scope: "reports:read",
   minRole: "manager",
@@ -50,11 +38,28 @@ defineCapability({
   feature: "erp_sync",
   input: z.object({}).strict(),
   handler: async (ctx) => {
-    const status = await erpSetupStatus(ctx.container, ctx.tenantId!)
+    // Additive `overall`: the same single statement accounting.setup_status carries, from the same two facts (erp/overall-status.ts).
+    const [sync, setup] = await Promise.all([erpSyncStatus(ctx.container, ctx.tenantId!), erpSetupStatus(ctx.container, ctx.tenantId!)])
+    return { ...sync, overall: buildOverallStatus({ setup, sync }) }
+  },
+})
+
+defineCapability({
+  name: "accounting.setup_status",
+  title: "Accounting setup status",
+  description: "Where the business's accounting setup stands, in the merchant's words. Accounting is set up automatically in the background for eligible businesses (a Bahrain business trading in BHD whose plan includes accounting); this never needs a request. state: not_eligible (reason not_in_plan, not_bahrain, paused or not_available), waiting_for_details (missing lists each detail the ledger needs, such as the commercial registration number or a branch address with block, road and building, with where to complete it; it is picked up automatically within minutes of saving), setting_up (nothing is needed; reason paused while new setups are paused by the platform), ready (books_start_at is the date the books begin: earlier sales are not imported, and counted as skipped_pre_ledger; reconciliation_required counts refunds or chargebacks of earlier sales paid out after the books began, kept for reconciliation), failed (retry with accounting.retry_failed, which a manager approves) or suspended. Titles and messages are in English and Arabic; overall is one plain statement of the whole situation (also in accounting.sync_status), including when accounting is not switched on for real businesses yet. Contains no ledger identifiers, hosts or secrets. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  feature: "erp_sync",
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    const [status, sync] = await Promise.all([erpSetupStatus(ctx.container, ctx.tenantId!), erpSyncStatus(ctx.container, ctx.tenantId!)])
     // Additive: readiness (docs/contracts/accounting-setup-readiness.md). A failure to compute it never hides the setup state and never reads as complete (error: readiness_unavailable).
     // Loaded on use: keeps the capability module light for its other callers.
     const readiness = await require("../accounting-setup-readiness").accountingReadiness(ctx.container, ctx.tenantId!, status).catch(() => ({ complete: false, error: "readiness_unavailable", blocking_reasons: [] }))
-    return { ...status, readiness }
+    return { ...status, readiness, overall: buildOverallStatus({ setup: status, sync }) }
   },
 })
 
