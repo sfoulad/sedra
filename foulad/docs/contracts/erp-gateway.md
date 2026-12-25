@@ -166,6 +166,15 @@ date to get past a closed period, and `accounting.retry_failed` requeues the sam
 Both shapes are visible in the `bank_reconciliation` report (`period_blocked_items`: event id, type, origin, date, the closed window when Core knows it
 else `null`, `superseded_by`, `correction_required`) and in `accounting.sync_status` (`dead_period_closed`, `held_closed_period`).
 
+#### `negative_stock`: record the stock, then send the same event again
+
+ERP posts stock out with the sales invoice, so an order with stock-tracked items is refused (422 `negative_stock`, nothing posted) while the ledger holds less
+stock than the order on its date. This includes every business whose stock was never recorded in accounting while `SEDRA_ERP_INVENTORY_EMITTER` is off.
+The invoice stays a dead letter (`http_422:rejected:negative_stock`); its payment, return and refund wait. `accounting.sync_status` counts it in
+`dead_negative_stock`. Recovery: record the real stock in accounting, dated on or before the order date (a supplier bill with the items and their actual cost,
+`finance.purchases.invoice`, without a purchase order), then `accounting.retry_failed` (or requeue). The same event id posts once. Core never invents a
+quantity or a cost. Stock held before the books started needs an opening count, which requires the inventory emitter to be enabled by the owner.
+
 **Temporarily unavailable.** `accounting.supersede_blocked` is refused for every caller, dry run included, with `unavailable` / `supersede_blocked_unavailable`
 until the correction is made crash-safe and verified. Nothing is changed; blocked events stay as they are. The rules below describe the action once it is available again.
 
