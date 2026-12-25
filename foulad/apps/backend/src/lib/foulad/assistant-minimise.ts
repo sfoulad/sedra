@@ -166,14 +166,16 @@ function subjects(v: any, actorId: string): any {
 }
 /**
  * Task, recommendation, decision and activity text that the engine wrote, or that copies another record's title, is
- * rebuilt from ids. A task for a person cannot be told apart from one an engine action prepared, so only its author
- * reads its words; work assigned to an assistant keeps them.
+ * rebuilt from ids. A task's words are read by their author, and by the assistant a person assigned them to (an
+ * assistant cannot change the executor or assignee of a task it did not write, see memory.assignments.save).
  */
 function records(out: any, actorId: string): any {
   if (typeof out.title === "string" && "executor" in out) {
-    // The office view carries no author id: a system record that is not a recurrence is the engine's.
-    const copied = byWorkforce(out.source) || (out.created_by?.type === "system" && !out.recurrence_of) || (out.refs ?? []).some((r: any) => r?.type === "workforce_episode" || r?.type === "recommendation")
-    if (copied || (out.executor === "person" && out.source?.id !== actorId)) {
+    const copied = byWorkforce(out.source) || (out.refs ?? []).some((r: any) => r?.type === "workforce_episode" || r?.type === "recommendation")
+    const wrote = out.source?.id === actorId
+    // The office view carries the author as created_by (type only).
+    const assigned = out.executor === "assistant" && out.assignee?.type === "assistant" && out.assignee.id === actorId && (out.source?.type ?? out.created_by?.type) === "person"
+    if (copied || !(wrote || assigned)) {
       out.title = `Task ${out.id}`
       for (const k of ["detail", "instruction"]) if (k in out) out[k] = null
     }

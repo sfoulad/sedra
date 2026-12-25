@@ -1,4 +1,7 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+import "../capabilities"
+import { BUSINESS_MEMORY_MODULE } from "../../../modules/business-memory"
+import { assistant as connected, ctxOf, fakeClock, fakeContainer, person, run } from "./business-memory-fakes"
 import { minimiseForAssistant } from "../assistant-minimise"
 import { activityView, assignmentView, decisionView, recommendationView } from "../business-memory"
 import { officeAssignmentView, officeEvent } from "../office"
@@ -102,8 +105,8 @@ describe("titles copied or written by the engine", () => {
     expect(minimiseForAssistant("memory.assignments.list", assistant, { assignments: [assignmentView(tasks[0])] }).assignments[0]).toMatchObject({ id: "asg_1", title: "Task asg_1", detail: null })
   })
 
-  it("keeps the words of work assigned to an assistant and of the assistant's own tasks", () => {
-    for (const a of [task({ executor: "assistant" }), task({ source_actor_id: "cli_1", source_type: "assistant" })]) {
+  it("keeps the words of work a person assigned to this assistant and of the assistant's own tasks", () => {
+    for (const a of [task({ executor: "assistant", assignee_type: "assistant", assignee_id: "cli_1" }), task({ source_actor_id: "cli_1", source_type: "assistant" })]) {
       expect(minimiseForAssistant("memory.assignments.list", assistant, { assignments: [assignmentView(a)] }).assignments[0].title).toBe(a.title)
     }
   })
@@ -124,5 +127,48 @@ describe("titles copied or written by the engine", () => {
     const rec = recommendationView({ id: "rec_1", title: `Chase ${NAMES[0]}`, body: NAMES[0], evidence: [{ source: "ledger", summary: NAMES[0] }], proposed_action: { capability: "customers.notes.update", input: { notes: NAMES[0] } }, source_type: "system", source_actor_id: WORKFORCE })
     const dec = decisionView({ id: "dec_1", title: `Accepted recommendation: Chase ${NAMES[0]}`, statement: NAMES[0], subject_type: "recommendation", subject_id: "rec_1", proposed_by_type: "person", proposed_by_id: "usr_1" })
     expect(read("memory.recommendations.list", { recommendations: [rec], decisions: [dec] })).not.toContain(NAMES[0])
+  })
+})
+
+describe("who reads a task's words", () => {
+  const setup = () => {
+    const { c } = fakeContainer({ clock: fakeClock() })
+    return { ai: ctxOf(c, connected), owner: ctxOf(c, person) }
+  }
+  const prepared = { title: `Review credit for ${NAMES[0]}`, detail: `Call ${NAMES[0]}`, executor: "person" }
+
+  it("an assistant cannot open a person's task by changing who carries it out", async () => {
+    const { ai, owner } = setup()
+    const { assignment: a } = await run("memory.assignments.save", owner, prepared)
+    for (const change of [{ executor: "assistant" }, { assignee: { type: "assistant", id: connected.id } }]) {
+      await expect(run("memory.assignments.save", ai, { id: a.id, if_version: a.version, ...change })).rejects.toMatchObject({ details: { reason: "person_required" } })
+    }
+    const updated = await run("memory.assignments.save", ai, { id: a.id, if_version: a.version, progress: 10 })
+    for (const data of [updated, await run("memory.assignments.list", ai, {})]) {
+      expect(JSON.stringify(minimiseForAssistant("memory.assignments.list", connected, data))).not.toContain(NAMES[0])
+    }
+  })
+
+  it("a brief search does not match words the assistant is not shown", async () => {
+    const { ai, owner } = setup()
+    await run("memory.assignments.save", owner, prepared)
+    await run("memory.decisions.propose", owner, { title: "Keep hours", statement: "Open late" })
+    const found = async (ctx: any, q: string) => {
+      const r = await run("memory.context", ctx, { sections: ["assignments", "decisions", "recommendations"], focus: { q } })
+      return r.assignments.items.length
+    }
+    expect(await found(ai, "Fatima")).toBe(0)
+    expect(await found(owner, "Fatima")).toBe(1)
+    expect((await run("memory.context", ai, { sections: ["decisions"], focus: { q: "hours" } })).decisions.pending.items).toHaveLength(1)
+  })
+
+  it("a brief search does not match the engine's recommendation or the decision copying it", async () => {
+    const { c } = fakeContainer({ clock: fakeClock() })
+    const ai = ctxOf(c, connected)
+    const memory: any = c.resolve(BUSINESS_MEMORY_MODULE)
+    await memory.createBusinessRecommendations({ tenant_id: "ten_a", title: `Chase ${NAMES[0]}`, body: NAMES[0], status: "proposed", source_type: "system", source_actor_id: "sedra_workforce:ten_a:finance", proposed_action: null })
+    await memory.createBusinessDecisions({ tenant_id: "ten_a", title: `Accepted recommendation: Chase ${NAMES[0]}`, statement: NAMES[0], status: "decided", subject_type: "recommendation", subject_id: "rec_1" })
+    const r = await run("memory.context", ai, { sections: ["decisions", "recommendations"], focus: { q: "Fatima" } })
+    expect([...r.recommendations.items, ...r.decisions.recent.items]).toEqual([])
   })
 })
