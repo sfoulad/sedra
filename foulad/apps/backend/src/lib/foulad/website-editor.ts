@@ -30,7 +30,7 @@ export const EditorOperation = z.discriminatedUnion("op", [
   z.object({ op: z.literal("set_navigation"), header: z.array(object).max(12).optional(), footer: z.array(object).max(20).optional() }).strict(),
   z.object({ op: z.literal("set_footer"), footer: object }).strict(),
   // Undo and redo: put back the whole values an earlier call returned in `previous`.
-  z.object({ op: z.literal("restore"), values: z.object({ home: object.optional(), pages: z.array(object).max(30).optional(), navigation: object.optional(), footer: object.optional() }).strict() }).strict(),
+  z.object({ op: z.literal("restore"), content: z.object({ home: object.optional(), pages: z.array(object).max(30).optional(), navigation: object.optional(), footer: object.optional() }).strict() }).strict(),
 ])
 export type EditorOperationT = z.infer<typeof EditorOperation>
 
@@ -91,7 +91,7 @@ export function applyOperations(draft: any, operations: EditorOperationT[]): any
         return
       }
       case "set_footer": { cfg.footer = clone(o.footer); return }
-      case "restore": { cfg = { ...cfg, ...clone(o.values) }; return }
+      case "restore": { cfg = { ...cfg, ...clone(o.content) }; return }
     }
   })
   return cfg
@@ -104,16 +104,19 @@ export const isNoticeSection = (s: any) => s?.type === "text" && texts(s?.title)
 
 export type EssentialViolation = { code: "essential_link" | "essential_page" | "essential_section"; pointer: string; message: string }
 
-/** Legal notices present in `before` that `after` would remove or hide. Adding and rewording stay free. */
+/** Every language the link already had still reads the same and it still points at the same place. */
+const sameLink = (was: any, now: any) => !!now && now.href === was.href && ["en", "ar"].every((l) => !was.label?.[l] || now.label?.[l] === was.label[l])
+
+/** Legal notices present in `before` that `after` would remove, rewrite or hide. Adding and reordering stay free. */
 export function essentialViolations(before: any, after: any): EssentialViolation[] {
   const out: EssentialViolation[] = []
-  const footerNow = (after?.navigation?.footer ?? []).filter(isPolicyLink).map((n: any) => n.href)
-  const headerNow = (after?.navigation?.header ?? []).filter(isPolicyLink).map((n: any) => n.href)
-  for (const n of (before?.navigation?.footer ?? []).filter(isPolicyLink)) if (!footerNow.includes(n.href)) out.push({ code: "essential_link", pointer: "/navigation/footer", message: `The legal link ${n.href} cannot be removed from the footer` })
-  for (const n of (before?.navigation?.header ?? []).filter(isPolicyLink)) if (!headerNow.includes(n.href) && !footerNow.includes(n.href)) out.push({ code: "essential_link", pointer: "/navigation/header", message: `The legal link ${n.href} cannot be removed` })
+  // The storefront shows the first link of each address, so the first one is the one that has to be unchanged.
+  const first = (menu: "header" | "footer", href: string) => (after?.navigation?.[menu] ?? []).find((n: any) => n.href === href)
+  for (const n of (before?.navigation?.footer ?? []).filter(isPolicyLink)) if (!sameLink(n, first("footer", n.href))) out.push({ code: "essential_link", pointer: "/navigation/footer", message: `The legal link ${n.href} cannot be removed or changed` })
+  for (const n of (before?.navigation?.header ?? []).filter(isPolicyLink)) if (!sameLink(n, first("header", n.href) ?? first("footer", n.href))) out.push({ code: "essential_link", pointer: "/navigation/header", message: `The legal link ${n.href} cannot be removed or changed` })
   for (const p of (before?.pages ?? []).filter(isPolicyPage)) {
     const now = (after?.pages ?? []).find((x: any) => x.slug === p.slug)
-    if (!now) out.push({ code: "essential_page", pointer: "/pages", message: `The legal page "${p.slug}" cannot be removed` })
+    if (!now || JSON.stringify([now.title?.en, now.title?.ar]) !== JSON.stringify([p.title?.en, p.title?.ar])) out.push({ code: "essential_page", pointer: "/pages", message: `The legal page "${p.slug}" cannot be removed or renamed` })
     else if (p.sections.some((s: any) => !s.hidden) && !now.sections.some((s: any) => !s.hidden)) out.push({ code: "essential_page", pointer: "/pages", message: `The legal page "${p.slug}" cannot be left empty or hidden` })
   }
   const visible = (cfg: any) => [...(cfg?.home?.sections ?? []), ...(cfg?.pages ?? []).flatMap((p: any) => p.sections)].filter((s: any) => !s.hidden && isNoticeSection(s))
@@ -124,3 +127,15 @@ export function essentialViolations(before: any, after: any): EssentialViolation
 
 /** The top-level keys an edit changed, so only those are validated and saved. */
 export const changedKeys = (before: any, after: any) => EDITED_KEYS.filter((k) => JSON.stringify(before?.[k] ?? null) !== JSON.stringify(after?.[k] ?? null))
+
+/** Every `href` in a value. */
+const hrefsOf = (value: unknown, out: string[] = []): string[] => {
+  if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) k === "href" && typeof v === "string" ? out.push(v) : hrefsOf(v, out)
+  return out
+}
+
+/** Links this edit introduces that a browser would read as another site: //host or anything with a backslash. */
+export const newProtocolRelativeLinks = (before: unknown, patch: unknown): string[] => {
+  const known = new Set(hrefsOf(before))
+  return hrefsOf(patch).filter((h) => (/^\/[\/\\]/.test(h) || h.includes("\\")) && !known.has(h))
+}

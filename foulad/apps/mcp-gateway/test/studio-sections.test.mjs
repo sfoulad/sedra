@@ -103,7 +103,7 @@ test("sections panel: move, drag, edit, hide, duplicate, remove, undo, redo, con
   await panel.locator("details.menus summary").click()
   await panel.locator("[data-menu=footer] [data-do=remove-link]").click()
   await panel.locator("details.menus button[type=submit]").click()
-  await ui.getByText("The legal link /pages/privacy cannot be removed").waitFor()
+  await ui.getByText("The legal link /pages/privacy cannot be removed or changed").waitFor()
   assert.equal(draft.navigation.footer.length, 1)
 
   await panel.locator("[name=add-type]").selectOption("product_collection")

@@ -90,15 +90,15 @@
   }
   function apply(operations) {
     return send(operations, revision(), function (d) {
-      if (d.changed_keys.length) { undo.push({ values: d.previous, at: d.draft_revision }); undo = undo.slice(-30); redo = [] }
+      if (d.changed_keys.length) { undo.push({ content: d.previous, at: d.draft_revision }); undo = undo.slice(-30); redo = [] }
     })
   }
   function step(from, to) {
     var entry = from[from.length - 1]
     if (!entry || entry.at !== revision()) return
-    send([{ op: "restore", values: entry.values }], entry.at, function (d) {
+    send([{ op: "restore", content: entry.content }], entry.at, function (d) {
       from.pop()
-      to.push({ values: d.previous, at: d.draft_revision })
+      to.push({ content: d.previous, at: d.draft_revision })
       if (from.length) from[from.length - 1].at = d.draft_revision
     })
   }

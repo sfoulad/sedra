@@ -2,7 +2,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { draftRevision, getSite, updateDraft } from "../website"
-import { EditorError, EditorOperation, type EditorOperationT, applyOperations, changedKeys, essentialViolations } from "../website-editor"
+import { EditorError, EditorOperation, type EditorOperationT, applyOperations, changedKeys, essentialViolations, newProtocolRelativeLinks } from "../website-editor"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 
 /**
@@ -28,6 +28,9 @@ async function plan(ctx: any, i: Input) {
   if (essential.length) throw new FouladError("invalid_input", essential[0].message, { reason: "essential_element", issues: essential })
   const keys = changedKeys(before, after)
   const patch = Object.fromEntries(keys.map((k) => [k, after[k]]))
+  const links = newProtocolRelativeLinks(before, patch)
+  if (links.length) throw new FouladError("invalid_input", "A link cannot start with // or contain a backslash", { reason: "link_not_allowed", issues: links })
+  // Content safety, media, references and the schema run for every caller; API clients also get the AI rules.
   const v = await draftOutcome(ctx, { patch, if_revision: i.if_revision })
   if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
   return { before, after, keys, patch: v.normalized_patch as Record<string, unknown>, warnings: v.warnings, revision }

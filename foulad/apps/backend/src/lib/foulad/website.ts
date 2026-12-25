@@ -166,7 +166,7 @@ export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknow
   // Compare and swap: a revision checked a moment ago is not enough when two edits are saved at the same time.
   if (expectedDraft !== undefined && cols.draft !== undefined) {
     const r = await pg.raw(`update foulad_website set draft = ?::jsonb, updated_at = now() where id = ? and draft = ?::jsonb`, [JSON.stringify(cols.draft), siteId, JSON.stringify(expectedDraft)])
-    if (!r.rowCount) {
+    if (r.rowCount === 0) {
       const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
       throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(now?.draft) })
     }

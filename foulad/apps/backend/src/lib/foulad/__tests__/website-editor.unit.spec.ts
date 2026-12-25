@@ -1,6 +1,6 @@
 import { readFileSync } from "fs"
 import path from "path"
-import { POLICY, POLICY_AR, EditorOperation, applyOperations, changedKeys, essentialViolations } from "../website-editor"
+import { POLICY, POLICY_AR, EditorOperation, applyOperations, changedKeys, essentialViolations, newProtocolRelativeLinks } from "../website-editor"
 
 const draft = () => ({
   home: { sections: [
@@ -48,14 +48,14 @@ describe("website editor operations", () => {
 
   it("has no operation that publishes or reaches sign in, cart, checkout or the theme", () => {
     for (const op of ["publish", "set_theme", "set_checkout", "set_branding"]) expect(EditorOperation.safeParse({ op }).success).toBe(false)
-    expect(EditorOperation.safeParse({ op: "restore", values: { checkout: {} } }).success).toBe(false)
+    expect(EditorOperation.safeParse({ op: "restore", content: { checkout: {} } }).success).toBe(false)
   })
 
   it("refuses to remove or hide legal notices, and allows other edits and rewording", () => {
     const violations = (...ops: any[]) => essentialViolations(draft(), run(...ops)).map((v) => v.code)
     expect(violations({ op: "set_navigation", footer: draft().navigation.footer.slice(1) })).toEqual(["essential_link"])
     expect(violations({ op: "set_navigation", footer: [draft().navigation.footer[0]] })).toEqual(["essential_link"])
-    expect(violations({ op: "restore", values: { pages: [] } })).toContain("essential_page")
+    expect(violations({ op: "restore", content: { pages: [] } })).toContain("essential_page")
     expect(violations({ op: "set_hidden", id: "sec_p", hidden: true })).toEqual(["essential_page"])
     expect(violations({ op: "set_hidden", id: "sec_c", hidden: true })).toEqual(["essential_section"])
     expect(violations({ op: "remove", id: "sec_c" })).toEqual(["essential_section"])
@@ -63,6 +63,23 @@ describe("website editor operations", () => {
     expect(violations({ op: "remove", id: "sec_b" })).toEqual([])
     expect(violations({ op: "move", id: "sec_c", index: 0 })).toEqual([])
     expect(violations({ op: "set_navigation", header: [], footer: draft().navigation.footer.filter((n) => n.id !== "nav_x") })).toEqual([])
+  })
+
+  it("refuses to rewrite or shadow a legal link or rename a legal page, and allows reordering and a missing language", () => {
+    const [terms, privacy, blog] = draft().navigation.footer
+    const codes = (...ops: any[]) => essentialViolations(draft(), run(...ops)).map((v) => v.code)
+    const footer = (...f: any[]) => ({ op: "set_navigation", footer: f })
+    expect(codes(footer({ ...terms, label: { en: "Click here" } }, privacy, blog))).toEqual(["essential_link"])
+    expect(codes(footer({ ...terms, href: "https://elsewhere.example/terms" }, privacy, blog))).toEqual(["essential_link"])
+    expect(codes(footer({ label: { en: "Offers" }, href: terms.href }, terms, privacy, blog))).toEqual(["essential_link"])
+    expect(codes(footer(blog, privacy, { ...terms, label: { en: "Terms", ar: "الشروط" } }))).toEqual([])
+    expect(codes({ op: "restore", content: { pages: [{ ...draft().pages[0], title: { en: "Offers" } }] } })).toEqual(["essential_page"])
+  })
+
+  it("flags only newly introduced protocol-relative and backslash links", () => {
+    const before = { navigation: { footer: [{ href: "//old.example" }] } }
+    const after = { navigation: { footer: [{ href: "//old.example" }, { href: "//evil.example" }, { href: "/\\evil.example" }, { href: "/products" }, { href: "https://ok.example" }] } }
+    expect(newProtocolRelativeLinks(before, after)).toEqual(["//evil.example", "/\\evil.example"])
   })
 
   it("uses the storefront's own policy link test", () => {

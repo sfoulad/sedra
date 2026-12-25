@@ -62,7 +62,7 @@ medusaIntegrationTestRunner({
         expect(done.data.data.draft.home.sections.map((s: any) => s.type)).toEqual(["contact", "hero", "text"])
         expect(done.data.data.changed_keys).toEqual(["home"])
         expect((await site()).published).toBeFalsy()
-        const undo = await inv(ctx.AI, { if_revision: done.data.data.draft_revision, operations: [{ op: "restore", values: done.data.data.previous }] })
+        const undo = await inv(ctx.AI, { if_revision: done.data.data.draft_revision, operations: [{ op: "restore", content: done.data.data.previous }] })
         expect(undo.data.data.draft.home).toEqual(before.home)
       })
 
@@ -114,7 +114,7 @@ medusaIntegrationTestRunner({
       it("keeps legal notices and refuses invalid sections without writing", async () => {
         const before: any = (await site()).draft
         const revision = await rev()
-        for (const op of [{ op: "set_navigation", footer: [] }, { op: "restore", values: { pages: [] } }, { op: "set_hidden", id: before.pages[0].sections[0].id, hidden: true }]) {
+        for (const op of [{ op: "set_navigation", footer: [] }, { op: "restore", content: { pages: [] } }, { op: "set_hidden", id: before.pages[0].sections[0].id, hidden: true }]) {
           const r = await inv(ctx.AI, { if_revision: revision, operations: [op] })
           expect(r.status).toBe(400)
           expect(r.data.error.details.reason).toBe("essential_element")
@@ -123,6 +123,18 @@ medusaIntegrationTestRunner({
         expect(bad.data.error.details.reason).toBe("draft_validation_failed")
         const foreign = await inv(ctx.AI, { if_revision: revision, operations: [{ op: "add", section: { type: "product_collection", product_ids: ["prod_not_mine"] } }] })
         expect(foreign.data.error.details.reason).toBe("draft_validation_failed")
+        expect((await site()).draft).toEqual(before)
+      })
+
+      it("checks content and links for a signed-in person too, not only for assistants", async () => {
+        const owner = await ownerToken(ctx.t.id)
+        const before: any = (await site()).draft
+        const revision = await rev()
+        const run = (op: any) => api.post(`/sedra/app/invoke/website.editor.apply`, { tenant: "editco", input: { if_revision: revision, operations: [op] }, idempotency_key: crypto.randomUUID() }, owner)
+        const unsafe = await run({ op: "add", section: { type: "text", body: { en: "<script>alert(1)</script>" } } })
+        expect(unsafe.data.error.details.reason).toBe("draft_validation_failed")
+        const sneaky = await run({ op: "set_navigation", header: [{ label: { en: "Sale" }, href: "//evil.example" }] })
+        expect(sneaky.data.error.details.reason).toBe("link_not_allowed")
         expect((await site()).draft).toEqual(before)
       })
 
