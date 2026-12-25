@@ -17,6 +17,7 @@ import { websiteUrl } from "../website-address"
 import { decimalsOf, isExternalRefund } from "../offline-payments"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
+import { Sum, fixedMoney } from "../currency-totals"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -90,13 +91,13 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
       if (o.status === "canceled") continue
       for (const it of o.items ?? []) {
         const key = `${it.product_id ?? it.title}:${o.currency_code}`
-        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: 0, orders: new Set<string>() }
-        r.units += Number(it.quantity ?? 0); r.revenue += Number(it.total ?? 0); r.orders.add(o.id)
+        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
+        r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
         by.set(key, r)
       }
     }
   }
-  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.toFixed(decimalsOf(r.currency_code))), orders: r.orders.size }))
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
   rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
   return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
 }
@@ -135,6 +136,7 @@ async function customDomainStatus(c: any, tenantId: string, site: any) {
 
 defineCapability({
   name: "reports.business_overview",
+  returnsUntrustedContent: true,
   title: "Business overview",
   description: "How the business is doing: sales per currency (gross, net, paid, outstanding, average order value) for a period with the change against the previous period of the same length, what needs attention today (unfulfilled orders, pending and offline payments, low and out-of-stock products, upcoming bookings, marketplace applications, domain or subscription issues), top products, sales channels and website status. Production data only; currencies are never added together.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, vendorAware: true,
@@ -196,6 +198,7 @@ async function filtersOf(ctx: any, i: any) {
 
 defineCapability({
   name: "finance.sales_report",
+  returnsUntrustedContent: true,
   title: "Sales report",
   description: "Merchant sales for a period: gross, discounts, refunds, net, shipping, taxes, total, paid and outstanding per currency, a time series (interval), and breakdowns by category, channel, payment method (cash_on_delivery, bank_transfer, tap, …) and payment status. Filters: currency, channel, payment_method, payment_status, category, environment. Same definitions as the Sedra app; merchant money, not Sedra revenue.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -209,6 +212,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.transactions",
+  returnsUntrustedContent: true,
   title: "Sales transactions",
   description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure. Canceled orders and reservations are left out of unpaid filters (not_paid, partially_paid) unless include_canceled is true.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -218,6 +222,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.offline_summary",
+  returnsUntrustedContent: true,
   title: "Offline payments summary",
   description: "Money recorded offline in a period (by received date), per method and currency: payments, refunds and reversals, net received, how many records are not yet confirmed, and how many orders still wait for an offline payment. Answers questions like 'how much cash did we receive this week' or 'compare cash with bank transfers'.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -230,17 +235,17 @@ defineCapability({
     for (const x of rows as any[]) {
       if (isExternalRefund(x)) continue // provider-portal refunds are gateway money, not offline cash (see finance.reconciliation)
       const k = `${x.method}:${x.currency_code}`
-      const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0 }
-      const amt = Number(x.amount)
-      if (x.kind === "payment") { a.payments += amt; if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
-      else if (x.kind === "refund") a.refunds += amt
-      else a.reversals += amt
+      const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0, _p: new Sum(), _r: new Sum(), _v: new Sum() }
+      const amt = x.amount
+      if (x.kind === "payment") { a._p.add(amt); if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
+      else if (x.kind === "refund") a._r.add(amt)
+      else a._v.add(amt)
       a.records++
       by.set(k, a)
     }
     const methods = [...by.values()].map((a) => {
-      const d = decimalsOf(a.currency_code), fx = (n: number) => n.toFixed(d)
-      return { ...a, payments: fx(a.payments), refunds: fx(a.refunds), reversals: fx(a.reversals), net_received: fx(a.payments - a.refunds - a.reversals) }
+      const { _p, _r, _v, ...rest } = a
+      return { ...rest, payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
     return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
@@ -249,6 +254,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.reconciliation",
+  returnsUntrustedContent: true,
   title: "Gateway reconciliation",
   description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention, newest first. Paged: count is every gateway payment in the period; pass next_cursor back as cursor for the next page (null on the last page). Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
@@ -263,6 +269,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.marketplace",
+  returnsUntrustedContent: true,
   title: "Marketplace earnings and commissions",
   description: "Marketplace figures for a period: as a participating merchant (sales through marketplaces, commission charged, net earnings) and, for marketplace operators, commissions and vendor payables by settlement status. Payouts are not enabled; nothing here moves money.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,

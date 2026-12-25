@@ -53,13 +53,13 @@ const options = {
   human_only: [{ en: "Payments need your approval.", ar: "المدفوعات تحتاج موافقتك." }],
 }
 
-const core = { authorizations: [], providers: ["google", "apple"] }
+const core = { authorizations: [], providers: ["google", "apple"], options: null }
 globalThis.fetch = async (url, init) => {
   const u = String(url)
   const body = init?.body ? JSON.parse(init.body) : null
   if (u.endsWith("/sedra/app/auth/providers")) return Response.json({ providers: core.providers.map((id) => ({ id })), email: { available: true } })
   if (u.endsWith("/sedra/app/me")) return Response.json({ user: { id: "usr_1", name: "Sara" } })
-  if (u.includes("/sedra/app/ai/authorization-options")) return Response.json(options)
+  if (u.includes("/sedra/app/ai/authorization-options")) return Response.json(core.options ?? options)
   if (u.endsWith("/sedra/app/ai/authorizations")) { core.authorizations.push(body); return Response.json({ error: { code: "invalid_input", message: "stop here" } }, { status: 400 }) }
   return Response.json({})
 }
@@ -119,7 +119,7 @@ test("read only (the default) greys out every write permission: a disabled, unti
 test("permissions are grouped into categories (<details>) in plain language; scope ids only under Technical details", async () => {
   const html = await (await consent(await env())).text()
   const groups = [...html.matchAll(/<details class="grp" data-group="([a-z]+)"><summary><span class="gname">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(groups, [["catalog", "Catalog"], ["inventory", "Inventory"], ["orders", "Orders"], ["customers", "Customers"], ["promotions", "Promotions"], ["reports", "Reports"], ["website", "Website"], ["operations", "Operations"], ["bookings", "Bookings"]])
+  assert.deepEqual(groups, [["catalog", "Catalog"], ["inventory", "Inventory"], ["orders", "Orders"], ["customers", "Customers"], ["promotions", "Promotions"], ["reports", "Reports"], ["website", "Website"], ["bookings", "Bookings"], ["workspace", "Business memory and AI workforce"], ["operations", "Operations"]])
   assert.match(html, /data-group="catalog"><summary><span class="gname">Catalog<\/span><span class="chips"><span class="chip">View<\/span><span class="chip w">Change<\/span>/)
   assert.ok(html.includes("Read products, categories and prices"))
   // Visible text never shows the identifiers; they appear in attributes and in the collapsed Technical details only.
@@ -343,4 +343,70 @@ test("lookups by outside values use own keys only (never Object.prototype)", asy
     assert.ok(html.includes("<strong>Odd level</strong>"))
     assert.ok(!/function|\[object/.test(html.replace(/<style>[\s\S]*?<\/style>/, "")), "no prototype value rendered")
   } finally { Object.assign(options, JSON.parse(saved)) }
+})
+
+/* ------------------------------------------------------------ permission presentation: areas, kinds, role cap */
+
+const COV = (area, read, write, approval) => ({ area, read, write, approval })
+const withCoverage = () => {
+  const covered = SCOPES.map((x) => x.scope === "orders:write" ? { ...x, covers: [COV("orders", 0, 9, 2), COV("finance", 0, 4, 27), COV("purchasing", 0, 0, 13)] }
+    : x.scope === "reports:read" ? { ...x, covers: [COV("finance", 22, 0, 0)] }
+    : x.scope === "memory:read" ? { ...x, covers: [COV("business_memory", 16, 0, 0), COV("ai_workforce", 5, 0, 0)] }
+    : x.scope === "customers:read" ? { ...x, covers: [COV("customers", 3, 3, 1)] } : x)
+  const roCovered = READ.map((x) => x.scope === "reports:read" ? { ...x, covers: [COV("finance", 22, 0, 0)] } : x.scope === "customers:read" ? { ...x, covers: [COV("customers", 3, 0, 0)] } : x)
+  return {
+    ...options,
+    access_levels: [
+      { key: "read_only", label: { en: "Read only", ar: "قراءة فقط" }, default: true, role: "viewer", scopes: roCovered, areas: [COV("finance", 22, 0, 0), COV("customers", 3, 0, 0)] },
+      { key: "assistant", label: { en: "Assistant", ar: "مساعد" }, default: false, role: "manager", scopes: covered, areas: [COV("orders", 0, 9, 2), COV("finance", 22, 4, 27), COV("purchasing", 0, 0, 13), COV("customers", 3, 3, 1), COV("business_memory", 16, 0, 0), COV("ai_workforce", 5, 0, 0)] },
+    ],
+  }
+}
+
+test("the page says what the assistant can do by area: view, change, needs your approval, per access level", async () => {
+  core.options = withCoverage()
+  try {
+    const html = await (await consent(await env())).text()
+    assert.match(html, /<h2>What the assistant can do<\/h2>/)
+    const lv = (k) => html.match(new RegExp(`<ul class="areas lv lv-${k}">(.*?)</ul>`, "s"))?.[1] ?? ""
+    assert.match(lv("assistant"), /Finance and accounting<\/span><span class="chips"><span class="n">View <bdi>22<\/bdi><\/span><span class="n w">Change <bdi>4<\/bdi><\/span><span class="n a">Needs your approval <bdi>27<\/bdi><\/span>/)
+    assert.match(lv("assistant"), /Purchasing and suppliers/)
+    assert.match(lv("assistant"), /Business memory/)
+    assert.match(lv("assistant"), /AI workforce/)
+    assert.ok(!/Needs your approval|Change/.test(lv("read_only")), "Read only lists nothing it can change")
+    // A zero kind is left out; the selected level is the only one shown (CSS).
+    assert.ok(!/Purchasing and suppliers.*?View <bdi>0/.test(lv("assistant")))
+    for (const rule of [".lv{display:none}", ".consent:has(input[name=access][value=assistant]:checked) .lv-assistant"]) assert.ok(html.includes(rule), rule)
+    // Per permission: what the ticked box opens up, for each level (a read scope can differ between them).
+    assert.match(html, /name="scope" value="customers:read" checked><span>Read customers<ul class="covers lv lv-read_only"><li><span class="an">Customers<\/span><span class="n">View <bdi>3<\/bdi><\/span><\/li><\/ul><ul class="covers lv lv-assistant"><li><span class="an">Customers<\/span><span class="n">View <bdi>3<\/bdi><\/span><span class="n w">Change <bdi>3<\/bdi><\/span><span class="n a">Needs your approval <bdi>1<\/bdi><\/span>/)
+    assert.match(html, /value="orders:write" checked><span>Update orders and shipping<small>Needs Assistant access<\/small><ul class="covers lv lv-assistant">/)
+    // Business memory and the AI workforce get their own group, not Operations.
+    assert.match(html, /data-group="workspace"><summary><span class="gname">Business memory and AI workforce<\/span>/)
+    // Role shown per level, and why it stops at Manager.
+    assert.ok(html.includes("Works as: Viewer") && html.includes("Works as: Manager"))
+    assert.match(html, /<details class="more cap"><summary>Why Manager level at most\?<\/summary><p class="kv">An AI connection never works above Manager level/)
+    assert.ok(!/<details class="more cap" open/.test(html))
+    assert.ok(!html.includes("<script"))
+  } finally { core.options = null }
+})
+
+test("the permission presentation in Arabic is right-to-left, labelled in Arabic, with numbers isolated", async () => {
+  core.options = withCoverage()
+  try {
+    const html = await (await consent(await env({}), {}, "&lang=ar")).text()
+    assert.match(html, /<html lang="ar" dir="rtl">/)
+    assert.ok(html.includes("ما يستطيع المساعد فعله"))
+    assert.ok(html.includes("المالية والمحاسبة") && html.includes("المشتريات والموردون") && html.includes("ذاكرة النشاط") && html.includes("فريق الذكاء الاصطناعي"))
+    assert.match(html, /<span class="n a">يحتاج موافقتك <bdi>27<\/bdi><\/span>/)
+    assert.ok(html.includes("لماذا بمستوى «مدير» كحد أقصى؟") && html.includes("ذاكرة النشاط وفريق الذكاء الاصطناعي"))
+    // Logical properties only (no left/right) in the new rules, so they flip with dir.
+    const css = html.match(/<style>(.*?)<\/style>/s)[1]
+    for (const rule of css.split("}").filter((r) => /\.(areas|covers|\bn\b)/.test(r))) assert.ok(!/(margin|padding|border)-(left|right)|text-align:\s*(left|right)/.test(rule), rule)
+  } finally { core.options = null }
+})
+
+test("an older Core without coverage data still renders the permissions, with no areas section", async () => {
+  const html = await (await consent(await env())).text()
+  assert.ok(!html.includes("What the assistant can do") && !html.includes('class="covers'))
+  assert.ok(html.includes("Read products, categories and prices"))
 })

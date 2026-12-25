@@ -37,6 +37,7 @@ export default defineSkill({
   async evaluate(ctx) {
     const end = new Date(Math.floor(ctx.now.getTime() / DAY) * DAY)
     const r: any = await ctx.call("reports.sales_summary", { from: new Date(end.getTime() - 29 * DAY).toISOString(), to: ctx.now.toISOString() })
+    if (r?.mixed_currency === true) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const by = new Map<string, { orders: number; revenue: number }>((r?.by_day ?? []).map((d: any) => [d.day, { orders: Number(d.orders), revenue: Number(d.revenue) }]))
     const history = [...by.entries()].filter(([d]) => d < ymd(end) && d >= ymd(new Date(end.getTime() - 28 * DAY))).reduce((n, [, v]) => n + v.orders, 0)
     if (history < Number(ctx.params.min_orders)) return { breaches: [], decision: { judged: false, reason: "not_enough_history", orders_28d: history } }

@@ -145,6 +145,7 @@ defineCapability({
 
 defineCapability({
   name: "workforce.runs.list",
+  returnsUntrustedContent: true,
   title: "Specialist run history",
   description: "The auditable history of the specialists' runs, newest first: trigger, status, timestamps, what was decided, every action (with the audit id of each capability call, notifications and tasks), counts and token usage (deterministic runs use none). Dry runs are marked dry_run and change nothing. Page with before (the last item's id).",
   ...READ,
@@ -247,6 +248,7 @@ defineCapability({
 
 defineCapability({
   name: "workforce.performance.get",
+  returnsUntrustedContent: true,
   title: "How each specialist performed",
   description: "Per specialist (role key, with the merchant's name for it): measures over the last period_days (1 to 365, default 30) and for the period before it of the same length, with the change between them. Runs (total, succeeded, failed, success rate, average duration), alerts (raised, resolved, resolution rate, escalated, median minutes to resolve), tasks (created, completed) and AI runs with cost. Real runs only (dry runs are excluded); a rate is null when there is nothing to divide by. Read-only, from the engine's own records.",
   ...READ,
@@ -333,6 +335,7 @@ const ActionId = z.string().min(8).max(60)
 
 defineCapability({
   name: "workforce.actions.get",
+  returnsUntrustedContent: true,
   title: "State of prepared actions",
   description: "The authoritative state of actions a specialist prepared (ids come with the notification): prepared, executing, awaiting_approval, executed, failed, declined or expired, with who ran it and when, the approval id when one is needed, the result or the failure reason and when it expires. Reconciles expiry and the outcome of an approval before answering. The apps call it when a notification opens, so a completed action stays completed on every device.",
   ...READ,

@@ -162,6 +162,22 @@ medusaIntegrationTestRunner({
       expect(r.data?.error?.details?.reason).not.toBe("sign_in_required")
       expect(r.data?.error?.details?.reason).not.toBe("sign_in_unavailable")
 
+      // Receipt email: the new account's placeholder address is not one. The cart is asked for a real address first.
+      const id = cart.data.cart.id
+      const required = async (res: Promise<any>) => { const x = await res; expect([x.status, x.data?.code]).toEqual([400, "checkout_email_required"]) }
+      const placeholder = cart.data.cart.email as string
+      expect(placeholder).toMatch(/@customers\.sedra\.invalid$/)
+      await required(api.post(`/store/carts/${id}/complete`, {}, headers(me.token)))
+      const pc = await api.post("/store/payment-collections", { cart_id: id }, headers(me.token))
+      expect(pc.status).toBe(200)
+      await required(api.post(`/store/payment-collections/${pc.data.payment_collection.id}/payment-sessions`, { provider_id: "pp_sedra_sandbox" }, headers(me.token)))
+      await required(api.post(`/store/carts/${id}`, { email: placeholder.toUpperCase() }, headers(me.token)))
+      await required(api.post("/store/carts", { region_id: regionId, email: placeholder }, headers(me.token)))
+      const set = await api.post(`/store/carts/${id}`, { email: "sara.journey@example.com" }, headers(me.token))
+      expect([set.status, set.data.cart.email]).toEqual([200, "sara.journey@example.com"])
+      const after = await api.post(`/store/carts/${id}/complete`, {}, headers(me.token))
+      expect(after.data?.code).not.toBe("checkout_email_required")
+
       // The session refreshes and keeps its sign-in method; customer email-code sign-in stays closed.
       const rf = await api.post("/auth/token/refresh", {}, headers(me.token))
       if (rf.status !== 200) throw new Error(`refresh ${rf.status} ${JSON.stringify(rf.data).slice(0, 300)}`)

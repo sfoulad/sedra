@@ -64,7 +64,7 @@ export async function ensurePlatformBase(container: Container) {
   let [region] = await regionSvc.listRegions({ name: "Bahrain" })
   if (!region) {
     const { result } = await createRegionsWorkflow(container).run({
-      input: { regions: [{ name: "Bahrain", currency_code: "bhd", countries: ["bh"], automatic_taxes: true, payment_providers: [SANDBOX_PROVIDER_ID, "pp_system_default"] }] },
+      input: { regions: [{ name: "Bahrain", currency_code: "bhd", countries: ["bh"], automatic_taxes: true, payment_providers: [SANDBOX_PROVIDER_ID, "pp_system_default", "pp_offline_sedra"] }] },
     })
     region = result[0]
   }
@@ -168,6 +168,19 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
       prices: [{ currency_code: "bhd", amount: o.amount }, { region_id: region.id, amount: o.amount }],
       rules,
     })) as any,
+  })
+  // Free return option: a signed-in shopper can request a return of their own order (store-return-guard.ts). Staff confirm the receipt.
+  await createShippingOptionsWorkflow(container).run({
+    input: [{
+      name: "Return",
+      price_type: "flat",
+      provider_id: "manual_manual",
+      service_zone_id: fset.service_zones[0].id,
+      shipping_profile_id: shippingProfile.id,
+      type: { label: "Return", description: "Return items to the business", code: `${spec.handle}-return` },
+      prices: [{ currency_code: "bhd", amount: 0 }, { region_id: region.id, amount: 0 }],
+      rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "true", operator: "eq" }],
+    }] as any,
   })
   await linkSalesChannelsToStockLocationWorkflow(container).run({ input: { id: location.id, add: [sc.id] } })
   const { result: [pk] } = await createApiKeysWorkflow(container).run({

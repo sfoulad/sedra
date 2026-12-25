@@ -11,19 +11,22 @@ equivalent **REST Agent API**. Both call the same governed capabilities.
   ([OpenAPI](https://api.sedra.one/sedra/openapi))
 - Tools: [mcp-tool-catalog.md](mcp-tool-catalog.md)
 
-## 1. Issue a credential (human, once per assistant)
+## 1. Connect an assistant (business owner, once per assistant)
 
-Medusa Admin → **Sedra** → **AI assistants** → choose permissions (Read only /
-Operator), business and role → **Issue credential**. Copy the `sdr_ai_…` token
-(shown once). Revoke it there at any time; revocation is immediate.
+Add `https://mcp.sedra.one` in the assistant (Claude, ChatGPT or another MCP client). The assistant opens the Sedra
+authorization page: sign in with your Sedra account (email code, Google or Apple), choose the business, the access level
+(Read only or Assistant) and the permissions, and select Allow. Nothing is pasted: the assistant receives an OAuth token
+and the credential stays inside Sedra. Only the owner of a business can connect an assistant. Details and what the page
+shows: [mcp-authorization.md](mcp-authorization.md). Change permissions or disconnect at any time in the Sedra app
+(AI & Integrations); revocation is immediate.
+
+A one-time connect code from the Sedra app, or an `sdr_ai_...` credential for developers, remain alternatives.
 
 ## 2a. Claude (claude.ai / Claude Desktop) with your existing subscription
 
-Settings → Connectors → **Add custom connector** → URL
-`https://mcp.sedra.one`. Claude opens the Sedra
-authorization page; paste the credential once. Claude then holds only an OAuth
-token, never the credential. Availability of custom connectors depends on
-your Claude plan and client version.
+Settings → Connectors → **Add custom connector** → URL `https://mcp.sedra.one`. Claude opens the Sedra authorization
+page (see step 1). Claude then holds only an OAuth token, never a credential. Availability of custom connectors
+depends on your Claude plan and client version.
 
 ## 2b. Claude Code
 
@@ -42,7 +45,7 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 
 1. `tenants_list`: which businesses you may operate.
 2. `select_business`: sets the default `tenant` for the session.
-3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first.
+3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first. It is accepted everywhere and never executes; a real preview is available on the tools whose description says "Supports dry_run."
 4. Sensitive tools (refunds, deletions, bulk price changes) return
    `pending_approval`; a human approves in Medusa Admin → Sedra → Approvals.
 5. Business identity: `business_profile_get` returns the central business profile (trading and legal name, CR,
@@ -81,8 +84,8 @@ approval-required tools, untrusted-content markers, gentle rate limiting and rev
 - Interactive Claude subscriptions are for interactive use. They are not a licence
   for unlimited unattended automation; long-running unattended agents should use
   an API plan or another runtime you control.
-- The authorization page asks for a Sedra AI credential (`sdr_ai_…`). A single sign-on
-  option can be added there later (see [identity.md](identity.md)); none is planned now.
+- The authorization page signs the owner in with their Sedra account; a pasted `sdr_ai_…` credential is only the
+  developer alternative (see [mcp-authorization.md](mcp-authorization.md)).
 - Verified with the official MCP TypeScript SDK client (Streamable HTTP, Bearer and
   full OAuth + PKCE flows) against the live gateway. A run through the `claude` CLI
   on this machine was blocked by an expired local Claude login; run the 2b

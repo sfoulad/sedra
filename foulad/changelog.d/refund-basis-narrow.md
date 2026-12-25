@@ -1,0 +1,1 @@
+- ERP refunds (standalone and externally recorded): the credit split is taken from the original invoice as recorded, less earlier refunds, in exact fils; what cannot be placed is held for a person.

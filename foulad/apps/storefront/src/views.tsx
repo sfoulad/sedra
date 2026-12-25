@@ -186,7 +186,8 @@ footer.site{border-top:1px solid var(--line);padding:18px 0 24px;color:var(--mut
 .variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
 .thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
 :focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.sr,.skip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.skip:focus{position:fixed;top:8px;inset-inline-start:8px;z-index:100;width:auto;height:auto;clip:auto;overflow:visible;padding:12px 18px;border-radius:8px;background:#fff;color:#111;font-weight:600;text-decoration:none}
-header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
+header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logo-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
 .badge{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .tabbar{display:none}
 @media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -397,7 +398,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
                 <a class="acct-link" href={accountHref}>{I.user}<span>{ctx.t.account}</span></a>
               </nav>
             </details>
-            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoPlan({ appearance, logo: logoUrl, logoDark: logoDarkUrl, followsBg: headerFollowsBg }).kind !== "none" ? <LogoImg appearance={appearance} logo={logoUrl} logoDark={logoDarkUrl} followsBg={headerFollowsBg} alt={logo} height="36" /> : logo}</a>
+            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoPlan({ appearance, logo: logoUrl, logoDark: logoDarkUrl, followsBg: headerFollowsBg }).kind !== "none" ? <LogoImg appearance={appearance} logo={logoUrl} logoDark={logoDarkUrl} followsBg={headerFollowsBg} alt={logo} height="36" /> : <bdi class="logo-name">{logo}</bdi>}</a>
             <DeskNav ctx={ctx} items={nav.items} />
             <span class="grow" />
             <form class="search desk" action="/products" method="get" role="search">

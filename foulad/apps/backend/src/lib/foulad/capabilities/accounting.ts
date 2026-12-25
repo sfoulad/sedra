@@ -14,6 +14,7 @@ import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
 import { resolveRoundingDiscrepancy, ROUNDING_CAPABILITY } from "../erp/rounding-resolution"
+import { REPORT_CATALOGUE, REPORT_FILTER_SHAPE, reportGate } from "../erp/report-catalog"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -108,6 +109,7 @@ defineCapability({
 
 defineCapability({
   name: "accounting.recovery_report",
+  returnsUntrustedContent: true,
   title: "Classification report of failed or waiting accounting events",
   description: "Read-only breakdown of this business's accounting outbox events that are failed or waiting: counts per status, cause (with who owns the fix and whether it is by design or a defect), event type and age, and exact amounts per currency (never added across currencies; BHD has 3 decimals), plus the ledger and VAT effect of each type. Contains reason codes, ids and amounts only: no customer data, no ledger identifiers, no secrets. Also returned as machine-readable JSON for evidence. Nothing is written and the ledger is not contacted.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, feature: "erp_sync",
@@ -173,25 +175,26 @@ const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
 defineCapability({
   name: "finance.erp_report",
   title: "Accounting report from the ledger",
-  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself): vat (output and input VAT and net payable for a period, computed from the ledger), vat_return (the period's sales and purchases by tax class, tax, reconciliation with the vat report and, once the return was recorded with finance.vat.close_period, a lifecycle block: filing status and what was paid or refunded to the tax authority; Sedra does not submit to the authority; needs from/to or a period), closed_periods (accounting periods closed for posting, including VAT periods with their return reference; takes only `to`), bank_reconciliation (book balance, uncleared items and, with statement_balance, the difference), cash_flow, supplier_statement and customer_statement (party_id), receivables, trial_balance, profit_and_loss, balance_sheet and general_ledger (account), plus fixed_assets (asset register: cost, accumulated depreciation, book value, as of the end date), budget_vs_actual and cost_center_pl (use from and to), and payment_plans (instalment schedules of invoices). Choose a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Amounts are decimal strings in the ledger currency (never add different currencies). A business without an active ledger gets available=false with reason erp_not_active instead of numbers. Beta. Read-only. Also receivables_ageing (per-customer ageing buckets, ledger balance and unapplied credit as at the end date), payables (per-supplier ageing and open bills), commitments (unpaid purchase invoices plus open purchase orders), customer_payment_behaviour, product_profitability and customer_profitability (revenue, COGS, gross profit, margin and discount given; use from and to). Discount given counts only lines whose list price Core sent; a line without a recorded list price reports no discount, which means not recorded, never that none was applied.",
+  description: "Reads one accounting report from the business's ERP ledger (the accounting system of record; Sedra computes nothing itself). Choose `report` (its description lists every report and the filters each takes; a filter a report does not take is refused) and a period (today, this_month, last_month, this_quarter, last_quarter, this_year, last_year) or from and to as YYYY-MM-DD. Needs: general_ledger an account, customer_statement and supplier_statement a party_id, bank_reconciliation optionally statement_balance (gives the difference), vat_return and the profit, cash-flow, budget, cost-centre and profitability reports from and to, closed_periods only `to`. vat_return is shaped from the ledger by tax class and, once recorded with finance.vat.close_period, carries the filing lifecycle; Sedra does not submit to the tax authority. Amounts are decimal strings in the ledger currency (never add different currencies); counts, limits and quantities are plain numbers. A business without an active ledger gets available=false with reason erp_not_active; a report the ledger does not have yet gets available=false with reason report_not_available_yet (not an error, try later). Discount given counts only lines whose list price Core sent: no recorded list price means not recorded, never that none was applied. bank_match_suggestions only suggests and clears nothing (clearing is finance.bank.clear); expense_duplicates only lists candidates. Assistants receive ids, amounts, dates and statuses with party names, contact details and registration numbers withheld, and cannot search by name. Beta. Read-only. Contract: docs/contracts/erp-finance-reports.md.",
   action: "read",
   scope: "reports:read",
   minRole: "manager",
   tenantScoped: true,
   returnsUntrustedContent: true,
   input: z.object({
-    report: z.enum(FINANCE_REPORTS),
+    report: z.enum(FINANCE_REPORTS).describe(REPORT_CATALOGUE),
     period: z.enum(FINANCE_REPORT_PERIODS).optional(),
     from: reportDate.optional(),
     to: reportDate.optional(),
     account: z.string().trim().min(1).max(140).optional(),
     party_id: z.string().trim().min(1).max(140).optional(),
     statement_balance: z.string().trim().regex(/^-?\d{1,12}(\.\d{1,3})?$/, "Use a decimal such as 1250.500").optional(),
+    ...REPORT_FILTER_SHAPE,
   }).strict(),
   handler: async (ctx, input) => {
     // Plan gate (2026-12-05): a plan that explicitly sets vat_reports or banking to false refuses that report. Unset means
     // included, so a business on a normal plan reaches runFinanceReport and gets the ledger reason when it has no ledger.
-    const feature = VAT_FAMILY.has(input.report) ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : null
+    const feature = VAT_FAMILY.has(input.report) ? "vat_reports" : input.report === "bank_reconciliation" ? "banking" : reportGate(input.report)?.feature ?? null
     if (feature) await assertFeature(ctx.container, ctx.tenantId!, feature, "This report is not included in this business's plan")
     return runFinanceReport(ctx.container, ctx.tenantId!, input)
   },
@@ -216,6 +219,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.bank.reconciliation_movements",
+  returnsUntrustedContent: true,
   title: "Bank reconciliation movements",
   description: "Lists each money movement kept for bank reconciliation (reconciliation_required: a refund or chargeback paid out after the books began for an order placed before them, which the ledger cannot post yet), newest first: amount (exact decimal string, BHD 3 decimals), currency, date, direction (in or out), source_id, event_id, reconciliation_status (outstanding: not yet in the ledger) with English and Arabic labels. Also returns totals per currency (in, out, net over every movement, never added across currencies) and the outstanding count. Page with limit (default 50, at most 100) and before (the last item's event_id; next_before is set while has_more is true). Core's own records: no ledger is contacted and nothing is written. Contains no ledger identifiers, hosts or secrets. Needs the banking feature of the plan. Beta. Read-only.",
   action: "read",

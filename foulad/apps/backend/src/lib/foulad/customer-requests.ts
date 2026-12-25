@@ -59,7 +59,8 @@ export const MAX_NOTES = 50
 export type Stored = { id: string; kind: RequestKind; reason: string; status: string; at: string; updated_at?: string }
 export type HistoryEntry = { from: RequestStatus | null; to: RequestStatus; at: string; by: string; reason: string | null }
 export type Note = { id: string; at: string; by: string; text: string }
-export type StaffEntry = { assigned_to: SpecialistKey; history: HistoryEntry[]; notes: Note[]; notified_at?: string | null }
+export type ReturnLine = { item_id: string; quantity: number }
+export type StaffEntry = { assigned_to: SpecialistKey; history: HistoryEntry[]; notes: Note[]; notified_at?: string | null; return_id?: string | null; return_items?: ReturnLine[] | null }
 export type FullRequest = Stored & { status: RequestStatus; staff: StaffEntry; legacy: boolean }
 
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
@@ -87,7 +88,7 @@ export function fullRequests(metadata: any): FullRequest[] {
     const kind = kindOf(r.kind)
     const s = staff[r.id]
     const entry: StaffEntry = s && Array.isArray(s.history)
-      ? { assigned_to: s.assigned_to ?? ROLE_FOR_KIND[kind], history: s.history, notes: Array.isArray(s.notes) ? s.notes : [], notified_at: s.notified_at ?? null }
+      ? { assigned_to: s.assigned_to ?? ROLE_FOR_KIND[kind], history: s.history, notes: Array.isArray(s.notes) ? s.notes : [], notified_at: s.notified_at ?? null, return_id: s.return_id ?? null, return_items: s.return_items ?? null }
       : { assigned_to: ROLE_FOR_KIND[kind], history: [{ from: null, to: "requested", at: r.at, by: "customer", reason: null }], notes: [], notified_at: s?.notified_at ?? null }
     return { ...r, kind, status: statusOf(r.status), staff: entry, legacy: !s || !Array.isArray(s.history) }
   })
@@ -127,6 +128,7 @@ export function merchantView(r: FullRequest, order: { id: string; display_id?: n
     history: r.staff.history.map((h) => (opts.vendor ? { from: h.from, to: h.to, at: h.at } : { from: h.from, to: h.to, at: h.at, actor: h.by, reason: h.reason })),
     notes: opts.vendor ? [] : r.staff.notes.map((n) => ({ id: n.id, at: n.at, actor: n.by, text: n.text })),
     legacy_record: r.legacy,
+    return_id: r.staff.return_id ?? null, return_items: r.staff.return_items ?? null,
   }
 }
 
@@ -203,6 +205,15 @@ export async function addRequestNote(c: any, tenantId: string, actor: Actorish, 
   })
   await audit(c, actor as any, tenantId, "orders.customer_request.note", "write", { order_id: orderId, request_id: requestId }, { note_id: note.id })
   return { request: r, note }
+}
+
+/** Records which Medusa return (and lines) an accepted return request opened. Idempotent. */
+export async function linkRequestReturn(c: any, orderId: string, requestId: string, returnId: string, items: ReturnLine[]) {
+  await mutate(c, orderId, ({ stored, staff }) => {
+    const r = locate(stored, staff, requestId)
+    if (r.staff.return_id === returnId) return { unchanged: true as const, result: null }
+    return { stored, staff: { ...staff, [requestId]: { ...r.staff, return_id: returnId, return_items: items } }, result: null }
+  })
 }
 
 /**

@@ -98,6 +98,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   customer_identification_required: { en: "To book for a customer, choose a customer of this business or enter the phone number or email they signed up with. Guest bookings are not allowed.", ar: "لإجراء حجز لعميل، اختر عميلًا من عملاء هذا النشاط التجاري أو أدخل رقم الهاتف أو البريد الإلكتروني الذي سجّل به. الحجز كضيف غير مسموح به." },
   // A booking recorded by staff for a customer who is not verifiably a customer of this business never takes an online payment (Guardian condition, owner decision 2026-12-04).
   staff_recorded_no_online_payment: { en: "This booking was recorded by staff and cannot be paid online. Record the payment in the Sedra app.", ar: "تم تسجيل هذا الحجز بواسطة الموظفين ولا يمكن دفعه عبر الإنترنت. سجّل الدفعة في تطبيق سيدرا." },
+  // Per-currency reports: an app build that cannot show a multi-currency total (currency-reports.ts, temporary).
+  app_update_required: { en: "Update Sedra to see this report: it has sales in more than one currency", ar: "حدّث تطبيق سيدرا لعرض هذا التقرير: يتضمن مبيعات بأكثر من عملة" },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },

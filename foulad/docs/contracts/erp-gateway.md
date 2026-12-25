@@ -166,6 +166,15 @@ date to get past a closed period, and `accounting.retry_failed` requeues the sam
 Both shapes are visible in the `bank_reconciliation` report (`period_blocked_items`: event id, type, origin, date, the closed window when Core knows it
 else `null`, `superseded_by`, `correction_required`) and in `accounting.sync_status` (`dead_period_closed`, `held_closed_period`).
 
+#### `negative_stock`: record the stock, then send the same event again
+
+ERP posts stock out with the sales invoice, so an order with stock-tracked items is refused (422 `negative_stock`, nothing posted) while the ledger holds less
+stock than the order on its date. This includes every business whose stock was never recorded in accounting while `SEDRA_ERP_INVENTORY_EMITTER` is off.
+The invoice stays a dead letter (`http_422:rejected:negative_stock`); its payment, return and refund wait. `accounting.sync_status` counts it in
+`dead_negative_stock`. Recovery: record the real stock in accounting, dated on or before the order date (a supplier bill with the items and their actual cost,
+`finance.purchases.invoice`, without a purchase order), then `accounting.retry_failed` (or requeue). The same event id posts once. Core never invents a
+quantity or a cost. Stock held before the books started needs an opening count, which requires the inventory emitter to be enabled by the owner.
+
 **Temporarily unavailable.** `accounting.supersede_blocked` is refused for every caller, dry run included, with `unavailable` / `supersede_blocked_unavailable`
 until the correction is made crash-safe and verified. Nothing is changed; blocked events stay as they are. The rules below describe the action once it is available again.
 
@@ -255,6 +264,12 @@ or not at all (ERP needs the contract change that accepts them before a business
   floats. Split: each line is multiplied by refund / invoice total and rounded half away from zero; the rounding difference
   (fils) goes to the largest line's `taxable_amount`, so all `taxable_amount` + `tax_amount` add up to exactly `amount`. A full
   refund equals the invoice's own figures. When the order carries no tax data the list is explicitly empty (`[]`).
+- Original invoice basis (owner decision 2026-12-22; this replaces the split above whenever the invoice is recorded with
+  exact totals): the figures are those of the `order.invoiced` row (or, before it exists, of the invoice as it will be
+  built), less the `tax_lines` of earlier refunds. The refund is spread over what remains of every line's net and tax in whole
+  fils, largest remainder first, never above a part, so refunds never credit more than a line and a refund of the rest closes
+  the invoice exactly. A refund above what remains is `invalid_amount`. A recorded line that the order no longer matches is
+  held as `invoice_amended`; tax or an earlier credit that cannot be placed exactly is held as `invoice_unverified`.
 - `external_refund.confirmation_source`: `provider_verified` (the provider confirmed the reference and amount) or
   `person_confirmed` (a person with the confirm permission checked the portal or statement).
 - Emitted only after the refund is confirmed (never while `pending_reconciliation`), once per refund (same deterministic
