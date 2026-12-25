@@ -56,7 +56,7 @@ describe("consent coverage: no hidden grants", () => {
   // A scope named *:read that nevertheless grants a change. Each is shown on the consent page (covers) and described in the
   // scope's own text; adding one here needs that text. customers:read is an owner decision (a customers:write scope).
   const READ_SCOPES_WITH_CHANGES: Record<string, RegExp> = {
-    "customers:read": /notes/i,
+    "customers:read": /business customers/i,
     "storefront:read": /preview/i,
     "operations:read": /request for changes/,
   }
