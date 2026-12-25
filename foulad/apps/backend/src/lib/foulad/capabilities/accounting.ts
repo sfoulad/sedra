@@ -178,6 +178,7 @@ defineCapability({
   scope: "reports:read",
   minRole: "manager",
   tenantScoped: true,
+  returnsUntrustedContent: true,
   feature: "erp_sync",
   input: z.object({ state: z.enum(["outstanding", "reconciled", "all"]).optional(), limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().min(0).max(100000).optional() }).strict(),
   handler: async (ctx, i) => listHeldRefunds(ctx.container, ctx.tenantId!, i),
@@ -190,12 +191,13 @@ const heldRefundArgs = (ctx: any, i: { event_id: string; accounting_document_ref
 defineCapability({
   name: HELD_REFUND_RECONCILE_CAPABILITY,
   title: "Record a held refund as reconciled in accounting",
-  description: "Records that a person has already booked a held confirmed external refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
+  description: "Records that a person has already booked a held refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
   action: "write",
   scope: "orders:write",
   minRole: "manager",
   permission: "invoices.issue",
   tenantScoped: true,
+  returnsUntrustedContent: true,
   humanApproval: true,
   feature: "erp_sync",
   input: z.object({

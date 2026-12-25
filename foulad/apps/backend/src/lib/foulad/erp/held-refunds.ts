@@ -4,7 +4,7 @@ import { auditInTransaction } from "../admin-audit"
 import type { Actor } from "../authz"
 import { FouladError } from "../errors"
 import { roundMoney } from "../finance/money"
-import { HELD_REFUND_CREDIT_FAULT } from "./external-refund-event"
+import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_REFUND_CREDIT_FAULT } from "./external-refund-event"
 import { NEVER_RELEASABLE_REASONS } from "./release-allowlist"
 
 /**
@@ -18,18 +18,21 @@ export const HELD_REFUND_HOLD_AUDIT = "accounting.held_refund.created"
 export const HELD_REFUND_RECONCILE_ENV = "SEDRA_HELD_REFUND_RECONCILE_ENABLED"
 export const heldRefundReconcileEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[HELD_REFUND_RECONCILE_ENV] ?? "").trim())
 
+/** Refund holds a person books by hand: each is audited when created and can be recorded as reconciled. */
+const RECONCILABLE_HOLDS: string[] = [HELD_REFUND_CREDIT_FAULT, HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED]
+
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const obj = (v: any) => (typeof v === "string" ? JSON.parse(v) : v)
 
-/** Audit entry for the creation of a confirmed external refund hold. A failed audit never loses the row (it is already stored). */
+/** Audit entry for the creation of a refund hold. A failed audit never loses the row (it is already stored). */
 export async function auditRefundHold(c: any, row: any) {
-  if (row?.last_error_reason !== HELD_REFUND_CREDIT_FAULT) return
+  if (row?.type !== "payment.refunded" || !RECONCILABLE_HOLDS.includes(row.last_error_reason)) return
   try {
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
       capability: HELD_REFUND_HOLD_AUDIT, action_class: "write", status: "success", channel: "system",
       input_redacted: { event_id: row.event_id, type: row.type },
-      result_summary: { held: row.last_error_reason, outbox_id: row.id, order_id: obj(row.payload)?.order_id ?? null },
+      result_summary: { held: row.last_error_reason, outbox_id: row.id, refund_id: row.source_id ?? null, order_id: obj(row.payload)?.order_id ?? null },
       request_id: row.correlation_id ?? null, idempotency_key: `${row.event_id}:held`, duration_ms: 0,
     })
   } catch {
@@ -62,7 +65,7 @@ function view(row: any, now: Date) {
     reason: row.last_error_reason,
     held_record_created_at: created.toISOString(),
     age_days: Math.max(0, Math.floor((now.getTime() - created.getTime()) / 864e5)),
-    reconcilable: row.last_error_reason === HELD_REFUND_CREDIT_FAULT,
+    reconcilable: RECONCILABLE_HOLDS.includes(row.last_error_reason),
     reconciliation: meta.accounting_reconciliation ?? null,
   }
 }
@@ -91,7 +94,7 @@ export async function reconcileHeldRefund(c: any, input: ReconcileHeldRefundInpu
   if (!heldRefundReconcileEnabled(input.env)) throw new FouladError("conflict", "Recording held refunds as reconciled is not enabled on this platform", { reason: "held_refund_reconcile_disabled" })
   if (input.actor.type !== "user" && !input.dryRun) throw new FouladError("forbidden", "A person records a reconciliation; assistants may only propose it")
   const reference = input.accountingDocumentReference.trim(), reason = input.reason.trim()
-  const find = async () => (await pg(c).raw(`${SELECT} and o.event_id = ?`, [input.tenantId, [HELD_REFUND_CREDIT_FAULT], input.eventId])).rows[0]
+  const find = async () => (await pg(c).raw(`${SELECT} and o.event_id = ?`, [input.tenantId, RECONCILABLE_HOLDS, input.eventId])).rows[0]
   const row = await find()
   // Another business's row, a released or other held row and a missing one all read the same.
   if (!row) throw new FouladError("not_found", "No such held refund for this business", { reason: "held_refund_not_found" })
@@ -115,7 +118,7 @@ export async function reconcileHeldRefund(c: any, input: ReconcileHeldRefundInpu
     const u = await trx.raw(
       `update foulad_erp_outbox set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{accounting_reconciliation}', ?::jsonb, true), updated_at = now()
         where id = ? and tenant_id = ? and status = 'held' and last_error_reason = ? and deleted_at is null and meta->'accounting_reconciliation' is null returning id`,
-      [JSON.stringify(record), row.id, input.tenantId, HELD_REFUND_CREDIT_FAULT])
+      [JSON.stringify(record), row.id, input.tenantId, row.last_error_reason])
     if (!u.rows?.length) return false
     await auditInTransaction(trx, input.actor, input.tenantId, HELD_REFUND_RECONCILE_CAPABILITY, "write",
       { event_id: row.event_id, accounting_document_reference: reference, reason }, { outbox_id: row.id, order_id: proposed.order_id, amount: proposed.amount, currency: proposed.currency, approval_id: input.approvalId ?? null })

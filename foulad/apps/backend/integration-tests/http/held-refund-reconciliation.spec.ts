@@ -8,7 +8,7 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 
 jest.setTimeout(240 * 1000)
 
-/** Held confirmed external refunds: listed, audited when created, recorded as reconciled by a person only; nothing is released or deleted. */
+/** Held refunds: listed, audited when created, recorded as reconciled by a person only; nothing is released or deleted. */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
   env: {},
@@ -30,6 +30,27 @@ medusaIntegrationTestRunner({
       afterAll(() => {
         if (previous === undefined) delete process.env.SEDRA_HELD_REFUND_RECONCILE_ENABLED
         else process.env.SEDRA_HELD_REFUND_RECONCILE_ENABLED = previous
+      })
+
+      const enqueueHeld = (tenant: any, id: string, hold: string) => enqueueErpEvent(c(), { tenantId: tenant.tenant.id, type: "payment.refunded", eventId: `ref_${id}:refunded`, sourceId: id, event: null, actor: { type: "system", id: null, correlation_id: null } as any, heldRow: hold }, { ...process.env, SEDRA_DISABLE_ERP_SYNC: "" })
+
+      it.each(["invoice_amended", "invoice_unverified"])("audits a %s refund hold and lets a person record it as reconciled", async (hold) => {
+        process.env.SEDRA_HELD_REFUND_RECONCILE_ENABLED = "1"
+        const tenant = await provisionTenant(c(), { handle: `held-${hold.replace("_", "-")}`, name: hold })
+        await c().resolve(TENANT_MODULE).createTenantMembers({ tenant_id: tenant.tenant.id, actor_type: "user", actor_id: actor(tenant).id, role: "owner" })
+        await ensureErpBusiness(c(), tenant.tenant.id, { booksStartAt: new Date(Date.now() - 864e5) })
+        await setErpProvisioningState(c(), tenant.tenant.id, "ready")
+        expect((await enqueueHeld(tenant, `refu_${hold}`, hold)).status).toBe("created")
+        const audited = await pg().raw(`select result_summary from foulad_audit_log where capability = 'accounting.held_refund.created' and tenant_id = ?`, [tenant.tenant.id])
+        expect(audited.rows.map((r: any) => r.result_summary.held)).toEqual([hold])
+        const list = await run(tenant, "accounting.held_refunds", {})
+        expect(list.meta.untrusted_content).toBe(true)
+        expect(list.data.items).toEqual([expect.objectContaining({ reason: hold, reconcilable: true })])
+        const done = await run(tenant, "accounting.reconcile_held_refund", { ...body, event_id: `ref_refu_${hold}:refunded` })
+        expect(done.status).toBe("success")
+        const { rows } = await pg().raw(`select status, last_error_reason, meta from foulad_erp_outbox where event_id = ?`, [`ref_refu_${hold}:refunded`])
+        expect(rows).toEqual([expect.objectContaining({ status: "held", last_error_reason: hold })])
+        expect(rows[0].meta.accounting_reconciliation).toMatchObject({ accounting_document_reference: "CN-2026-0001" })
       })
 
       it("audits the hold, lists it for its business only, and records a reconciliation by a person only when enabled", async () => {
