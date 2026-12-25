@@ -119,7 +119,12 @@ type Handler = { fetch(request: Request, env: any, ctx: any): Promise<Response> 
  * against Sedra just now).
  */
 /** JSON-RPC methods that re-check the credential with Sedra before they are answered. */
-export const LIVE_CHECK_METHODS = ["initialize", "tools/list"]
+/**
+ * initialize and tools/list, plus the resource and prompt methods that answer from the session's 60 s catalogue cache
+ * (sedra://whoami, sedra://capabilities, workspace text). tools/call is not listed: Sedra checks the credential on every
+ * call itself, so a revoked connection cannot act (an extra round trip per call would add latency for nothing).
+ */
+export const LIVE_CHECK_METHODS = ["initialize", "tools/list", "resources/list", "resources/read", "prompts/list", "prompts/get"]
 export async function rpcMethods(request: Request): Promise<string[]> {
   if (request.method !== "POST") return []
   const j: any = await request.clone().json().catch(() => null)
