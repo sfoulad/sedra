@@ -1,0 +1,5 @@
+feat(orders): merchant staff can confirm the physical receipt of a customer return
+
+- Core: new capability `orders.returns.confirm_receipt` (people only; never AI, MCP, integrations, devices or an administrator acting as a business) behind the new per-person permission `orders.returns.receive` (owners hold it; a manager or operator only when an owner grants it). It runs Medusa's own receive workflows under the order's credit lock, so stock and the ERP credit note (`order.return_received`) are exactly the stock ones, and a receipt cannot race a refund or another receipt.
+- Received plus damaged quantities equal what the customer returned, per line, in one receipt; over-receipt, a second receipt, a short delivery, a cancelled order and a half-built receipt elsewhere are refused with 409 `details.reason`; the same idempotency key replays the stored result. The actor, quantities, time and request id are kept in the audit log and on the return. Another business's return answers 404.
+- No new flag, no new endpoint (the capability is served by `/sedra/app/invoke/orders.returns.confirm_receipt`), no migration. Stacked on #422 and #423.
