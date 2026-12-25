@@ -168,14 +168,14 @@ test("consent line: verified ChatGPT in English and Arabic (RTL), neutral, no ex
   const verified = clientIdentity({ clientId: G, clientName: "ChatGPT", isCimd: true, redirectUri: R })
   const en = clientHeader({ oauthReq: { redirectUri: R }, client: verified }, "en")
   assert.match(en, /class="badge">Verified</)
-  assert.match(en, /<strong><bdi>ChatGPT<\/bdi><\/strong>/)
+  assert.match(en, /<strong>ChatGPT<\/strong>/)
   assert.ok(en.includes(VERIFIED_NOTE.en))
   assert.match(en, /does not change what the app can access/)
   const ar = clientHeader({ oauthReq: { redirectUri: R }, client: verified }, "ar")
   assert.match(ar, /class="badge">موثّق</)
   assert.ok(ar.includes(VERIFIED_NOTE.ar))
   assert.match(ar, /<span class="host" dir="ltr">chatgpt\.com<\/span>/, "host stays left-to-right inside RTL text")
-  assert.match(ar, /<strong><bdi>ChatGPT<\/bdi><\/strong>/, "platform name isolated for bidi")
+  assert.match(ar, /<strong>ChatGPT<\/strong>/, "platform name markup unchanged from the existing verified line")
   assert.match(ar, /<code dir="ltr">chatgpt\.com<\/code>/)
   assert.match(VERIFIED_NOTE.ar, /[\u0600-\u06FF]/)
   for (const html of [en, ar]) { assert.doesNotMatch(html, /<(img|a|script)\b/i, "no logo, link or script"); assert.doesNotMatch(html, /openai/i, "no extra branding") }
@@ -187,6 +187,14 @@ test("consent line: verified ChatGPT in English and Arabic (RTL), neutral, no ex
   }
   // A bidi-override name is cleaned.
   assert.equal(clientIdentity({ clientId: G, clientName: "Chat‮GPT", isCimd: true, redirectUri: R }).name, "ChatGPT")
+})
+
+test("Claude's verified line keeps the markup the release acceptance suites assert", () => {
+  const R2 = "https://claude.ai/api/mcp/auth_callback"
+  const cl = clientIdentity({ clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata", clientName: "Claude", isCimd: true, redirectUri: R2 })
+  assert.match(clientHeader({ oauthReq: { redirectUri: R2 }, client: cl }, "en"), /class="badge">Verified<\/span> <strong>Claude<\/strong> <span class="host" dir="ltr">claude\.ai<\/span>/)
+  const cc = clientIdentity({ clientId: "https://claude.ai/oauth/claude-code-client-metadata", clientName: "Claude Code", isCimd: true, redirectUri: "http://localhost:53682/callback" })
+  assert.match(clientHeader({ oauthReq: { redirectUri: "http://localhost:53682/callback" }, client: cc }, "en"), /class="badge">Verified<\/span> <strong>Claude Code<\/strong>/)
 })
 
 test("verification changes no scope, role or approval: the client identity reaches no grant logic", () => {
