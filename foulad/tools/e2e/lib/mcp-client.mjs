@@ -74,7 +74,14 @@ export function gatewayClient(gw, mcpPath = "/") {
       token, sid: init.sid, init: init.data.result,
       list: async () => (await rpc(token, "tools/list", {}, init.sid, p)).data?.result?.tools ?? [],
       call: async (name, args = {}) => {
-        const r = await rpc(token, "tools/call", { name, arguments: args }, init.sid, p)
+        let r
+        for (let i = 0; ; i++) {
+          r = await rpc(token, "tools/call", { name, arguments: args }, init.sid, p)
+          // A polite client honours rate limits (Core per-class limits and the gateway's): wait for retry_after_ms, then retry.
+          const rl = JSON.stringify(r.data ?? "").match(/rate_limited[^]*?retry_after_ms\\?":(\d+)/)
+          if ((r.status === 429 || rl) && i < 4) { await sleep(Math.min(65_000, Number(rl?.[1] ?? 10_000) + 500)); continue }
+          break
+        }
         const res = r.data?.result
         let body = res?.structuredContent
         if (!body && res?.content?.[0]?.text) { try { body = JSON.parse(res.content[0].text.replace(/^SECURITY NOTICE[^\n]*\n\n/, "")) } catch { body = null } }

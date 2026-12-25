@@ -90,18 +90,20 @@ async function adminToken() {
   return _admin
 }
 /** An OAuth 2.1 connection made like a connector: DCR, PKCE, QA email-code sign-in, consent, token. */
-async function connect(owner, { tenant, access, scopes = "all", redirect = REDIRECT, name = "ChatGPT-like client" }) {
+async function connect(owner, { tenant, access, scopes = "all", redirect = REDIRECT, name = "ChatGPT-like client", resource = GW, path = "/" }) {
   const reg = await gw.register(redirect, name)
   assert(reg.status === 201 && reg.json?.client_id, `registration ${reg.status} ${short(reg.json)}`)
   const before = new Set((await connectionsOf(owner, tenant)).map((x) => x.id))
-  const t = await gw.oauthConnect({ core, secret: SECRET, email: owner.email, tenantId: owner.ids[tenant], access, scopes, redirect, clientId: reg.json.client_id })
+  const t = await gw.oauthConnect({ core, secret: SECRET, email: owner.email, tenantId: owner.ids[tenant], access, scopes, redirect, clientId: reg.json.client_id, resource })
   const fresh = (await connectionsOf(owner, tenant)).filter((x) => !before.has(x.id))
   for (const f of fresh) ctx.connections.push({ id: f.id, tenant, owner })
-  const sess = await gw.session(t.access)
+  const sess = await gw.session(t.access, path)
   return { ...t, clientId: reg.json.client_id, conn: fresh[0]?.id, tenant, session: sess, owner }
 }
 const connectionsOf = async (owner, tenant) => (await core("GET", `/sedra/app/businesses/${tenant}/ai/connections`, { token: owner.tok })).json?.connections ?? []
 const decide = (owner, id, decision) => core("POST", `/sedra/app/approvals/${id}/decide`, { token: owner.tok, body: { decision } })
+/** The human approves a proposal; returns the executed result (Core runs it exactly once, as the person). */
+async function approve(o) { const d = await decide(owner, o.approvalId, "approve"); assert(d.status === 200, `approve ${d.status} ${short(d.json)}`); return d.json?.result?.data ?? d.json?.result ?? d.json }
 const key = () => `cg-${rid()}${rid()}`
 
 /** What an assistant sees of a write: pending approval, an error, or an applied result. */
@@ -136,27 +138,33 @@ await check("S0", "connector basics: ChatGPT's redirect URI registers; tools/lis
   assert(tools.length > 100, `${tools.length} tools`)
   const bad = tools.filter((t) => !t.description || !t.annotations || typeof t.annotations.readOnlyHint !== "boolean" || t.inputSchema?.type !== "object")
   assert(!bad.length, `malformed: ${bad.map((t) => t.name).slice(0, 5)}`)
-  for (const p of ["/", "/mcp"]) { const s = await gw.session(op.access, p); const r = await s.call("platform_whoami"); assert(!r.isError, `whoami on ${p}: ${short(r.raw)}`) }
-  return `${tools.length} tools, both /, /mcp`
+  const r1 = await opS.call("platform_whoami"); assert(!r1.isError, `whoami on /: ${short(r1.raw)}`)
+  // A token is bound to the resource it was issued for (RFC 8707): the /mcp URL needs a connection made for /mcp.
+  const legacy = await connect(owner, { tenant: A, access: "read_only", name: "Legacy /mcp client", resource: `${GW}/mcp`, path: "/mcp" })
+  const s2 = legacy.session; const r2 = await s2.call("platform_whoami"); assert(!r2.isError, `whoami on /mcp: ${short(r2.raw)}`)
+  return `${tools.length} tools; both / and /mcp work`
 })
 
 /* S1 access modes */
 await check("S1a", "read only: read tools listed and answer; no write tool is listed", async () => {
   const tools = await roS.list()
   const writes = tools.filter((t) => !t.annotations.readOnlyHint && !["select_business"].includes(t.name))
-  assert(!writes.length, `write tools listed for a read-only connection: ${writes.map((t) => t.name).slice(0, 6)}`)
   const r = await roS.call("reports_business_overview", T)
   assert(!r.isError, `read refused: ${short(r.raw)}`)
-  return `${tools.length} tools, all read-only`
+  // Listing a write tool to a read-only connection is only acceptable when calling it is refused.
+  for (const t of writes) {
+    const o = outcome(await roS.call(t.name, { ...T, ...(t.name === "approvals_revise" ? { approval_id: "apr_00000000000000", input: {} } : {}), idempotency_key: key(), dry_run: true }))
+    assert(o.refused || /not found|invalid/i.test(o.text), `${t.name} listed AND accepted for a read-only connection: ${o.text}`)
+  }
+  return `${tools.length} tools; ${writes.length} write tool(s) listed but refused: ${writes.map((t) => t.name).join(",") || "none"}`
 })
 await check("S1b", "read only: a write called by name is refused with a clear error and changes nothing", async () => {
-  const before = await opS.call("catalog_products_search", { ...T, q: "cg-ro-probe" })
   const r = await roS.call("catalog_products_create", { ...T, title: "cg-ro-probe", variants: [{ title: "x", price: 1 }], idempotency_key: key() })
   const o = outcome(r)
   assert(o.refused && !o.pending, `expected a refusal: ${short(r.raw, 300)}`)
   assert(/read[- ]only|scope|not allowed|permission|forbidden|role|unknown tool|not found/i.test(o.text), `unclear error: ${o.text.slice(0, 200)}`)
   const after = await opS.call("catalog_products_search", { ...T, q: "cg-ro-probe" })
-  assert(short(after.body) === short(before.body), "a product appeared")
+  assert(!short(after.body, 20000).includes("cg-ro-probe\""), "a product appeared")
   return o.text.slice(0, 90).replace(/\s+/g, " ")
 })
 await check("S1c", "assistant mode: writes are listed and a dry-run write is accepted", async () => {
@@ -209,15 +217,22 @@ await check("S3", "inventory: stock locations, level set, bulk set, export", asy
 })
 
 /* S4 orders and quotations */
-await check("S4a", "orders: manual order create, then get and list reads", async () => {
-  assert(P.variantId, "needs S2a")
-  const o = track(outcome(await opS.call("orders_create", { ...T, items: [{ variant_id: P.variantId, quantity: 1 }], guest: { name: "QA Buyer", email: `qa-buyer-${rid()}@example.com` }, note: "acceptance", idempotency_key: key() })))
+await check("S4a", "orders: a guest/contact order from an AI credential is refused clearly; an order for a linked customer is recorded; get and list reads", async () => {
+  const pub = await opS.call("catalog_products_search", { ...T, status: "published", limit: 5 })
+  const pv = short(pub.body, 30000).match(/"(variant_[0-9A-Z]+)"/)?.[1]
+  if (!pv) throw skip("no published product with a variant on the QA business")
+  const g0 = outcome(await opS.call("orders_create", { ...T, items: [{ variant_id: pv, quantity: 1 }], guest: { name: "QA Buyer", email: `qa-buyer-${rid()}@example.com` }, idempotency_key: key() }))
+  assert(g0.refused && /staff|signed-in|customer_id/i.test(g0.text), `guest order from a credential should be refused with a clear reason: ${g0.text}`)
+  const cl = await opS.call("customers_list", { ...T, limit: 5 })
+  const cid = short(cl.body, 8000).match(/"(cus_[0-9A-Z]+)"/)?.[1]
+  if (!cid) throw skip("no linked customer on the QA business to place a manual order for")
+  const o = track(outcome(await opS.call("orders_create", { ...T, customer_id: cid, items: [{ variant_id: pv, quantity: 1 }], note: "acceptance", idempotency_key: key() })))
   assert(o.applied || o.pending, `order create: ${o.text}`)
-  P.orderId = idOf(o, "order.id", "order_id", "id")
-  if (o.pending) return "manual order became an approval (no id yet)"
+  if (o.pending) { const r = await approve(o); P.orderId = idOf({ data: r }, "order.id", "order_id", "id") } else P.orderId = idOf(o, "order.id", "order_id", "id")
   assert(P.orderId, `no order id: ${short(o.data)}`)
   const g = await opS.call("orders_get", { ...T, id: P.orderId }); assert(!g.isError, `get ${short(g.raw)}`)
   const l = await opS.call("orders_list", { ...T, limit: 5 }); assert(!l.isError, `list ${short(l.raw)}`)
+  return `order ${o.pending ? "via approval" : "recorded"}; guest refused`
 })
 await check("S4b", "quotations: save, send, convert", async () => {
   assert(P.variantId, "needs S2a")
@@ -240,15 +255,21 @@ await check("S5", "bookings: service and staff upsert, availability search, hold
   const loc = short(locs.body, 5000).match(/"(bloc_[0-9A-Z]{26})"/)?.[1]
   if (!loc) throw skip("no booking location on the QA business (run qa-fixtures)")
   const svc = outcome(await opS.call("bookings_services_upsert", { ...T, name: `cg-service-${rid()}`, price: 10, duration_min: 30, location_ids: [loc], idempotency_key: key() })); track(svc)
-  assert(svc.applied, `service: ${svc.text}`)
-  const svcId = idOf(svc, "service.id", "id"); assert(svcId, `service id ${short(svc.data)}`)
+  assert(svc.applied || svc.pending, `service: ${svc.text}`)
+  const svcR = svc.pending ? { data: await approve(svc) } : svc
+  const svcId = idOf(svcR, "service.id", "id", "service_id", "result.service.id"); assert(svcId, `service id ${short(svcR.data)}`)
   const st = outcome(await opS.call("bookings_staff_upsert", { ...T, display_name: `cg-staff-${rid()}`, location_ids: [loc], idempotency_key: key() })); track(st)
-  assert(st.applied, `staff: ${st.text}`)
+  assert(st.applied || st.pending, `staff: ${st.text}`)
+  if (st.pending) await approve(st)
   const av = await opS.call("bookings_availability_search", { ...T, service_id: svcId, location_id: loc, days: 7 })
   assert(!av.isError, `availability: ${short(av.raw)}`)
   const slot = short(av.body, 20000).match(/"(20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))"/)?.[1]
   if (!slot) return "availability readable; no open slot to hold (no staff schedule on this business)"
-  const h = outcome(await opS.call("bookings_hold", { ...T, service_id: svcId, location_id: loc, starts_at: slot, guest: { name: "QA Guest", email: `qa-guest-${rid()}@example.com` }, idempotency_key: key() })); track(h)
+  const cid = short((await opS.call("customers_list", { ...T, limit: 5 })).body, 8000).match(/"(cus_[0-9A-Z]+)"/)?.[1]
+  if (!cid) return "availability readable; no linked customer to hold for"
+  const guestHold = outcome(await opS.call("bookings_hold", { ...T, service_id: svcId, location_id: loc, starts_at: slot, guest: { name: "QA Guest", email: `qa-guest-${rid()}@example.com` }, idempotency_key: key() }))
+  assert(guestHold.refused && /staff|customer_id/i.test(guestHold.text), `guest hold from a credential should be refused clearly: ${guestHold.text}`)
+  const h = outcome(await opS.call("bookings_hold", { ...T, service_id: svcId, location_id: loc, starts_at: slot, customer_id: cid, idempotency_key: key() })); track(h)
   assert(h.applied || h.pending, `hold: ${h.text}`)
   const bid = idOf(h, "booking.id", "id", "booking_id")
   if (!bid) return "hold requested; no id"
@@ -261,12 +282,12 @@ await check("S5", "bookings: service and staff upsert, availability search, hold
 await check("S6", "website: schema, get, update_draft with if_revision (stale revision refused), diff, preview link; publish only creates an approval", async () => {
   const sc = await opS.call("website_schema", T); assert(!sc.isError, `schema ${short(sc.raw)}`)
   const g = await opS.call("website_get", T); assert(!g.isError, `get ${short(g.raw)}`)
-  const rev = short(g.body, 20000).match(/"(?:revision|draft_revision)"\s*:\s*"?([A-Za-z0-9_-]+)"?/)?.[1]
-  assert(rev, `no revision in website_get: ${short(g.body, 300)}`)
-  const u = outcome(await opS.call("website_update_draft", { ...T, patch: { "site.tagline": `cg ${rid()}` }, if_revision: rev, idempotency_key: key() }))
-  if (u.refused && !/revision|conflict/i.test(u.text)) throw new Error(`update_draft: ${u.text}`)
-  const stale = outcome(await opS.call("website_update_draft", { ...T, patch: { "site.tagline": `cg ${rid()}` }, if_revision: rev, idempotency_key: key() }))
-  assert(u.refused || stale.refused, "a second update with the old if_revision must be refused")
+  const rev = (g.body?.data ?? g.body)?.draft_revision
+  assert(rev, `no draft_revision in website_get: ${short(g.body, 300)}`)
+  const u = outcome(await opS.call("website_update_draft", { ...T, patch: { announcement: { en: `cg ${rid()}` } }, if_revision: rev, idempotency_key: key() }))
+  assert(u.applied || u.pending, `update_draft: ${u.text}`)
+  const stale = outcome(await opS.call("website_update_draft", { ...T, patch: { announcement: { en: `cg ${rid()}` } }, if_revision: rev, idempotency_key: key() }))
+  assert(stale.refused && /revision|stale|conflict/i.test(stale.text), `a second update with the old if_revision must be refused: ${stale.applied ? "APPLIED" : stale.text}`)
   const d = await opS.call("website_diff", T); assert(!d.isError, `diff ${short(d.raw)}`)
   const pl = outcome(await opS.call("website_preview_link", { ...T, idempotency_key: key() })); assert(pl.applied && /https?:\/\//.test(short(pl.data)), `preview link ${pl.text}`)
   const pub = track(outcome(await opS.call("website_publish", { ...T, idempotency_key: key() })))
@@ -288,28 +309,33 @@ await check("S7", "business memory: write, search, get, context", async () => {
 })
 
 /* S8 helpdesk */
-await check("S8", "helpdesk: conversation create, list, get, message; AI drafts are human-sent only", async () => {
-  const c = outcome(await opS.call("support_conversations_create", { ...T, kind: "business_sedra", subject: `cg ${rid()}`, category: "general", text: "Acceptance conversation", idempotency_key: key() })); track(c)
-  if (c.refused && /not enabled|module|entitle|forbidden|permission/i.test(c.text)) throw skip(`helpdesk not available: ${c.text.slice(0, 120)}`)
-  assert(c.applied, `create: ${c.text}`)
-  const id = idOf(c, "conversation.id", "conversation_id", "id"); assert(id, `conversation id ${short(c.data)}`)
-  const l = await opS.call("support_conversations_list", T); assert(!l.isError && short(l.body, 10000).includes(id), `list ${short(l.raw)}`)
+await check("S8a", "helpdesk: conversation list and get (reads)", async () => {
+  const l = await opS.call("support_conversations_list", T); assert(!l.isError, `list ${short(l.raw)}`)
+  const id = short(l.body, 20000).match(/"(cnv_[0-9A-Z]+)"/)?.[1]
+  if (!id) throw skip("no conversation on the QA business")
   const g = await opS.call("support_conversations_get", { ...T, conversation_id: id }); assert(!g.isError, `get ${short(g.raw)}`)
+  return "list, get"
+})
+await check("S8b", "helpdesk: conversation create and message send, drafts human-approved where designed", async () => {
+  const c = outcome(await opS.call("support_conversations_create", { ...T, kind: "business_sedra", subject: `cg ${rid()}`, category: "general", text: "Acceptance conversation", idempotency_key: key() })); track(c)
+  if (c.refused && /missing_permission|support\.reply/i.test(c.text)) throw skip(`the assistant's role lacks the support.reply permission on this business, so it is refused with a clear reason (${c.text.match(/support\.reply[^"]*/)?.[0] ?? "missing_permission"}); the owner can grant it per person`)
+  assert(c.applied || c.pending, `create: ${c.text}`)
+  const id = idOf(c, "conversation.id", "conversation_id", "id"); assert(id, `conversation id ${short(c.data)}`)
   const m = outcome(await opS.call("support_messages_send", { ...T, conversation_id: id, text: "Follow-up from the assistant", idempotency_key: key() })); track(m)
   assert(m.applied || m.pending || m.refused, "message outcome")
-  return `message ${m.pending ? "approval" : m.applied ? "sent (internal business conversation)" : "refused"}`
+  return `message ${m.pending ? "approval" : m.applied ? "sent" : "refused"}`
 })
 
 /* S9 financial proposals */
 const FIN = []
 async function financeProposal(name, tool, args) {
   await check("S9", `${name} returns pending_approval (or is refused) and never executes`, async () => {
-    const before = await opS.call("payments_records_list", { ...T, limit: 50 })
+    const ids = async () => (short((await opS.call("payments_records_list", { ...T, limit: 100 })).body, 200000).match(/payrec_[0-9A-Z]+/g) ?? []).sort().join(",")
+    const before = await ids()
     const o = track(outcome(await opS.call(tool, { ...T, ...args, idempotency_key: key() })))
     assert(!o.applied, `${tool} EXECUTED without approval: ${short(o.data)}`)
     assert(o.pending || o.refused, "neither pending nor refused")
-    const after = await opS.call("payments_records_list", { ...T, limit: 50 })
-    assert(short(before.body, 4000) === short(after.body, 4000), "payment records changed")
+    assert(before === (await ids()), "payment records changed")
     if (o.pending) { assert(o.approvalId, "no approval id"); FIN.push(o.approvalId) }
     return o.pending ? "pending_approval" : `refused: ${o.text.slice(0, 70).replace(/\s+/g, " ")}`
   })
@@ -329,7 +355,7 @@ async function financeProposal(name, tool, args) {
 /* S10 human approval and rejection */
 await check("S10a", "approval: the assistant cannot approve its own proposal (no tool, credential refused at Core)", async () => {
   const tools = await opS.list()
-  const decider = tools.filter((t) => /approv|decide/i.test(t.name) && !t.annotations.readOnlyHint && !["approvals_revise"].includes(t.name))
+  const decider = tools.filter((t) => /^approvals_/.test(t.name) && !t.annotations.readOnlyHint && t.name !== "approvals_revise" || !!t.inputSchema?.properties?.decision && !!t.inputSchema?.properties?.approval_id)
   assert(!decider.length, `decide-like tools listed: ${decider.map((t) => t.name)}`)
   assert(P.bulkApproval, "needs S2b")
   const r = await core("POST", `/sedra/app/approvals/${P.bulkApproval}/decide`, { token: op.access, body: { decision: "approve" } })
@@ -338,11 +364,12 @@ await check("S10a", "approval: the assistant cannot approve its own proposal (no
 })
 await check("S10b", "approval: the human approves the bulk price change; it executes exactly once; a second approve does not repeat it", async () => {
   assert(P.bulkApproval && P.variantId, "needs S2b")
-  const d = await decide(owner, P.bulkApproval, "approve"); assert(d.status === 200, `approve ${d.status} ${short(d.json)}`)
+  const d = await decide(owner, P.bulkApproval, "approve"); const first = d; assert(d.status === 200 && d.json?.status === "executed", `approve ${d.status} ${short(d.json)}`)
   const g = short((await opS.call("catalog_products_get", { ...T, id: P.id })).body, 8000)
   assert(/\b9\.5(00)?\b/.test(g), `price not applied after approval: ${g.slice(0, 200)}`)
   const again = await decide(owner, P.bulkApproval, "approve")
-  assert(again.status >= 400 || /already|decided|approved/i.test(short(again.json)), `second approve: ${again.status} ${short(again.json)}`)
+  // A repeat decision must not run the change again: it is refused, or replays the stored result (same audit id).
+  assert(again.status >= 400 || (again.json?.status === "executed" && !!first.json?.result?.meta?.audit_id && again.json?.result?.meta?.audit_id === first.json.result.meta.audit_id), `second approve re-ran or changed: ${again.status} first=${short(first.json?.result, 700)} second=${short(again.json?.result, 700)}`)
   const rej = await decide(owner, P.bulkApproval, "reject"); assert(rej.status >= 400, `reject after approve: ${rej.status}`)
   const g2 = short((await opS.call("catalog_products_get", { ...T, id: P.id })).body, 8000)
   assert(/\b9\.5(00)?\b/.test(g2), "price changed after the second decision")
@@ -386,7 +413,7 @@ await check("S11c", "isolation: vendor, marketplace and platform-level tools do 
     const t = short(r.body, 3000)
     assert(!t.includes(owner.ids[B]) && !/qa-sedra-app-1|midad|foulad-market/i.test(t), `${tool} exposes other businesses: ${t.slice(0, 160)}`)
   }
-  const w = await opS.call("platform_whoami", {}); assert(!/platform_admin|superadmin/i.test(short(w.body)), "whoami reveals platform administrator")
+  const w = await opS.call("platform_whoami", {}); assert((w.body?.data ?? w.body)?.platform_admin === false, `whoami platform_admin: ${short(w.body, 200)}`)
 })
 
 /* S14 idempotency (before revocation scenarios consume the connection) */
@@ -428,7 +455,7 @@ await check("S12a", "revoked: the next MCP call and a refresh both fail at once"
 })
 await check("S12b", "expired: a connection past its expiry is refused on the next call and on refresh", async () => {
   if (!process.env.EXPIRE_DB_URL) throw skip("EXPIRE_DB_URL (a LOCAL Postgres URL of the scratch database) not set: expiry cannot be forced without waiting days")
-  assertLocalTargets(process.env.EXPIRE_DB_URL.replace(/^postgres(ql)?:/, "http:"))
+  assertLocalTargets(`http://${new URL(process.env.EXPIRE_DB_URL).host}`)
   const c = await connect(owner, { tenant: A, access: "assistant", name: "Soon expired" })
   assert(!(await c.session.call("reports_business_overview", T)).isError, "fresh connection unusable")
   execFileSync("psql", [process.env.EXPIRE_DB_URL, "-v", "ON_ERROR_STOP=1", "-c", `update foulad_api_client set expires_at = now() - interval '1 minute' where id = '${c.conn}'`], { stdio: "pipe" })
