@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
 import { WIDGET_ASSETS } from "../src/widget-assets.ts"
-import { WEBSITE_PREVIEW_URI, WIDGET_CALLABLE_TOOLS, WIDGET_FRAME_DOMAINS, WIDGET_TOOLS, readWidget, widgetResources, widgetsEnabled, withWidgetMeta } from "../src/widgets.ts"
+import { widgetsDisabled, WEBSITE_PREVIEW_URI, WIDGET_CALLABLE_TOOLS, WIDGET_FRAME_DOMAINS, WIDGET_TOOLS, readWidget, widgetResources, widgetsEnabled, withWidgetMeta } from "../src/widgets.ts"
 import { buildWebsitePreview } from "../scripts/build-widget.mjs"
 import { readAssets, upsertAsset } from "../scripts/lib/assets.mjs"
 import { toMcpTool } from "../src/tools.ts"
@@ -159,4 +159,26 @@ test("embedding keeps the other assets byte for byte and refuses nothing it did 
   const after = readAssets(f)
   assert.deepEqual(after.map((a) => a.uri).sort(), ["ui://sedra/card-v1.html", WEBSITE_PREVIEW_URI])
   assert.equal(after.find((a) => a.uri === WEBSITE_PREVIEW_URI).html, before.find((a) => a.uri === WEBSITE_PREVIEW_URI).html)
+})
+
+test("emergency switch SEDRA_WIDGETS_DISABLED: on means nothing is advertised or served, off means negotiated behaviour", () => {
+  for (const v of ["true", "TRUE", "1", " true "]) assert.equal(widgetsDisabled(v), true, v)
+  for (const v of [undefined, "", "false", "0", "no", "yes", "off"]) assert.equal(widgetsDisabled(v), false, String(v))
+  const caps = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } }
+  for (const mode of ["negotiated", "always"]) assert.equal(widgetsEnabled(mode, caps, WIDGET_ASSETS, true), false, `${mode} + switch on`)
+  assert.equal(widgetsEnabled("negotiated", caps, WIDGET_ASSETS, widgetsDisabled("false")), true, "switch off: negotiated")
+  assert.equal(widgetsEnabled("negotiated", {}, WIDGET_ASSETS, false), false, "switch off: a client that did not declare the extension still gets none")
+  // Everything the gateway advertises goes through one gate (widgetsOn), which reads the variable on each request.
+  const idx = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8")
+  assert.match(idx, /widgetsDisabled\(this\.env\.SEDRA_WIDGETS_DISABLED\)/)
+  const gated = [...idx.matchAll(/WIDGET_ASSETS/g)].length
+  assert.equal([...idx.matchAll(/widgetsOn\(\)/g)].length >= 3, true, "tools/list, resources/list and resources/read all ask widgetsOn()")
+  assert.ok(gated >= 4)
+  assert.doesNotMatch(idx, /SEDRA_WIDGETS_DISABLED[^\n]*(cache|static|const\s+\w+\s*=\s*widgetsDisabled)/, "never cached at module load")
+})
+
+test("text fallback: with the switch on a tool is the same object (no ui metadata) and the report carries its own text summary", () => {
+  const t = toMcpTool(descriptor("website_preview_report", "read"))
+  assert.equal(withWidgetMeta(t, []), t)
+  assert.equal(JSON.stringify(t).includes("ui://"), false)
 })

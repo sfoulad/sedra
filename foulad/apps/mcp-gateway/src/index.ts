@@ -20,7 +20,7 @@ import { validTenantArg } from "./tool-args"
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
 import { WIDGET_ASSETS } from "./widget-assets"
-import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
+import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsDisabled, widgetsEnabled, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -61,6 +61,8 @@ export interface Env {
   REQUEST_CLIENT_IP?: string | null
   /** MCP Apps widgets: "negotiated" (default: only for clients that declare io.modelcontextprotocol/ui), "always" or "off". */
   WIDGETS?: string
+  /** Emergency switch: "true" or "1" stops listing and serving every widget and all tool UI metadata at once (read per request; tools keep working as text). */
+  SEDRA_WIDGETS_DISABLED?: string
   /** Optional widget sandbox origin (_meta.ui.domain), as OpenAI's submission asks for it. Unset: not sent. */
   WIDGET_DOMAIN?: string
   /** Optional token OpenAI issues for domain verification, served at /.well-known/openai-apps-challenge. */
@@ -199,7 +201,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
   /** Whether this session gets widgets: the stored initialize request holds the client's declared capabilities. */
   private async widgetsOn() {
     const init: any = await this.getInitializeRequest().catch(() => undefined)
-    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS)
+    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS, widgetsDisabled(this.env.SEDRA_WIDGETS_DISABLED))
   }
 
   async init() {

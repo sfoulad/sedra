@@ -51,8 +51,15 @@ export function clientSupportsApps(caps: any): boolean {
   return !!ext && Array.isArray(ext.mimeTypes) && ext.mimeTypes.includes(WIDGET_MIME)
 }
 
-export const widgetsEnabled = (mode: WidgetMode, caps: any, assets: WidgetAsset[]) =>
-  assets.length > 0 && mode !== "off" && (mode === "always" || clientSupportsApps(caps))
+/**
+ * Emergency disable switch (SEDRA_WIDGETS_DISABLED). Read from the environment on every request: when it is "true" or
+ * "1" no widget resource is listed or readable and no tool carries UI metadata, for every client and every WIDGETS mode.
+ * Tool results are unchanged (they are complete text and structuredContent). Any other value (or unset) leaves WIDGETS in charge.
+ */
+export const widgetsDisabled = (v: string | undefined) => /^(true|1)$/i.test((v ?? "").trim())
+
+export const widgetsEnabled = (mode: WidgetMode, caps: any, assets: WidgetAsset[], disabled = false) =>
+  !disabled && assets.length > 0 && mode !== "off" && (mode === "always" || clientSupportsApps(caps))
 
 /** Adds the widget metadata to allowlisted tools whose widget is embedded. Every other tool is returned untouched (same object). */
 export function withWidgetMeta<T extends { name: string }>(tool: T, assets: WidgetAsset[]): T {

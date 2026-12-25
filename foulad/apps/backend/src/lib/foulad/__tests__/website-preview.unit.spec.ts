@@ -1,9 +1,10 @@
 jest.mock("../scope", () => ({ TenantScope: {} }))
 
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { getCapability } from "../capabilities"
+import { getCapability, listCapabilities } from "../capabilities"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { TENANT_MODULE } from "../../../modules/tenant"
+import path from "path"
 import { PREVIEW_DEVICES, PREVIEW_ORIGIN, maxUnbrokenRun, previewFindings, previewFrameUrl, previewTargets, viewportOf } from "../website-preview"
 
 const cfg = (over: any = {}) => ({
@@ -111,5 +112,31 @@ describe("website.preview_report capability", () => {
     expect(r.frame_url).toMatch(/^https:\/\/sedra\.one\/qa-shop\/\?preview=[A-Za-z0-9_-]{20,}$/)
     expect(writes).toHaveLength(1)
     expect(Object.keys(writes[0]).sort()).toEqual(["id", "preview_expires_at", "preview_params", "preview_token_hash"])
+  })
+})
+
+describe("widget tool allow-list against the capability registry", () => {
+  // Loaded by path at run time (not an import) so the backend tsc project does not compile the gateway's sources.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { WIDGET_TOOLS, WIDGET_CALLABLE_TOOLS } = require(path.join(__dirname, "../../../../../mcp-gateway/src/widgets.ts")) as any
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { toolName } = require(path.join(__dirname, "../../../../../mcp-gateway/src/tools.ts")) as any
+  const cap = (tool: string) => listCapabilities().find((c) => toolName(c.name) === tool) as any
+  it("every tool the widget itself may call is a read capability: no write, no approval, no money", () => {
+    expect(WIDGET_CALLABLE_TOOLS).toEqual(["website_preview_report"])
+    for (const t of WIDGET_CALLABLE_TOOLS) { const c = cap(t); expect(c).toBeTruthy(); expect(c.action).toBe("read"); expect(c.requiresApproval).toBeFalsy(); expect(c.tenantScoped).toBe(true) }
+  })
+  it("every write-class tool that carries widget metadata is hidden from the widget", () => {
+    for (const [name, w] of Object.entries<any>(WIDGET_TOOLS)) {
+      const c = cap(name)
+      expect(c).toBeTruthy()
+      if (c.action !== "read") expect(w.visibility).toEqual(["model"])
+    }
+  })
+  it("the report resolves its site by the caller's tenant only", async () => {
+    const seen: any[] = []
+    const mod = { listWebsites: async (f: any) => { seen.push(f); return [{ id: "s", tenant_id: f.tenant_id, address: "qa-shop", theme_id: "sedra", theme_version: 1, draft: cfg(), published: null, unpublished_at: null }] } }
+    await getCapability("website.preview_report")!.handler({ container: { resolve: () => mod }, tenantId: "t_mine" } as any, { target: "draft", device: "all", locale: "both" } as any)
+    expect(seen).toEqual([{ tenant_id: "t_mine" }])
   })
 })
