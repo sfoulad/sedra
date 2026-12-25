@@ -125,8 +125,9 @@ critical failure. The report separates clients and provenance.
 
 `ui-checklist.json` has 12 items that apply now (readable text results, structured content, approval message on one
 phone screen, 3-decimal money, RTL and number order in Arabic, OAuth and consent pages at 375 px, preview links, long lists,
-revocation prompt) and 6 widget items for desktop and mobile. As of the gateway audit of 2026-12-25 the gateway serves
-no `ui://` resources and no tool `_meta`, so the widget items are reported as not applicable, never as failures.
+revocation prompt) and 6 widget items for desktop and mobile. As of the gateway audit of 2026-12-25 the gateway served
+no `ui://` resources and no tool `_meta`; since the Website Studio preview widget (docs/mcp-apps-hosting.md) it serves one,
+to clients that declare MCP Apps only. The widget items stay not applicable until a real-client run scores them.
 
 ### Known limits of the scorer
 

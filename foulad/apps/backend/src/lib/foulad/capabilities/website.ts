@@ -9,6 +9,7 @@ import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
+import { PREVIEW_DEVICES, previewCoverage, previewFindings, previewFrameUrl, previewSummaryText, previewTargets, viewportOf, type PreviewDevice } from "../website-preview"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -152,7 +153,36 @@ defineCapability({
   handler: async (ctx, i) => {
     const t = await createPreviewToken(ctx.container, ctx.tenantId!, { theme_id: i.theme_id, theme_version: i.theme_version })
     const base = (await websiteUrl(ctx.container, ctx.tenantId!)) ?? null
-    return { preview_url: base ? `${base.replace(/\/$/, "")}/?preview=${t.preview_token}` : null, expires_at: t.expires_at }
+    const site = await getSite(ctx.container, ctx.tenantId!)
+    // Additive: frame_url is the same preview on the Sedra address (https://sedra.one/<address>), the only origin a preview widget may frame; null when the business has no such address.
+    return { preview_url: base ? `${base.replace(/\/$/, "")}/?preview=${t.preview_token}` : null, frame_url: previewFrameUrl(site.address, { token: t.preview_token }), expires_at: t.expires_at }
+  },
+})
+
+defineCapability({
+  name: "website.preview_report",
+  title: "Website preview report",
+  description: "Read-only report for previewing the website in the Website Studio widget: the pages and sections that can be previewed, device viewports (mobile, tablet, desktop, portrait or landscape), the configured appearance, the Sedra preview address, and automated findings per device and language (horizontal overflow, clipped content, unreadable text, contrast, missing images, inaccessible controls, missing Arabic). Findings come from the configuration, not a browser render: each category says what was and was not measured. target is the draft or the published site. Creates no preview link (website.preview_link does) and changes nothing.",
+  action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ target: z.enum(["draft", "published"]).default("draft"), device: z.enum(["all", "mobile", "tablet", "desktop"]).default("all"), locale: z.enum(["both", "en", "ar"]).default("both") }).strict(),
+  handler: async (ctx, i) => {
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    const cfg: any = i.target === "published" ? s.published : s.draft
+    if (!cfg) return { target: i.target, available: false, reason: "never_published", text: "The website has never been published; use target draft." }
+    const devices = (i.device === "all" ? Object.keys(PREVIEW_DEVICES) : [i.device]) as PreviewDevice[]
+    const locales = i.locale === "both" ? (["en", "ar"] as const) : ([i.locale] as const)
+    const findings = previewFindings(cfg, { devices, locales: [...locales], theme: manifestOf(s.theme_id, s.theme_version ?? null) })
+    const frame_url = i.target === "published" ? (s.published && !s.unpublished_at ? previewFrameUrl(s.address) : null) : null
+    return {
+      target: i.target, available: true, address: s.address ?? null, preview_origin: previewFrameUrl(s.address) ? new URL(previewFrameUrl(s.address)!).origin : null,
+      frame_url, draft_needs_preview_link: i.target === "draft" ? "Call website.preview_link for a short-lived private link (frame_url)" : null,
+      draft_revision: draftRevision(s.draft), published_version: s.published_version ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published),
+      appearance: cfg.branding?.appearance ?? "light", motion: cfg.branding?.motion ?? "subtle", reduced_motion: "Animations are CSS only and never run for visitors who prefer reduced motion",
+      locales: locales.map((l) => ({ locale: l, dir: l === "ar" ? "rtl" : "ltr" })),
+      devices: devices.map((d) => ({ id: d, label: PREVIEW_DEVICES[d].label, portrait: viewportOf(d, "portrait"), landscape: viewportOf(d, "landscape") })),
+      pages: previewTargets(cfg), findings, coverage: previewCoverage(findings),
+      text: previewSummaryText({ target: i.target, findings, frame_url }),
+    }
   },
 })
 

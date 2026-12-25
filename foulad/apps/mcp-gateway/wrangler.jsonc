@@ -40,5 +40,7 @@
     "LOG_SAMPLE_RATE": "0.01",
     "LEGACY_REGISTRY_REBUILD_MINUTES": "15",
     "LEGACY_REGISTRY_REFRESH_MINUTES": "5"
+    // Not set here on purpose: SEDRA_WIDGETS_DISABLED ("true" or "1") is the owner's emergency switch that stops every widget
+    // resource and tool UI metadata at once (docs/mcp-apps-hosting.md). WIDGETS defaults to "negotiated".
   }
 }
