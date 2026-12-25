@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import dns from "dns/promises"
+import https from "https"
 import net from "net"
 import type SharpModule from "sharp"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
@@ -65,12 +66,39 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
+export type SniffedImage = "png" | "jpeg" | "webp" | "avif"
+
+/** The image type by its first bytes. Only these four reach the image decoder; anything else (SVG, HTML, GIF, TIFF) is refused. */
+export function sniffImage(b: Buffer): SniffedImage | null {
+  if (b.length > 12 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(4) === 0x0d0a1a0a) return "png"
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg"
+  if (b.length > 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "webp"
+  if (b.length > 16 && b.toString("ascii", 4, 8) === "ftyp") {
+    const box = Math.min(b.readUInt32BE(0), b.length, 64)
+    for (let i = 8; i + 4 <= box; i += 4) if (i !== 12 && ["avif", "avis"].includes(b.toString("ascii", i, i + 4))) return "avif"
+  }
+  return null
+}
+
+const unsupported = () => new FouladError("invalid_input", "Use a PNG, JPEG, WebP or AVIF image (convert HEIC to JPEG first)", { reason: "unsupported_type" })
+
+/** A declared image type (Content-Type, file metadata) must agree with the content. Generic types are ignored. */
+export function assertDeclaredType(buf: Buffer, declared: string | null | undefined) {
+  const d = String(declared ?? "").split(";")[0].trim().toLowerCase().replace("image/jpg", "image/jpeg")
+  if (!d.startsWith("image/")) return
+  const real = sniffImage(buf)
+  if (!real) throw unsupported()
+  if (d !== `image/${real}`) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+}
+
 export async function optimise(buf: Buffer) {
+  if (!sniffImage(buf)) throw unsupported()
   const sharp = loadSharp()
   let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
   let meta
   try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
-  if (!["png", "jpeg", "webp", "avif", "gif", "tiff"].includes(String(meta.format))) throw new FouladError("invalid_input", "Use a PNG, JPEG, WebP or AVIF image (convert HEIC to JPEG first)", { reason: "unsupported_type" })
+  // libvips reports AVIF as "heif".
+  if (!["png", "jpeg", "webp", "avif", "heif"].includes(String(meta.format))) throw unsupported()
   img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
   const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
   const alpha = !!meta.hasAlpha
@@ -114,31 +142,54 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
 
 /* ---------------------------------------------------------------- import from an https URL (SSRF-safe) */
 
-function privateIp(ip: string) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number)
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224
-  }
-  const x = ip.toLowerCase()
-  return x === "::1" || x === "::" || x.startsWith("fc") || x.startsWith("fd") || x.startsWith("fe80") || x.startsWith("::ffff:") && privateIp(x.slice(7))
+const blocked = new net.BlockList()
+for (const [a, p] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3]] as const) blocked.addSubnet(a, p, "ipv4")
+for (const [a, p] of [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8]] as const) blocked.addSubnet(a, p, "ipv6")
+
+/** True for any address that is not a public one (also IPv4-mapped IPv6, which the IPv4 rules cover). */
+export function privateIp(ip: string) {
+  if (net.isIPv4(ip)) return blocked.check(ip, "ipv4")
+  return !net.isIPv6(ip) || blocked.check(ip, "ipv6")
+}
+
+type Address = { address: string; family: number }
+type Fetched = { status: number; location: string | null; length: number; body: AsyncIterable<Uint8Array>; discard: () => void }
+
+/** Network access of the importer, replaceable in tests. The connection goes only to the address that was checked. */
+export const importNet = {
+  resolve: (host: string): Promise<Address[]> => dns.lookup(host, { all: true }),
+  get: (url: URL, pinned: Address, signal: AbortSignal): Promise<Fetched> =>
+    new Promise((resolve, reject) => {
+      const req = https.request(url, {
+        method: "GET", signal, agent: false, headers: { "user-agent": "SedraMediaImport/1.0", accept: "image/*" },
+        lookup: ((_h: string, o: any, cb: any) => (o?.all ? cb(null, [pinned]) : cb(null, pinned.address, pinned.family))) as any,
+      }, (res) => resolve({ status: res.statusCode ?? 0, location: res.headers.location ?? null, length: Number(res.headers["content-length"] ?? 0), body: res, discard: () => res.destroy() }))
+      req.on("error", reject)
+      req.end()
+    }),
 }
 
 export async function fetchExternalImage(rawUrl: string) {
   let url = new URL(rawUrl)
+  const downloadFailed = (status?: number) => new FouladError("conflict", status ? `The image could not be downloaded (HTTP ${status})` : "The image could not be downloaded", { reason: "download_failed" })
+  const tooLarge = () => new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
   for (let hop = 0; hop < 4; hop++) {
     if (url.protocol !== "https:") throw new FouladError("invalid_input", "Only https links can be imported", { reason: "https_only" })
-    if (url.username || url.password || (url.port && url.port !== "443")) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const addrs: { address: string }[] = await dns.lookup(url.hostname, { all: true }).catch(() => [])
-    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "SedraMediaImport/1.0", accept: "image/*" } })
-    if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { url = new URL(r.headers.get("location")!, url); continue }
-    if (!r.ok || !r.body) throw new FouladError("conflict", `The image could not be downloaded (HTTP ${r.status})`, { reason: "download_failed" })
-    if (Number(r.headers.get("content-length") ?? 0) > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
+    const notAllowed = () => new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
+    if (url.username || url.password || (url.port && url.port !== "443")) throw notAllowed()
+    const host = url.hostname.replace(/^\[|\]$/g, "")
+    const addrs = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await importNet.resolve(host).catch(() => [] as Address[])
+    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw notAllowed()
+    const r = await importNet.get(url, addrs[0], AbortSignal.timeout(15_000)).catch(() => null)
+    if (!r) throw downloadFailed()
+    if (r.status >= 300 && r.status < 400 && r.location) { r.discard(); url = new URL(r.location, url); continue }
+    if (r.status < 200 || r.status >= 300) { r.discard(); throw downloadFailed(r.status) }
+    if (r.length > MAX_INPUT_BYTES) { r.discard(); throw tooLarge() }
     const chunks: Buffer[] = []
     let n = 0
-    for await (const ch of r.body as any) {
+    for await (const ch of r.body) {
       n += ch.length
-      if (n > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
+      if (n > MAX_INPUT_BYTES) { r.discard(); throw tooLarge() }
       chunks.push(Buffer.from(ch))
     }
     return { body: Buffer.concat(chunks), final_url: url.toString() }
@@ -209,13 +260,28 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
   return { removed: a.id, freed_bytes: a.total_bytes }
 }
 
-/** Replaces one image URL by another everywhere in the website DRAFT (published site unchanged until publish). */
+/** Image fields of the website configuration (`url` only inside a gallery's images). */
+export const isImageField = (path: Array<string | number>) => {
+  const key = String(path[path.length - 1])
+  return ["image_url", "image_mobile_url", "logo_url", "logo_dark", "favicon_url"].includes(key) || (key === "url" && path[path.length - 3] === "images")
+}
+
+/**
+ * Replaces one image by another in every image field of the website DRAFT that holds exactly that URL (published site
+ * unchanged until publish). Text and links that merely contain the URL are never rewritten.
+ */
 export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string) {
   const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
   if (!site) throw new FouladError("not_found", "No website yet")
-  const s = JSON.stringify(site.draft)
-  const count = s.split(fromUrl).length - 1
+  let count = 0
+  const go = (v: any, path: Array<string | number>): any => {
+    if (Array.isArray(v)) return v.map((x, i) => go(x, [...path, i]))
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, [...path, k])]))
+    if (v === fromUrl && isImageField(path)) { count++; return toUrl }
+    return v
+  }
+  const draft = go(site.draft, [])
   if (!count) return { replaced: 0 }
-  await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
+  await writeSiteJson(c, site.id, { draft })
   return { replaced: count }
 }

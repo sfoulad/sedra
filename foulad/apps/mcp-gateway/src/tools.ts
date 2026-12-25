@@ -24,7 +24,7 @@ const GATEWAY_FIELDS = {
  * draft edits are not destructive. Enforced by test/tool-annotations.test.mjs for every current and future tool.
  */
 const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
-const OPEN_WORLD = /(^|[._])(import_url|fetch_url|web_)/
+const OPEN_WORLD = /(^|[._])(import_url|import_attachment|fetch_url|web_)/
 // Sensitive and approval-gated capabilities (money, deletion, publication) are always destructive: a proposal is how an
 // assistant asks a person to do something that may be irreversible, and OpenAI/Anthropic review checks the hint against that.
 export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean; requires_approval?: boolean; assistant_approval?: unknown }) =>
@@ -69,7 +69,11 @@ export function toMcpTool(c: CapabilityDescriptor) {
     c.action !== "read" ? (advertisesDryRun(c) ? "Supports dry_run." : "dry_run has no preview here: the call is only validated, never executed.") : null,
     `Scope: ${c.scope}; minimum role: ${c.min_role}.`,
   ].filter(Boolean)
+  // ChatGPT passes a chat file (uploaded or generated there) to a top-level argument named here, as
+  // { download_url, file_id, mime_type?, file_name? }. Other clients ignore the key.
+  const fileParams = Object.entries((base.properties ?? {}) as Record<string, any>).filter(([, p]) => p?.properties?.download_url && p.properties.file_id).map(([k]) => k)
   return {
+    ...(fileParams.length ? { _meta: { "openai/fileParams": fileParams } } : {}),
     name: toolName(c.name),
     title: c.title,
     // Core's own text sometimes claims "Supports dry_run." by hand; the claim is derived from the descriptor instead.

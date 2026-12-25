@@ -73,6 +73,10 @@ export async function imageUrlIssues(c: C, tenantId: string, value: unknown, exi
   const candidates = [...new Set(unknown.flatMap((f) => mediaCandidates(f.url)))]
   const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId, url: candidates }, { take: candidates.length, select: ["url"] })
   const lib = new Set(assets.map((a) => a.url as string))
+  // Images of the platform's licensed library (media.library.search) are offered to every business.
+  const rest = candidates.filter((u) => !lib.has(u))
+  const service = c.resolve(WEBSITE_MODULE)
+  if (rest.length && service.listPlatformMedias) for (const a of await service.listPlatformMedias({ status: "active", url: rest }, { take: rest.length, select: ["url"] })) lib.add(a.url)
   return unknown.filter((f) => !mediaCandidates(f.url).some((u) => lib.has(u))).map((f) => ({ pointer: toPointer([...base, ...f.path]), code: "url_not_in_media_library", message: "Images must come from the business's media library (use a media id)" }))
 }
 
