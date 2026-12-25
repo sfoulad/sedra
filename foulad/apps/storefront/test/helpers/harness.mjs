@@ -120,7 +120,7 @@ function respond(b, method, u, body) {
   if (p === "/sedra/customer/auth/email/verify") return json({ token: "tok_test" })
   if (p === "/sedra/customer/auth/email/start") return b.providers.email ? json({ sent: true }) : json({ error: { message: "Email sign-in is not available yet", user_message: { en: "Email sign-in is not available yet" } } }, 409)
   if (p === "/sedra/customer/account/claim-orders") return json(b.claim)
-  if (p === "/sedra/customer/account/profile") return json({ first_name: "Sara", last_name: "A", email: "sara@example.test" })
+  if (p === "/sedra/customer/account/profile") return json(b.profile ?? { first_name: "Sara", last_name: "A", email: "sara@example.test" })
   if (p === "/sedra/customer/account/orders" || p.startsWith("/sedra/customer/account/orders?")) return json({ orders: [] })
   if (p.startsWith("/sedra/customer/account/orders/") && b.accountOrders[decodeURIComponent(p.split("/")[5] ?? "")]) return json(b.accountOrders[decodeURIComponent(p.split("/")[5])])
   if (p === "/sedra/customer/account/bookings") return json({ bookings: [] })
