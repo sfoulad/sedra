@@ -80,6 +80,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_ERP_RELEASE_HELD_ALLOWLIST` | Accounting (ERP) | activation | off (nothing releasable) | owner (Railway variable, redeploy) | Fail-closed allowlist of accounting.release_held: maps each hold reason to the event types that may be released, as reason:type/type;reason:type. Unset or empty releases nothing and refuses every call, preview included. Entries outside the code catalogue are dropped. Emitter flags (SEDRA_ERP_STANDALONE_REFUND, SEDRA_ERP_INVENTORY_EMITTER, SEDRA_ERP_PROCUREMENT) must also be on for their rows. Leave unset until the owner approves a specific release. |
 | `SEDRA_ERP_STANDALONE_REFUND` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of standalone payment.refunded (invoice_ref + tax_lines without external_refund). Off: such refunds are held (erp_not_deployed), never sent. Turn on only after ERP has merged and deployed the pair-only change. |
 | `SEDRA_ERP_VAT_PAYMENT_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands. |
+| `SEDRA_HELD_REFUND_RECONCILE_ENABLED` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows a person to record a held, never releasable confirmed external refund as reconciled in accounting (accounting.reconcile_held_refund). Fail closed: unset refuses the capability and its preview. Bookkeeping only: nothing is sent, released or posted. Listing and the hold audit are always on. |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |
 | `SEDRA_NATIVE_AI` | Workspace and AI | activation | off | owner (Railway variable, redeploy) | Deploy-level kill switch for native AI; nothing runs unless it is exactly enabled. Also needs the database switch, allow-list, office activation, verified credits and ANTHROPIC_API_KEY. |
 | `SEDRA_PAYOUTS_ENABLED` | Payments | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Vendor payout recording (must be exactly 1). Owner decision 2026-11-29: off. |
@@ -207,11 +208,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-347 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+349 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 253 | 30 | 57 |
+| (no module gate) | 255 | 30 | 58 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
@@ -1201,7 +1202,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-185 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+186 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1340,6 +1341,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_ERP_STARTS_PER_PASS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Provisioning ceiling: starts per job pass. |
 | `SEDRA_ERP_VAT_PAYMENT_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows recording a VAT payment or refund (finance.vat.record_payment, vat.payment_recorded). Fail closed: unset refuses the capability (409 vat_payment_disabled), its preview and the emit. Needs erp_sync on and a ready ledger; held while the VAT compliance hold stands. |
 | `SEDRA_GOOGLE_WEB_CLIENT_ID` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Google web client id accepted for app sign-in. |
+| `SEDRA_HELD_REFUND_RECONCILE_ENABLED` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows a person to record a held, never releasable confirmed external refund as reconciled in accounting (accounting.reconcile_held_refund). Fail closed: unset refuses the capability and its preview. Bookkeeping only: nothing is sent, released or posted. Listing and the hold audit are always on. |
 | `SEDRA_LIVE_PAYMENT_MAX` | Payments | config | unset | owner (Railway variable, redeploy) | Per-charge cap in BHD; unset refuses every live charge. |
 | `SEDRA_LIVE_PAYMENTS_BUSINESSES` | Payments | config | unset | owner (Railway variable, redeploy) | Comma-separated tenant ids allowed live charges (handles never match). |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |

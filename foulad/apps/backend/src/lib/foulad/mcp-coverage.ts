@@ -164,6 +164,7 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
 export const COVERAGE_NOTES: Record<string, string> = {
   "accounting.setup_configure": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
   "accounting.opening_balances.capture": "Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES)",
+  "accounting.reconcile_held_refund": "Release flag erp_sync; refused until SEDRA_HELD_REFUND_RECONCILE_ENABLED is on; bookkeeping only; an AI assistant's call only creates a proposal a person approves",
   "accounting.opening_balances.list": "Release flag erp_sync; opening balances are business data (references are untrusted content)",
   "finance.bank.clear": "Beta; needs an active ERP binding",
   "finance.bank.allocate": "Beta; off until SEDRA_ERP_BANK_ALLOCATION is on; needs an active ERP binding; banking.reconcile (manager); an AI assistant's call only creates a proposal a person approves",

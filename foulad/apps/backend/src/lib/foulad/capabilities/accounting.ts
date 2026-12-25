@@ -7,6 +7,7 @@ import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
+import { HELD_REFUND_LIST_CAPABILITY, HELD_REFUND_RECONCILE_CAPABILITY, listHeldRefunds, reconcileHeldRefund } from "../erp/held-refunds"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
@@ -167,6 +168,44 @@ defineCapability({
   }).strict(),
   preview: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true })),
   handler: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null })),
+})
+
+defineCapability({
+  name: HELD_REFUND_LIST_CAPABILITY,
+  title: "Held refunds awaiting accounting",
+  description: "Lists refunds already given back to customers that Sedra holds and never sends to the accounting ledger (never releasable), oldest first: event_id, order_id, payment_record_id, refund_id, amount (exact decimal string), currency, provider, hold reason, age_days and the reconciliation a person recorded, if any. reconcilable is true where accounting.reconcile_held_refund applies. state: outstanding (default), reconciled or all; page with limit (at most 100) and offset. Also returns the outstanding and reconciled counts. Core's own records: no ledger is contacted and nothing is written. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  feature: "erp_sync",
+  input: z.object({ state: z.enum(["outstanding", "reconciled", "all"]).optional(), limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().min(0).max(100000).optional() }).strict(),
+  handler: async (ctx, i) => listHeldRefunds(ctx.container, ctx.tenantId!, i),
+})
+
+const heldRefundArgs = (ctx: any, i: { event_id: string; accounting_document_reference: string; reason: string }, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, eventId: i.event_id, accountingDocumentReference: i.accounting_document_reference, reason: i.reason,
+  actor: ctx.actor, approvalId: ctx.approvedExecution?.approvalId ?? null, dryRun,
+})
+defineCapability({
+  name: HELD_REFUND_RECONCILE_CAPABILITY,
+  title: "Record a held refund as reconciled in accounting",
+  description: "Records that a person has already booked a held confirmed external refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "invoices.issue",
+  tenantScoped: true,
+  humanApproval: true,
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    accounting_document_reference: z.string().trim().min(3).max(100),
+    reason: z.string().trim().min(3).max(300),
+    dry_run: z.boolean().optional(),
+  }).strict(),
+  preview: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, true)),
+  handler: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, !!i.dry_run)),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

@@ -8,13 +8,15 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 344 merchant capabilities; 299 available to AI (69 only as approvals or proposals); 45 people only.
+Totals: 346 merchant capabilities; 301 available to AI (70 only as approvals or proposals); 45 people only.
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | accounting | `accounting.acknowledge_unrecoverable` | yes (invoke) | yes | no (exempt) | manager + invoices.issue (default manager) | dry_run + idempotency | Giving up on a financial event is a person's decision; it is never offered to AI assistants or integrations. | http:accounting-event-recovery |
+| accounting | `accounting.held_refunds` | yes (invoke) | yes | yes | manager | - | - | http:held-refund-reconciliation |
 | accounting | `accounting.opening_balances.capture` | yes (`POST accounting/setup/opening-balances`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES) | http:accounting-setup |
 | accounting | `accounting.opening_balances.list` | yes (`GET accounting/setup/opening-balances`) | yes | yes | manager | - | Release flag erp_sync; opening balances are business data (references are untrusted content) | http:accounting-setup |
+| accounting | `accounting.reconcile_held_refund` | yes (invoke) | yes | proposal | manager + invoices.issue (default manager) | AI: approval, runs as the approving person | Release flag erp_sync; refused until SEDRA_HELD_REFUND_RECONCILE_ENABLED is on; bookkeeping only; an AI assistant's call only creates a proposal a person approves | http:held-refund-reconciliation |
 | accounting | `accounting.recovery_report` | yes (invoke) | yes | yes | manager | - | - | http:accounting-event-recovery |
 | accounting | `accounting.requeue_event` | yes (invoke) | yes | no (exempt) | manager + invoices.issue (default manager) | dry_run + idempotency | Recovery of a financial event is a person's decision after reading the dry run; it is never offered to AI assistants or integrations. | http:accounting-event-recovery |
 | accounting | `accounting.resolve_rounding` | yes (invoke) | yes | no (exempt) | manager + vat.manage (default manager) | dry_run + idempotency | Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them. | http:accounting-rounding-resolution |

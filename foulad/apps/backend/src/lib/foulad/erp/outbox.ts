@@ -12,6 +12,7 @@ import { ensureErpBusiness, erpBusinessOf, isBahrainBhdBusiness, isLiveMerchant,
 import { erpContractViolation, type ErpEventType } from "./events"
 import { HELD_CANCEL_AMOUNT, cancelAmountViolation } from "./cancel-correction"
 import { HELD_REFUND_CREDIT_FAULT } from "./external-refund-event"
+import { auditRefundHold } from "./held-refunds"
 import type { QuotationEventType } from "./quotation-contract"
 import { erpFeedStatus } from "./feed"
 
@@ -233,6 +234,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
     throw e
   }
   if (failed) await auditDeadLetter(c, row)
+  if (held) await auditRefundHold(c, row)
   return { status: "created", row }
 }
 
@@ -533,6 +535,7 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   // (queued before the hold, retried, requeued by the reconcile sweep or a correction).
   if (ev.type === "payment.refunded" && ev.external_refund !== undefined) {
     await svc(c).updateErpOutboxEvents({ id: row.id, status: "held", last_error_reason: HELD_REFUND_CREDIT_FAULT, meta: { ...(row.meta ?? {}), held_reason: HELD_REFUND_CREDIT_FAULT } })
+    await auditRefundHold(c, { ...row, last_error_reason: HELD_REFUND_CREDIT_FAULT })
     return "held"
   }
   let outcome: ErpOutcome
