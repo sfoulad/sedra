@@ -286,6 +286,15 @@ describe("richer prepared actions (financial intelligence)", () => {
     const ev = await skill.evaluate!(ctx)
     expect(adviceOf(ev.breaches[0]).prepared.map((p: any) => p.capability)).toEqual(["memory.assignments.save"])
   })
+  it("discounts in several currencies are never added: no judgement", async () => {
+    const { ctx, skill } = fake("sales.discount_impact", {
+      "promotions.performance": { promotions: [{ code: "A", currency_code: "bhd", discount_total: "1.000" }, { code: "A", currency_code: "usd", discount_total: "2.00" }] },
+      "reports.sales_summary": { revenue: 1000, currency_code: "bhd" },
+    })
+    const ev = await skill.evaluate!(ctx)
+    expect(ev.breaches).toEqual([])
+    expect(ev.decision).toMatchObject({ judged: false, reason: "mixed_currency" })
+  })
   it("budget nearly used: the variance, the pace and a higher budget for approval", async () => {
     const { ctx, skill } = fake("manager.ledger_financial_insights", {
       "finance.erp_report": erp({ budget_vs_actual: { rows: [{ budget: "Marketing", budget_annual: "2000.000", actual: "1900.000", remaining: "100.000", used_percent: 95 }] } }),

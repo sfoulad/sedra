@@ -1,5 +1,6 @@
 import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
 import { installPaymentCaptureGuard, withCaptureContext } from "../lib/foulad/payment-capture-guard"
+import { SYSTEM_PAYMENT_PROVIDER_ID, shopperPaymentData } from "../lib/foulad/shopper-payment-data"
 import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -107,6 +108,16 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
   } catch (e) {
     next(e)
   }
+}
+
+/** Shopper payment sessions: only the shopper inputs are kept, and the manual system provider is not offered. */
+function shopperPaymentSessionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  const body: any = req.body ?? {}
+  if (body.provider_id === SYSTEM_PAYMENT_PROVIDER_ID) return res.status(400).json({ type: "invalid_data", message: "This payment method is not available" })
+  if (body.data !== undefined) body.data = shopperPaymentData(body.data)
+  const validated: any = (req as any).validatedBody
+  if (validated?.data !== undefined) validated.data = body.data
+  next()
 }
 
 /** Commercial lock: unverified or expired businesses cannot complete checkout or start payments (every channel). */
@@ -394,7 +405,7 @@ export default defineMiddlewares({
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
     { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), shopperPaymentSessionGuard, qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
     // A phone session's own email for a cart (the account's older email never reaches orders or payments).
     { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
     { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },

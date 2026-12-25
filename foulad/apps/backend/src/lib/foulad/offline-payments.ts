@@ -322,7 +322,7 @@ async function offlinePaymentFor(ctx: any, b: any, amount: number, method: strin
   const { result } = await createOrderPaymentCollectionWorkflow(c).run({ input: { order_id: b.target.id, amount: b.outstanding } })
   const pc = Array.isArray(result) ? result[0] : result
   const pay = c.resolve(Modules.PAYMENT)
-  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method, recorded: true }, context: {} })
+  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method }, context: { sedra_recorded: true } as any })
   const p = await pay.authorizePaymentSession(session.id, {})
   return p.id
 }
