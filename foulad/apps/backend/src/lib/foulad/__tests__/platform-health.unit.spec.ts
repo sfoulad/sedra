@@ -1,7 +1,7 @@
 import { createServer, Server } from "node:http"
 import { AddressInfo } from "node:net"
 import { EVENT_LOOP_BUSY_MS, EVENT_LOOP_DEGRADED_P99_MS, eventLoopStats, eventLoopStatus, measureEventLoop } from "../event-loop"
-import { attributed, eventLoopProbe, http, PROBE_DEGRADED_MS, platformHealth } from "../platform-health"
+import { attributed, BACKUP_STALE_MS, backupStatus, eventLoopProbe, http, PROBE_DEGRADED_MS, platformHealth } from "../platform-health"
 
 const block = (ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { /* busy */ } }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -98,7 +98,7 @@ describe("platformHealth", () => {
     delete process.env.REDIS_URL
     const h = await platformHealth(container)
     const names = h.services.map((s: any) => s.name)
-    expect(names).toEqual(["postgres", "redis", "background_jobs", "storefront_midad", "backend_event_loop"])
+    expect(names).toEqual(["postgres", "redis", "background_jobs", "database_backup", "storefront_midad", "backend_event_loop"])
     const loop = h.services.find((s: any) => s.name === "backend_event_loop")
     expect(["ok", "degraded"]).toContain(loop.status)
     expect(typeof loop.p99_ms).toBe("number")
@@ -106,5 +106,28 @@ describe("platformHealth", () => {
     expect(h.overall).toBe("down") // the unreachable storefront is down; nothing is hidden
     expect(h.cached).toBe(false)
     delete process.env.SEDRA_PROBE_URLS
+  })
+})
+
+describe("database backup check", () => {
+  const now = Date.UTC(2026, 11, 25, 12)
+  const at = (msAgo: number) => new Date(now - msAgo).toISOString()
+  const status = (row: any, configured = true, production = true) => backupStatus(row, configured, production, now).status
+
+  it("is not ok when production has no backup configured, even with no run recorded", () => {
+    expect(status(undefined, false, true)).toBe("degraded")
+    expect(status(undefined, false, false)).toBe("not_configured")
+  })
+
+  it("is degraded when no run is recorded, the last one failed, or it is stale", () => {
+    expect(status(undefined)).toBe("degraded")
+    expect(status({ status: "failed", last_finished_at: at(1000) })).toBe("degraded")
+    expect(status({ status: "succeeded", last_finished_at: at(BACKUP_STALE_MS + 1) })).toBe("degraded")
+    expect(status({ status: "succeeded", last_finished_at: at(BACKUP_STALE_MS) })).toBe("ok")
+  })
+
+  it("is degraded when a run hangs", () => {
+    expect(status({ status: "running", last_started_at: at(60_000) })).toBe("ok")
+    expect(status({ status: "running", last_started_at: at(2 * 3_600_000) })).toBe("degraded")
   })
 })
