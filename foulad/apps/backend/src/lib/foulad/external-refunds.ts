@@ -180,6 +180,9 @@ export async function confirmExternalRefund(ctx: any, recordId: string, note: st
 
 async function apply(ctx: any, row: any, source: "external_verified" | "external_confirmed") {
   const c = ctx.container
+  // Medusa refunds nothing on a canceled order (it can be cancelled while this waits for the order lock): refuse with a stable reason.
+  const { rows: [order] } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(`select canceled_at from "order" where id = ? and deleted_at is null`, [row.target_id])
+  if (order?.canceled_at) throw new FouladError("conflict", "This order was canceled", { reason: "order_canceled", record_id: row.id })
   const b = await balanceOf(ctx, { type: "order", id: row.target_id })
   const pay = b.payments.find((p: OrderPayment) => p.id === row.medusa_payment_id && !p.canceled)
   const others = (await pendingRows(c, ctx.tenantId, row.target_id)).filter((x: any) => x.id !== row.id)
