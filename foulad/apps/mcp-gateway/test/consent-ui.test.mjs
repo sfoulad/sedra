@@ -70,7 +70,7 @@ function kv() {
 const claims = []
 const claim = { idFromName: (n) => n, get: (id) => ({ fetch: async (_u, init) => { claims.push({ id, method: init?.method ?? "GET" }); return new Response("claimed") } }) }
 async function env(extra = {}) {
-  const e = { OAUTH_KV: kv(), AUTHZ_CLAIM: claim, PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: KEY,
+  const e = { OAUTH_KV: kv(), AUTHZ_CLAIM: claim, PUBLIC_URL: PROD, ANON_DAILY_PER_IP: "100000", ANON_DAILY_BUDGET: "100000", FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: KEY,
     GOOGLE_WEB_CLIENT_ID: "123456789012-dummywebclientid000000000000000.apps.googleusercontent.com", APPLE_SERVICES_ID: "com.example.dummy.web", ...extra }
   await e.OAUTH_KV.put(`authz:${S}`, JSON.stringify({ oauthReq: { clientId: "c", redirectUri: "https://claude.ai/api/mcp/auth_callback", scope: [] }, client: { name: "Claude", client_id: "c", metadata_host: null, verified_domain: null, verified_platform: null, redirect_loopback: false }, csrf: CSRF, sid: SID, user_id: "usr_1" }))
   const now = Date.now()

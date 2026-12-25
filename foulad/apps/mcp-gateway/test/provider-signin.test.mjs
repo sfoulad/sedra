@@ -45,7 +45,7 @@ globalThis.fetch = async (url, init) => {
   return Response.json({})
 }
 async function env(extra = {}) {
-  const e = { OAUTH_KV: kv(), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", GOOGLE_WEB_CLIENT_ID: GOOGLE, APPLE_SERVICES_ID: APPLE, SESSION_ENCRYPTION_KEY: "k".repeat(40), ...extra }
+  const e = { OAUTH_KV: kv(), PUBLIC_URL: PROD, ANON_DAILY_PER_IP: "100000", ANON_DAILY_BUDGET: "100000", FOULAD_API_URL: "https://api.sedra.test", GOOGLE_WEB_CLIENT_ID: GOOGLE, APPLE_SERVICES_ID: APPLE, SESSION_ENCRYPTION_KEY: "k".repeat(40), ...extra }
   await e.OAUTH_KV.put(`authz:${S}`, authz({ apple_nonce: "apple-raw-nonce-A0123456", google_nonce: GNONCE }))
   await e.OAUTH_KV.put(`gnonce:${GHASH}`, S)
   return e

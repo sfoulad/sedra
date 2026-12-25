@@ -19,7 +19,7 @@ import { validTenantArg } from "./tool-args"
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
-import { anonBudgetRefusal, authorizeGuard, registerGuard } from "./oauth-guards"
+import { authorizeGuard, registerGuard } from "./oauth-guards"
 import { WIDGET_ASSETS } from "./widget-assets"
 import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
@@ -38,9 +38,11 @@ export interface Env {
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: any
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
-  /** Per-IP limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
-  /** Optional override of the per-isolate daily budget for POST /register and GET /authorize (default 150). */
+  /** Optional override of the per-isolate daily budget for validated POST /register and GET /authorize starts (default 150). */
   ANON_DAILY_BUDGET?: string
+  /** Optional override of the daily share of one client (IPv4 or IPv6 /64) in that budget (default 10). */
+  ANON_DAILY_PER_IP?: string
+  /** Per-client limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
   ANON_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
@@ -430,9 +432,6 @@ export default {
     // authorization claims; open sessions, token refreshes and every other request are never touched.
     const full = capacityGate(request, rawEnv)
     if (full) return full
-    // Anonymous KV-writing starts have their own daily budget (oauth-guards.ts): they can never exhaust the allowance.
-    const anonFull = anonBudgetRefusal(request, rawEnv)
-    if (anonFull) return anonFull
     const challenge = challengeResponse(request, rawEnv.OPENAI_APPS_CHALLENGE)
     if (challenge) return challenge
     switch (route(request)) {
@@ -443,8 +442,11 @@ export default {
       case "root":
         return g.root.fetch(request, env, ctx)
       case "as": {
-        const refused = await registerGuard(request, env.ANON_RATE_LIMITER)
-        if (refused) return refused
+        // Rate limit, bounded body read, validation, then the anonymous budget (oauth-guards.ts). The guard consumes a
+        // /register body, so the library gets the rebuilt request.
+        const guarded = await registerGuard(request, env.ANON_RATE_LIMITER, env)
+        if ("refusal" in guarded) return guarded.refusal
+        request = guarded.request
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
         return tokenEndpointGate(env, request).then((refused) => {
           if (refused) return refused

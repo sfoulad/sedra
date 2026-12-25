@@ -1,4 +1,4 @@
-import { grantableScopes } from "./oauth-guards"
+import { authorizeBudget, grantableScopes } from "./oauth-guards"
 import { FouladApi, isFouladToken } from "./foulad-api"
 import { signedUserId } from "./grant-id"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
@@ -491,6 +491,9 @@ export const authorizeHandler = {
       // loopback for native apps (RFC 8252), or a private-use app scheme. Anything else is refused without redirecting.
       const bad = redirectProblem(oauthReq.redirectUri)
       if (bad) return fail(V(), "unsupported_redirect", "redirect_policy", 400, bad)
+      // The request is valid: only now does it spend the anonymous daily budget (oauth-guards.ts), before anything is stored.
+      const overBudget = authorizeBudget(request, env)
+      if (overBudget) return overBudget
       // The library says whether this is a CIMD client (it fetched the client's metadata document); a registered
       // client's name is self-declared.
       const d = await env.OAUTH_PROVIDER.describeConsent(oauthReq).catch(() => null)
