@@ -14,6 +14,8 @@ import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@clou
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
 import { isGenericKnowledgeName, knowledgeBody, knowledgeCapabilityOf, knowledgeError, knowledgeTools, pickTenant, toKnowledgeResult, withoutGenericKnowledgeTools } from "./knowledge-tools"
+import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
+import { validTenantArg } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
@@ -79,6 +81,7 @@ const GATEWAY_TOOLS = [
     title: "Select business context",
     description: "Sets the default business (tenant) for this session so later tools can omit the `tenant` argument. Use tenants_list to see which businesses you may operate.",
     inputSchema: { type: "object", properties: { tenant: { type: "string", description: "Business handle or id" } }, required: ["tenant"], additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Select business context", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -86,6 +89,7 @@ const GATEWAY_TOOLS = [
     title: "Show selected business",
     description: "Returns the business currently selected for this session, if any.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Show selected business", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ]
@@ -168,9 +172,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
   }
 
   /** The catalogue of the given credential (cached 60 s per credential). Callers always name the credential. */
-  private async catalog(a: { hash: string; api: FouladApi } | undefined): Promise<Catalog> {
+  private async catalog(a: { hash: string; api: FouladApi } | undefined, fresh = false): Promise<Catalog> {
     if (!a) throw new Error("Not authenticated")
-    if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
+    if (!fresh && this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
     this.catalog_ = { at: Date.now(), hash: a.hash, value }
     await this.noticeToolSetChange(value)
@@ -211,7 +215,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
-      const cat = await this.catalog(await this.auth(extra))
+      // Fresh, not the 60 s cache: a permission narrowed in the app shows up on the very next tools/list.
+      const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
       const tools = [...GATEWAY_TOOLS, ...withoutGenericKnowledgeTools(mcpCapabilities(cat.capabilities).map(toMcpTool)), ...knowledgeTools(cat.capabilities)] as any[]
@@ -224,7 +229,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult({ ok: false, status: "error", error: { code: "rate_limited", message: "Too many tool calls; slow down." } }, false)
+      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
+      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
+      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -232,24 +239,29 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         const r = await a.api.invoke("tenant.config.get", { tenant: args.tenant, input: {} })
         if (!r.json.ok) return toToolResult(r.json, false)
         this.setState({ tenant: r.json.data.handle })
-        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, false)
+        // The business name is business-authored text: flagged like any other untrusted content.
+        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, true)
       }
 
       const cat = await this.catalog(a)
       // Deep-research tools `search` and `fetch` (knowledge-tools.ts): bare JSON result, business chosen like select_business does.
       const knowledgeCap = knowledgeCapabilityOf(name)
       if (knowledgeCap) {
-        if (!mcpCapabilities(cat.capabilities).some((c) => c.name === knowledgeCap)) return toKnowledgeResult({ ok: false, error: { code: "not_found", message: `Unknown tool ${name}` } })
+        if (!mcpCapabilities(cat.capabilities).some((c) => c.name === knowledgeCap)) return toKnowledgeResult(GATEWAY_ERRORS.not_found(name))
         const t = pickTenant(args.tenant, this.state.tenant, cat.actor.memberships)
         if ("error" in t) return knowledgeError(t.error, "tenant_required")
         return toKnowledgeResult((await a.api.invoke(knowledgeCap, knowledgeBody(name, args, t.tenant))).json)
       }
-      if (isGenericKnowledgeName(name)) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
+      if (isGenericKnowledgeName(name)) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
+      // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
+      // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
       const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
-      if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
+      if (!cap) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
+      // Never listed, and never forwarded: refused here with the same code and message Core gives (compat: not "unknown tool").
+      if (cap.human_only) return toToolResult(GATEWAY_ERRORS.human_only(), false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
-      return toToolResult(r.json, cap.returns_untrusted_content)
+      return toToolResult(r.json, cap.returns_untrusted_content, { enforceLimit: cap.action === "read" })
     })
 
     // Workspace text (resource, prompts) per request, from this caller's own catalogue.
@@ -306,7 +318,7 @@ const GUIDE = `# Working with Sedra
 - You act for an authorized person in ONE business. Sedra checks every call against their access.
 - Read first: reports_business_overview, catalog_products_search, orders_list, website_get.
 - Use only figures Sedra returns. Say "not available" rather than estimating. Keep currencies separate.
-- Writes need an idempotency_key. Use dry_run to preview. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
+- Writes need an idempotency_key. dry_run is accepted everywhere and never executes; previews are available on tools that say so. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
 - Money is recorded only by people: payments_record, payments_confirm, payments_refund_record and payments_reverse called by you are PROPOSALS that a person approves in the Sedra app.
 - Website: website_schema then website_get (note draft_revision), website_update_draft with if_revision, website_preview_link, then ask the owner to publish (website_publish creates an approval).
 - Images: media_import_url (https link) or media_upload_url_create (PUT the file). Reuse library images (media_search). Write alt text in English and Arabic.
