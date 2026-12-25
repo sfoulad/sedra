@@ -322,6 +322,39 @@ them. Customer names are cut to 140 characters. `SEDRA_ERP_GATEWAY_URL` must be 
 http only for loopback, private-network IPs or a Railway private host `*.railway.internal`, which is how the
 production gateway is reached, e.g. `http://sedra-erp-gateway.railway.internal:8080`); otherwise the gateway counts as not configured.
 
+### One-fil discrepancies and `accounting.resolve_rounding` (additive, Core only, nothing sent)
+
+Where a difference of 0.001 (one fil, BHD has 3 decimals) between Core's figure and the ledger's can show up today: `reconcileBusiness`
+(`erp/sweep.ts`) asks ERP for the amount of every applied document and stores `erp_amount`, `core_amount` and `status` in the row's
+`meta.reconcile`. Core's basis is `meta.core.expected_invoice_total` for `order.invoiced`, amount less `psp_fee` for `payment.captured`, and
+`amount` for refunds and deposits. The tolerance is 0.002 for an invoice (so one or two fils read `matched`: ERP posts Core's figure with
+`disable_rounded_total` and the whole-document rounding can differ) and 0.0005 for the other types (one fil reads `mismatch`, is audited once as
+`reconcile_mismatch` and counted in `accounting.sync_status.reconcile.mismatch`). The other places a fil can arise (per-line tax rounding, the
+refund largest-remainder split, Core's refund basis against the invoice total, `held_total_drift`) end in the same comparison or in a hold, and are
+not changed here.
+
+`accounting.resolve_rounding` (people only, MCP-exempt like `accounting.supersede_blocked`; manager role plus `vat.manage`; refused while an
+administrator acts as the business; tenant-scoped) lets an authorised person acknowledge and close such a difference.
+
+- Input: `event_id` (an applied `order.invoiced`, `payment.captured` or `payment.refunded`), `reason` (3 to 300 characters), optional `dry_run`.
+  The pipeline's `dry_run` and an idempotency key apply. Amounts are never input: both figures come from stored data and are compared in integer
+  fils (BigInt, strict 3-decimal parse, never floats).
+- Caps: the difference (ledger minus Core) must be exactly 0.001 or -0.001. Zero is `nothing_to_resolve`; 0.002 or more is
+  `discrepancy_exceeds_one_fil`; a figure that is not an exact 3-decimal amount is `discrepancy_figures_unreadable`; no recorded ledger figure is
+  `no_ledger_figure`. One resolution per document: the same reason returns the same result (`already: true`), another reason is `already_resolved`.
+  A dead-lettered document is `document_dead_lettered`, one not applied is `document_not_applied`, another type is `rounding_type_not_supported`, an
+  unknown or other business's document is 404 `rounding_document_not_found`. A document dated inside a VAT period Core filed or a period ERP reports
+  closed is `rounding_period_closed` (never re-dated); if ERP's `closed_periods` cannot be read the call fails closed with
+  `rounding_period_check_unavailable`. All checks run inside the per-order credit lock (`withOrderCreditLock`) at dry run and at execute.
+- What is stored: one guarded update adds `meta.rounding_resolution` to the original outbox row (id, actor, role, reason, `before` and `after`
+  figures as decimal strings, time, request id, `state: "resolved_rounding"`) plus one audit entry. The payload, event id, status, `meta.reconcile` and
+  every amount are not modified. No outbox event is created and nothing is sent to ERP; no entry is posted by Core.
+- Where it shows: `accounting.sync_status` `reconcile.resolved_rounding` (a resolved row no longer counts in `reconcile.mismatch`) and the additive
+  `reconcile_discrepancies` list (`state`: `open_discrepancy`, `within_tolerance` for an invoice one fil off, or `resolved_rounding`; figures; `resolvable`).
+  The sweep no longer re-compares a resolved row, and its writes touch only `meta.reconcile`, so a resolution made while ERP is being asked is never lost.
+- ERP today: the ledger posts Core's figure; the owner's brief says ERP closes the fil with `result.adjustment`. That field is not in this repository
+  or in sedra-erp at c7cfad1, so it is treated as unconfirmed and Core does not rely on it. Questions for ERP are in the PR.
+
 ## Feed: ERP to Core
 
 `POST /api/method/sedra_erp.api.feed_events` `{after?, limit: 100}` -> `{ok, events, next, has_more}`, signed like every

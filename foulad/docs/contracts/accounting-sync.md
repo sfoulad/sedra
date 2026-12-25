@@ -46,12 +46,14 @@ What the merchant does in Sedra; what reaches the ledger. The app never sends th
 | --- | --- | --- |
 | Order invoiced | Sales Invoice | `ord_<order>:invoiced` |
 | Payment captured (cash, bank transfer, other: bank; Tap, CrediMax, BENEFIT: PSP clearing) | Payment Entry | `pay_<id>:captured` |
-| Order cancelled / returned | Credit note against the invoice | `ord_<order>:cancelled`, `ret_<return>:returned` |
+| Order cancelled / returned | Credit note against the invoice | `ord_<order>:cancelled`, `ret_<return>:returned` (a later partial receipt: `:returned:2`, ...; each carries only the newly received units) |
 | Refund | Refund against the credit note | `ref_<id>:refunded` |
 | Booking deposit captured (no order yet) | Customer advance | `pay_<payment>:deposit` |
 | Provider payout settled | PSP clearing to bank | `psp_<provider>_<reference>:settled` |
 | Chargeback opened | Journal against clearing | `cb_<dispute>:opened` |
 | Business profile, customer, product changed | Master data | `prof_<erp business>:v<n>`, `cus_<customer>:v<n>`, `prd_<variant>:v<n>` |
+
+A return credit note that would take the invoice over its posted total, by rounding or after another credit, is stored as a `held` row (reason `credit_exceeds_invoice`) with its units and is never sent on its own (when refunds or a cancellation already fill the invoice, the receipt is recorded as a `skipped` row with its units, no money, and is credited only if that earlier credit fails while the sweep still looks at the return). `accounting.release_held` (allowlist `credit_exceeds_invoice:order.returned`, default off) re-checks the total and refuses while it is still over; a rounding excess therefore stays held until a person reconciles it in the ledger.
 
 From the ledger to Sedra (`inbound`): invoices and credit notes issued directly in the ledger, and scheduled
 depreciation, plus their cancellations (`*.cancelled`) and amendments (a new `*.issued` that names the document it

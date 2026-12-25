@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { withOrderCreditLock } from "../order-credit-lock"
+import { restockedReturnItems } from "./return-receipt"
 import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -274,13 +276,15 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
   const { data: [order] } = await query(c).graph({ entity: "order", fields: ["id", "sales_channel_id", "items.id", "items.variant_id", "items.variant_sku", "items.variant.inventory_items.inventory_item_id", "items.variant.inventory_items.required_quantity"], filters: { id: orderId } })
   const tenantId = order?.sales_channel_id ? await tenantOfChannel(c, order.sales_channel_id) : null
   if (!tenantId) return { created: 0, skipped: "no_tenant" }
-  const { data: [ret] } = await query(c).graph({ entity: "return", fields: ["id", "order_id", "location_id", "received_at", "items.item_id", "items.received_quantity"], filters: { id: returnId } })
+  const { data: [ret] } = await query(c).graph({ entity: "return", fields: ["id", "order_id", "location_id", "received_at", "items.item_id", "items.received_quantity", "items.damaged_quantity"], filters: { id: returnId } })
   if (!ret || ret.order_id !== orderId || !ret.location_id) return { created: 0, skipped: "return_not_found" }
   const lines = new Map<string, any>((order.items ?? []).map((i: any) => [i.id, i]))
+  // Read, compare and record under the order's lock: two steps handled at once must not both claim the same receipt number.
+  return withOrderCreditLock(c, tenantId, orderId, async () => {
   const wanted = new Map<string, { qty: number; variantId: string | null; sku: string | null }>()
-  for (const ri of ret.items ?? []) {
+  for (const ri of await restockedReturnItems(c, returnId, ret.items ?? [])) {
     const line = lines.get(ri.item_id)
-    const received = Math.round(Number(ri.received_quantity ?? 0))
+    const received = Math.round(ri.quantity)
     if (!line || !(received > 0)) continue
     for (const ii of line.variant?.inventory_items ?? []) {
       const prev = wanted.get(ii.inventory_item_id)
@@ -305,6 +309,7 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
   }
   } catch (e) { return holdConflict(c, tenantId, "return", returnId, e, { created }) }
   return { created }
+  })
 }
 
 /* ------------------------------------------------------------------ reconciliation (script only, never scheduled) */

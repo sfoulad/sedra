@@ -1,3 +1,4 @@
+import { beginReceiveReturnWorkflow, beginReturnOrderWorkflow, confirmReturnReceiveWorkflow, confirmReturnRequestWorkflow, dismissItemReturnRequestWorkflow, receiveItemReturnRequestWorkflow, requestItemReturnWorkflow } from "@medusajs/medusa/core-flows"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { cancelOrderFulfillmentWorkflow, createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
@@ -8,7 +9,7 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ensureErpBusiness } from "../../src/lib/foulad/erp/business"
 import {
-  INVENTORY_EMITTER_ENV, MISORDER_TOLERANCE_MS, MovementConflict, movementId, recordFulfilment, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement,
+  INVENTORY_EMITTER_ENV, MISORDER_TOLERANCE_MS, MovementConflict, movementId, recordFulfilment, recordReturnReceived, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement,
 } from "../../src/lib/foulad/erp/inventory-movement"
 import * as movementModule from "../../src/lib/foulad/erp/inventory-movement"
 
@@ -353,7 +354,35 @@ medusaIntegrationTestRunner({
 
       it.todo("ERP legs, pending ERP confirmation of the wire names (Q1, Q2): delivered Delivery Note, inventory 12.000 and COGS 8.000 from ERP, compared with the constants above")
       it.todo("partial delivery invoice legs (days 2 and 4: revenue 15.000, VAT 1.500, receivable 16.500; cumulative 20.000, 2.000, 22.000), pending partial invoices (Q3)")
-      it.todo("received return recording (recordReturnReceived) end to end: needs a Medusa return received at a location; unit of work not yet covered by an integration fixture")
+      it("a return received in steps records one movement per restocked step, equal to what Medusa put back; damaged units none", async () => {
+        await ledger()
+        const o = await order(4)
+        await fulfil(o)
+        const before = await level(ctx.coffee.item)
+        const { result: change }: any = await beginReturnOrderWorkflow(c()).run({ input: { order_id: o.id, location_id: ctx.loc } })
+        const returnId = change.return_id as string
+        await requestItemReturnWorkflow(c()).run({ input: { return_id: returnId, items: [{ id: o.line, quantity: 4 }] } })
+        await confirmReturnRequestWorkflow(c()).run({ input: { return_id: returnId } })
+        const step = async (quantity: number, damaged = false) => {
+          await beginReceiveReturnWorkflow(c()).run({ input: { return_id: returnId } })
+          await (damaged ? dismissItemReturnRequestWorkflow : receiveItemReturnRequestWorkflow)(c()).run({ input: { return_id: returnId, items: [{ id: o.line, quantity }] } })
+          await confirmReturnReceiveWorkflow(c()).run({ input: { return_id: returnId } })
+        }
+        const returned = async () => (await moves()).filter((m: any) => m.type === "return").map((m: any) => Number(m.quantity))
+        const record = () => recordReturnReceived(c(), o.id, returnId, ON)
+        await step(1)
+        expect(await record()).toEqual({ created: 1 })
+        await step(1) // the same quantity again: received_quantity holds only this step
+        await Promise.all([record(), record()])
+        expect(await returned()).toEqual([1, 1])
+        await step(1, true) // damaged: Medusa does not restock it
+        expect(await record()).toEqual({ created: 0 })
+        await step(1)
+        expect(await record()).toEqual({ created: 1 })
+        expect(await record()).toEqual({ created: 0 })
+        expect(await returned()).toEqual([1, 1, 1])
+        expect((await level(ctx.coffee.item)) - before).toBe(3)
+      })
     })
   },
 })

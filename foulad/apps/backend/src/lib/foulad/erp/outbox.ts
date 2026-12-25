@@ -151,6 +151,8 @@ export type EnqueueInput = {
   meta?: Record<string, unknown> | null
   /** Record the fact as a `held` row (never delivered) with this reason instead of `pending`. The row stays inspectable; the event (when given) is kept as built. */
   heldRow?: string
+  /** A return credit that refunds or a cancellation already put on the invoice: recorded as `skipped` with this reason and its units, so the receipt stays on record. */
+  capped?: string
   /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
   notBefore?: Date
   /** When the ledger has to be created by this fact: the fact's own time (an invoice), so the fact itself is inside the books. */
@@ -202,6 +204,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   const biz = await ensureErpBusiness(c, input.tenantId, { booksStartAt: input.booksStartAt })
   if (input.preLedger) return skipPreLedger(c, input, biz)
+  if (input.capped) return skipCapped(c, input, biz)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // A fact dated inside a period already filed with the tax authority cannot be posted to it. It is held (never dead-lettered, never
   // re-dated by Core) so a person decides, and counted in accounting.sync_status.
@@ -233,6 +236,9 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   return { status: "created", row }
 }
 
+/** A skipped return row keeps the units it stands for (sku and quantity only), so a later receipt of the same return is told apart. */
+const returnLinesOf = (input: EnqueueInput) => (input.meta?.return_lines ? { return_lines: input.meta.return_lines } : {})
+
 /**
  * A fact of an order placed before the books started. It is NOT sent and NOT a failure: one row per deterministic event id
  * (so the sweep never repeats it), status `skipped`, reason `pre_ledger`, counted in accounting.sync_status and written to
@@ -248,7 +254,27 @@ async function skipPreLedger(c: any, input: EnqueueInput, biz: any): Promise<Enq
       payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: reason },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: reason, depends_on: [],
-      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true },
+      meta: input.movement ? { pre_ledger: true, reconciliation_required: true, movement: input.movement } : { pre_ledger: true, ...returnLinesOf(input) },
+    })
+  } catch (e) {
+    const again = await findByEventId(c, input.eventId)
+    if (again) return { status: "exists", row: again }
+    throw e
+  }
+  await auditSkipped(c, row)
+  return { status: "created", row }
+}
+
+/** A receipt whose credit is already on the invoice: no money, never sent, not counted against the invoice (priorCredits ignores skipped rows). */
+async function skipCapped(c: any, input: EnqueueInput, biz: any): Promise<EnqueueResult> {
+  let row: any
+  try {
+    row = await svc(c).createErpOutboxEvents({
+      event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId,
+      payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: input.capped },
+      actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
+      status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: input.capped, depends_on: [],
+      meta: returnLinesOf(input),
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -295,7 +321,7 @@ async function skipClosedPeriod(c: any, input: EnqueueInput, biz: any, late: { p
       payload: { event_id: input.eventId, type: input.type, source_id: input.sourceId, skipped: "closed_period" },
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
       status: "skipped", attempts: 0, next_attempt_at: new Date(), last_error_reason: "closed_period", depends_on: [],
-      meta: { closed_period: late },
+      meta: { closed_period: late, ...returnLinesOf(input) },
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -710,9 +736,10 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     `select count(*)::int as n, min(meta->'registration_hold'->>'since') as oldest
        from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status in ('pending','sent') and meta->'registration_hold' is not null and meta->'registration_hold'->>'resolved_at' is null`, [tenantId])
   const { rows: rec } = await pg(c).raw(
-    `select meta->'reconcile'->>'status' as st, count(*)::int as n from foulad_erp_outbox
+    // A one-fil discrepancy a person resolved (rounding-resolution.ts) counts as resolved_rounding, not as an open mismatch.
+    `select case when meta->'rounding_resolution' is not null then 'resolved_rounding' else meta->'reconcile'->>'status' end as st, count(*)::int as n from foulad_erp_outbox
       where tenant_id = ? and deleted_at is null and meta->'reconcile' is not null group by 1`, [tenantId])
-  const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0 }
+  const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0 }
   for (const r of rec) reconcile[r.st] = r.n
   const [last] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, last_error_reason: { $ne: null } }, { take: 1, order: { updated_at: "DESC" } })
   return {
@@ -727,6 +754,8 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
     outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), dead_period_closed: await erpRefusedPeriodClosedCount(c, tenantId), held_credit_note_open: counts.held_credit_note_open ?? 0, blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
     reconcile,
+    // One-fil items (open, hidden by the invoice tolerance, or resolved_rounding), additive; see lib/foulad/erp/rounding-resolution.ts.
+    reconcile_discrepancies: await require("./rounding-resolution").roundingDiscrepancyItems(c, tenantId),
     inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
   }

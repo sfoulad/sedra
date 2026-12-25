@@ -166,6 +166,26 @@ export function returnedValue(order: any, lines: CreditLine[], deliverySku: stri
 }
 
 /**
+ * What ONE credit note for these returned units comes to, rounded as the posted invoice is (events.ts buildInvoicedEvent): net per line,
+ * tax once on the summed figure. Rounding tax line by line instead can exceed the invoice by a fils that was never charged.
+ */
+export function returnNoteValue(order: any, lines: CreditLine[]): string {
+  const bySku = new Map<string, { net: string; tax: any; qty: number }>()
+  for (const i of order.items ?? []) {
+    const qty = Number(num(i.quantity))
+    if (!(qty > 0)) continue
+    const discount = i.discount_subtotal !== undefined && i.discount_subtotal !== null ? MathBN.convert(i.discount_subtotal) : MathBN.add(0, ...(i.adjustments ?? []).map((a: any) => a.amount))
+    const sku = String(i.variant_sku || i.variant_id || i.id)
+    const p = bySku.get(sku)
+    bySku.set(sku, { net: addMoney(p?.net ?? 0, roundMoney(MathBN.sub(i.subtotal ?? 0, discount))), tax: MathBN.add(p?.tax ?? 0, i.tax_total ?? 0), qty: (p?.qty ?? 0) + qty })
+  }
+  const share = (v: any, sku: string, q: number) => MathBN.div(MathBN.mult(v, Math.min(q, bySku.get(sku)!.qty)), bySku.get(sku)!.qty)
+  const known = lines.filter((l) => bySku.has(l.sku))
+  const net = sumMoney(known.map((l) => roundMoney(share(bySku.get(l.sku)!.net, l.sku, l.qty))))
+  return addMoney(net, roundMoney(MathBN.add(0, ...known.map((l) => share(bySku.get(l.sku)!.tax, l.sku, l.qty)))))
+}
+
+/**
  * Never credit an order's invoice twice: standalone refunds (money-only credit notes) + returns + a cancellation must stay within the invoice total.
  * `thisReturn` is the return being sent (null for a cancellation, which credits everything still returnable). A violation is held in Core
  * (never sent: ERP would answer a permanent 422 refund_exceeds_invoice).
