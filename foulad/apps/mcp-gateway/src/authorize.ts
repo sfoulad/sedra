@@ -4,10 +4,11 @@ import { signedUserId } from "./grant-id"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
 import type { Env } from "./index"
 import {
-  accessCacheUntil, appleServicesId, browserOpened, clientIdentity, FIREBASE_SCRIPTS, googleLoginUri, googleWebClientId, isSameOriginPost, loginStateCookie, loginStateCookieName,
+  accessCacheUntil, appleServicesId, isPinnedClientId, browserOpened, clientIdentity, FIREBASE_SCRIPTS, googleLoginUri, googleWebClientId, isSameOriginPost, loginStateCookie, loginStateCookieName,
   loginStates, openSession, readCookie, scopesForAccess, sealSession, sessionCookie, sessionCookieName, sessionsAllowed, sessionTtl, signedCimdHeaders, signedClientIpHeaders, unverifiedIdTokenNonce,
   type ClientIdentity, type Locale,
 } from "./security"
+import { confirmIdentity } from "./client-attestation"
 import { isLocale, negotiate, own, pickLocale, t } from "./i18n"
 import { accessOptions, clientHeader as renderClientHeader, errorPage, esc, page as renderPage, permissionGroups, providerButtons, type ErrorKind, type PageOpts, type View } from "./pages"
 
@@ -106,7 +107,9 @@ async function getState(env: Env, s: string | null): Promise<AuthzState | null> 
 }
 const putState = (env: Env, s: string, st: AuthzState) => env.OAUTH_KV.put(`authz:${s}`, JSON.stringify(st), { expirationTtl: STATE_TTL })
 /** The client_id to attest to Core as resolved through its metadata document (CIMD), or null for a registered client. */
-const cimdOf = (st: Pick<AuthzState, "client">) => (st.client.metadata_host ? st.client.client_id : null)
+// Attested to Core only when the gateway's own verdict agrees: a pinned client_id that did not verify (redirect not
+// pinned, or the confirm fetch failed) is not attested, so Core cannot record it as verified either.
+const cimdOf = (st: Pick<AuthzState, "client">) => (st.client.metadata_host && (st.client.verified_domain || !isPinnedClientId(st.client.client_id)) ? st.client.client_id : null)
 
 /** Gateway-side limit for sign-in code requests: per person's IP and per authorization (AUTH_RATE_LIMITER). */
 async function signInAllowed(env: Env, request: Request, s: string) {
@@ -495,7 +498,7 @@ export const authorizeHandler = {
         oauthReq, csrf: rand(24),
         // The assistant's ui_locales (OAuth/OIDC), kept so later pages of this authorization use the same language.
         ...(url.searchParams.get("ui_locales") ? { ui_locale: negotiate(url.searchParams.get("ui_locales")!.replace(/\s+/g, ","), V().locale) } : {}),
-        client: clientIdentity({ clientId: oauthReq.clientId, clientName: d?.clientName, isCimd: !!d?.clientDomain, redirectIsLoopback: !!d?.redirectIsLoopback, redirectUri: oauthReq.redirectUri }),
+        client: await confirmIdentity(clientIdentity({ clientId: oauthReq.clientId, clientName: d?.clientName, isCimd: !!d?.clientDomain, redirectIsLoopback: !!d?.redirectIsLoopback, redirectUri: oauthReq.redirectUri }), oauthReq.redirectUri),
       }
       await putState(env, s, st)
       const sess = await sessionToken(env, request)

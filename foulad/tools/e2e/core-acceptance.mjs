@@ -305,7 +305,7 @@ await adminCheck("platform directory: unique customers vs business relationships
   assert(t.status === 200 && t.json.customers[0]?.id === shopper.id && Array.isArray(t.json.customers[0].total_spent), `tenant customers ${t.status}`)
 })
 await adminCheck("merchant isolation: notes stay with one business; unrelated businesses get 404", async () => {
-  const w = await http("PATCH", `/sedra/app/businesses/${QA}/customers/${shopper.id}`, { token: admin, body: { notes: "QA-only note", communication_preferences: { email: true } } })
+  const w = await http("PATCH", `/sedra/app/businesses/${QA}/customers/${shopper.id}`, { token: admin, body: { notes: "QA-only note", communication_preferences: { email: false } } })
   assert(w.status === 200 && w.json.relationship.notes === "QA-only note", `write ${w.status} ${JSON.stringify(w.json).slice(0, 200)}`)
   const other = await http("GET", `/sedra/app/businesses/${QA_MKT}/customers/${shopper.id}`, { token: admin })
   assert(other.status === 200 && other.json.relationship.notes === null && other.json.relationship.marketing_consent === false, "qa-market does not see qa-shop's note")

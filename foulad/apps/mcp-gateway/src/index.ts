@@ -18,6 +18,8 @@ import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, t
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
 import { anonBudgetRefusal, authorizeGuard, registerGuard } from "./oauth-guards"
+import { WIDGET_ASSETS } from "./widget-assets"
+import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -60,6 +62,12 @@ export interface Env {
   LEGACY_REGISTRY_REFRESH_MINUTES?: string
   /** Set by the gateway per authorization-server request (never configured): the caller's cf-connecting-ip. */
   REQUEST_CLIENT_IP?: string | null
+  /** MCP Apps widgets: "negotiated" (default: only for clients that declare io.modelcontextprotocol/ui), "always" or "off". */
+  WIDGETS?: string
+  /** Optional widget sandbox origin (_meta.ui.domain), as OpenAI's submission asks for it. Unset: not sent. */
+  WIDGET_DOMAIN?: string
+  /** Optional token OpenAI issues for domain verification, served at /.well-known/openai-apps-challenge. */
+  OPENAI_APPS_CHALLENGE?: string
 }
 
 type Props = AuthProps
@@ -189,6 +197,12 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
   }
 
+  /** Whether this session gets widgets: the stored initialize request holds the client's declared capabilities. */
+  private async widgetsOn() {
+    const init: any = await this.getInitializeRequest().catch(() => undefined)
+    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS)
+  }
+
   async init() {
     // Business Workspace guidance only when this credential's catalogue offers memory.context (backend flag on).
     // Built before any handler is registered; McpAgent connects the transport to this.server after init().
@@ -204,7 +218,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cat = await this.catalog(await this.auth(extra))
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
+      const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
+      // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
+      return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -241,6 +257,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         { uri: "sedra://guide", name: "How to work with Sedra", mimeType: "text/markdown", description: "Rules for operating a Sedra business through an AI assistant." },
         { uri: "sedra://whoami", name: "Current identity", mimeType: "application/json" },
         ...((await workspace(extra)) ? [WORKSPACE_RESOURCE] : []),
+        ...((await this.widgetsOn()) ? widgetResources(WIDGET_ASSETS) : []),
       ],
     }))
 
@@ -249,6 +266,11 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const json = (o: unknown) => ({ contents: [{ uri, mimeType: "application/json", text: JSON.stringify(o) }] })
       if (uri === "sedra://guide") return { contents: [{ uri, mimeType: "text/markdown", text: GUIDE }] }
       const a = await this.auth(extra)
+      // A widget holds no business data; it is served only to an authenticated session that is entitled to widgets.
+      if (uri.startsWith("ui://") && (await this.widgetsOn())) {
+        const w = readWidget(uri, WIDGET_ASSETS, this.env.WIDGET_DOMAIN)
+        if (w) return w
+      }
       const cat = await this.catalog(a)
       if (uri === "sedra://whoami") return json(cat.actor)
       if (uri === "sedra://capabilities") return json(cat.capabilities.filter((c) => !c.platform_only).map((c) => ({ name: c.name, domain: (c as any).domain, action: c.action, usable: c.usable, min_role: c.min_role, requires_approval: c.requires_approval, permission: (c as any).permission ?? null })))
@@ -399,6 +421,8 @@ export default {
     // Anonymous KV-writing starts have their own daily budget (oauth-guards.ts): they can never exhaust the allowance.
     const anonFull = anonBudgetRefusal(request, rawEnv)
     if (anonFull) return anonFull
+    const challenge = challengeResponse(request, rawEnv.OPENAI_APPS_CHALLENGE)
+    if (challenge) return challenge
     switch (route(request)) {
       case "prm_mcp":
       case "mcp":
