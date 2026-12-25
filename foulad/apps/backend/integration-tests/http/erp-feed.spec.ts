@@ -215,6 +215,22 @@ medusaIntegrationTestRunner({
         expect((await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 3, published_amount: 17.25, cancelled: 1, cancelled_amount: 10 } }) })).totals).toBe("matched")
         expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_live_business" })
       })
+      it("inbound reconciliation with several currencies: compared per currency, never as one sum", async () => {
+        const A = t.A.id
+        const mk = (n: number, total: number, currency: string) => ev(A, n, { data: { document: `ACC-SINV-${n}`, total, currency } })
+        const f = feed({ START: { kind: "ok", events: [mk(31, 0.1, "BHD"), mk(32, 0.2, "BHD"), mk(33, 5, "USD")], next: "c1", has_more: false } })
+        await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })
+        const run = async (by_currency?: Record<string, number>, rowCurrency = "USD") => {
+          const found = Object.fromEntries([[31, 0.1, "BHD"], [32, 0.2, "BHD"], [33, 5, rowCurrency]].map(([n, amount, currency]) => [`erp:invoice:ACC-SINV-${n}:v1`, { amount, currency, cancelled: false }]))
+          const invoice = { published: 3, published_amount: 5.3, cancelled: 0, cancelled_amount: 0, ...(by_currency ? { by_currency: Object.fromEntries(Object.entries(by_currency).map(([k, v]) => [k, { published_amount: v, cancelled_amount: 0 }])) } : {}) }
+          return reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: async () => ({ kind: "ok", found, missing: [], totals: { feed: { invoice } } }) as any })
+        }
+        expect(await run({ BHD: 0.3, USD: 5 }, "BHD")).toMatchObject({ matched: 2, mismatch: 1, totals: "matched" })
+        expect((await run({ BHD: 5, USD: 0.3 })).totals).toBe("mismatch")
+        // An ERP without the per-currency figures: no mixed sum is compared.
+        expect((await run()).totals).toBe("matched")
+      })
+
       it("the qa-shop opt-in sets the ERP profile once, on the test fixture only, and the sweep then requests its ledger", async () => {
         expect(await optInQaShop(c())).toEqual({ outcome: "absent" })
         const r = await provisionTenant(c(), { handle: "qa-shop", name: "QA Shop" })

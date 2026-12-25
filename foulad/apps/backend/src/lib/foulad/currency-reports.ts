@@ -151,6 +151,23 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
 
 
 
+/* ---------------------------------------------------------------- rankings */
+
+/**
+ * Best sellers from rows that carry their own currency. Units are comparable across currencies, money is not: a revenue
+ * ranking is made inside each currency (currencies in code order), never across them. `limit` bounds the whole result,
+ * shared by taking each currency's next best in turn.
+ */
+export function rankProducts<R extends { currency_code: string; units: number; revenue: number }>(rows: R[], sort: "revenue" | "units", limit: number): R[] {
+  if (sort === "units") return [...rows].sort((a, b) => b.units - a.units).slice(0, limit)
+  const groups = groupByCurrency(rows, (r) => r.currency_code).map((g) => [...g.rows].sort((a, b) => b.revenue - a.revenue))
+  const take = groups.map(() => 0)
+  for (let depth = 0, left = limit; left > 0 && groups.some((g) => depth < g.length); depth++) {
+    groups.forEach((g, i) => { if (left > 0 && depth < g.length) { take[i]++; left-- } })
+  }
+  return groups.flatMap((g, i) => g.slice(0, take[i]))
+}
+
 /* ---------------------------------------------------------------- older app builds (temporary) */
 
 /**

@@ -1,0 +1,1 @@
+- Fixed: reports, rankings, the cash forecast and ERP feed reconciliation no longer add or compare amounts of different currencies. Best sellers sorted by revenue are ranked within each currency, within the requested limit.
