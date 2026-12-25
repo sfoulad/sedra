@@ -8,6 +8,9 @@ import { OFFLINE_PROVIDER_ID, recordPayment } from "../../src/lib/foulad/offline
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
 import { releaseHeldEvents } from "../../src/lib/foulad/erp/release-held"
+import { erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
+import { loadSlimRows } from "../../src/lib/foulad/erp/recovery"
+import { buildRecoveryReport } from "../../src/lib/foulad/erp/recovery-classify"
 import { HELD_NOT_DEPLOYED } from "../../src/lib/foulad/erp/external-refund-event"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -86,7 +89,8 @@ medusaIntegrationTestRunner({
 
       const rows = async (tenant: any, orderId: string, sourceIds: string[] = []) =>
         (await pg().raw(`select event_id, type, status, last_error_reason, attempts, next_attempt_at, payload, md5(payload::text) as md5 from foulad_erp_outbox where tenant_id = ? and (payload->>'order_id' = ? or source_id = any(?)) and deleted_at is null order by event_id`, [tenant.tenant.id, orderId, sourceIds])).rows as any[]
-      const live = (r: any) => !["failed_permanent", "skipped"].includes(r.status)
+      // The held record of an uncredited cancellation remainder carries no credit and is never sent (asserted where it is created).
+      const live = (r: any) => !["failed_permanent", "skipped"].includes(r.status) && r.last_error_reason !== "cancel_remainder_uncredited"
       /** The invoice total as it was POSTED (the order.invoiced row), in fils. Never the order, which an amendment changes. */
       const posted = async (tenant: any, orderId: string) => dec((await pg().raw(`select meta->'core'->>'expected_invoice_total' as v from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null`, [tenant.tenant.id, `ord_${orderId}:invoiced`])).rows[0]?.v)
       /** What the ERP would credit against the invoice: standalone refunds (invoice_ref), returns (qty of the unit price), a cancellation (its credit_amount, or the whole invoice). */
@@ -193,6 +197,20 @@ medusaIntegrationTestRunner({
           expect(await orderState(o.id)).toMatchObject({ qty: 2 })        // the amendment is committed: the order now totals 22.000
           // The live order allows 22.000, the invoice that was posted 11.000: 6.600 already credited, so the rest of the LIVE order (15.400) does not fit.
           expect(await emitOrderCancelled(c(), o.id, null, ON)).toMatchObject({ status: "skipped", reason: "credit_exceeds_invoice" })
+          // The uncredited 4.400 of the posted invoice is kept as one held row with the figures, audited once, counted, and never releasable.
+          await emitOrderCancelled(c(), o.id, null, ON)
+          const held = (await pg().raw(`select status, last_error_reason, payload, meta, depends_on from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null`, [t.a.tenant.id, `ord_${o.id}:cancelled`])).rows
+          expect(held).toHaveLength(1)
+          expect(held[0]).toMatchObject({ status: "held", last_error_reason: "cancel_remainder_uncredited", meta: { core: { currency: "BHD", invoice_total: "11.000", credited: "6.600", total: "4.400" } } })
+          expect(held[0].payload.credit_amount).toBeUndefined()
+          const audits = (await pg().raw(`select result_summary from foulad_audit_log where tenant_id = ? and idempotency_key = ?`, [t.a.tenant.id, `ord_${o.id}:cancelled:held`])).rows
+          expect(audits).toHaveLength(1)
+          expect(audits[0].result_summary).toMatchObject({ held: "cancel_remainder_uncredited", total: "4.400" })
+          expect((await erpSyncStatus(c(), t.a.tenant.id, ON)).outbox.held_cancel_uncredited).toBe(k + 1)
+          const report = buildRecoveryReport({ rows: await loadSlimRows(c(), t.a.tenant.id), tenants: [t.a.tenant], scope: { kind: "tenant", tenant_id: t.a.tenant.id } })
+          expect(report.by_cause.held_cancel_uncredited).toMatchObject({ count: k + 1, release_path: false })
+          expect(report.by_cause.held_cancel_uncredited.amounts.BHD).toBe(((k + 1) * 4.4).toFixed(3))
+          await expect(releaseHeldEvents(c(), { tenantId: t.a.tenant.id, reasons: ["cancel_remainder_uncredited"], env: { ...ON, SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "cancel_remainder_uncredited:order.cancelled" } as NodeJS.ProcessEnv })).rejects.toThrow()
           // A received return of one unit (11.000) would bring the credits to 17.600: kept as a HELD row (return-cap.ts), never sent.
           const rid = await receiveReturn(o, 1)
           expect((await confirmReturn(rid)).status).toBe(200)
@@ -203,7 +221,7 @@ medusaIntegrationTestRunner({
           expect(credited(stored.filter((r) => r.type !== "order.returned"), invoice)).toBeLessThanOrEqual(invoice)
           // The earlier credit is untouched (same event id, same stored bytes); no partial rows were written.
           for (const [id, md5] of Object.entries(before)) expect(md5s(stored)[id]).toBe(md5)
-          expect(stored.filter((r) => r.type === "order.cancelled")).toHaveLength(0)
+          expect(stored.filter((r) => r.type === "order.cancelled" && live(r))).toHaveLength(0)
         }
       })
 

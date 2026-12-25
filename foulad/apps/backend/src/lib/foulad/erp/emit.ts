@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { HELD_SETTLEMENT_WIRE, buildChargebackResolvedEvent, buildSettledWithDetail } from "./settlement-event"
 import { TenantScope } from "../scope"
-import { HELD_CREDIT_EXCEEDS, cancelCap, invoicedTotalOf, returnCredit } from "./return-cap"
+import { HELD_CANCEL_UNCREDITED, HELD_CREDIT_EXCEEDS, cancelCap, invoicedTotalOf, returnCredit } from "./return-cap"
 import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines, type ReturnLine } from "./return-receipt"
 import { vatRegistrationOf } from "../vat"
 import {
@@ -14,7 +14,7 @@ import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney, compareMoney, sumMoney, subMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
-import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, isUnbuilt, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
+import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, isUnbuilt, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement, auditHeldUncredited } from "./outbox"
 import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { withOrderCreditLock } from "../order-credit-lock"
@@ -281,12 +281,26 @@ export async function emitOrderCancelled(c: any, orderId: string, correlationId:
   // order cannot each read the other's absence. The cancellation credits only the remainder (money only; stock is the return's own path).
   return withOrderCreditLock(c, g.tenantId, order.id, async () => {
     const correction: CancelCorrection = pre ? { kind: "full" } : await cancelCorrectionOf(c, g.tenantId, order)
-    if (correction.kind === "none") return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult   // already fully credited: nothing left to credit
+    // Nothing can be built within the posted invoice. Fully credited: nothing to do. Part of it still uncredited (an order amended after
+    // invoicing): a held row with the figures and an audit entry, for a person to settle. Never sent or released.
+    const stop = async () => {
+      const cancelId = cancelledEventId(order.id)
+      const { posted, credited } = await returnCredit(c, g.tenantId, order.id, [], cancelId)
+      // Returns received but not yet emitted will still be credited: they are not part of the gap.
+      const uncredited = (await cancelCap(c, g.tenantId, order.id, cancelId)) ?? (compareMoney(posted, credited) > 0 ? subMoney(posted, credited) : "0.000")
+      if (compareMoney(uncredited, "0.000") > 0) {
+        const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone })
+        const r = await enqueueBuilt(c, g, built.ok ? { ...built, core: { currency: "BHD", total: uncredited, invoice_total: posted, credited } } : built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { heldRow: HELD_CANCEL_UNCREDITED })
+        if (r.status === "created") await auditHeldUncredited(c, r.row)
+      }
+      return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
+    }
+    if (correction.kind === "none") return stop()
     const partial = correction.kind === "partial" ? correction : undefined
     // The remainder is worked out from the order as it stands; it must also fit the posted invoice (an order amended after invoicing): nothing is built then.
     if (partial && !pre) {
       const { posted, credited } = await returnCredit(c, g.tenantId, order.id, [], cancelledEventId(order.id))
-      if (compareMoney(sumMoney([credited, partial.credit_amount]), posted) > 0) return { status: "skipped", reason: "credit_exceeds_invoice" } as EnqueueResult
+      if (compareMoney(sumMoney([credited, partial.credit_amount]), posted) > 0) return stop()
     }
     const built = buildCancelledEvent(order, { timeZone: g.tenant.timezone }, partial)
     return enqueueBuilt(c, g, built, "order.cancelled", order.id, actorFrom(order.metadata?.cancelled_by ?? order.metadata?.created_by, correlationId ?? order.id), env, { dependsOn: [invoicedEventId(order.id)], preLedger: pre, hold: partial && !CANCEL_AMOUNT_WIRE_CONFIRMED ? HELD_CANCEL_AMOUNT : undefined })

@@ -314,3 +314,11 @@ total (`erp/return-cap.ts`, `erp/cancel-correction.ts`). The emitters also re-re
 is built from committed state.
 
 Seam limitations. The middleware covers the Admin API only; a Medusa workflow run from a script or a job does not pass through it.
+
+## Uncredited cancellation remainder
+
+A cancellation whose credit cannot be built within the posted invoice (an order amended after invoicing) while part of that invoice is
+uncredited is recorded as one `held` outbox row `ord_<order>:cancelled`, reason `cancel_remainder_uncredited`, with `meta.core`
+`{ currency, invoice_total, credited, total }` (`total` is the uncredited amount). It has no event payload, is never sent and is never
+releasable; one audit entry is written. It is counted in `accounting.sync_status` (`outbox.held_cancel_uncredited`) and in the recovery
+report (`held_cancel_uncredited`). The emitter still answers `credit_exceeds_invoice`. An accountant settles the amount in the ledger.

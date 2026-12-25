@@ -15,7 +15,7 @@ export const RECOVERY_REPORT_VERSION = 1
 export type CauseKey =
   | "erp_not_ready_exhausted" | "transient_exhausted" | "site_missing_exhausted"
   | "erp_rejected_422" | "erp_rejected_4xx" | "payload_mismatch" | "business_mismatch" | "not_eligible" | "unbuilt_event"
-  | "held_erp_not_deployed" | "held_procurement_unconfirmed" | "held_booking_unconfirmed" | "held_no_wire_event" | "held_other"
+  | "held_erp_not_deployed" | "held_procurement_unconfirmed" | "held_booking_unconfirmed" | "held_no_wire_event" | "held_cancel_uncredited" | "held_other"
   | "skipped_closed_period" | "skipped_reconciliation_required" | "skipped_pre_ledger"
   | "waiting_erp_not_ready" | "waiting_registration_hold" | "waiting_provisioning" | "waiting_dependency_dead_letter" | "waiting_retrying" | "waiting_erp_sync_disabled" | "waiting_other"
   | "acknowledged_unrecoverable" | "already_posted_at_erp" | "superseded_by_correction" | "superseded_replacement_missing"
@@ -53,6 +53,7 @@ export const CAUSES: Record<CauseKey, CauseInfo> = {
   held_procurement_unconfirmed: C("held_procurement_unconfirmed", "Held: procurement wire unconfirmed", "by_design", false, "owner_decision", "Release through accounting.release_held once ERP confirms and SEDRA_ERP_PROCUREMENT is approved.", "held", false, true),
   held_booking_unconfirmed: C("held_booking_unconfirmed", "Held: booking mapping not confirmed (never releasable yet)", "by_design", false, "owner_decision", "Needs its own default-OFF gate (owner decision 2026-12-22).", "held"),
   held_no_wire_event: C("held_no_wire_event", "Held: no ERP event exists for the movement, or a stub/legacy shape", "by_design", false, "core", "Needs its own approved correction; never released implicitly.", "held"),
+  held_cancel_uncredited: C("held_cancel_uncredited", "Cancellation of an amended order: part of the invoice is not credited (never releasable)", "by_design", false, "owner_decision", "An accountant credits the remaining amount against the invoice in the ledger; the amounts are on the row.", "held_cancel_uncredited"),
   held_other: C("held_other", "Held for another recorded reason", "by_design", false, "owner_decision", "Read the reason code; the release allowlist decides.", "held"),
   skipped_closed_period: C("skipped_closed_period", "Dated inside a filed VAT period (kept, not sent)", "by_design", false, "owner_decision", "A person decides per fact (accountant: adjustment in the open period).", "held_closed_period"),
   skipped_reconciliation_required: C("skipped_reconciliation_required", "Refund/chargeback of a pre-ledger order paid inside the books period (kept for reconciliation)", "by_design", false, "owner_decision", "Reconcile in the bank reconciliation view.", "reconciliation_required"),
@@ -103,6 +104,7 @@ const HELD_REASONS: Record<string, CauseKey> = {
   erp_booking_unconfirmed: "held_booking_unconfirmed",
   erp_no_event_for_movement: "held_no_wire_event",
   wire_unconfirmed: "held_no_wire_event",
+  cancel_remainder_uncredited: "held_cancel_uncredited",
 }
 const NOT_ELIGIBLE = new Set(["disabled", "unknown_tenant", "not_bahrain", "not_in_plan", "auto_provision_disabled", "not_live_business"])
 const BUILD_FAILURES = new Set(["unsupported_currency", "no_lines", "invalid_amount", "invalid_input", "marketplace_unsupported"])

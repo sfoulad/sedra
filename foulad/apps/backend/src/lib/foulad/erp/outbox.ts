@@ -351,6 +351,26 @@ export async function erpRefusedPeriodClosedCount(c: any, tenantId: string): Pro
   return rows[0]?.n ?? 0
 }
 
+/** A cancellation left partly uncredited: an audit entry with the figures (status success: a record, the held row is what is counted). */
+export async function auditHeldUncredited(c: any, row: any) {
+  try {
+    await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+      actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
+      capability: ERP_DELIVERY_CAPABILITY, action_class: "write", status: "success", channel: "system",
+      input_redacted: { event_id: row.event_id, type: row.type }, result_summary: { held: row.last_error_reason, outbox_id: row.id, ...(row.meta?.core ?? {}) },
+      request_id: row.correlation_id ?? null, idempotency_key: `${row.event_id}:held`, duration_ms: 0,
+    })
+  } catch {
+    c.resolve?.("logger")?.warn?.(`[erp] could not audit held fact ${row.id}`)
+  }
+}
+
+/** Held cancellations that left part of an invoice uncredited. Tenant-scoped. */
+export async function uncreditedCancellationCount(c: any, tenantId: string): Promise<number> {
+  const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'held' and last_error_reason = 'cancel_remainder_uncredited'`, [tenantId])
+  return rows[0]?.n ?? 0
+}
+
 /** Skipped rows that are money movements inside the books period (reason reconciliation_required). Tenant-scoped. */
 export async function reconciliationRequiredCount(c: any, tenantId: string): Promise<number> {
   const { rows } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox where tenant_id = ? and deleted_at is null and status = 'skipped' and last_error_reason = 'reconciliation_required'`, [tenantId])
@@ -752,7 +772,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), dead_period_closed: await erpRefusedPeriodClosedCount(c, tenantId), held_credit_note_open: counts.held_credit_note_open ?? 0, blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), dead_period_closed: await erpRefusedPeriodClosedCount(c, tenantId), held_credit_note_open: counts.held_credit_note_open ?? 0, held_cancel_uncredited: await uncreditedCancellationCount(c, tenantId), blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
     reconcile,
     // One-fil items (open, hidden by the invoice tolerance, or resolved_rounding), additive; see lib/foulad/erp/rounding-resolution.ts.
     reconcile_discrepancies: await require("./rounding-resolution").roundingDiscrepancyItems(c, tenantId),
