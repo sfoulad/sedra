@@ -17,6 +17,7 @@ import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, t
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
+import { authorizeGuard, registerGuard } from "./oauth-guards"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -33,6 +34,8 @@ export interface Env {
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: any
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** Per-IP limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
+  ANON_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
   /** Optional: Google web client id (Google Identity Services) for sign-in on the authorization page. */
@@ -380,7 +383,7 @@ function buildGateway(env: Env) {
 
 let gateway: ReturnType<typeof buildGateway> | undefined
 export default {
-  fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
+  async fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
     // OAuth grants and tokens are read strongly consistent (consistent-kv.ts), everywhere the library sees the env.
     const env = withConsistentKv(rawEnv)
     gateway ??= buildGateway(env)
@@ -399,6 +402,8 @@ export default {
       case "root":
         return g.root.fetch(request, env, ctx)
       case "as": {
+        const refused = await registerGuard(request, env.ANON_RATE_LIMITER)
+        if (refused) return refused
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
         return tokenEndpointGate(env, request).then((refused) => {
           if (refused) return refused
@@ -407,9 +412,12 @@ export default {
           return g.authorizationServer.fetch(request, reqEnv, ctx)
         })
       }
-      default:
+      default: {
+        const limited = await authorizeGuard(request, env.ANON_RATE_LIMITER)
+        if (limited) return limited
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
         return authorizeHandler.fetch(request, env)
+      }
     }
   },
 }

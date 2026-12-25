@@ -1,0 +1,4 @@
+mcp: OAuth registration and authorize hardening (MCP-SEC-02, 03, 05, 07)
+
+- Gateway only, no Core change. `POST /register` is size-bounded (16 KiB body, 10 redirect URIs of at most 512 characters, names at most 100 characters) and refuses wildcard redirect URIs with `invalid_redirect_uri` / `invalid_client_metadata`; ordinary ChatGPT and Claude registrations are unchanged. `POST /register` and `GET /authorize` are rate limited per IP by a new, separate `ANON_RATE_LIMITER` binding (30 per minute; no existing limit changes; absent binding means no limit, as before). The token scope is intersected with the supported scopes (`sedra`) instead of echoing what the client asked for.
+- Deploy note: the new `ratelimits` entry in `wrangler.jsonc` (namespace id 4103) must be unique in the Cloudflare account. Not changed: refresh-token reuse detection (MCP-SEC-01) and `redirect_uri` at the token endpoint (MCP-SEC-08) live inside the OAuth provider library; see the pull request.

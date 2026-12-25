@@ -1,3 +1,4 @@
+import { grantableScopes } from "./oauth-guards"
 import { FouladApi, isFouladToken } from "./foulad-api"
 import { signedUserId } from "./grant-id"
 import { claimAuthorization, readOutcome, recordOutcome, releaseAuthorization } from "./claim"
@@ -766,7 +767,7 @@ async function complete(env: Env, v: Ui, st: AuthzState, apiToken: string, label
       // Signed (grant-id.ts): a token naming another connection id is refused before any lookup.
       userId: await signedUserId(env.SESSION_ENCRYPTION_KEY, actor.id),
       metadata: { label: label ?? actor.name ?? actor.id },
-      scope: st.oauthReq.scope?.length ? st.oauthReq.scope : ["sedra"],
+      scope: grantableScopes(st.oauthReq.scope),
       props: { apiToken, actorId: actor.id, actorName: actor.name, ...(pending ? { activation: "pending", authz: pending.authz } : {}) },
     })
     return { ok: true, response: Response.redirect(redirectTo, 302) }
