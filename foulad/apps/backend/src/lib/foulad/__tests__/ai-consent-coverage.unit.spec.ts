@@ -18,8 +18,8 @@ const sum = (rows: { read: number; write: number; approval: number }[]) => rows.
 describe.each(ACCESSES)("consent coverage: %s", (access) => {
   const cov = consentCoverage(presetScopes(access, DOC_ENV), ACCESS[access].role, DOC_ENV)
   const r = reconcile(accessActor(access), DOC_ENV)
-  // approvals.revise is not presented to a connection that holds no write scope (it has no proposal to revise).
-  const presented = r.usable.filter((c) => !LISTED_THOUGH_REFUSED.has(c.name)).length - (access === "read_only" ? 1 : 0)
+  // approvals.revise needs the propose scope (any write scope holds it), so a read-only connection is not offered it and no exemption is needed.
+  const presented = r.usable.filter((c) => !LISTED_THOUGH_REFUSED.has(c.name)).length
 
   it("counts every offered tool exactly once, by area and by scope", () => {
     expect(cov.tools).toBe(presented)

@@ -20,3 +20,11 @@ export const isIdempotent = (c: Pick<CapabilityDescriptor, "name" | "action"> & 
  */
 export const advertisesDryRun = (c: Pick<CapabilityDescriptor, "action" | "supports_dry_run" | "dry_run_preview">) =>
   c.action !== "read" && (typeof c.dry_run_preview === "boolean" ? c.dry_run_preview : c.supports_dry_run === true)
+
+/**
+ * Defence in depth for the scope classes (Core's scope-policy.ts decides; foulad/docs/capability-scopes.md): a capability
+ * whose action is not "read" but whose declared scope is a read-class scope (":read") is marked not usable, so it is never
+ * listed or called, even if an older or misconfigured Core says it is usable. Core refuses the call itself as well.
+ */
+export const refuseReadScopedWrites = <T extends { action: string; scope: string }>(caps: T[]): T[] =>
+  caps.map((c) => (c.action !== "read" && typeof c.scope === "string" && c.scope.endsWith(":read") ? { ...c, usable: false } : c))

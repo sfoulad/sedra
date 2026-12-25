@@ -65,6 +65,13 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   apiClientApproval?: { reason: string; when: (ctx: CapabilityContext, input: z.infer<I>) => boolean | Promise<boolean> }
   /** Why this capability is not offered to AI assistants / MCP (documented exemption; see mcp-coverage). */
   mcpExempt?: string
+  /**
+   * Marks a capability that records or changes a customer's consent (marketing or communication consent, terms
+   * acceptance). "withdraw_only": its input can only withdraw (the schema accepts `false`/opt-outs, never `true`); giving
+   * consent is only ever the customer's own act. Any other capability whose input mentions consent must be humanOnly
+   * (enforced by capability-scope-gate.unit.spec.ts). AI can never grant consent.
+   */
+  consentEffect?: "withdraw_only"
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
   humanOnly?: boolean
   /** Platform operations data; only platform administrators may call it (never merchant or AI credentials). */

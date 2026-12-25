@@ -408,8 +408,8 @@ Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad
   capability registry with the same rules as the MCP tool list (`merchant-only.ts` usableBy), so the page cannot claim
   more or less than the tools the granted scopes and role allow: every offered tool counts once, under the one scope that
   grants it (`__tests__/ai-consent-coverage.unit.spec.ts`). Each permission lists what it opens up, for the selected access
-  level. A scope named `:read` that also grants changes (`customers:read`: business customers and customer type;
-  `storefront:read`: preview links) says so in its own text, and the spec fails for any new one. An older Core without
+  level. No `:read` scope grants a change any more (scope classes, `docs/capability-scopes.md`): business customers and customer
+  type need `customers:write`, preview links and domain re-checks need `storefront:write`, and the registry gate fails for any new write that declares a read scope. An older Core without
   these fields shows the previous page.
 - **Why Manager at most**: an AI connection works at Viewer (Read only) or Manager (Assistant) level, never Owner, even
   when the owner connects it (`lib/foulad/ai-connections.ts` `ACCESS`, applied by `authorizeAssistant` in

@@ -1,4 +1,5 @@
-import { ROLE_RANK, hasScope, type Actor } from "./authz"
+import { ROLE_RANK, type Actor } from "./authz"
+import { scopeAllows } from "./scope-policy"
 import type { Capability } from "./registry"
 
 /**
@@ -63,9 +64,9 @@ export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capabilit
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "name" | "action" | "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "permission" | "machineAccess" | "machineMinRole" | "humanApproval" | "apiClientApproval">>) {
   if (!offeredTo(actor, cap)) return false
-  if (!hasScope(actor, cap.scope)) return false
+  if (!scopeAllows(actor, cap as any)) return false
   if (cap.humanOnly && actor.type !== "user") return false
   if (actor.type !== "user" && machineRefused(cap) && !LISTED_THOUGH_REFUSED.has(cap.name ?? "")) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true

@@ -6,7 +6,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
-import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { Actor, hasRole, vendorScopeIn } from "./authz"
+import { holdsScope, scopeError, scopeVerdict } from "./scope-policy"
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
@@ -121,9 +122,11 @@ export async function invoke(
     if (cap.platformOnly && !actor.platformAdmin) {
       return await fail(new FouladError("forbidden", "Platform administrators only"), "denied")
     }
-    if (!hasScope(actor, cap.scope)) {
-      return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
-    }
+    // Scope class (scope-policy.ts): one decision for every entry point. A write-class scope for anything that is not a read,
+    // whatever the capability declares; a declaration that disagrees with its action type is refused for everyone.
+    // "any" here: whether the call would execute or only propose is known after input validation (checked again below).
+    const sv = scopeVerdict(actor, cap, opts.approvedExecution ? "propose" : "any")
+    if (!sv.ok) return await fail(scopeError(sv), "denied")
     const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
@@ -226,6 +229,14 @@ export async function invoke(
     }
     let gate: Awaited<ReturnType<typeof policyGate>> = null
     const untrustedFor = () => ({ ...(cap.returnsUntrustedContent ? { untrusted_content: true, notice: UNTRUSTED_NOTICE } : {}), ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) })
+
+    // Whether this call would only create an approval request instead of executing. The write-class check below needs it, so a
+    // connection that holds only the propose scope can never execute (also not as a dry run).
+    const wouldPropose = async () => cap.action === "sensitive" || (!!cap.humanApproval && actor.type !== "user") || (!opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input)))
+    if (cap.action !== "read" && !opts.approvedExecution && !holdsScope(actor, cap.scope) && !(await wouldPropose())) {
+      const dv = scopeVerdict(actor, cap, "direct")
+      if (!dv.ok) return await fail(scopeError(dv), "denied")
+    }
 
     if (cap.action !== "read" && req.dry_run) {
       // A dry run has no idempotency record, so it is evaluated here (the preview tells the assistant early).
