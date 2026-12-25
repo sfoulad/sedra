@@ -13,7 +13,8 @@ export type MatrixRow = {
 export type Matrix = { description: string; snapshot: string; apple_source: string; rows: MatrixRow[] }
 export type Snapshot = { source: string; ref: string; commit: string; reports: { id: string; module: string; from_required: boolean; filters: string[] }[]; event_types: string[]; http_methods: string[] }
 
-const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
+/** Markdown table cell: backslashes first (so the escapes added next are not themselves escaped away), then pipes, then line breaks. */
+const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
 const cell = (c: CoverageCell) => esc([c.state, c.via, c.reason].filter(Boolean).join(": "))
 
 export function renderMatrix(m: Matrix, snap: Snapshot): string {
