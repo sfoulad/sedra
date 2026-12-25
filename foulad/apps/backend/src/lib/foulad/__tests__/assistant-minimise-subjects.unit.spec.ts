@@ -1,7 +1,7 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 import { minimiseForAssistant } from "../assistant-minimise"
-import { activityView } from "../business-memory"
-import { officeEvent } from "../office"
+import { activityView, assignmentView, decisionView, recommendationView } from "../business-memory"
+import { officeAssignmentView, officeEvent } from "../office"
 import { ALL_SCOPES, type Actor, type Scope } from "../authz"
 
 /** Structured subjects in specialist and memory reads never carry a party's name to an assistant. */
@@ -68,5 +68,61 @@ describe("specialist and memory subjects", () => {
     expect(feed[0].summary).toBe("Alert opened: customer cus_01ABC")
     const person = actor("user", "owner", "*")
     for (const [cap, data] of reads()) expect(minimiseForAssistant(cap, person, data)).toEqual(data)
+  })
+})
+
+describe("titles copied or written by the engine", () => {
+  const WORKFORCE = "sedra_workforce:ten_a:finance"
+  const assistant = actor("api_client", "owner", "*", "cli_1")
+  const task = (extra: Record<string, unknown> = {}) => ({
+    id: "asg_1", title: `Review credit for ${NAMES[0]}`, detail: `Call ${NAMES[0]}`, executor: "person", status: "blocked", refs: [],
+    source_type: "person", source_actor_id: "usr_1", source_channel: "app", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...extra,
+  })
+  const activity = (entity_type: string, action: string, summary: string) => ({ id: "act_2", created_at: "2026-01-01T00:00:00Z", entity_type, entity_id: "asg_1", action, summary, actor_type: "person", actor_id: "usr_1", channel: "app" })
+  const read = (cap: string, data: unknown) => JSON.stringify(minimiseForAssistant(cap, assistant, data))
+
+  it.each(["team_blocked", "team_overdue"])("gives a %s alert an id label", (kind) => {
+    const data = { open_alerts: [alert("assignment", "asg_1", `${kind}:asg_1`, `Review credit for ${NAMES[0]}`)] }
+    expect(minimiseForAssistant("workforce.specialists.status", assistant, data).open_alerts[0].subject.label).toBe("assignment asg_1")
+    const row = opened("assignment", "asg_1", `Review credit for ${NAMES[0]}`)
+    expect(read("memory.activity.list", { activity: [activityView(row)] })).not.toContain(NAMES[0])
+  })
+
+  it("withholds task title and detail written by the engine or prepared for a person", () => {
+    const tasks = [
+      task(), // a prepared action run by a person
+      task({ source_type: "system", source_actor_id: WORKFORCE, executor: "assistant" }),
+      task({ executor: "assistant", refs: [{ type: "recommendation", id: "rec_1" }] }),
+    ]
+    for (const a of tasks) {
+      for (const view of [assignmentView(a), officeAssignmentView(a, Date.parse("2026-01-02"))]) {
+        expect(read("memory.assignments.list", { assignments: [view] })).not.toContain(NAMES[0])
+      }
+    }
+    expect(minimiseForAssistant("memory.assignments.list", assistant, { assignments: [assignmentView(tasks[0])] }).assignments[0]).toMatchObject({ id: "asg_1", title: "Task asg_1", detail: null })
+  })
+
+  it("keeps the words of work assigned to an assistant and of the assistant's own tasks", () => {
+    for (const a of [task({ executor: "assistant" }), task({ source_actor_id: "cli_1", source_type: "assistant" })]) {
+      expect(minimiseForAssistant("memory.assignments.list", assistant, { assignments: [assignmentView(a)] }).assignments[0].title).toBe(a.title)
+    }
+  })
+
+  it("rebuilds activity summaries that copy a title", () => {
+    const rows = [
+      activity("assignment", "created", `Task: Review credit for ${NAMES[0]}`),
+      activity("recommendation", "proposed", `Recommendation: Chase ${NAMES[0]}`),
+      activity("decision", "decided", `Decided: Accepted recommendation: Chase ${NAMES[0]}`),
+      activity("alert", "occurrence_skipped", `Skipped a scheduled run of "Chase ${NAMES[0]}"`),
+    ]
+    expect(read("memory.activity.list", { activity: rows.map(activityView) })).not.toContain(NAMES[0])
+    expect(read("office.feed", { events: rows.map(officeEvent) })).not.toContain(NAMES[0])
+    expect(read("office.feed", { specialists: [{ upcoming: [{ id: "asg_1", title: `Chase ${NAMES[0]}`, next_run_at: "2026-01-02" }] }] })).not.toContain(NAMES[0])
+  })
+
+  it("withholds the engine's recommendation text and the decision that copies it", () => {
+    const rec = recommendationView({ id: "rec_1", title: `Chase ${NAMES[0]}`, body: NAMES[0], evidence: [{ source: "ledger", summary: NAMES[0] }], proposed_action: { capability: "customers.notes.update", input: { notes: NAMES[0] } }, source_type: "system", source_actor_id: WORKFORCE })
+    const dec = decisionView({ id: "dec_1", title: `Accepted recommendation: Chase ${NAMES[0]}`, statement: NAMES[0], subject_type: "recommendation", subject_id: "rec_1", proposed_by_type: "person", proposed_by_id: "usr_1" })
+    expect(read("memory.recommendations.list", { recommendations: [rec], decisions: [dec] })).not.toContain(NAMES[0])
   })
 })

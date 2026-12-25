@@ -133,20 +133,25 @@ function preparedAction(a: any) {
  */
 const GENERIC_CUSTOMER_LABELS = new Set(["Repeated no-shows", "Repeat contact"])
 const OPAQUE_CUSTOMER = /^cus_[A-Za-z0-9]+$/
+/** Alert labels of these subjects copy a title or summary someone else wrote; assistants get the id. */
+const COPIED_LABEL = new Set(["assignment", "approval", "objective", "campaign"])
+/** Activity about these records words its summary with the record's title. */
+const TITLED_ENTITY = new Set(["assignment", "recommendation", "decision", "objective", "policy", "plan", "memory"])
+const byWorkforce = (source: any) => String(source?.id ?? "").startsWith("sedra_workforce:")
 const NAMED_KEY = [/^((?:finance\.)?recurring):s:/, /^((?:finance\.)?credit_(?:risk|exposure)):(?!cus_[A-Za-z0-9]+$)/]
 function subjectKey(key: unknown): unknown {
   if (typeof key !== "string") return key
   const m = NAMED_KEY.map((re) => re.exec(key)).find(Boolean)
   return m ? m[1] : key
 }
-function subjects(v: any): any {
-  if (Array.isArray(v)) return v.map(subjects)
+function subjects(v: any, actorId: string): any {
+  if (Array.isArray(v)) return v.map((x) => subjects(x, actorId))
   if (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype) return v
   const out: any = {}
   for (const [k, x] of Object.entries(v)) {
     if (k === "subject_key") out[k] = subjectKey(x)
     else if ((k === "subject_keys" || k === "would_open") && Array.isArray(x)) out[k] = x.map(subjectKey)
-    else out[k] = subjects(x)
+    else out[k] = subjects(x, actorId)
   }
   if (out.type === "customer") {
     if (typeof out.id === "string" && !OPAQUE_CUSTOMER.test(out.id)) out.id = null
@@ -154,21 +159,50 @@ function subjects(v: any): any {
   } else if (out.type === "recurring_expense" && typeof out.id === "string" && out.id.startsWith("s:")) {
     out.id = null
     if ("label" in out) out.label = null
+  } else if (COPIED_LABEL.has(out.type) && typeof out.label === "string") {
+    out.label = `${out.type} ${out.id}`
   }
-  return alertSummary(out)
+  return alertSummary(records(out, actorId))
+}
+/**
+ * Task, recommendation, decision and activity text that the engine wrote, or that copies another record's title, is
+ * rebuilt from ids. A task for a person cannot be told apart from one an engine action prepared, so only its author
+ * reads its words; work assigned to an assistant keeps them.
+ */
+function records(out: any, actorId: string): any {
+  if (typeof out.title === "string" && "executor" in out) {
+    // The office view carries no author id: a system record that is not a recurrence is the engine's.
+    const copied = byWorkforce(out.source) || (out.created_by?.type === "system" && !out.recurrence_of) || (out.refs ?? []).some((r: any) => r?.type === "workforce_episode" || r?.type === "recommendation")
+    if (copied || (out.executor === "person" && out.source?.id !== actorId)) {
+      out.title = `Task ${out.id}`
+      for (const k of ["detail", "instruction"]) if (k in out) out[k] = null
+    }
+  } else if (typeof out.title === "string" && "next_run_at" in out) {
+    out.title = `Task ${out.id}`
+  } else if ("proposed_action" in out && "title" in out && byWorkforce(out.source)) {
+    Object.assign(out, { title: `Recommendation ${out.id}`, body: null, evidence: [], proposed_action: out.proposed_action && { capability: out.proposed_action.capability } })
+  } else if (out.subject?.type === "recommendation" && "statement" in out) {
+    Object.assign(out, { title: `Decision ${out.id}`, statement: null })
+  }
+  const entity = out.entity_type ?? out.entity?.type
+  if (typeof out.summary === "string" && (TITLED_ENTITY.has(entity) || out.action === "occurrence_skipped" || out.type === "alert_occurrence_skipped")) {
+    const id = out.entity_id ?? out.entity?.id
+    out.summary = `${out.action ?? out.type}${id ? `: ${entity} ${id}` : ""}`
+  }
+  return out
 }
 /** The engine writes an opened alert's summary with the subject's label: for a party it is rebuilt from the task ref. */
 function alertSummary(out: any): any {
   if (out.action !== "workforce_alert_opened" && out.type !== "alert_workforce_alert_opened") return out
   const ref = (out.refs ?? out.details?.refs)?.[0]
-  if (ref && ref.type !== "customer" && !(ref.type === "recurring_expense" && ref.id === null)) return out
+  if (ref && ref.type !== "customer" && !COPIED_LABEL.has(ref.type) && !(ref.type === "recurring_expense" && ref.id === null)) return out
   const subject = ref ? `: ${ref.type}${ref.id ? ` ${ref.id}` : ""}` : ""
   return { ...out, summary: `${out.details?.title?.en ?? "Alert opened"}${subject}` }
 }
 
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
   if (isPerson(actor) || isWorkforce(actor)) return data
-  if (/^(workforce|memory|office|business|operations)\./.test(capability)) data = subjects(data)
+  if (/^(workforce|memory|office|business|operations)\./.test(capability)) data = subjects(data, String(actor?.id ?? ""))
   if (capability === "approvals.list") {
     return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
   }
