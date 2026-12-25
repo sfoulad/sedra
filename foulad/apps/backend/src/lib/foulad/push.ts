@@ -47,20 +47,37 @@ export function pushConfigured() {
   return !!(process.env.APNS_KEY_ID && process.env.APNS_TEAM_ID && process.env.APNS_PRIVATE_KEY && process.env.APNS_BUNDLE_ID)
 }
 
-function send(host: string, deviceToken: string, payload: object): Promise<{ status: number; reason?: string }> {
+/** Upper bound for one APNs delivery (connect, request and response together). A hung APNs endpoint must never hold a caller or a connection open. */
+const apnsTimeoutMs = () => Number(process.env.APNS_TIMEOUT_MS ?? 10_000)
+
+export function send(host: string, deviceToken: string, payload: object): Promise<{ status: number; reason?: string }> {
   return new Promise((resolve) => {
-    const client = http2.connect(`https://${host}`)
-    client.on("error", () => resolve({ status: 0, reason: "connect_error" }))
-    const req = client.request({
-      ":method": "POST", ":path": `/3/device/${deviceToken}`, authorization: `bearer ${providerToken()}`,
-      "apns-topic": process.env.APNS_BUNDLE_ID!, "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json",
-    })
-    let status = 0, body = ""
-    req.on("response", (h) => (status = Number(h[":status"])))
-    req.on("data", (d) => (body += d))
-    req.on("end", () => { client.close(); resolve({ status, reason: body ? JSON.parse(body).reason : undefined }) })
-    req.on("error", () => { client.close(); resolve({ status: 0, reason: "request_error" }) })
-    req.end(JSON.stringify(payload))
+    let done = false
+    let client: ReturnType<typeof http2.connect> | undefined
+    const finish = (r: { status: number; reason?: string }) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { client?.destroy() } catch { /* already closed */ }
+      resolve(r)
+    }
+    const timer = setTimeout(() => finish({ status: 0, reason: "timeout" }), apnsTimeoutMs())
+    try {
+      client = http2.connect(`https://${host}`)
+      client.on("error", () => finish({ status: 0, reason: "connect_error" }))
+      const req = client.request({
+        ":method": "POST", ":path": `/3/device/${deviceToken}`, authorization: `bearer ${providerToken()}`,
+        "apns-topic": process.env.APNS_BUNDLE_ID!, "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json",
+      })
+      let status = 0, body = ""
+      req.on("response", (h) => (status = Number(h[":status"])))
+      req.on("data", (d) => (body += d))
+      req.on("end", () => { let reason: string | undefined; try { reason = body ? JSON.parse(body).reason : undefined } catch { reason = "bad_response" } finish({ status, reason }) })
+      req.on("error", () => finish({ status: 0, reason: "request_error" }))
+      req.end(JSON.stringify(payload))
+    } catch {
+      finish({ status: 0, reason: "connect_error" })
+    }
   })
 }
 
@@ -119,7 +136,7 @@ export async function notifyUsers(container: any, userIds: string[], input: Noti
       push_status: !pushConfigured() ? "not_configured" : delivered.has(user_id) ? "sent" : failed.has(user_id) ? "failed" : "no_device",
     })))
   } catch (e: any) {
-    logger.error(`[sedra] notification inbox write failed: ${e?.message ?? e}`)
+    logger.error(`[sedra] notification inbox write failed: ${String(e?.name ?? "Error")}${e?.code ? `/${String(e.code)}` : ""}`)
   }
   return { sent }
 }

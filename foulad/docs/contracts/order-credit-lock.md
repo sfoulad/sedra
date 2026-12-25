@@ -78,17 +78,25 @@ One lock order, one lock type. The release of an `erp_credit_note_open` hold (`r
 
 1. the order credit lock(s) of the bound rows' orders (sorted; the only advisory lock);
 2. the bound rows `FOR UPDATE`, by id;
-3. the related `payment.refunded` rows of the order, read by the assessment `FOR SHARE` (`relatedRefunds` with `trx`, `credit-note-hold.ts`), bounded by
-   `lock_timeout`: a timeout or a deadlock is the retryable `refund_in_progress`, nothing written.
+3. ALL related `payment.refunded` rows of the order, locked `FOR SHARE` in id order (no row limit; the order the multi-row updaters of the outbox use), then
+   read for the assessment on the same transaction (`relatedRefunds` with `trx`, `credit-note-hold.ts`). The wait for a writer that holds one of them has ONE
+   deadline for the whole release (`REFUND_LOCK_WAIT_MS` from the first such wait, all orders together), on top of the order lock wait of the same length, so a
+   release waits at most about 8 s in total and holds the order locks for that time at worst; a timeout or a deadlock is the retryable `refund_in_progress`
+   and nothing was written. `retry_failed` (`requeueDeadLetters`), a multi-row updater, maps its own 40P01 to the same retryable error.
 
 The assessment is judged again immediately before the writes, and the guarded UPDATE that moves the hold to `pending` repeats it in the statement
 (`creditNoteReleaseGuard`: no related refund pending, sent, held or failed_permanent, and one applied after the hold opened). Guarantees and limits:
 
 - A writer that moves an existing related refund without the order lock (delivery worker, retry, reconciliation requeue `applied -> pending`) waits at step 3
   until the release commits and is serialised after it.
-- A related refund INSERTED by a writer that holds no lock cannot be waited for. One committed before the guarded UPDATE's snapshot voids the release
-  (`release_set_changed`, all or none). One committed between that UPDATE and the COMMIT is serialised after the release (it is newer than the decision).
-  `emitPaymentRefunded` takes the order lock and cannot interleave at all.
+- A related refund INSERTED by a writer that holds no lock cannot be waited for (FOR SHARE does not block an INSERT). One committed before the guarded UPDATE's
+  snapshot voids the release (`release_set_changed`, all or none). KNOWN LIMIT: one committed after that snapshot and before the release commits is not seen;
+  in commit order it lands BEFORE the release, so the hold is `pending` next to a `pending` related refund. The consequence is bounded and self-correcting: delivery
+  holds the refund back while the cancellation is pending, ERP answers `credit_note_open` again, the cancellation is held again as a new episode and needs a new approval;
+  no money moves and nothing is duplicated. It is not reachable from production code: every production inserter of a `payment.refunded` outbox row takes the order
+  credit lock (`emitPaymentRefunded`, the external-refund record and confirm paths, offline refunds and reversals, the payment webhook locks, `supersede`), and the lock
+  excludes it entirely. It is pinned by the test labelled "[known limit]" in `erp-credit-note-release-consistency.spec.ts`, so a change of this window is noticed.
+  Closing it for a non-compliant inserter would need a lock those inserters do not take (a second lock mechanism) or a schema trigger; neither is done.
 - A writer holding a related row while asking for the order lock (the inverse of this order; no production path does it) forms a real cycle: Postgres aborts
   one side (`40P01`); the release maps its own abort to `refund_in_progress`.
 - Dependency, original and procurement-dependency reads of the plan stay on the pool and are not a lock-protected decision; the consequence is bounded
@@ -123,7 +131,7 @@ legitimately use them and nothing here changes what they answer. The one excepti
 
 Exposure: every `/admin*` route is behind `platformAdminGuard` (`api/middlewares.ts`: platform administrators only; the dashboard shell
 allow-list is `GET` only). `/store*` routes are public with a publishable key; of the order routes only `POST /store/returns` mutates an
-order and it is unauthenticated by Medusa's design (it refuses `receive_now` and locks every plain request, see below). Nothing blocks or redirects any of them to a Sedra capability, except `/admin/workflows-executions` (refused, see below).
+order; Medusa leaves it unauthenticated by design, and this application closes it (customer sign-in, ownership, no `receive_now`, the order lock; see below). Nothing blocks or redirects any of them to a Sedra capability, except `/admin/workflows-executions` (refused, see below).
 
 | Route / path | Moves money or commits a change | Before | Now |
 | --- | --- | --- | --- |
@@ -145,13 +153,35 @@ order and it is unauthenticated by Medusa's design (it refuses `receive_now` and
 | Order edits/returns/claims/exchanges BUILDING steps (items, shipping methods, dismiss/receive items, begin, cancel), draft orders, order update/archive/complete/transfer, fulfillments and fulfillment cancel (stock, not money), payment-collection create/delete/sessions, store transfer and checkout payment routes | no (nothing is committed or moved until the confirm routes above; checkout has no order yet) | reachable, not a credit path | unchanged, classified in `NOT_LOCKED` of the unit spec |
 | Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, unlocked | order key, then payment key, after the signature is validated (#424, see Payment webhooks below) |
 
-`POST /store/returns`: main refuses `receive_now` on the public route (403 `receive_not_allowed`, `lib/foulad/store-return-guard.ts`, #433) before
-any lookup or lock, so no public route can mark items received. A PLAIN request is not harmless though: it commits an order change (items, the
-return shipping method, the order's total that the credit cap reads), and concurrent plain requests on one order all committed. So the route is
-locked for EVERY request that reaches it (entry `/store/returns`, target `store_return`, the order is the body's `order_id`, resolved to the order's
-business exactly like the other entries; no payment key). The refusal stays first: `receive_now` never waits for the lock. A stacked change that adds
-authentication or an ownership check in front of this route keeps the lock AFTER that check (it must not remove the entry).
+`POST /store/returns` (owner decision 2026-12-23, `lib/foulad/store-return-guard.ts`): `receive_now` is refused on the public route (403
+`receive_not_allowed`, before authentication, lookup or lock; #433), so no public route can mark items received. A return REQUEST needs a signed-in
+customer who owns the order, at the business of the request's publishable key; another customer's order, another business's order and a
+missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
+platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
+(`order.return_received`; `emitOrderReturned` also skips a return that has no `received_at`). Merchant STAFF (non-platform-administrators)
+have no receipt path today: that is a gap for the owner, not built here.
+
+A PLAIN request is not harmless either: it commits an order change (items, the return shipping method, the order's total that the credit cap reads),
+and concurrent plain requests on one order all committed. So the route is locked for EVERY request that reaches it (entry `/store/returns`,
+target `store_return`, the order is the body's `order_id`, resolved to the order's business exactly like the other entries; no payment key), and in
+`api/middlewares.ts` the lock runs AFTER the ownership check (anonymous and foreign callers never take it) and before Medusa's handler.
 `ORDER_MUTATION_LOCKS` has 12 routes.
+
+Return request content (Guardian R3, `lib/foulad/store-return-guard.ts`): Medusa's stock handler trusted the caller for the return shipping price
+(`return_shipping.price` is the shipping method's amount verbatim: 22 -> 5022, or 0 to waive the fee) and the stock location (`location_id`), took the
+shipping option by id from ANY business, and inserted the shipping method before it validated the quantities (a refused request left a charged
+shipping method). Now, in this order: refuse `receive_now` -> customer sign-in -> revoked-token guard -> ownership (uniform 404) -> phone gate ->
+caller fields (400 `return_field_not_allowed`: `return_shipping.price` and a non-null `location_id`, and any field outside Medusa's documented customer
+input, are refused, never ignored; `details.field` names the field) -> the order lock -> inside the lock: the option must be a return option of THE ORDER'S
+business (400 `return_shipping_option_unavailable`, one answer for a missing option, another business's, a delivery option, a disabled option, and
+an option whose stock location is not the business's or not linked to the order's sales channel) and every requested quantity must be within
+`fulfilled - (requested + received + dismissed)` (Medusa's own rule, re-read inside the lock; 409 `return_quantity_exceeds_returnable`; an empty list is
+400 `return_items_required`) -> Medusa's handler, which computes the price from the option. How Sedra scopes an option to a business: the option's
+service zone belongs to a fulfillment set that is linked to a stock location; the business owns stock locations through `TenantScope.stockLocationIds`, and
+Medusa scopes a storefront's options through the stock locations linked to its sales channel; both must hold (the same chain `delivery-option-guard.ts` uses).
+A marketplace vendor's option on an order of the marketplace operator's channel is refused (fail closed). Defence in depth: should Medusa still refuse
+after inserting its shipping method, the answer is held until the shipping methods of no return are removed (still inside the lock; the stray
+fulfillment record Medusa leaves in that case is not removed, which is why the checks above run first).
 
 `/admin/workflows-executions` (Medusa's generic workflow API): `POST /:workflow_id/run` runs any registered workflow with a caller-supplied
 input, and `POST /:workflow_id/steps/success|failure` resumes or fails an async step. The order is not in the path, so the route cannot be locked,
@@ -190,12 +220,23 @@ The stock subscriber `payment-webhook-handler` stays registered but gets no acti
 fails the guard in the unit spec until the locked path follows it.
 
 Retry: the HTTP answer is always 200 (the stock route acknowledges before processing), so a provider never redelivers because of a lock wait.
-The retry is the event bus: a wait over 4 s throws the retryable `refund_in_progress` out of the subscriber (nothing was changed) and the
-event is re-run (`attempts` 3 with the Redis event bus; the local in-memory bus used without Redis does not retry). Replays are idempotent
-(Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not capture a payment twice).
-If all attempts lose to a holder, the event fails in the queue and is logged; the gateways re-read the provider on the shopper's return and
-on every authorize/capture, so the payment still completes from the provider's own status. Provider calls (the status re-read) happen in the
-provider's validation, BEFORE the lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
+The stock route enqueues the event with `attempts` 3 and no backoff, which is not a retry policy for a holder that lasts longer than seconds, so
+Sedra does not rely on it. A wait over 4 s is the retryable `refund_in_progress`; the subscriber does NOT throw it. Nothing was changed, and it
+RE-EMITS the same `payment.webhook_received` event (same provider payload, raw body, headers and signature; one envelope field
+`sedra_lock_retry: { attempt }` beside them, removed before the payment service sees the data) through the event bus with an increasing delay:
+15 s, 1 min, 5 min, 15 min, 1 h, at most 5 re-emits (code: `lib/foulad/payment-webhook-retry.ts`). The provider validates the signature again
+on every run. Replays are idempotent (Sedra's gateways record a notification once and do nothing once the payment is captured; Medusa does not
+capture a payment twice), so a re-emit that meets a provider redelivery is harmless. The Redis event bus keeps the delayed job in Redis. The
+in-memory event bus (used without Redis) never retries a failed subscriber by itself but does honour `delay`, so the same re-emit works there;
+its timer is lost if the process restarts before it fires (no Redis, no durability). A failure that is not a lock loss is still rethrown and
+retried by the bus as before.
+If the last re-emit loses to a holder too (about 1 h 21 min after the first delivery), nothing more is scheduled and the webhook is NOT applied:
+the subscriber logs a structured error (`[payment-webhook] LOCK_LOST_FINAL {session_id, order_id, payment_id, provider, reemits, reason}`; ids only,
+never the payload, headers or credentials) and writes an audit row (`payments.webhook.lock_lost`, status `failed`, actor `system:payment-webhook`, the
+business of the order), which `operations.failed` lists, so a person reconciles the payment. The payment also completes later from the provider's
+own status: the gateways re-read the provider on the shopper's return and on every authorize/capture, and a later webhook delivery is applied
+normally. There is no scheduled sweep of failed jobs. Provider calls (the status re-read) happen in the provider's validation, BEFORE the
+lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
 
 Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
 
@@ -213,23 +254,32 @@ Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invo
 - Open finding, not changed here: an offline refund names its payment before the lock; a request whose payment no longer fits is refused
   `exceeds_refundable` even if another offline payment of the order still has room.
 
-## For PRs 389 and 394 (adopt once merged)
+## One canonical lock (unified with PRs 389 and 394)
 
-Wrap with `withOrderCreditLock(c, tenantId, orderId, fn)` (inside the lock, re-read the cap; do the write before returning):
+Owner directive 2026-12-23: `withOrderCreditLock` (key `sedra:order-credit:<tenant>:<order>`) is the ONLY order credit lock. PR 394 had
+introduced its own helpers in `erp/credit-state.ts` (`orderCreditLockKey` = `<tenant>:credit:<order>`, `lockOrdersInTrx`,
+`withOrderCreditLock`, `isCreditBearing`): a different key, which excluded nothing of the paths above and could deadlock against them. PMO
+removed them in #394 (`credit-state.ts` keeps only the read `priorCredits`) and adopted the canonical lock in #389 and #394. Every path above,
+the amount-aware cancellation of #389 (`cancelCorrectionOf` and the cancellation enqueue) and #394's release revalidation
+(`revalidateForRelease`, `priorCredits`) run inside the one lock.
 
-- 389 (amount-aware cancellation, `cancel-correction.ts`): `cancelCorrectionOf` and the `enqueueBuilt` of `emitOrderCancelled` must sit in
-  the same locked block as `creditHeld` (the lock is already around the whole check-and-enqueue of `emitOrderCancelled` on this branch; keep
-  that block intact when rebasing). Any new writer of a held amount-aware cancellation row (`meta.held_event`) is a credit write.
-- 394 (release revalidation, `release-revalidate.ts`, `credit-state.ts`): `revalidateForRelease` runs inside the release transaction;
-  keep it inside `withOrderCreditLock(trx, ...)` in `releaseHeldEvents` (the order locks must be taken before the row `FOR UPDATE`), and run
-  its reads on that transaction. Any other caller of `priorCredits` that decides and then writes needs the lock around both.
-- Any new emitter or capability that credits an order (a standalone credit note, a return receipt writer, a chargeback credit) calls the
-  helper with the order's owning tenant id and puts its payment key in `extraKeys`.
+Acquisition order, everywhere: 1. the order credit lock(s) (order keys sorted, then extra keys), 2. outbox row locks (`FOR UPDATE`) and writes.
+`releaseHeldEvents` takes the order keys of every bound row's order on its transaction before its row locks, then plans again and revalidates on
+that transaction. No path takes outbox row locks first; the outbox claim (`FOR UPDATE SKIP LOCKED`) takes no order lock after it.
+
+Enforced by `integration-tests/http/credit-lock-cross-path.spec.ts` (real PostgreSQL): one barrier test per path (the test holds the lock with the
+literal key; the path must wait and then complete; the release must hold no row lock while it waits), a scope test (another order, or the same
+order id under another tenant, is never delayed) and a race loop of every path at once on one order (stored non-failed credits never exceed the
+invoice, no payment is refunded beyond its capture, the held event keeps its id and payload bytes, everything finishes within a bound). Each
+barrier fails if its call site is swapped for a pass-through.
+
+New credit paths: call `withOrderCreditLock(c, tenantId, orderId, fn, { extraKeys })` with the order's owning tenant, re-read the cap inside, write
+before returning. Never add a second key or take outbox row locks before the order lock.
 
 ## Order amendments and other paths that move the credit basis
 
-A credit (a refund, a returned line, a cancellation) is judged against the order as committed and, since this change, also against the
-recorded invoice (`erp/credit-cap.ts`). Anything that rewrites the order's totals, lines, payments or status between the read and the write of a
+A credit (a refund, a returned line, a cancellation) is judged against the order as committed and against the recorded invoice
+(`erp/return-cap.ts`). Anything that rewrites the order's totals, lines, payments or status between the read and the write of a
 credit can therefore make a credit pass that should not. Every path below either takes the canonical lock (same key, same order: order keys sorted,
 then payment extra keys, then outbox row locks) or is argued to need none.
 
@@ -255,16 +305,12 @@ already listed the route).
 | Booking refunds | own key `sedra:refund:booking:<id>` | yes | yes | not an order | not an order credit |
 | Customer return or cancel request decisions | `customer-requests.ts` | n/a | n/a | request status in metadata only; the credit goes through a locked path | none |
 | `emitOrderInvoiced` | `erp/emit.ts` | no | no, by design | writes the recorded invoice once | a lock on every order placement would exhaust the holder slots; an amendment racing the invoice build yields a mismatch, so refunds are held (`invoice_amended`), never an excess |
-| `POST /store/returns` | Medusa store route, unauthenticated | no | no, by design | creates a requested return | a lock here is a denial of service on the holder slots; a requested return has no credit effect until it is received through the locked receive confirm |
+| `POST /store/returns` | Medusa store route, signed-in order owner | yes (#445) | yes (`order-mutation-lock.ts`) | creates a requested return | none |
 | Transfer, archive, complete, order update, fulfilment cancel and shipments, order-change update, GET routes | Medusa admin | no | no | no amount a credit is judged on | none |
 
 Where an interleaving could still reach the database by a route that is not in this table (a script, a migration, a future Medusa route), the
-second line of defence applies: inside the lock, at emit time, `creditHeld` and the cancel correction compare the credits already stored plus this
-one with the recorded invoice total (`order.invoiced` outbox row, written once, never changed) and refuse with the existing reason
-`credit_exceeds_invoice`. A returned unit is valued at its recorded net unit price plus the recorded effective tax rate (one fil of rounding
-allowance per valued line). A stored full cancellation counts as a credit of the whole recorded total. The emitters also re-read the order inside the
-lock (`emitOrderReturned`), so the event is built from committed state. Reason codes, event ids and payloads are unchanged.
+second line of defence applies: inside the lock, at emit time, the credits already stored plus this one are compared with the posted invoice
+total (`erp/return-cap.ts`, `erp/cancel-correction.ts`). The emitters also re-read the order inside the lock (`emitOrderReturned`), so the event
+is built from committed state.
 
-Seam limitations. The middleware covers the Admin API only; a Medusa workflow run from a script or a job does not pass through it, which is what
-the recorded-invoice cap is for. The held-release revalidation of #394 judges against the live order and could adopt `credit-cap.ts` the same way.
-The recorded-invoice valuation of a return is exact for a single tax rate and approximate for mixed rates.
+Seam limitations. The middleware covers the Admin API only; a Medusa workflow run from a script or a job does not pass through it.

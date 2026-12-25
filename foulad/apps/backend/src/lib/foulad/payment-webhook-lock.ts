@@ -18,7 +18,7 @@ import { refundLockKey } from "./refund-lock"
  *   b. the payment session is resolved to its payment, order and business (reads only);
  *   c. `processPaymentWorkflow` runs INSIDE `withOrderCreditLock(order key, then the payment key `sedra:refund:<payment id>`)`:
  *      the same helper, keys and order as orders.refund and the Medusa route middleware. A wait over 4 s throws the retryable
- *      409 `refund_in_progress` out of the subscriber: the event bus re-runs the event (the route's `attempts`), nothing was changed;
+ *      409 `refund_in_progress`, nothing was changed; the subscriber catches it and RE-EMITS the event with a growing delay (payment-webhook-retry.ts);
  *   d. no payment/order yet (the first authorize, which creates the order from the cart) or an order of no business: no credit can
  *      exist, so the workflow runs as before, without a lock.
  *

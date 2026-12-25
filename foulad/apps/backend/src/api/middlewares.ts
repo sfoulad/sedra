@@ -25,8 +25,9 @@ import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../
 import { customerPasswordRoutesClosed } from "../lib/foulad/customer-auth-v2"
 import { assertDeliveryOptionsUsable, deliveryOptionRefusalBody, isDeliveryOptionRefusal } from "../lib/foulad/delivery-option-guard"
 import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
-import { storeReturnRefuseReceiveNow } from "../lib/foulad/store-return-guard"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
+import { storeReturnInLockGuard, storeReturnOwnerGuard, storeReturnRefuseReceiveNow, storeReturnRequestShape } from "../lib/foulad/store-return-guard"
+import { adminUserDeleteGuard } from "../lib/foulad/admin-user-delete-guard"
 import { amendmentRoutes, orderAmendmentLock } from "../lib/foulad/order-amendment-lock"
 import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
@@ -247,6 +248,8 @@ export const PHONE_GATED: [string, string[], PhoneGate | ((req: any) => PhoneGat
   ["/store/orders/:id/transfer/accept", ["POST"], "phone_strong"],
   ["/store/orders/:id/transfer/decline", ["POST"], "phone_strong"],
   ["/store/orders/:id/transfer/cancel", ["POST"], "phone_strong"],
+  // A return request on an order created before the phone session (the order is the caller's own: store-return-guard.ts runs first).
+  ["/store/returns", ["POST"], { table: "order", body: "order_id" }],
   ["/store/customers/me", ["GET"], "history"],
   ["/store/customers/me", ["POST"], profileChange],
   ["/store/customers/me/addresses", ["GET", "POST"], "history"],
@@ -275,14 +278,26 @@ export default defineMiddlewares({
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
+    { matcher: "/admin/users/:id", methods: ["DELETE"], middlewares: [adminUserDeleteGuard] },
     // Medusa's generic "run / resume any workflow" API would run cancel-order, refund-payment... without the order lock: refused (lib/foulad/workflow-execution-guard.ts).
     { matcher: WORKFLOW_EXECUTION_MATCHER, methods: WORKFLOW_EXECUTION_REFUSED_METHODS as any, middlewares: [refuseWorkflowExecution] },
     // A public route never marks items as received (lib/foulad/store-return-guard.ts): receive_now is refused before any lookup or write.
-    // A plain request is then locked per order by the ORDER_MUTATION_LOCKS entry below (the order is named by the body's order_id).
+    // A plain request is then locked per order (ORDER_MUTATION_LOCKS entry `/store/returns`), but only AFTER the customer, the revoked-token and the
+    // ownership checks below: an anonymous or foreign caller must not be able to hold an order's lock (see the `/store/returns` entry further down).
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRefuseReceiveNow] },
     // Medusa's own order mutation routes take the canonical per-order credit lock (lib/foulad/order-mutation-lock.ts, same helper, key and
     // order as the Sedra capabilities). After the administrator guard: authentication and the stock validators are untouched.
-    ...ORDER_MUTATION_LOCKS.map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderMutationLock(r.target)] })) as any[],
+    // `/store/returns` is the exception: its lock is registered below, after the ownership check.
+    ...ORDER_MUTATION_LOCKS.filter((r) => r.matcher !== "/store/returns").map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderMutationLock(r.target)] })) as any[],
+    // Storefront return requests (lib/foulad/store-return-guard.ts, owner decision 2026-12-23): receive_now is refused first by the entry above (#433: no lock, no read,
+    // no write), then the caller must be a signed-in customer (a revoked token is refused) who owns the order, at this storefront's business. Receipt stays with the merchant (/admin/returns/:id/receive/confirm,
+    // platform administrators only). Before the phone-session gate below, so that gate only ever sees the caller's own orders.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"]), storeCustomerTokenGuard, storeReturnOwnerGuard()] },
+    // The rest of a plain return request, after the ownership check (lib/foulad/store-return-guard.ts): (1) the caller's fields are checked (no
+    // price, no location, nothing outside Medusa's customer input: 400 return_field_not_allowed), (2) the order lock of EVERY plain request (the
+    // #422 entry, kept; only the order's own signed-in customer can take it), (3) inside the lock: the shipping option must be a return option of
+    // the order's business and every quantity must still be returnable (409), both before Medusa's handler writes anything.
+    { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestShape, orderMutationLock(ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")!.target), storeReturnInLockGuard()] },
     // Further order amendment steps (order edit request and cancel, draft order edits, return/claim/exchange cancel, fulfilment, payment collection by body order id).
     ...amendmentRoutes().map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderAmendmentLock(r.target)] })) as any[],
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.

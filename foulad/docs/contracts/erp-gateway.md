@@ -322,6 +322,39 @@ them. Customer names are cut to 140 characters. `SEDRA_ERP_GATEWAY_URL` must be 
 http only for loopback, private-network IPs or a Railway private host `*.railway.internal`, which is how the
 production gateway is reached, e.g. `http://sedra-erp-gateway.railway.internal:8080`); otherwise the gateway counts as not configured.
 
+### One-fil discrepancies and `accounting.resolve_rounding` (additive, Core only, nothing sent)
+
+Where a difference of 0.001 (one fil, BHD has 3 decimals) between Core's figure and the ledger's can show up today: `reconcileBusiness`
+(`erp/sweep.ts`) asks ERP for the amount of every applied document and stores `erp_amount`, `core_amount` and `status` in the row's
+`meta.reconcile`. Core's basis is `meta.core.expected_invoice_total` for `order.invoiced`, amount less `psp_fee` for `payment.captured`, and
+`amount` for refunds and deposits. The tolerance is 0.002 for an invoice (so one or two fils read `matched`: ERP posts Core's figure with
+`disable_rounded_total` and the whole-document rounding can differ) and 0.0005 for the other types (one fil reads `mismatch`, is audited once as
+`reconcile_mismatch` and counted in `accounting.sync_status.reconcile.mismatch`). The other places a fil can arise (per-line tax rounding, the
+refund largest-remainder split, Core's refund basis against the invoice total, `held_total_drift`) end in the same comparison or in a hold, and are
+not changed here.
+
+`accounting.resolve_rounding` (people only, MCP-exempt like `accounting.supersede_blocked`; manager role plus `vat.manage`; refused while an
+administrator acts as the business; tenant-scoped) lets an authorised person acknowledge and close such a difference.
+
+- Input: `event_id` (an applied `order.invoiced`, `payment.captured` or `payment.refunded`), `reason` (3 to 300 characters), optional `dry_run`.
+  The pipeline's `dry_run` and an idempotency key apply. Amounts are never input: both figures come from stored data and are compared in integer
+  fils (BigInt, strict 3-decimal parse, never floats).
+- Caps: the difference (ledger minus Core) must be exactly 0.001 or -0.001. Zero is `nothing_to_resolve`; 0.002 or more is
+  `discrepancy_exceeds_one_fil`; a figure that is not an exact 3-decimal amount is `discrepancy_figures_unreadable`; no recorded ledger figure is
+  `no_ledger_figure`. One resolution per document: the same reason returns the same result (`already: true`), another reason is `already_resolved`.
+  A dead-lettered document is `document_dead_lettered`, one not applied is `document_not_applied`, another type is `rounding_type_not_supported`, an
+  unknown or other business's document is 404 `rounding_document_not_found`. A document dated inside a VAT period Core filed or a period ERP reports
+  closed is `rounding_period_closed` (never re-dated); if ERP's `closed_periods` cannot be read the call fails closed with
+  `rounding_period_check_unavailable`. All checks run inside the per-order credit lock (`withOrderCreditLock`) at dry run and at execute.
+- What is stored: one guarded update adds `meta.rounding_resolution` to the original outbox row (id, actor, role, reason, `before` and `after`
+  figures as decimal strings, time, request id, `state: "resolved_rounding"`) plus one audit entry. The payload, event id, status, `meta.reconcile` and
+  every amount are not modified. No outbox event is created and nothing is sent to ERP; no entry is posted by Core.
+- Where it shows: `accounting.sync_status` `reconcile.resolved_rounding` (a resolved row no longer counts in `reconcile.mismatch`) and the additive
+  `reconcile_discrepancies` list (`state`: `open_discrepancy`, `within_tolerance` for an invoice one fil off, or `resolved_rounding`; figures; `resolvable`).
+  The sweep no longer re-compares a resolved row, and its writes touch only `meta.reconcile`, so a resolution made while ERP is being asked is never lost.
+- ERP today: the ledger posts Core's figure; the owner's brief says ERP closes the fil with `result.adjustment`. That field is not in this repository
+  or in sedra-erp at c7cfad1, so it is treated as unconfirmed and Core does not rely on it. Questions for ERP are in the PR.
+
 ## Feed: ERP to Core
 
 `POST /api/method/sedra_erp.api.feed_events` `{after?, limit: 100}` -> `{ok, events, next, has_more}`, signed like every
@@ -352,6 +385,55 @@ re-enqueues invoices, captures (every capture without an event), refunds and can
 subscriber failed, requests ledgers for opted-in test businesses and repeats master data seeding. It then calls
 `sedra_erp.api.reconcile` (at most 500 event ids): matching amounts (within rounding) are recorded, documents ERP lacks
 are re-enqueued, a mismatch is audited. No fact is lost silently and none is duplicated.
+
+## Recovery of failed or waiting events (per event, audited)
+
+Additive 2026-12-23. Nothing here is bulk, automatic or silent, and no flag is added.
+
+**Report (read-only).** `accounting.recovery_report` (manager, one business, MCP-readable), `GET /sedra/app/admin/accounting/recovery-report[?tenant_id=]`
+(platform admins) and `npx medusa exec ./src/scripts/accounting-recovery-report.ts [ten_...]` (prints one `RECOVERY_REPORT_JSON {...}` line; optional tenant id) return the same JSON: every non-applied row grouped by status and reason, cause (owner, by design or defect, retryable,
+release path, which counter shows it), event type with its ledger and VAT effect, age, tenant and tenant class (`synthetic_qa`: `qa-` handle or
+`settings.test_business`; `demo`: `settings.demo_data`; `real`), with exact decimal amounts per currency (never summed across currencies;
+BHD 3 decimals). SELECTs only; payload text is never read, so no customer data leaves the database.
+
+**Requeue.** `accounting.requeue_event` re-queues dead-lettered (`failed_permanent`) events one by one; `accounting.acknowledge_unrecoverable`
+records that a non-retryable one cannot be recovered. Both: people only (never API clients, devices, system actors or an administrator acting as
+the business), role manager or owner AND the `invoices.issue` permission, not offered over MCP. Dry run is the default (`dry_run: true`) and returns,
+per event, its amount, cause, attempts and ERP posting status plus a `digest`; executing needs that digest and a reason of at least 10 characters
+and is refused with `recovery_set_changed` if anything differs. At most 25 events per call and 50 recovery actions per business per rolling day.
+`tenant_kind` (`real` or `test`) must equal the business's class: a QA business is recovered only when typed `test`, a real one never as `test`.
+
+Refused per event: not `failed_permanent`; cause not retryable (a 422 or other 4xx rejection, `business_mismatch`, `payload_mismatch`, an event
+Core never built, a business that was not eligible, flag off or ERP not deployed: those are `held` and use `accounting.release_held`); payload no longer
+passes the contract mirror; erp_sync off or business not eligible or not `ready`; the posting date inside a filed VAT period (`closed_period`);
+a row already superseded by `accounting.supersede_blocked`: a LIVE replacement that names it (`supersedes` column or `meta.supersedes`, even when the original's `meta.superseded_by` claim was lost) is `superseded_by_correction`; a skipped replacement is never sent and does not count; a claim with no live replacement is `superseded_replacement_missing`, reported as its own cause: re-run the correction (a person chooses the date) which restores the claim or creates the single replacement, and recovery keeps refusing the row meanwhile; a dependency that is not pending, sent or applied; a refund that with the other open refunds exceeds the invoice total (checked inside the order
+credit lock, exact BHD units). Retryable causes: `retries_exhausted:erp_not_ready_7d`, `retries_exhausted:erp_site_missing`, and every other
+`retries_exhausted:<reason>` (network, 5xx, 401, 423, 429).
+
+**No duplicate documents.** Before a requeue the ledger is asked read-only, by deterministic event id, through `sedra_erp.api.reconcile`.
+Found: the row is marked `meta.recovery.posted_at_erp` (document reference stored, status unchanged) and is NOT re-sent. Not found is trusted only for
+`order.invoiced`, `order.returned`, `order.cancelled`, `payment.captured`, `payment.refunded`, `deposit.received`, `payout.settled`,
+`chargeback.opened`, `purchase.invoiced`, `purchase.paid` and `expense.recorded` (their ledger document carries `sedra_event_id`). Any other type, a
+failed lookup, an unconfigured gateway or an id missing from the answer is refused as `posting_status_unknown` (fail closed). The lookup runs before the
+database transaction and its answer is part of the digest.
+
+**`accounting.retry_failed`** (manager, approval) applies the same protections without the ledger lookup (the ledger keys on `event_id`, so a replay never posts twice).
+It leaves, and lists in `excluded`: acknowledged or `posted_at_erp` rows, booking events (`booking_held`; a booking row is stored and healed as `held`, never
+dead-lettered for a contract violation), `business_mismatch`, events that fail the contract (`payload_invalid`), dates inside a filed VAT period
+(`closed_period`; the ledger's own `period_closed` refusals stay retryable) and refunds above the invoice (checked under the order credit lock). Other ledger
+refusals (422) stay retryable once their cause is fixed. Each requeue appends to `meta.recovery.retries` (actor, role, request id, before state) and an audit log row.
+
+**Evidence is never overwritten.** The event id and `payload` are never written. `attempts`, `last_error_reason`, `last_http_status`, `created_at`
+and every earlier `meta` key are kept; a requeue moves only `status` (to `pending`) and `next_attempt_at` (to now), and clears
+`meta.erp_not_ready_since` (its old value is in the history). Each action appends to `meta.recovery.history` (time, mode, action, actor, role,
+reason, request id, digest, cause, before and after state) and writes one audit row (`accounting.requeue_event` or
+`accounting.acknowledge_unrecoverable`). `attempts` keeps counting, so a requeued row has the one supervised attempt the cap leaves: if ERP fails it
+again it is dead-lettered again with the new reason and the history keeps the old one. Replaying the same approved call changes nothing; two
+simultaneous calls have one effect (order credit lock `sedra:order-credit:<tenant>:<order>`, then row locks).
+
+Open question for ERP (issue 39): there is no per-event status endpoint. `reconcile` answers for documents that carry `sedra_event_id`, so a
+master-data or other non-ledger event cannot be proven not-posted and its requeue is refused. A row marked `posted_at_erp` stays `failed_permanent`
+(Core never sets `applied` without a 2xx), so events that depend on it stay blocked until a separately approved reconciliation path exists.
 
 ## Closed by the published contract
 

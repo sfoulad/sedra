@@ -193,15 +193,17 @@ medusaIntegrationTestRunner({
           expect(await orderState(o.id)).toMatchObject({ qty: 2 })        // the amendment is committed: the order now totals 22.000
           // The live order allows 22.000, the invoice that was posted 11.000: 6.600 already credited, so the rest of the LIVE order (15.400) does not fit.
           expect(await emitOrderCancelled(c(), o.id, null, ON)).toMatchObject({ status: "skipped", reason: "credit_exceeds_invoice" })
-          // A received return of one unit (11.000) would bring the credits to 17.600: refused too (the live basis of the returned unit is already gone from the order).
+          // A received return of one unit (11.000) would bring the credits to 17.600: kept as a HELD row (return-cap.ts), never sent.
           const rid = await receiveReturn(o, 1)
           expect((await confirmReturn(rid)).status).toBe(200)
-          expect(await emitOrderReturned(c(), o.id, rid, null, ON)).toMatchObject({ status: "skipped", reason: "credit_exceeds_invoice" })
+          await emitOrderReturned(c(), o.id, rid, null, ON)
           const stored = await rows(t.a, o.id, [`refu_up_${k}_1`])
-          expect(credited(stored, invoice)).toBeLessThanOrEqual(invoice)
+          const returned = stored.filter((r) => r.type === "order.returned")
+          expect(returned.map((r) => [r.status, r.last_error_reason])).toEqual([["held", "credit_exceeds_invoice"]])
+          expect(credited(stored.filter((r) => r.type !== "order.returned"), invoice)).toBeLessThanOrEqual(invoice)
           // The earlier credit is untouched (same event id, same stored bytes); no partial rows were written.
           for (const [id, md5] of Object.entries(before)) expect(md5s(stored)[id]).toBe(md5)
-          expect(stored.filter((r) => r.type === "order.returned" || r.type === "order.cancelled")).toHaveLength(0)
+          expect(stored.filter((r) => r.type === "order.cancelled")).toHaveLength(0)
         }
       })
 

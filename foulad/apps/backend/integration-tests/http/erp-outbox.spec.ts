@@ -798,7 +798,10 @@ medusaIntegrationTestRunner({
         const d = await byId("pay_pay_dep1:deposit")
         expect(d).toMatchObject({ type: "deposit.received", status: "pending", depends_on: [] })
         expect(d.payload).toMatchObject({ amount: 3, walkin_key: "walkin", customer_name: "Walk-in customer" })
+        // SEDRA_ERP_DEPOSIT_PROVIDER is OFF here: the deposit is byte-identical to what main sent (no order_id, no provider; the ON shape is asserted in
+        // erp-booking-advances.spec.ts and erp-booking-lifecycle.spec.ts).
         expect(d.payload.order_id).toBeUndefined()
+        expect(d.payload.provider).toBeUndefined()
       })
 
       /* ------------------------------------------------------------------ review follow-ups (PR #222) */

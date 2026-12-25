@@ -85,7 +85,10 @@ function makeWorld() {
     }
     if (sql.includes("select status from foulad_erp_outbox where tenant_id = ? and event_id = ?")) { const r = rows.find((x) => x.tenant_id === a[0] && x.event_id === a[1]); return { rows: r ? [{ status: r.status }] : [] } }   // revalidation: the order's invoice row
     if (sql.includes("vat.period_closed")) return { rows: [] }
+    if (sql.includes("from order_shipping where order_id = ?")) return { rows: [] }   // return-cap: no return shipping method on these orders
+    if (sql.includes("expected_invoice_total")) return { rows: [] }   // return-cap: the invoice row carries no total, the order's own lines are the basis
     if (sql.includes("from foulad_booking b")) return { rows: [booking()] }
+    if (sql.includes("from foulad_booking_event")) return { rows: [{ created_at: booking().updated_at }] }   // the booking's own status transition (#412: accounting dates come from it, never from "now")
     if (sql.includes("from foulad_payment_record r")) return { rows: records() }
     unexpected.push(sql.slice(0, 80)); return { rows: [] }
   }

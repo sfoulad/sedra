@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { roleIn } from "../authz"
 import { defineCapability } from "../registry"
 import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
+import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
@@ -11,6 +13,7 @@ import { erpSetupStatus } from "../erp/setup"
 import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
+import { resolveRoundingDiscrepancy, ROUNDING_CAPABILITY } from "../erp/rounding-resolution"
 import { FINANCE_REPORTS, FINANCE_REPORT_PERIODS, VAT_FAMILY, runFinanceReport } from "../erp/finance-reports"
 
 /**
@@ -57,7 +60,7 @@ defineCapability({
 defineCapability({
   name: "accounting.retry_failed",
   title: "Retry failed accounting events",
-  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice.",
+  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice. Left as they are and listed in excluded: events a person acknowledged or that are already in the ledger, booking events (held until booking accounting is approved), events that fail the contract, are dated in a filed VAT period or would exceed the refund cap. Each requeue is recorded on the event and in the audit log.",
   action: "sensitive",
   // No accounting write scope exists; re-delivering order and payment events is an orders write.
   scope: "orders:write",
@@ -70,7 +73,7 @@ defineCapability({
     would_request_provisioning: !input.event_ids?.length && (await erpBusinessOf(ctx.container, ctx.tenantId!))?.state === "failed",
   }),
   handler: async (ctx, input) => {
-    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt })
+    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt, by: { id: ctx.actor.id, role: roleIn(ctx.actor, ctx.tenantId!) ?? null, requestId: ctx.requestId ?? null } })
     // A failed ledger setup is requested again only by a call without a list of events (the whole business).
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
@@ -101,6 +104,47 @@ defineCapability({
   input: releaseHeldInput,
   preview: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), dryRun: true }),
   handler: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), by: ctx.actor.id }),
+})
+
+defineCapability({
+  name: "accounting.recovery_report",
+  title: "Classification report of failed or waiting accounting events",
+  description: "Read-only breakdown of this business's accounting outbox events that are failed or waiting: counts per status, cause (with who owns the fix and whether it is by design or a defect), event type and age, and exact amounts per currency (never added across currencies; BHD has 3 decimals), plus the ledger and VAT effect of each type. Contains reason codes, ids and amounts only: no customer data, no ledger identifiers, no secrets. Also returned as machine-readable JSON for evidence. Nothing is written and the ledger is not contacted.",
+  action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, feature: "erp_sync",
+  input: z.object({}).strict(),
+  handler: async (ctx) => recoveryReport(ctx.container, { tenantId: ctx.tenantId! }),
+})
+
+const recoveryInput = z.object({
+  event_ids: z.array(eventId).min(1).max(REQUEUE_MAX_PER_CALL),
+  reason: z.string().trim().min(RECOVERY_REASON_MIN).max(500),
+  tenant_kind: z.enum(["real", "test"]),
+  dry_run: z.boolean().default(true),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict()
+const recoveryArgs = (mode: "requeue" | "acknowledge_unrecoverable") => (ctx: any, i: z.infer<typeof recoveryInput>, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, mode, eventIds: i.event_ids, reason: i.reason, tenantKind: i.tenant_kind, dryRun, digest: i.digest,
+  actor: { id: ctx.actor.id, role: roleIn(ctx.actor, ctx.tenantId!) ?? "unknown" }, requestId: ctx.requestId,
+})
+
+defineCapability({
+  name: "accounting.requeue_event",
+  title: "Requeue one failed accounting event",
+  description: "People only (a manager or owner holding the invoice permission; never AI, integrations or a Sedra administrator acting as the business). Puts up to 25 named dead-lettered events of one business back in the outbox, one by one, after a dry run (the default) that shows each event, its amount, cause and the ERP posting status. Before any requeue the ledger is asked read-only by event id whether it already holds the document: if it does the event is marked posted_at_erp and NOT re-sent; if the status cannot be established the event is refused (posting_status_unknown). Refused: causes that are not retryable (ERP rejection, not deployed or flag off, not eligible), closed VAT periods, a refund above its invoice, a QA business unless tenant_kind is typed test, and more than 50 recovery actions per business per day. The event id and stored event are never changed; attempts, last error and timestamps are kept and a history entry and an audit row are appended. Executing needs the digest of the dry run and a reason; repeating the same call is a no-op.",
+  action: "write", scope: "orders:write", minRole: "manager", permission: "invoices.issue", tenantScoped: true, humanOnly: true, feature: "erp_sync",
+  mcpExempt: "Recovery of a financial event is a person's decision after reading the dry run; it is never offered to AI assistants or integrations.",
+  input: recoveryInput,
+  handler: async (ctx, i) => recoverEvents(ctx.container, recoveryArgs("requeue")(ctx, i, i.dry_run)),
+})
+
+defineCapability({
+  name: "accounting.acknowledge_unrecoverable",
+  title: "Acknowledge a failed accounting event as unrecoverable",
+  description: "People only (manager or owner holding the invoice permission). Records, per event and with a mandatory reason, that a dead-lettered event with a non-retryable cause cannot be recovered. The row is not changed and not deleted: the acknowledgement is appended to its recovery history and audited, and the report shows it separately. Dry run first (the default), at most 25 events per call, same daily cap and test-business typing as accounting.requeue_event. Repeating the same call is a no-op.",
+  action: "write", scope: "orders:write", minRole: "manager", permission: "invoices.issue", tenantScoped: true, humanOnly: true, feature: "erp_sync",
+  mcpExempt: "Giving up on a financial event is a person's decision; it is never offered to AI assistants or integrations.",
+  input: recoveryInput,
+  handler: async (ctx, i) => recoverEvents(ctx.container, recoveryArgs("acknowledge_unrecoverable")(ctx, i, i.dry_run)),
 })
 
 defineCapability({
@@ -184,4 +228,29 @@ defineCapability({
     await assertFeature(ctx.container, ctx.tenantId!, "banking", "This report is not included in this business's plan")
     return { status: "beta", source: "core", ...(await reconciliationMovements(ctx.container, ctx.tenantId!, input)) }
   },
+})
+
+const roundingArgs = (ctx: any, i: { event_id: string; reason: string; dry_run?: boolean }, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, eventId: i.event_id, reason: i.reason, by: ctx.actor.id ?? "", role: (ctx.actor.memberships?.[ctx.tenantId!] as string | undefined) ?? (ctx.actor.platformAdmin ? "platform_admin" : undefined),
+  dryRun, correlationId: ctx.requestId ?? null,
+})
+defineCapability({
+  name: ROUNDING_CAPABILITY,
+  title: "Resolve a one-fil accounting discrepancy",
+  description: "Acknowledges and closes a difference of exactly 0.001 (one fil) between Sedra's figure and the ledger's figure for one accounting document (event_id of an applied invoice, payment receipt or refund), with a reason. A person only, never AI or integrations. Nothing is changed or sent: the invoice, the original event and its id and every stored amount stay exactly as they were, no event goes to the ledger and no entry is posted; the resolution is a separate record on the document (who, role, reason, before and after figures, time) plus an audit entry, and the document then reads resolved_rounding in accounting.sync_status (reconcile.resolved_rounding and reconcile_discrepancies) instead of an open discrepancy. One resolution per document; repeating it with the same reason returns the same result. Use dry_run to see the figures first. Refused: nothing_to_resolve (no difference), discrepancy_exceeds_one_fil (any other difference, including 0.002), already_resolved, document_dead_lettered, document_not_applied, no_ledger_figure, rounding_period_closed (the document's date is in a filed or closed period; the date is never changed) and rounding_period_check_unavailable.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "vat.manage",
+  tenantScoped: true,
+  humanOnly: true,
+  mcpExempt: "Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them.",
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    reason: z.string().trim().min(3).max(300),
+    dry_run: z.boolean().optional(),
+  }).strict(),
+  preview: async (ctx, i) => resolveRoundingDiscrepancy(ctx.container, roundingArgs(ctx, i, true)),
+  handler: async (ctx, i) => resolveRoundingDiscrepancy(ctx.container, roundingArgs(ctx, i, !!i.dry_run)),
 })

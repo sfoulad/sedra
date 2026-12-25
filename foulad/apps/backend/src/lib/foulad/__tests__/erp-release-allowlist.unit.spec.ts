@@ -18,13 +18,26 @@ describe("release allowlist parsing (fail-closed)", () => {
     expect(r.dropped.length).toBeGreaterThanOrEqual(6)
   })
   it("the catalogue lists no reason whose rows lack the exact event in payload", () => {
-    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["erp_amount_cancel_unconfirmed", "erp_credit_note_open", "erp_not_deployed", "erp_procurement_unconfirmed"])
+    expect(Object.keys(RELEASE_CATALOGUE).sort()).toEqual(["credit_exceeds_invoice", "erp_amount_cancel_unconfirmed", "erp_credit_note_open", "erp_not_deployed", "erp_procurement_unconfirmed"])
     expect(RELEASE_CATALOGUE.erp_amount_cancel_unconfirmed).toEqual(["order.cancelled"])
   })
   it("the amount-cancel pair is listed explicitly or not at all (never by naming the reason alone)", () => {
     expect(parse("erp_amount_cancel_unconfirmed:order.cancelled").allow).toEqual({ erp_amount_cancel_unconfirmed: ["order.cancelled"] })
     expect(parse("erp_amount_cancel_unconfirmed").allow).toEqual({})
     expect(parse("erp_amount_cancel_unconfirmed:*").allow).toEqual({})
+  })
+  it("booking rows are never releasable: erp_booking_unconfirmed and erp_booking_unmapped are outside the catalogue, dropped by the parser and listed as never releasable", () => {
+    for (const r of ["erp_booking_unconfirmed", "erp_booking_unmapped"]) {
+      expect(Object.keys(RELEASE_CATALOGUE)).not.toContain(r)
+      expect(NEVER_RELEASABLE_REASONS).toContain(r)
+      for (const v of [`${r}:order.invoiced|payment.captured|deposit.received|payment.refunded`, r, `${r}:*`]) {
+        const p = parse(v)
+        expect(p.allow).toEqual({})
+        expect(p.dropped.length).toBeGreaterThan(0)
+      }
+    }
+    expect(parse("erp_not_deployed:inventory.adjusted;erp_booking_unconfirmed:order.invoiced").allow).toEqual({ erp_not_deployed: ["inventory.adjusted"] })
+    expect(releaseAllowlistActive({ [RELEASE_ALLOWLIST_ENV]: "erp_booking_unconfirmed:order.invoiced" })).toBe(false)
   })
   it("the catalogue has no booking reason: an allowlist naming it is dropped, never released, and the allowlist stays inactive", () => {
     expect(Object.keys(RELEASE_CATALOGUE)).not.toContain("erp_booking_unconfirmed")
