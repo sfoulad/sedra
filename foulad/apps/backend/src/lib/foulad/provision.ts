@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { discardTenant } from "./tenant-owner-lock"
 import {
   createApiKeysWorkflow,
   createRegionsWorkflow,
@@ -83,6 +84,8 @@ export async function ensurePlatformBase(container: Container) {
 
 export type TenantSpec = {
   handle: string
+  /** Created as "suspended" while no owner seat exists; the caller activates it after the seat (activateOwnedTenant). Default: active. */
+  status?: "active" | "suspended"
   name: string
   default_locale?: "en" | "ar"
   /** Additive: business currency and timezone (defaults: BHD, Asia/Bahrain). */
@@ -115,6 +118,7 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   const tenant = await tenants.createTenants({
     handle: spec.handle,
     name: spec.name,
+    ...(spec.status ? { status: spec.status } : {}),
     default_currency_code: spec.currency_code ?? "bhd",
     default_locale: spec.default_locale ?? "en",
     supported_locales: { locales: ["en", "ar"] },
@@ -126,6 +130,7 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
     settings: { payment_providers: [SANDBOX_PROVIDER_ID], ...(spec.settings ?? {}) },
   })
 
+  try {
   const { result: [sc] } = await createSalesChannelsWorkflow(container).run({
     input: { salesChannelsData: [{ name: `${spec.name} storefront`, description: `Sedra tenant ${spec.handle} (${tenant.id})` }] },
   })
@@ -134,10 +139,12 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
     input: { locations: [{ name: loc.name, address: { city: loc.city, country_code: "BH", address_1: loc.address_1 ?? "" }, metadata: { foulad_tenant_id: tenant.id, kind: "warehouse" } }] },
   })
   await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: location.id }, [Modules.FULFILLMENT]: { fulfillment_provider_id: "manual_manual" } })
+  // A business pending an owner may be built again after a failed attempt (the failed one is discarded, its inert leftovers stay): its names carry the tenant id so they never collide.
+  const uniq = spec.status === "suspended" ? ` ${tenant.id}` : ""
   const fset = await fulfillment.createFulfillmentSets({
-    name: `${spec.handle} delivery`,
+    name: `${spec.handle}${uniq} delivery`,
     type: "shipping",
-    service_zones: [{ name: `${spec.handle} Bahrain`, geo_zones: [{ country_code: "bh", type: "country" }] }],
+    service_zones: [{ name: `${spec.handle}${uniq} Bahrain`, geo_zones: [{ country_code: "bh", type: "country" }] }],
   })
   await link.create({ [Modules.STOCK_LOCATION]: { stock_location_id: location.id }, [Modules.FULFILLMENT]: { fulfillment_set_id: fset.id } })
   const rules = [
@@ -178,13 +185,23 @@ export async function provisionTenant(container: Container, spec: TenantSpec) {
   try {
     await ensureAddress(container, tenant.id)
   } catch (e: any) {
-    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${e?.message ?? e}`)
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] default website address for ${tenant.handle}: ${String(e?.name ?? "Error")}`)
   }
   // Default Living Workforce skills (owner decision 2026-12-03): the safe ones start on, no per-business setup. Never blocks provisioning.
   try {
     await applyDefaultsToNewBusiness(container, tenant.id)
   } catch (e: any) {
-    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${e?.message ?? e}`)
+    container.resolve(ContainerRegistrationKeys.LOGGER)?.warn?.(`[sedra] workforce default skills for ${tenant.handle}: ${String(e?.name ?? "Error")}`)
   }
-  return { tenant, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
+  // A business born pending an owner records that its infrastructure is COMPLETE; activation requires it (activateOwnedTenant), so a retry
+  // after a failure inside this function can never activate a half-built business.
+  let done = tenant
+  if (spec.status === "suspended") done = await tenants.updateTenants({ id: tenant.id, settings: { ...((tenant.settings as any) ?? {}), ...(spec.settings ?? {}), infra_complete: true } })
+  return { tenant: done, created: true as const, sales_channel_id: sc.id, stock_location_id: location.id, publishable_key: pk.token, region_id: region.id }
+  } catch (e) {
+    // A business born pending an owner that fails half-way is discarded (its handle becomes free), so the retry starts clean; if even that
+    // fails it stays suspended and incomplete, logged and audited by discardTenant, and the retry discards it.
+    if (spec.status === "suspended") await discardTenant(container, tenant.id)
+    throw e
+  }
 }

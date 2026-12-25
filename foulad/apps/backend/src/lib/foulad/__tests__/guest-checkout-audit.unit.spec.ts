@@ -13,6 +13,9 @@ import { listCapabilities } from "../capabilities"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { GET as adminGET } from "../../../api/admin/foulad/checkout/guest-audit/route"
 
+// No database in this fixture: the deletion marker lookup (real SQL, covered by the real-PostgreSQL account-deletion specs) is stubbed to "not deleted".
+jest.mock("../account-deleted", () => ({ isAccountDeleted: async () => false, assertAccountActive: async () => undefined, markedAmong: async () => new Set() }))
+
 const tenants = [
   { id: "ten_b", handle: "bakery", name: "Bakery", status: "active", settings: { checkout: { guest_checkout: true } } },
   { id: "ten_a", handle: "atelier", name: "Atelier", status: "suspended", settings: JSON.stringify({ checkout: { guest_checkout: true } }) },
