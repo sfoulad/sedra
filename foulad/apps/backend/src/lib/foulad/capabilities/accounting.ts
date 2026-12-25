@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { roleIn } from "../authz"
 import { defineCapability } from "../registry"
 import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
+import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
 import { requestProvisioningAgain } from "../erp/provision"
@@ -58,7 +60,7 @@ defineCapability({
 defineCapability({
   name: "accounting.retry_failed",
   title: "Retry failed accounting events",
-  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice.",
+  description: "Puts the business's dead-lettered accounting events (all, or the listed event ids) back in the outbox for delivery, and asks for the ledger to be provisioned again when its setup failed. Always needs a manager's or owner's approval in the Sedra app; the ledger never posts an event twice. Left as they are and listed in excluded: events a person acknowledged or that are already in the ledger, booking events (held until booking accounting is approved), events that fail the contract, are dated in a filed VAT period or would exceed the refund cap. Each requeue is recorded on the event and in the audit log.",
   action: "sensitive",
   // No accounting write scope exists; re-delivering order and payment events is an orders write.
   scope: "orders:write",
@@ -71,7 +73,7 @@ defineCapability({
     would_request_provisioning: !input.event_ids?.length && (await erpBusinessOf(ctx.container, ctx.tenantId!))?.state === "failed",
   }),
   handler: async (ctx, input) => {
-    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt })
+    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt, by: { id: ctx.actor.id, role: roleIn(ctx.actor, ctx.tenantId!) ?? null, requestId: ctx.requestId ?? null } })
     // A failed ledger setup is requested again only by a call without a list of events (the whole business).
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
@@ -102,6 +104,47 @@ defineCapability({
   input: releaseHeldInput,
   preview: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), dryRun: true }),
   handler: async (ctx, input) => releaseHeldEvents(ctx.container, { ...releaseArgs(ctx, input), by: ctx.actor.id }),
+})
+
+defineCapability({
+  name: "accounting.recovery_report",
+  title: "Classification report of failed or waiting accounting events",
+  description: "Read-only breakdown of this business's accounting outbox events that are failed or waiting: counts per status, cause (with who owns the fix and whether it is by design or a defect), event type and age, and exact amounts per currency (never added across currencies; BHD has 3 decimals), plus the ledger and VAT effect of each type. Contains reason codes, ids and amounts only: no customer data, no ledger identifiers, no secrets. Also returned as machine-readable JSON for evidence. Nothing is written and the ledger is not contacted.",
+  action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, feature: "erp_sync",
+  input: z.object({}).strict(),
+  handler: async (ctx) => recoveryReport(ctx.container, { tenantId: ctx.tenantId! }),
+})
+
+const recoveryInput = z.object({
+  event_ids: z.array(eventId).min(1).max(REQUEUE_MAX_PER_CALL),
+  reason: z.string().trim().min(RECOVERY_REASON_MIN).max(500),
+  tenant_kind: z.enum(["real", "test"]),
+  dry_run: z.boolean().default(true),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict()
+const recoveryArgs = (mode: "requeue" | "acknowledge_unrecoverable") => (ctx: any, i: z.infer<typeof recoveryInput>, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, mode, eventIds: i.event_ids, reason: i.reason, tenantKind: i.tenant_kind, dryRun, digest: i.digest,
+  actor: { id: ctx.actor.id, role: roleIn(ctx.actor, ctx.tenantId!) ?? "unknown" }, requestId: ctx.requestId,
+})
+
+defineCapability({
+  name: "accounting.requeue_event",
+  title: "Requeue one failed accounting event",
+  description: "People only (a manager or owner holding the invoice permission; never AI, integrations or a Sedra administrator acting as the business). Puts up to 25 named dead-lettered events of one business back in the outbox, one by one, after a dry run (the default) that shows each event, its amount, cause and the ERP posting status. Before any requeue the ledger is asked read-only by event id whether it already holds the document: if it does the event is marked posted_at_erp and NOT re-sent; if the status cannot be established the event is refused (posting_status_unknown). Refused: causes that are not retryable (ERP rejection, not deployed or flag off, not eligible), closed VAT periods, a refund above its invoice, a QA business unless tenant_kind is typed test, and more than 50 recovery actions per business per day. The event id and stored event are never changed; attempts, last error and timestamps are kept and a history entry and an audit row are appended. Executing needs the digest of the dry run and a reason; repeating the same call is a no-op.",
+  action: "write", scope: "orders:write", minRole: "manager", permission: "invoices.issue", tenantScoped: true, humanOnly: true, feature: "erp_sync",
+  mcpExempt: "Recovery of a financial event is a person's decision after reading the dry run; it is never offered to AI assistants or integrations.",
+  input: recoveryInput,
+  handler: async (ctx, i) => recoverEvents(ctx.container, recoveryArgs("requeue")(ctx, i, i.dry_run)),
+})
+
+defineCapability({
+  name: "accounting.acknowledge_unrecoverable",
+  title: "Acknowledge a failed accounting event as unrecoverable",
+  description: "People only (manager or owner holding the invoice permission). Records, per event and with a mandatory reason, that a dead-lettered event with a non-retryable cause cannot be recovered. The row is not changed and not deleted: the acknowledgement is appended to its recovery history and audited, and the report shows it separately. Dry run first (the default), at most 25 events per call, same daily cap and test-business typing as accounting.requeue_event. Repeating the same call is a no-op.",
+  action: "write", scope: "orders:write", minRole: "manager", permission: "invoices.issue", tenantScoped: true, humanOnly: true, feature: "erp_sync",
+  mcpExempt: "Giving up on a financial event is a person's decision; it is never offered to AI assistants or integrations.",
+  input: recoveryInput,
+  handler: async (ctx, i) => recoverEvents(ctx.container, recoveryArgs("acknowledge_unrecoverable")(ctx, i, i.dry_run)),
 })
 
 defineCapability({

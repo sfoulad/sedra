@@ -22,7 +22,7 @@ import { ingestImage } from "./media-library"
 import { audit, auditInTransaction } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
-import { emailProven, restrictedTestCredential } from "./app-auth"
+import { emailProven, restrictedTestCredential, userEmailProven, hasUnlinked } from "./app-auth"
 import { assertCustomerTokenCurrent } from "./customer-auth"
 import { requireStrongRecentSignIn } from "./step-up"
 import { isTestEmail } from "./test-accounts"
@@ -535,9 +535,12 @@ export async function finishAccountDeletion(c: C, userId: string, actor?: Actor)
   // Business integrations the person created stay active; their owners are told (counts only). Best effort: never blocks the deletion.
   await noticeIntegrationsStayActive(c, userId).catch(() => undefined)
   const ids = await access.listAppIdentities({ user_id: userId }, { take: 50 })
-  // Only addresses Sedra proved are the person's: the account email and the verified emails of their sign-in identities (an unverified
-  // identity email is a claim by a provider, so it never revokes an invitation or clears a shop contact).
-  const emails = [...new Set([u.email, ...ids.filter((i: any) => i.email_verified).map((i: any) => i.email)].filter(Boolean).map((e: string) => e.trim().toLowerCase()))]
+  // Only addresses Sedra proved are the person's (they revoke invitations and clear contact data): the verified emails of their sign-in
+  // identities (an unverified identity email is a claim by a provider), and the account email only when proved. A legacy account created by
+  // a third-party sign-in may carry an address nobody proved. An account with no sign-in rows and no unlink was made by a server path
+  // (operator, admin invitation), which assigned the address.
+  const own = (await userEmailProven(c, u)) ?? (!ids.length && !(await hasUnlinked(c, userId)) && !/\.invalid$/i.test(String(u.email)) ? u.email : null)
+  const emails = [...new Set([own, ...ids.filter((i: any) => i.email_verified).map((i: any) => i.email)].filter(Boolean).map((e: any) => String(e).trim().toLowerCase()))]
   const removed = await erasePersonalRecords(c, userId, emails)
   // The person's booking profile is unbookable now: tell the owners (counts only) what still points at it. Best effort.
   await noticeStaffReassign(c, userId).catch(() => undefined)
@@ -698,7 +701,7 @@ async function erasePersonalRecords(c: C, userId: string, emails: string[]) {
     const [cu] = await customers.listCustomers({ id: customerId }, { take: 1 })
     if (cu?.metadata?.sedra_merchant_user_id === userId) {
       // Erase first, unlink last: a failure in between is found again by the retry (the link is still there).
-      if (self.metadata.sedra_shopper_account === "delete") await eraseCustomer(c, cu.id, "DELETE")
+      if (self.metadata.sedra_shopper_account === "delete") await eraseCustomer(c, cu.id, "DELETE", "self")
       await customers.updateCustomers(cu.id, { metadata: { sedra_merchant_user_id: "" } })
     }
     out.customer_unlinked = 1

@@ -3,6 +3,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { createCustomersWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { FouladError } from "../errors"
+import { customerBeingErased, erasingRefusal } from "../customer-erasing"
 import { mintCustomerToken } from "../customer-auth"
 import { QA_CUSTOMER_FLAG } from "../qa-auth"
 import { withLock } from "../onboarding/kv"
@@ -109,15 +110,23 @@ async function confineTestNumber(c: C, customerId: string, proof: PhoneProof, li
 
 async function attach(c: C, customerId: string, proof: PhoneProof) {
   const auth = c.resolve(Modules.AUTH)
+  // Never attach to an account being erased: checked before and again after the write (as customer-auth.signInIdentity).
+  if (await customerBeingErased(c, customerId)) throw erasingRefusal()
+  let id: string
   try {
     const created = await auth.createAuthIdentities({ provider_identities: [{ provider: PHONE_PROVIDER, entity_id: proof.e164, user_metadata: meta(proof) }], app_metadata: { customer_id: customerId } } as any)
-    return (Array.isArray(created) ? created[0] : created).id as string
+    id = (Array.isArray(created) ? created[0] : created).id as string
   } catch (e) {
     // Unreachable while phoneSignIn holds the per-number lock; kept as a guard: the unique (entity_id, provider)
     // index refuses a second holder.
     if (await findPhoneMethod(c, proof)) throw new FouladError("conflict", "This number was just registered. Try again.", { reason: "phone_race" })
     throw e
   }
+  if (await customerBeingErased(c, customerId)) {
+    await auth.deleteAuthIdentities([id])
+    throw erasingRefusal()
+  }
+  return id
 }
 
 const token = (c: C, customerId: string, authIdentityId: string) => mintCustomerToken(c, customerId, authIdentityId, PHONE_PROVIDER)
@@ -151,6 +160,7 @@ async function decide(c: C, proof: PhoneProof, opts: { linkTo?: string | null; c
 
   if (opts.linkTo) {
     const me = opts.linkTo
+    if (await customerBeingErased(c, me)) throw erasingRefusal()
     if (found && found.customer_id === me) {
       await refresh(c, found.pi, proof)
       return { ...token(c, me, found.ai.id), customer_id: me, outcome: "already_linked" as const }
