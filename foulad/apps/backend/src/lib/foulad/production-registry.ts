@@ -127,6 +127,7 @@ export const DECLARED_DEFAULTS: Record<string, { file: string; pattern: RegExp; 
   SEDRA_TEST_REGISTRY: { file: "lib/foulad/onboarding/business-registry.ts", pattern: /SEDRA_TEST_REGISTRY === "1"/, value: "off in production (only exactly 1; always on in local development)" },
   SEDRA_CLAUDE_LIVE_CALLS: { file: "lib/foulad/native-ai/providers/claude.ts", pattern: /SEDRA_CLAUDE_LIVE_CALLS !== "owner-approved"/, value: "refused in production (needs owner-approved)" },
   SEDRA_ERP_MIGRATION_CONFIRMED: { file: "lib/foulad/accounting-setup-erp-migration.ts", pattern: /SEDRA_ERP_MIGRATION_CONFIRMED/, value: "not ready (unset)" },
+  SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK: { file: "lib/foulad/app-client.ts", pattern: /SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK/, value: "on (only false, 0, off or no turns it off)" },
   SEDRA_DISABLE_SCHEDULED_JOBS: { file: "lib/foulad/jobs.ts", pattern: /SEDRA_DISABLE_SCHEDULED_JOBS === "1" && !isProductionRuntime/, value: "never effective in production" },
 }
 
