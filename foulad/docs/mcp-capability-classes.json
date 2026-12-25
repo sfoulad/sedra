@@ -9,14 +9,14 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 342,
+  "capabilities": 344,
   "assistant": {
-   "read_only": 144,
-   "direct": 87,
-   "approval": 56,
+   "read_only": 145,
+   "direct": 86,
+   "approval": 57,
    "disabled": 5,
    "missing": 0,
-   "prohibited": 50
+   "prohibited": 51
   },
   "read_only": {
    "read_only": 109,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 232
+   "prohibited": 234
   }
  },
  "domains": [
@@ -140,13 +140,13 @@
   },
   {
    "domain": "customers",
-   "read_only": 3,
-   "direct": 3,
-   "approval": 1,
+   "read_only": 4,
+   "direct": 2,
+   "approval": 2,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 0,
-   "fully_supported": true
+   "prohibited": 1,
+   "fully_supported": false
   },
   {
    "domain": "delivery",
@@ -1798,6 +1798,21 @@
    }
   },
   {
+   "capability": "customers.history",
+   "tool": "customers_history",
+   "scope": "customers:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
+    "note": "Needs role manager"
+   }
+  },
+  {
    "capability": "customers.kind.set",
    "tool": "customers_kind_set",
    "scope": "customers:read",
@@ -1832,13 +1847,29 @@
    "scope": "customers:read",
    "min_role": "operator",
    "assistant": {
-    "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "class": "prohibited",
+    "rule": "people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)",
+    "note": "Needs the business permission customers.manage"
    },
    "read_only": {
     "class": "prohibited",
     "rule": "minimum role operator is above the role of this connection (ai-connections.ts ACCESS)",
     "note": "Needs role operator"
+   }
+  },
+  {
+   "capability": "customers.relationship.set",
+   "tool": "customers_relationship_set",
+   "scope": "customers:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "approval",
+    "rule": "registry.humanApproval: AI proposes, the approving person runs it (pipeline.ts proposal)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
+    "note": "Needs role manager"
    }
   },
   {
