@@ -91,7 +91,19 @@ medusaIntegrationTestRunner({
       const octx = (): any => ({ container: c(), actor: owner(), tenantId: biz.tenant.id, channel: "app", requestId: `req_bl${++n}`, idempotencyKey: `idem-bl-${n}`, approvedExecution: null })
       /** Pin the transition's own record, the way a real clock would have written it. */
       const pinStatus = (bookingId: string, to: string, iso: string) => pg().raw(`update foulad_booking_event set created_at = ? where booking_id = ? and type = 'status' and to_status = ?`, [iso, bookingId, to])
-      const complete = async (bookingId: string, iso: string) => { await transition(bctx(), bookingId, "checked_in", "user_it_owner"); await transition(bctx(), bookingId, "completed", "user_it_owner"); await pinStatus(bookingId, "completed", iso) }
+      /**
+       * For a transition whose money or status instants the test pins AFTERWARDS: the status event is not delivered to the background
+       * subscriber (erp-booking-financials), which would otherwise race the pinning and store a row dated from the real clock first
+       * (the first stored row stands). Each test calls emitBookingFinancials itself once the instants are pinned.
+       */
+      const unobserved = async (fn: () => Promise<unknown>) => {
+        const spy = jest.spyOn(c().resolve(Modules.EVENT_BUS) as any, "emit").mockResolvedValue(undefined)
+        try { await fn() } finally { spy.mockRestore() }
+      }
+      const complete = async (bookingId: string, iso: string) => {
+        await unobserved(async () => { await transition(bctx(), bookingId, "checked_in", "user_it_owner"); await transition(bctx(), bookingId, "completed", "user_it_owner") })
+        await pinStatus(bookingId, "completed", iso)
+      }
       const deposit = (paymentId: string, env: NodeJS.ProcessEnv = ON) => emitPaymentCaptured(c(), paymentId, null, env)
 
       beforeEach(async () => {
@@ -229,7 +241,7 @@ medusaIntegrationTestRunner({
         await deposit(paymentId)
         // A gateway refund of 3 (real Medusa refund row, prepared), then the booking is cancelled with the rest, then a mirrored reversal record of 2.
         await pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_at, updated_at) values (?, 3, ?::jsonb, ?, ?, ?)`, [`refund_bl${n}`, raw(3), paymentId, "2026-12-10T20:30:00Z", "2026-12-10T20:30:00Z"])
-        await transition(bctx(), bookingId, "cancelled", "user_it_owner", undefined, { cancellation: { at: "2026-12-11T09:00:00Z" } })
+        await unobserved(() => transition(bctx(), bookingId, "cancelled", "user_it_owner", undefined, { cancellation: { at: "2026-12-11T09:00:00Z" } }))
         const recs = c().resolve(MERCHANT_PAYMENTS_MODULE) as any
         const orig = await recs.createPaymentRecords({ tenant_id: biz.tenant.id, target_type: "booking", target_id: bookingId, kind: "payment", method: "other", amount: 2, currency_code: "bhd", received_at: new Date("2026-12-10T10:00:00Z"), source: "manual", recorded_by: "user_it_owner", medusa_payment_id: paymentId })
         const rev = await recs.createPaymentRecords({ tenant_id: biz.tenant.id, target_type: "booking", target_id: bookingId, kind: "reversal", method: "other", amount: 2, currency_code: "bhd", received_at: new Date("2026-12-11T10:00:00Z"), note: "entered twice", source: "manual", recorded_by: "user_it_owner", reverses_id: orig.id, medusa_payment_id: paymentId })

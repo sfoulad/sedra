@@ -1,7 +1,8 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
-import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
+import { externalRefundViolation, persistedTaxRate, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
+import { splitOverOriginalInvoice, toFils, type OrderTax, type RecordedInvoice } from "./refund-basis"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
@@ -139,6 +140,8 @@ export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount
   | "settlement_incomplete" | "settlement_identity_mismatch" | "settlement_fee_exceeds_gross"
   /** Tax-treatment holds (SEDRA_ERP_LINE_TAX_CLASS only, line-tax-treatment.ts): the invoice is kept as a `held` row with this reason, never dead-lettered, never sent. */
   | TaxHoldReason
+  /** A refund that cannot be placed exactly on the original invoice (refund-basis.ts): held for a person, never sent. */
+  | "invoice_amended" | "invoice_unverified"
 export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
 
 export function roundMoney(v: unknown, currency: string): number {
@@ -397,22 +400,38 @@ export function buildReversedEvent(
   }
 }
 
+/** The order as refund-basis.ts reads it: the lines rebuilt as the invoice builds them, and the persisted tax and rate of each line. */
+function orderTaxOf(order: any): OrderTax {
+  const built = buildInvoicedEvent(order, { vatRegistered: true })
+  const tax = (sku: string, l: any) => ({ sku, tax: num(l.tax_total).toFixed(3), rate: persistedTaxRate(l.tax_lines) ?? "" })
+  return {
+    lines: built.ok ? built.event.lines : [],
+    tax: [...(order.items ?? []).filter((i: any) => num(i.quantity) > 0).map((i: any) => tax(lineSku(i), i)), ...(order.shipping_methods ?? []).map((m: any) => tax(DELIVERY_SKU, m))],
+  }
+}
+
+/** The original invoice of an order and the splits of its earlier refunds: when given, a refund is split over it (refund-basis.ts). */
+export type OriginalInvoice = { invoice: RecordedInvoice; priorLines: RefundTaxLine[][] }
+
 /**
  * payment.refunded from one Medusa refund row (one event per refund, so two refunds on a payment never collide).
  * With `opts.external` (a refund recorded outside Sedra and confirmed) the event also carries invoice_ref, tax_lines (the
  * refund's exact-decimal share of the invoice) and external_refund, so ERP can issue the credit note; without it the event is
  * exactly what it always was. With `opts.standalone` (an offline or gateway refund that is no return, cancellation or reversal; owner
  * decision on contracts issue 39) the event carries invoice_ref and tax_lines only; `external_refund` is not required. `priorRefunded`
- * (decimal string) is what earlier standalone refunds of the order already took from the invoice.
+ * (decimal string) is what earlier standalone refunds of the order already took from the invoice. With `original` the split is taken
+ * from the invoice as recorded (refund-basis.ts) and not from the order as it stands.
  */
-export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo; priorRefunded?: string }; standalone?: { order: any; priorRefunded?: string } }): Built<RefundedEvent> {
+export function buildRefundedEvent(refund: { id: string; amount: unknown; created_at: string | Date }, orderId: string, currency: unknown, opts: { timeZone?: string; external?: { order: any; info: ExternalRefundInfo; priorRefunded?: string; original?: OriginalInvoice }; standalone?: { order: any; priorRefunded?: string; original?: OriginalInvoice } }): Built<RefundedEvent> {
   if (!isBhd(currency)) return { ok: false, reason: "unsupported_currency" }
   const amount = roundMoney(refund.amount, BHD)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
   if (!opts.external && !opts.standalone) return { ok: true, event: base, core: undefined }
   const src = opts.external ?? opts.standalone!
-  const split = refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, src.priorRefunded)
+  const split = src.original
+    ? splitOverOriginalInvoice(src.original.invoice, orderTaxOf(src.order), src.original.priorLines, toFils(amount), toFils(src.priorRefunded ?? 0))
+    : refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, src.priorRefunded)
   if (!split.ok) return { ok: false, reason: split.reason }
   const pair = { invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines }
   // A standalone refund (no return, cancellation or reversal) carries the pair only; ERP issues the money-only credit note from it.

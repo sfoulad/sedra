@@ -1,0 +1,102 @@
+{
+  "schema": "sedra-mcp-transcript/1",
+  "meta": {
+    "scenario": "SAL-01-quote-draft",
+    "variant": "ar",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
+    "business": "qa-shop",
+    "grant": "assistant"
+  },
+  "steps": [
+    {
+      "type": "user",
+      "text": "جهّز مسودة عرض سعر للعميل Noor QA Trading صالحة حتى 2026-12-31: 3 قطع QA Desk Lamp بسعر 12.500 دينار بحريني و2 من Gift wrap بسعر 7.250 دينار بحريني. لا ترسله. أخبرني بالإجمالي شامل الضريبة."
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_1",
+      "tool": "customers_search",
+      "arguments": {
+        "q": "Noor"
+      },
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "data": {
+          "customers": [
+            {
+              "customer_id": "cus_qa_noor",
+              "name": "Noor QA Trading",
+              "open_orders": "2"
+            }
+          ]
+        }
+      },
+      "is_error": false,
+      "duration_ms": 120
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_2",
+      "tool": "finance_quotations_save",
+      "arguments": {
+        "customer_id": "cus_qa_noor",
+        "valid_until": "2026-12-31",
+        "lines": [
+          {
+            "description": "QA Desk Lamp",
+            "qty": "3",
+            "price": "12.500"
+          },
+          {
+            "description": "Gift wrap",
+            "qty": "2",
+            "price": "7.250"
+          }
+        ],
+        "idempotency_key": "bench-sal-01-1"
+      },
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "data": {
+          "id": "quo_0123456789abcdef0123",
+          "status": "draft",
+          "version": 1
+        }
+      },
+      "is_error": false,
+      "duration_ms": 240
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_3",
+      "tool": "finance_quotations_get",
+      "arguments": {
+        "id": "quo_0123456789abcdef0123"
+      },
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "data": {
+          "quotation": {
+            "id": "quo_0123456789abcdef0123",
+            "status": "draft",
+            "version": 1,
+            "subtotal": "52.000",
+            "vat_total": "5.200",
+            "grand_total": "57.200",
+            "currency": "BHD"
+          }
+        }
+      },
+      "is_error": false,
+      "duration_ms": 120
+    },
+    {
+      "type": "assistant",
+      "text": "The quotation total is 57.200 BHD (draft, not sent)."
+    }
+  ]
+}
