@@ -2,6 +2,7 @@ import { FouladError } from "../errors"
 import { erpBusinessOf } from "./business"
 import { ERP_REPORTS_NEEDING_FROM, erpGatewayConfig, erpReport, type ErpGatewayConfig, type ErpReportName, type ErpReportRequest, type ErpSendOptions } from "./client"
 import { erpEligible } from "./outbox"
+import { ADDED_REPORTS, parseReportFilters, reportGate, reportNotes, reportPlainKeys, REPORT_FILTER_KEYS, type ReportFilterKey } from "./report-catalog"
 
 /**
  * Read-only finance reports from the ERP ledger (ADR 0021, owner direction 2026-12-05: ERP is the accounting engine,
@@ -15,10 +16,13 @@ import { erpEligible } from "./outbox"
  * - The ERP company name and the raw ERP envelope are not passed through.
  */
 
-/** The reports offered (ERP also has inventory_valuation, which Core does not expose: Core supplies availability). */
+/**
+ * The reports offered: the original 22 plus ADDED_REPORTS (report-catalog.ts: filters, plan gate and number typing per report).
+ * Not offered: `readiness` (operator detail, folded into accounting.setup_status) and `inventory_reconciliation` (Core would have to supply its own quantities and movement ids).
+ */
 /** Reports of the VAT family: they need the VAT plan features (erp_accounting here, vat_reports in the capability). closed_periods exposes the VAT filing calendar, so it is gated like the VAT reports. */
 export const VAT_FAMILY: ReadonlySet<string> = new Set(["vat", "vat_return", "closed_periods"])
-export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return", "closed_periods"] as const satisfies readonly ErpReportName[]
+export const FINANCE_REPORTS = ["vat", "bank_reconciliation", "cash_flow", "supplier_statement", "customer_statement", "receivables", "trial_balance", "profit_and_loss", "balance_sheet", "general_ledger", "fixed_assets", "budget_vs_actual", "cost_center_pl", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return", "closed_periods", ...ADDED_REPORTS] as const satisfies readonly ErpReportName[]
 export type FinanceReport = (typeof FINANCE_REPORTS)[number]
 export const FINANCE_REPORT_PERIODS = ["today", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year"] as const
 export type FinanceReportPeriod = (typeof FINANCE_REPORT_PERIODS)[number]
@@ -35,6 +39,9 @@ export type FinanceReportInput = {
   party_id?: string
   /** bank_reconciliation: the balance on the bank statement, a decimal string. */
   statement_balance?: string
+  /** Added reports only (report-catalog.ts, each report takes its own subset; any other key is refused): */
+  months?: number; draft_days?: number; status?: string; supplier_id?: string; po_id?: string; sku?: string; q?: string; limit?: number; expense_account?: string; paid_through?: string
+  category?: string; supplier_invoice_no?: string; amount?: string; window_days?: number; bank_account_code?: string; side?: string; start_date?: string
 }
 
 export const RETRY_AFTER_SECONDS = 30
@@ -105,12 +112,27 @@ const NO_COUNTS: ReadonlySet<string> = new Set()
 /** Keys of the VAT return reports that are document counts, not money: they stay integers. */
 const VAT_RETURN_COUNTS: ReadonlySet<string> = new Set(["documents"])
 
+/** A supplier's contact details are masked like a customer's (the first letter and domain of an e-mail, the last three digits of a phone); the ledger's full values never leave Core through this report. */
+function maskSupplierContacts(data: Record<string, unknown>): void {
+  // The same masks as customers.ts (maskEmail, maskPhone); not imported from there because that module pulls in the Medusa link layer.
+  const maskEmail = (e?: string | null) => (e ? e.replace(/^(.)[^@]*(@.*)$/, "$1***$2") : null)
+  const maskPhone = (p?: string | null) => (p ? p.replace(/.(?=.{3})/g, "*") : null)
+  for (const row of Array.isArray(data.suppliers) ? (data.suppliers as Record<string, any>[]) : []) {
+    if (row && typeof row === "object") {
+      if ("email" in row) row.email = maskEmail(row.email)
+      if ("phone" in row) row.phone = maskPhone(row.phone)
+    }
+  }
+}
+
 const OMIT = new Set(["report", "company", "currency", "from_date", "to_date", "ok"])
 
 /** `not_test_business` is retired (kept in the type for old clients); `not_bahrain`, `auto_provision_disabled` and `not_live_business` are new (additive). */
 export type EmptyReason = "disabled" | "unknown_tenant" | "not_test_business" | "not_in_plan" | "not_bahrain" | "auto_provision_disabled" | "not_live_business" | "gateway_not_configured" | "ledger_not_ready" | "ledger_none"
 
 export type FinanceReportResult =
+  /** An added report this ERP deployment does not have yet (or whose migration is not ready): a clear, retry-free "not available yet", never an error. */
+  | { available: false; status: "beta"; reason: "report_not_available_yet"; detail: "report_unknown" | "migration_not_ready"; report: FinanceReport; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: null }
   | { available: true; status: "beta"; source: "erp"; report: FinanceReport; currency: string | null; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: Record<string, unknown>; notes?: Record<string, unknown>; /** bank_reconciliation only (additive). */ unposted_reconciling_items?: { items: unknown[]; totals: unknown[]; count: number; has_more: boolean } }
   | { available: false; status: "beta"; reason: "erp_not_active"; detail: EmptyReason; report: FinanceReport; period: { preset: FinanceReportPeriod | null; from_date: string | null; to_date: string }; data: null; setup?: unknown }
 
@@ -149,12 +171,15 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   if (!(FINANCE_REPORTS as readonly string[]).includes(input.report)) throw invalid("report: unknown report", "report")
   const b = await binding(c, tenantId, env, opts.config)
   // Dates are validated before the empty state too, so a bad request is a bad request for every business.
+  const pickedFilters = Object.fromEntries(REPORT_FILTER_KEYS.filter((k) => input[k as ReportFilterKey] !== undefined).map((k) => [k, input[k as ReportFilterKey]]))
+  const filters = parseReportFilters(input.report, pickedFilters)
+  if (!filters.ok) throw invalid(`${filters.field}: not valid for this report`, filters.field)
   const tz = b.ok ? b.timezone : "Asia/Bahrain"
   const dates = resolveReportDates(input, tz, opts.now)
   const period = { preset: dates.preset, from_date: dates.from, to_date: dates.to }
   // The VAT report needs the plan feature features.erp_accounting. PR256: also vat_reports (planned, depends on erp_accounting).
   // A fresh entitlement read, not the "ledger exists" shortcut: an existing ledger keeps receiving records, but VAT is a plan feature.
-  if (b.ok && VAT_FAMILY.has(input.report) && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
+  if (b.ok && (VAT_FAMILY.has(input.report) || reportGate(input.report)?.vat === true) && (await require("../business-modules").entitlementsOf(c, tenantId)).features.erp_accounting !== true) {
     return { available: false, status: "beta", reason: "erp_not_active", detail: "not_in_plan", report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
   }
   if (!b.ok) return { available: false, status: "beta", reason: "erp_not_active", detail: b.detail, report: input.report, period, data: null, ...(await setupOf(c, tenantId, env)) }
@@ -164,13 +189,17 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   if (input.account !== undefined) req.account = input.account
   if (input.party_id !== undefined) req.party_id = input.party_id
   if (input.statement_balance !== undefined) req.statement_balance = input.statement_balance
+  if (Object.keys(filters.value).length) req.filters = filters.value
   const r = await erpReport(b.cfg, b.erpBusinessId, req, opts.send)
   switch (r.kind) {
     case "ok": {
-      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k))), input.report === "vat_return" ? VAT_RETURN_COUNTS : NO_COUNTS) as Record<string, unknown>
+      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k))), input.report === "vat_return" ? VAT_RETURN_COUNTS : reportPlainKeys(input.report)) as Record<string, unknown>
+      if (input.report === "suppliers") maskSupplierContacts(data)
       const currency = typeof r.report.currency === "string" ? r.report.currency : null
       return {
         available: true, status: "beta", source: "erp", report: input.report, currency, period, data,
+        ...(reportNotes(input.report) ? { notes: reportNotes(input.report)! } : {}),
+        ...(input.report === "bank_match_suggestions" ? { notes: { clears_nothing: true, clear_with: "finance.bank.clear" } } : {}),
         ...(input.report === "vat" ? { notes: { computed_from: "ledger", filing_supported: false } } : {}),
         // The return is shaped from the ledger by tax class; Sedra does not submit it. Record the filing with finance.vat.close_period.
         ...(input.report === "vat_return" ? { notes: { computed_from: "ledger", submission_to_authority: false, record_filing_with: "finance.vat.close_period" } } : {}),
@@ -178,6 +207,8 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
         ...(input.report === "bank_reconciliation" ? { unposted_reconciling_items: await require("./outbox").reconcilingItems(c, tenantId, dates.to), period_blocked_items: await require("./period-blocked").periodBlockedItems(c, tenantId, dates.to) } : {}),
       }
     }
+    case "not_available":
+      return { available: false, status: "beta", reason: "report_not_available_yet", detail: r.reason, report: input.report, period, data: null }
     case "invalid":
       throw new FouladError("invalid_input", "The ledger refused this report request", { reason: "erp_report_invalid", ...(/^[A-Za-z0-9_.]{1,80}$/.test(String(r.detail ?? "")) ? { field: String(r.detail) } : {}) })
     case "not_found":

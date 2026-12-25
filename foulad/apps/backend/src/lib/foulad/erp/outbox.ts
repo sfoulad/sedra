@@ -742,6 +742,8 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
   const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0 }
   for (const r of rec) reconcile[r.st] = r.n
   const [last] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, last_error_reason: { $ne: null } }, { take: 1, order: { updated_at: "DESC" } })
+  // Dead letters ERP refused for lack of stock (422 negative_stock): the stock has to be recorded before a retry can post them.
+  const { rows: noStock } = await pg(c).raw(`select count(*)::int as n from foulad_erp_outbox o where o.tenant_id = ? and o.deleted_at is null and o.status = 'failed_permanent' and o.last_error_reason like '%:negative\\_stock' and ${notReallySupersededSql("o")}`, [tenantId])
   return {
     enabled: erpSyncEnabled(env),
     gateway_configured: !!erpGatewayConfig(env),
@@ -752,7 +754,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     // `skipped_pre_ledger`: facts of orders placed before the books started (never sent, not failures; see accounting-setup.md).
     // `reconciliation_required`: of those, money that moved inside the books period (a refund or chargeback of an earlier order) and is not yet posted.
-    outbox: { ...counts, dead_letter: counts.failed_permanent, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), dead_period_closed: await erpRefusedPeriodClosedCount(c, tenantId), held_credit_note_open: counts.held_credit_note_open ?? 0, blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, dead_negative_stock: noStock[0]?.n ?? 0, skipped_pre_ledger: counts.skipped, reconciliation_required: await reconciliationRequiredCount(c, tenantId), held_closed_period: await closedPeriodHeldCount(c, tenantId), dead_period_closed: await erpRefusedPeriodClosedCount(c, tenantId), held_credit_note_open: counts.held_credit_note_open ?? 0, blocked_by_dead_letter: blocked[0]?.n ?? 0, held_registration: held[0]?.n ?? 0, oldest_registration_hold_at: held[0]?.oldest ?? null, oldest_open_at: oldest },
     reconcile,
     // One-fil items (open, hidden by the invoice tolerance, or resolved_rounding), additive; see lib/foulad/erp/rounding-resolution.ts.
     reconcile_discrepancies: await require("./rounding-resolution").roundingDiscrepancyItems(c, tenantId),
