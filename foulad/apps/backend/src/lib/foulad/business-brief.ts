@@ -41,7 +41,7 @@ const STATUS_ORDER: Record<string, number> = { blocked: 0, in_progress: 1, todo:
 const page = <T>(rows: T[], limit: number, capability: string) => ({ items: rows.slice(0, limit), ...(rows.length > limit ? { more: { count: rows.length - limit, capability } } : {}) })
 const textHit = (q: string | undefined, ...parts: any[]) => !q || parts.filter(Boolean).join(" ").toLowerCase().includes(q.toLowerCase())
 
-export async function buildBrief(c: any, tenantId: string, o: { sections?: Section[]; cursor?: string | null; focus?: Focus; limit?: number; now?: Date; hideApprovals?: boolean } = {}) {
+export async function buildBrief(c: any, tenantId: string, o: { sections?: Section[]; cursor?: string | null; focus?: Focus; limit?: number; now?: Date; hideApprovals?: boolean; visible?: (view: any) => any } = {}) {
   const s = svc({ container: c })
   const since = decodeCursor(o.cursor)
   const db = await dbNow(c)
@@ -51,6 +51,8 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
   const want = new Set<Section>(o.sections?.length ? o.sections : SECTIONS)
   const limit = o.limit ?? 8
   const focus = o.focus ?? {}
+  // A text search looks only at what the caller will be shown, so it cannot confirm withheld words.
+  const seen = o.visible ?? ((view: any) => view)
   const changed = (r: any) => isAfter(since, keyOf(r, "updated_at"))
   const t = { tenant_id: tenantId }
 
@@ -125,7 +127,7 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
   }
 
   if (want.has("assignments")) {
-    const rows = open.filter((a: any) => changed(a) && inFocus(a) && textHit(focus.q, a.title, a.detail)).sort((a: any, b: any) => {
+    const rows = open.filter((a: any) => changed(a) && inFocus(a) && textHit(focus.q, seen(assignmentView(a)).title, seen(assignmentView(a)).detail)).sort((a: any, b: any) => {
       const od = (x: any) => (x.due_at && new Date(x.due_at) < now ? 0 : 1)
       return (STATUS_ORDER[a.status] ?? 3) - (STATUS_ORDER[b.status] ?? 3) || od(a) - od(b) || (PRIORITY[a.priority] ?? 2) - (PRIORITY[b.priority] ?? 2)
     })
@@ -133,7 +135,7 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
   }
 
   if (want.has("decisions")) {
-    const rows = decisions.filter((d: any) => changed(d) && d.status !== "superseded" && inFocus(d) && textHit(focus.q, d.title, d.statement))
+    const rows = decisions.filter((d: any) => changed(d) && d.status !== "superseded" && inFocus(d) && textHit(focus.q, seen(decisionView(d)).title, seen(decisionView(d)).statement))
     out.decisions = {
       pending: page(rows.filter((d: any) => d.status === "proposed").map(decisionView), limit, "memory.decisions.list"),
       recent: page(rows.filter((d: any) => ["decided", "rejected"].includes(d.status)).map(decisionView), limit, "memory.decisions.list"),
@@ -141,7 +143,7 @@ export async function buildBrief(c: any, tenantId: string, o: { sections?: Secti
   }
 
   if (want.has("recommendations")) {
-    const rows = recs.filter((r: any) => changed(r) && inFocus(r) && textHit(focus.q, r.title, r.body) && (!r.expires_at || new Date(r.expires_at) > now))
+    const rows = recs.filter((r: any) => changed(r) && inFocus(r) && textHit(focus.q, seen(recommendationView(r)).title, seen(recommendationView(r)).body) && (!r.expires_at || new Date(r.expires_at) > now))
     out.recommendations = page(rows.map(recommendationView), limit, "memory.recommendations.list")
   }
 
