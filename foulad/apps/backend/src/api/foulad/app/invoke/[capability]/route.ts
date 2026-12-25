@@ -4,7 +4,7 @@ import { appActor } from "../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../lib/foulad/authz"
 import { applyActAs } from "../../../../../lib/foulad/act-as"
 import { invoke, resolveTenant } from "../../../../../lib/foulad/pipeline"
-import { clientReadsCurrencyReports } from "../../../../../lib/foulad/app-client"
+import { LEGACY_CURRENCY_REPORTS_FALLBACK, clientReadsCurrencyReports } from "../../../../../lib/foulad/app-client"
 import { LEGACY_APP_REPORTS, legacyAppReport } from "../../../../../lib/foulad/currency-reports"
 import { getCapability } from "../../../../../lib/foulad/registry"
 import { sendError, statusFor } from "../../../../../lib/foulad/http"
@@ -24,11 +24,22 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (!platform) actor = await applyActAs(req.scope, actor, req.headers as any, session.sessionId)
     const b = (req.body ?? {}) as any
     const r = await invoke(req.scope, actor, { capability: req.params.capability, tenant: b.tenant, input: b.input, idempotency_key: b.idempotency_key ?? (req.headers["idempotency-key"] as string), dry_run: b.dry_run, reason: b.reason }, { channel: "app" })
-    // Temporary: app builds without the grouped header never get a multi-currency figure shown as a total.
-    if (r.ok && r.data && LEGACY_APP_REPORTS.has(req.params.capability) && !clientReadsCurrencyReports(req.headers as any)) {
-      const tenant = b.tenant ? await resolveTenant(req.scope, b.tenant) : null
-      const legacy = legacyAppReport(req.params.capability, r.data, tenant?.default_currency_code ?? null)
-      if (legacy.updateRequired === true) throw new FouladError("unprocessable", "This report needs a newer version of the app", { reason: "app_update_required" })
+    // Temporary (REMOVE-WHEN: see LEGACY_CURRENCY_REPORTS_FALLBACK): app builds without the grouped header never get a
+    // multi-currency figure shown as a total. This layer only reshapes a read that already succeeded: it must never turn
+    // it into a failure other than its own deliberate app_update_required.
+    const capability = String(req.params.capability)
+    if (LEGACY_CURRENCY_REPORTS_FALLBACK && r.ok && r.data && LEGACY_APP_REPORTS.has(capability) && !clientReadsCurrencyReports(req.headers as any)) {
+      // Only the vendor list needs the business's default currency, and only a tenant reference given as a string can be resolved.
+      let defaultCurrency: string | null = null
+      if (capability === "marketplace.vendors.list" && typeof b.tenant === "string") {
+        try { defaultCurrency = (await resolveTenant(req.scope, b.tenant))?.default_currency_code ?? null } catch { defaultCurrency = null }
+      }
+      const legacy = legacyAppReport(capability, r.data, defaultCurrency)
+      if (legacy.updateRequired === true) throw new FouladError("unprocessable", "This report needs a newer version of the app", { reason: "app_update_required", legacy_currency_view: true })
+      // Marked only where the layer changed the answer (a vendor's sales_30d removed), so its use can be counted.
+      const was: any = r.data, now: any = legacy.data
+      const changed = Array.isArray(was) ? was.length !== now.length || was.some((v: any, i: number) => v !== now[i]) : was !== now
+      if (changed) r.meta = { ...r.meta, legacy_currency_view: true }
       r.data = legacy.data
     }
     res.setHeader("Cache-Control", "no-store")

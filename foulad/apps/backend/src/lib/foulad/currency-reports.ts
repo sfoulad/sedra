@@ -153,6 +153,10 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
 /* ---------------------------------------------------------------- older app builds (temporary) */
 
 /**
+ * REMOVE-WHEN: the minimum supported Sedra Apple build is >= the first build that sends `X-Sedra-Currency-Reports: grouped`.
+ * That build number is NOT known yet (Apple has been asked); record it in docs/contracts/report-currency-grouping.md
+ * before removing this. Switch: LEGACY_CURRENCY_REPORTS_FALLBACK (app-client.ts).
+ *
  * TEMPORARY, for app builds that do not send `X-Sedra-Currency-Reports: grouped` (every build up to 114). Remove it only
  * when every supported client version sends that header (docs/contracts/report-currency-grouping.md).
  *

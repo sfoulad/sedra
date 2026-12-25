@@ -216,6 +216,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_ACCOUNT_DELETION_JOB_ENABLED: e("Retention", "activation", "Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry."),
   SEDRA_RETENTION_HOLD: e("Retention", "activation", "Pauses closures and purge platform-wide (a legal or security hold)."),
   SEDRA_PROBE_URLS: e("Platform", "config", "URLs probed by the platform health check."),
+  SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK: e("Platform", "kill_switch", "Temporary. On by default: app builds that do not send X-Sedra-Currency-Reports: grouped get app_update_required for multi-currency sales, payout and comparison reports instead of a single figure. Set to false to turn the older-build handling off (those builds then get the grouped shapes, with null legacy money). Remove with the layer once the minimum supported app build sends the header."),
 
   // Backups, runtime
   BACKUP_ENCRYPTION_KEY: e("Platform", "secret", "Encrypts nightly backups; backups cannot be restored without it (store a copy outside Railway)."),
