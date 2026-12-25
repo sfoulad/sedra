@@ -268,6 +268,19 @@ test("MCP initialize and tools/list re-check the credential with Sedra: a connec
   assert.equal(checks, before)
 })
 
+test("revocation latency by surface: every method that answers from the 60 s catalogue cache is refused on the very next request", async () => {
+  let live = true
+  const inner = { fetch: async () => new Response(JSON.stringify({ jsonrpc: "2.0", result: {} }), { headers: { "content-type": "application/json" } }) }
+  const ns = { idFromName: (n) => n, get: () => ({ sedraCredentialMatches: async () => true, sedraBindCredential: async () => true }) }
+  const h = bindSessions(inner, () => ns, { live: async () => live })
+  const SID = "b".repeat(64)
+  const call = (method) => h.fetch(new Request(MCP, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": SID }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }) }), {}, { props: { apiToken: "sdr_ai_x" }, waitUntil() {} })
+  const cached = ["tools/list", "resources/list", "resources/read", "prompts/list", "prompts/get"]
+  for (const m of cached) assert.equal((await call(m)).status, 200, m)
+  live = false
+  for (const m of cached) assert.equal((await call(m)).status, 401, `${m} after revocation`)
+})
+
 /* ------------------------------------------------------------ review of #91: made-up tokens cost nothing */
 
 test("records that are not the exact grant/token shapes never reach a connection's Durable Object", async () => {

@@ -9,7 +9,7 @@ import { ERP_MODULE } from "../../src/modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ensureErpBusiness } from "../../src/lib/foulad/erp/business"
 import {
-  INVENTORY_EMITTER_ENV, MISORDER_TOLERANCE_MS, MovementConflict, movementId, recordFulfilment, recordReturnReceived, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement,
+  INVENTORY_EMITTER_ENV, MISORDER_TOLERANCE_MS, MovementConflict, movementId, recordFulfilment, recordReturnReceived, recordFulfilmentCanceled, recordMovement, reconcileMovements, reverseMovement, sweepReturnMovements,
 } from "../../src/lib/foulad/erp/inventory-movement"
 import * as movementModule from "../../src/lib/foulad/erp/inventory-movement"
 
@@ -354,6 +354,33 @@ medusaIntegrationTestRunner({
 
       it.todo("ERP legs, pending ERP confirmation of the wire names (Q1, Q2): delivered Delivery Note, inventory 12.000 and COGS 8.000 from ERP, compared with the constants above")
       it.todo("partial delivery invoice legs (days 2 and 4: revenue 15.000, VAT 1.500, receivable 16.500; cumulative 20.000, 2.000, 22.000), pending partial invoices (Q3)")
+      it("the sweep records a received return whose movement was lost (order lock timeout), once; flag off does nothing", async () => {
+        await ledger()
+        const o = await order(2)
+        await fulfil(o)
+        await recordMovement(c(), base(), ON) // the business's ledger has started
+        const { result: change }: any = await beginReturnOrderWorkflow(c()).run({ input: { order_id: o.id, location_id: ctx.loc } })
+        const returnId = change.return_id as string
+        await requestItemReturnWorkflow(c()).run({ input: { return_id: returnId, items: [{ id: o.line, quantity: 2 }] } })
+        await confirmReturnRequestWorkflow(c()).run({ input: { return_id: returnId } })
+        const step = async () => {
+          await beginReceiveReturnWorkflow(c()).run({ input: { return_id: returnId } })
+          await receiveItemReturnRequestWorkflow(c()).run({ input: { return_id: returnId, items: [{ id: o.line, quantity: 1 }] } })
+          await confirmReturnReceiveWorkflow(c()).run({ input: { return_id: returnId } })
+        }
+        const returned = async () => (await moves()).filter((m: any) => m.type === "return").map((m: any) => Number(m.quantity))
+        const since = new Date(Date.now() - 864e5)
+        await step()
+        expect(await sweepReturnMovements(c(), ctx.shop.id, since, 200, process.env)).toEqual({ created: 0, errors: 0 })
+        expect(await returned()).toEqual([])
+        expect((await sweepReturnMovements(c(), ctx.other.id, since, 200, ON)).created).toBe(0)
+        expect((await sweepReturnMovements(c(), ctx.shop.id, since, 200, ON)).created).toBe(1)
+        expect((await sweepReturnMovements(c(), ctx.shop.id, since, 200, ON)).created).toBe(0)
+        await step() // a second lost step of the same return
+        expect((await sweepReturnMovements(c(), ctx.shop.id, since, 200, ON)).created).toBe(1)
+        expect(await returned()).toEqual([1, 1])
+      })
+
       it("a return received in steps records one movement per restocked step, equal to what Medusa put back; damaged units none", async () => {
         await ledger()
         const o = await order(4)
