@@ -41,6 +41,8 @@ export const RELEASE_CATALOGUE: Readonly<Record<string, readonly string[]>> = {
   erp_credit_note_open: ["order.cancelled"],
   // Held purchase orders (#397): the five purchase_order.* events and a supplier bill that names an order. Needs SEDRA_ERP_PROCUREMENT on as well.
   erp_procurement_unconfirmed: [...PROCUREMENT_RELEASE_TYPES],
+  // A return credit note over the posted invoice total (return-cap.ts). Release re-checks the total and refuses while it is still over.
+  credit_exceeds_invoice: ["order.returned"],
   // erp_booking_unconfirmed (booking lifecycle rows, #390) is deliberately NOT here: it is not releasable until the booking
   // mapping has its own enable flag. An allowlist entry naming it is dropped as unknown.
 }
