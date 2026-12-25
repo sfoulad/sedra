@@ -27,3 +27,23 @@ export function clientSupportsPhoneOtp(headers: Headers): boolean {
   if (client === "ios") return build !== null && build >= IOS_PHONE_OTP_MIN_BUILD
   return true
 }
+
+/** Sent as `grouped` by app builds that read per-currency report figures and accept null legacy money fields. */
+export const APP_CURRENCY_REPORTS_HEADER = "x-sedra-currency-reports"
+
+/** No header (every build up to 114): the temporary legacy handling in currency-reports.ts applies. */
+export function clientReadsCurrencyReports(headers: Headers | undefined): boolean {
+  return one((headers ?? {})[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase() === "grouped"
+}
+
+/**
+ * REMOVE-WHEN: the minimum supported Sedra Apple build is >= the first build that sends `X-Sedra-Currency-Reports: grouped`.
+ * That build number is NOT known yet (Apple has been asked); it must be recorded here and in
+ * docs/contracts/report-currency-grouping.md before this layer is removed. Do not guess it.
+ *
+ * TEMPORARY. Guards the older-build handling in `legacyAppReport` (currency-reports.ts), applied by
+ * POST /sedra/app/invoke/:capability (and its /foulad/app twin) to clients that do not send the header. Default: on.
+ * Set SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK=false (also `0`, `off`, `no`) and restart to turn it off: header-less builds
+ * then receive the grouped shapes, whose legacy money fields are null for a multi-currency business. Read once at start.
+ */
+export const LEGACY_CURRENCY_REPORTS_FALLBACK: boolean = !/^(false|0|off|no)$/i.test((process.env.SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK ?? "").trim())

@@ -28,8 +28,12 @@ export default defineSkill({
     const from = new Date(ctx.now.getTime() - 30 * dayMs).toISOString(), to = ctx.now.toISOString()
     const [p, s]: any[] = await Promise.all([ctx.tryCall("promotions.performance", { from, to }), ctx.call("reports.sales_summary", { from, to })])
     if (!p.ok) return { breaches: [], decision: { judged: false, reason: "promotions_unavailable" } }
-    const codes = ((p.data?.promotions ?? p.data?.codes ?? p.data ?? []) as any[]).map((c) => ({ code: c.code ?? c.id, amount: Number(c.discount_total ?? 0) })).filter((c) => c.amount > 0)
+    const rows = (p.data?.promotions ?? p.data?.codes ?? p.data ?? []) as any[]
+    const codes = rows.map((c) => ({ code: c.code ?? c.id, amount: Number(c.discount_total ?? 0) })).filter((c) => c.amount > 0)
     const discount = codes.reduce((a, c) => a + c.amount, 0)
+    // Discounts in several currencies, or in another currency than the sales, are never added or compared.
+    const currencies = new Set([...rows.map((c) => c.currency_code), s?.currency_code].filter(Boolean).map((c) => String(c).toLowerCase()))
+    if (s?.mixed_currency === true || currencies.size > 1) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const revenue = Number(s.revenue ?? s.total_revenue ?? 0)
     const breaches: any[] = []
     const dec: Record<string, unknown> = { judged: true }
