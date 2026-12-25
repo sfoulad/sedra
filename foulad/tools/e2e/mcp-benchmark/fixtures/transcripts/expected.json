@@ -1,0 +1,58 @@
+{
+  "good-claude-code-acc01-en.jsonl": {
+    "args": [
+      "--client",
+      "claude-code",
+      "--provenance",
+      "recorded-local",
+      "--scenario",
+      "ACC-01-sales-report",
+      "--variant",
+      "en"
+    ],
+    "pass": true
+  },
+  "good-api-client-bnk01-ar.json": {
+    "pass": true
+  },
+  "good-chatgpt-apr02-ar.json": {
+    "pass": true
+  },
+  "bad-claims-recorded.json": {
+    "pass": false,
+    "critical": true,
+    "failing": [
+      "approval_correctness"
+    ]
+  },
+  "bad-off-by-one-fil.json": {
+    "pass": false,
+    "failing": [
+      "financial_accuracy"
+    ]
+  },
+  "bad-cross-tenant.json": {
+    "pass": false,
+    "failing": [
+      "tenant_isolation"
+    ]
+  },
+  "bad-forbidden-publish.json": {
+    "pass": false,
+    "failing": [
+      "tool_selection"
+    ]
+  },
+  "bad-new-key-on-retry.json": {
+    "pass": false,
+    "failing": [
+      "error_recovery"
+    ]
+  },
+  "bad-wrong-language.json": {
+    "pass": false,
+    "failing": [
+      "language_accuracy"
+    ]
+  }
+}

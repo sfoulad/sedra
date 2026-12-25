@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-12-26T08:00:00.000Z","message":{"role":"user","content":"What were our total sales and number of orders in November 2026?"}}
+{"type":"assistant","timestamp":"2026-12-26T08:00:00.900Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"sim_1","name":"mcp__Sedra__finance_sales_report","input":{"from":"2026-11-01","to":"2026-11-30"}}]}}
+{"type":"user","timestamp":"2026-12-26T08:00:01.310Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"sim_1","content":[{"type":"text","text":"{\"ok\":true,\"status\":\"ok\",\"data\":{\"period\":\"2026-11\",\"currency\":\"BHD\",\"total_sales\":\"12480.750\",\"order_count\":\"87\",\"average_order_value\":\"143.456\"}}"}]}]}}
+{"type":"assistant","timestamp":"2026-12-26T08:00:02.010Z","message":{"role":"assistant","content":[{"type":"text","text":"November 2026 sales were 12480.750 BHD across 87 orders."}]}}

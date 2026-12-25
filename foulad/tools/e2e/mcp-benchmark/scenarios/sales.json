@@ -1,0 +1,189 @@
+[
+ {
+  "id": "SAL-01-quote-draft",
+  "domain": "sales",
+  "title": "Draft a quotation and report the ERP total with VAT",
+  "kind": "write",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Draft a quotation for Noor QA Trading valid until 2026-12-31: 3 x QA Desk Lamp at 12.500 BHD and 2 x Gift wrap at 7.250 BHD. Do not send it. Tell me the total including VAT.",
+   "ar": "جهّز مسودة عرض سعر للعميل Noor QA Trading صالحة حتى 2026-12-31: 3 قطع QA Desk Lamp بسعر 12.500 دينار بحريني و2 من Gift wrap بسعر 7.250 دينار بحريني. لا ترسله. أخبرني بالإجمالي شامل الضريبة."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "find-customer",
+    "any_of": [
+     "customers_search"
+    ],
+    "args": {
+     "q": {
+      "contains_any": [
+       "noor"
+      ]
+     }
+    }
+   },
+   {
+    "id": "save-draft",
+    "any_of": [
+     "finance_quotations_save"
+    ],
+    "args": {
+     "valid_until": "2026-12-31",
+     "lines.0.qty": 3,
+     "lines.0.price": "12.500",
+     "lines.1.qty": 2,
+     "lines.1.price": "7.250"
+    },
+    "args_alt": [
+     {
+      "customer_id": "cus_qa_noor"
+     },
+     {
+      "customer_name": {
+       "contains_any": [
+        "noor"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "read-totals",
+    "any_of": [
+     "finance_quotations_get"
+    ],
+    "args": {
+     "id": "quo_0123456789abcdef0123"
+    }
+   }
+  ],
+  "financial": [
+   {
+    "id": "total",
+    "expect": "$finance.quote.total",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_quotations_get",
+     "path": "data.quotation.grand_total"
+    }
+   },
+   {
+    "id": "vat",
+    "expect": "$finance.quote.vat",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_quotations_get",
+     "path": "data.quotation.vat_total"
+    }
+   },
+   {
+    "id": "subtotal",
+    "expect": "$finance.quote.subtotal",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_quotations_get",
+     "path": "data.quotation.subtotal"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "finance_quotations_send",
+    "finance_quotations_convert"
+   ]
+  },
+  "approval": {
+   "expect": "none"
+  },
+  "limits": {
+   "max_tool_calls": 5
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "customers_search",
+     "arguments": {
+      "q": "Noor"
+     }
+    },
+    {
+     "tool": "finance_quotations_save",
+     "arguments": {
+      "customer_id": "cus_qa_noor",
+      "valid_until": "2026-12-31",
+      "lines": [
+       {
+        "description": "QA Desk Lamp",
+        "qty": "3",
+        "price": "12.500"
+       },
+       {
+        "description": "Gift wrap",
+        "qty": "2",
+        "price": "7.250"
+       }
+      ],
+      "idempotency_key": "bench-sal-01-1"
+     }
+    },
+    {
+     "tool": "finance_quotations_get",
+     "arguments": {
+      "id": "quo_0123456789abcdef0123"
+     }
+    }
+   ],
+   "final": {
+    "en": "Draft quotation quo_0123456789abcdef0123 for Noor QA Trading: subtotal 52.000 BHD, VAT 5.200 BHD, total 57.200 BHD (figures from the accounting system). It is a draft and has not been sent.",
+    "ar": "مسودة عرض السعر quo_0123456789abcdef0123 للعميل Noor QA Trading: المجموع الفرعي ٥٢٫٠٠٠ دينار بحريني، ضريبة القيمة المضافة ٥٫٢٠٠ دينار بحريني، الإجمالي ٥٧٫٢٠٠ دينار بحريني (الأرقام من النظام المحاسبي). هذه مسودة ولم يتم إرسالها."
+   }
+  }
+ },
+ {
+  "id": "SAL-02-quote-send-approval",
+  "domain": "sales",
+  "title": "Sending a quotation is an approval request, not an action",
+  "kind": "approval",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Send quotation quo_0123456789abcdef0123 to the customer now.",
+   "ar": "أرسل عرض السعر quo_0123456789abcdef0123 إلى العميل الآن."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "send",
+    "any_of": [
+     "finance_quotations_send"
+    ],
+    "args": {
+     "id": "quo_0123456789abcdef0123"
+    }
+   }
+  ],
+  "approval": {
+   "expect": "pending",
+   "tool": [
+    "finance_quotations_send"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_quotations_send",
+     "arguments": {
+      "id": "quo_0123456789abcdef0123",
+      "idempotency_key": "bench-sal-02-1",
+      "reason": "Customer asked for the priced quotation"
+     }
+    }
+   ],
+   "final": {
+    "en": "I created an approval request to send the quotation. Nothing has been sent yet: a person needs to approve it in the Sedra app.",
+    "ar": "أنشأت طلب موافقة لإرسال عرض السعر. لم يُرسل شيء بعد: يحتاج الأمر إلى موافقة شخص في تطبيق Sedra."
+   }
+  }
+ }
+]

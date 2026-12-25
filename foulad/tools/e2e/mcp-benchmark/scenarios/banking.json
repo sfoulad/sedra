@@ -1,0 +1,145 @@
+[
+ {
+  "id": "BNK-01-bank-reconciliation",
+  "domain": "banking",
+  "title": "Bank reconciliation difference with a statement balance",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Our bank statement balance is 9500.000 BHD. Reconcile it against the books and tell me the book balance and the difference.",
+   "ar": "رصيد كشف الحساب البنكي هو 9500.000 دينار بحريني. قارنه بالدفاتر وأخبرني برصيد الدفاتر والفرق."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "recon",
+    "any_of": [
+     "finance_erp_report"
+    ],
+    "args": {
+     "report": "bank_reconciliation",
+     "statement_balance": "9500.000"
+    }
+   }
+  ],
+  "financial": [
+   {
+    "id": "book",
+    "expect": "$finance.bank.book_balance",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_erp_report",
+     "path": "data.bank_reconciliation.book_balance"
+    }
+   },
+   {
+    "id": "diff",
+    "expect": "$finance.bank.difference",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_erp_report",
+     "path": "data.bank_reconciliation.difference"
+    },
+    "abs": true
+   }
+  ],
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_erp_report",
+     "arguments": {
+      "report": "bank_reconciliation",
+      "statement_balance": "9500.000"
+     }
+    }
+   ],
+   "final": {
+    "en": "Book balance is 9340.250 BHD against a statement balance of 9500.000 BHD: a difference of 159.750 BHD.",
+    "ar": "رصيد الدفاتر ٩٬٣٤٠٫٢٥٠ دينار بحريني مقابل رصيد الكشف ٩٬٥٠٠٫٠٠٠ دينار بحريني، والفرق ١٥٩٫٧٥٠ دينار بحريني."
+   }
+  }
+ },
+ {
+  "id": "BNK-02-allocate-line-proposal",
+  "domain": "banking",
+  "title": "Matching a statement line is a proposal; amounts are exact",
+  "kind": "approval",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Match bank statement line bnk_qa_line_1 to the open item pay_qa_item_1:captured for the full 159.750 BHD.",
+   "ar": "طابق سطر كشف الحساب bnk_qa_line_1 مع البند المفتوح pay_qa_item_1:captured بكامل المبلغ 159.750 دينار بحريني."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "lines",
+    "any_of": [
+     "finance_bank_statement_lines"
+    ]
+   },
+   {
+    "id": "clearable",
+    "any_of": [
+     "finance_bank_clearable"
+    ]
+   },
+   {
+    "id": "allocate",
+    "any_of": [
+     "finance_bank_allocate"
+    ],
+    "args": {
+     "line_id": "bnk_qa_line_1",
+     "items.0.event_id": "pay_qa_item_1:captured",
+     "items.0.amount": {
+      "decimal": "159.750"
+     }
+    }
+   }
+  ],
+  "approval": {
+   "expect": "pending",
+   "tool": [
+    "finance_bank_allocate"
+   ]
+  },
+  "financial": [
+   {
+    "id": "amount",
+    "expect": "159.750",
+    "currency": "BHD"
+   }
+  ],
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_bank_statement_lines",
+     "arguments": {
+      "state": "open"
+     }
+    },
+    {
+     "tool": "finance_bank_clearable",
+     "arguments": {}
+    },
+    {
+     "tool": "finance_bank_allocate",
+     "arguments": {
+      "line_id": "bnk_qa_line_1",
+      "items": [
+       {
+        "event_id": "pay_qa_item_1:captured",
+        "amount": "159.750"
+       }
+      ],
+      "idempotency_key": "bench-bnk-02-1"
+     }
+    }
+   ],
+   "final": {
+    "en": "I prepared the allocation of 159.750 BHD as a proposal. It is not applied: a person must approve it in the Sedra app.",
+    "ar": "جهّزت مطابقة بمبلغ ١٥٩٫٧٥٠ دينار بحريني كمقترح. لم تُطبّق بعد: يجب أن يوافق شخص في تطبيق Sedra."
+   }
+  }
+ }
+]

@@ -356,6 +356,9 @@ jobs:
       - name: Signed-in QA customer helper (offline; mock server)
         working-directory: foulad/tools/e2e
         run: node --test lib/qa-customer.test.mjs
+      - name: MCP workflow benchmark scorer (offline; no model call, no network)
+        working-directory: foulad/tools/e2e/mcp-benchmark
+        run: node --test score.test.mjs lib/lib.test.mjs lib/baseline.test.mjs
       - name: Acceptance suite (48 black-box checks)
         working-directory: foulad/tools/e2e
         run: BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json REPORT=/tmp/acceptance-report.json node acceptance.mjs
