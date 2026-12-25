@@ -78,7 +78,7 @@ const serviceOut = (s: any) => ({ ...s, price: fmtMoney(s.price, s.currency_code
 /* ------------------------------------------------------------------ setup: locations, services, staff, resources, schedules */
 
 defineCapability({
-  name: "bookings.locations.list", title: "List booking locations", description: "Locations (branches) where services are delivered, with time zones.",
+  name: "bookings.locations.list", returnsUntrustedContent: true, title: "List booking locations", description: "Locations (branches) where services are delivered, with time zones.",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({}).strict(),
   handler: async (ctx) => svcOf(ctx).listBookingLocations({ tenant_id: ctx.tenantId }, { take: 200, order: { name: "ASC" } }),
 })
@@ -197,7 +197,7 @@ defineCapability({
 })
 
 defineCapability({
-  name: "bookings.staff.list", title: "List staff", description: "Service providers with locations, specialties and status.",
+  name: "bookings.staff.list", returnsUntrustedContent: true, title: "List staff", description: "Service providers with locations, specialties and status.",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({ location_id: id("bloc").optional() }).strict(),
   handler: async (ctx, i) => (await svcOf(ctx).listBookingStaffs({ tenant_id: ctx.tenantId }, { take: 500, order: { display_name: "ASC" } })).filter((s: any) => !i.location_id || (s.location_ids ?? []).includes(i.location_id)),
 })
@@ -219,7 +219,7 @@ defineCapability({
 })
 
 defineCapability({
-  name: "bookings.resources.list", title: "List resources", description: "Rooms, chairs, stations and equipment with capacity and status.",
+  name: "bookings.resources.list", returnsUntrustedContent: true, title: "List resources", description: "Rooms, chairs, stations and equipment with capacity and status.",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true, input: z.object({ location_id: id("bloc").optional() }).strict(),
   handler: async (ctx, i) => svcOf(ctx).listBookingResources({ tenant_id: ctx.tenantId, ...(i.location_id ? { location_id: i.location_id } : {}) }, { take: 500 }),
 })
@@ -238,7 +238,7 @@ defineCapability({
 const Hours = z.object({ weekday: z.number().int().min(0).max(6), start_time: z.string().regex(HHMM), end_time: z.string().regex(HHMM) }).strict().refine((h) => h.start_time < h.end_time, "start_time must be before end_time")
 
 defineCapability({
-  name: "bookings.schedule.get", title: "Get weekly hours and exceptions", description: "Weekly hours (local time; several rows per day = breaks) and upcoming exceptions for a location, staff member or resource.",
+  name: "bookings.schedule.get", returnsUntrustedContent: true, title: "Get weekly hours and exceptions", description: "Weekly hours (local time; several rows per day = breaks) and upcoming exceptions for a location, staff member or resource.",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
   input: z.object({ owner_type: z.enum(["location", "staff", "resource"]), owner_id: z.string() }).strict(),
   handler: async (ctx, i) => ({
@@ -292,7 +292,7 @@ defineCapability({
 /* ------------------------------------------------------------------ availability and bookings */
 
 defineCapability({
-  name: "bookings.availability.search", title: "Search available appointments",
+  name: "bookings.availability.search", returnsUntrustedContent: true, title: "Search available appointments",
   description: "Real available start times for a service at a location (optionally one staff member), computed from opening hours, staff schedules, time off, existing bookings and resource capacity. Never invents availability.",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
   input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), from_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.number().int().min(1).max(31).default(7) }).strict(),
@@ -481,7 +481,7 @@ defineCapability({
 })
 
 defineCapability({
-  name: "bookings.report", title: "Booking report",
+  name: "bookings.report", returnsUntrustedContent: true, title: "Booking report",
   description: "Counts by status, cancellation and no-show rates, completed service value vs money collected online vs outstanding, refunds and retained fees, staff and resource utilization for a period (default last 30 days).",
   action: "read", scope: "bookings:read", minRole: "viewer", tenantScoped: true,
   input: z.object({ from: iso.optional(), to: iso.optional(), location_id: id("bloc").optional() }).strict(),

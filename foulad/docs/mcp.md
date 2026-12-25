@@ -45,7 +45,7 @@ supports custom headers. Clients without MCP can call the REST Agent API directl
 
 1. `tenants_list`: which businesses you may operate.
 2. `select_business`: sets the default `tenant` for the session.
-3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first.
+3. Read freely; for writes pass an `idempotency_key` and try `dry_run: true` first. It is accepted everywhere and never executes; a real preview is available on the tools whose description says "Supports dry_run."
 4. Sensitive tools (refunds, deletions, bulk price changes) return
    `pending_approval`; a human approves in Medusa Admin → Sedra → Approvals.
 5. Business identity: `business_profile_get` returns the central business profile (trading and legal name, CR,

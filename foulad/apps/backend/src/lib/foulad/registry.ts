@@ -137,12 +137,18 @@ export function describeCapability(cap: Capability<any>) {
     platform_only: !!cap.platformOnly,
     requires_approval: cap.action === "sensitive" || !!cap.humanApproval,
     ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
+    // Additive: part-gated capabilities. The call by an assistant or integration may become an approval request (always,
+    // or only for some inputs); requires_approval stays false for these, so clients that ignore this field are unchanged.
+    ...(cap.apiClientApproval ? { assistant_approval: { reason: cap.apiClientApproval.reason } } : {}),
     ...(cap.permission ? { permission: cap.permission } : {}),
     ...(cap.machineAccess ? { machine_access: true } : {}),
     ...(cap.machineAccess && cap.machineMinRole ? { machine_min_role: cap.machineMinRole } : {}),
     domain: cap.name.split(".")[0],
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
+    // Additive: true only when the capability implements a real, side-effect-free preview (cap.preview). Every write
+    // still accepts dry_run (the pipeline then returns a generic would_invoke echo), so supports_dry_run is unchanged.
+    dry_run_preview: cap.action !== "read" && typeof cap.preview === "function",
     returns_untrusted_content: !!cap.returnsUntrustedContent,
     input_schema: schema,
   }
