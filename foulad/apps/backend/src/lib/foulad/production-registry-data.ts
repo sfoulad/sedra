@@ -212,7 +212,7 @@ export const ENV: Record<string, EnvInfo> = {
   EDGE_API_KEY: e("Onboarding", "credential", "Edge registry API key (paid credits; the policy budget limits use)."),
   EDGE_API_URL: e("Onboarding", "config", "Edge registry URL."),
   SEDRA_REPORT_MAX_ORDERS: e("Reporting", "config", "Report row ceiling (default 20,000)."),
-  SEDRA_REPORT_ROW_CAP: e("Reporting", "config", "Orders read per currency by the sales summary and daily briefing (default 1,000); more sets truncated."),
+  SEDRA_REPORT_ROW_CAP: e("Reporting", "config", "Orders read per currency for a vendor seat report (default 1,000); more declares the report incomplete (null totals). Business reports aggregate in SQL and ignore it."),
   SEDRA_REPORT_PAUSE_MS: e("Reporting", "config", "Pause between report pages."),
   SEDRA_ACCOUNT_DELETION_JOB_ENABLED: e("Retention", "activation", "Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry."),
   SEDRA_RETENTION_HOLD: e("Retention", "activation", "Pauses closures and purge platform-wide (a legal or security hold)."),

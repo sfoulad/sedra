@@ -2,7 +2,7 @@ import { defineSkill } from "../engine"
 import { adviceNotice, adviceRecommendation, fact, type Advice, type PreparedAction } from "../advice"
 import { dayMs, followupTask, monthKey } from "../sales-kit"
 import { fill } from "../text"
-import { InvalidMoneyError, exact, fixedMoney, sameCurrency } from "../../currency-totals"
+import { InvalidMoneyError, exact, fixedMoney, reportIncomplete, sameCurrency } from "../../currency-totals"
 import { currencyDecimals } from "../../money-precision"
 
 /**
@@ -35,6 +35,7 @@ export default defineSkill({
     const discount = codes.reduce((a, c) => a + c.amount, 0)
     // Discounts in several currencies, or in another currency than the sales, are never added or compared.
     const currencies = new Set([...rows.map((c) => c.currency_code), s?.currency_code].filter(Boolean).map((c) => String(c).toLowerCase()))
+    if (reportIncomplete(s)) return { breaches: [], decision: { judged: false, reason: "incomplete_report" } }
     if (s?.mixed_currency === true || currencies.size > 1) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const revenue = Number(s.revenue ?? s.total_revenue ?? 0)
     const breaches: any[] = []

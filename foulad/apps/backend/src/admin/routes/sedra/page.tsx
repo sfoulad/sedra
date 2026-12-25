@@ -9,8 +9,10 @@ import { fetchJson } from "../../lib/sdk"
 const money = (n: number | string | null | undefined, cur = "bhd") =>
   n === null || n === undefined ? "–" : new Intl.NumberFormat("en-BH", { style: "currency", currency: cur.toUpperCase() }).format(Number(n))
 // One total per currency, each labelled with its own code; currencies are never combined.
+// An incomplete report has null money fields: say so instead of showing a dash or a partial sum.
+const incomplete = (sales: any) => sales?.completeness === "incomplete" || sales?.truncated === true
 const revenue = (sales: any, fallback?: string) =>
-  sales?.currencies?.length
+  incomplete(sales) ? "Incomplete, not shown" : sales?.currencies?.length
     ? sales.currencies.map((c: any) => money(c.revenue, c.currency_code)).join(" · ")
     : money(sales?.revenue, sales?.currency_code ?? fallback)
 
@@ -32,7 +34,7 @@ function Overview({ data }: { data: any }) {
             <Text size="small" className="text-ui-fg-subtle">{t.handle} · {t.role}</Text>
             <div className="grid grid-cols-2 gap-2 pt-2">
               <Text size="small">Revenue 30d</Text><Text size="small" weight="plus">{revenue(t.sales_30d, t.currency)}</Text>
-              <Text size="small">Orders 30d</Text><Text size="small" weight="plus">{t.sales_30d?.orders ?? "–"}</Text>
+              <Text size="small">Orders 30d</Text><Text size="small" weight="plus">{incomplete(t.sales_30d) ? "partial" : (t.sales_30d?.orders ?? "–")}</Text>
               <Text size="small">Products</Text><Text size="small" weight="plus">{t.products}</Text>
               <Text size="small">Customers</Text><Text size="small" weight="plus">{t.customers}</Text>
               <Text size="small">Low / out of stock</Text><Text size="small" weight="plus">{t.inventory ? `${t.inventory.low_stock} / ${t.inventory.out_of_stock}` : "–"}</Text>

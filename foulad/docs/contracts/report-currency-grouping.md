@@ -104,8 +104,8 @@ business, as an older build now sees them:
 A refusal also writes one structured log line (`{"event":"legacy_currency_view_refused","capability","tenant"}`, never an amount), so retirement can be counted from logs as well as from the marker.
 
 The status is 403 because those builds keep the last loaded figure after a failed reload for every status except 403 and
-404 (`Loadable.dropsStaleValue`). Currency detection sees every currency of the period (one bounded distinct-currency query), not only the newest page
-(`truncated` is a real value, see "Bounded reads" below). `by_business` rows are ordered by currency, then gross: amounts of different
+404 (`Loadable.dropsStaleValue`). Currency detection sees every currency of the period (exact SQL groups), not only the newest page
+(see "Exact aggregation and completeness" below). `by_business` rows are ordered by currency, then gross: amounts of different
 currencies are never ranked against each other.
 
 There is no longer any one-currency figure for a mixed-currency business, so there is no "primary currency" and no
@@ -140,19 +140,35 @@ insights) each sold in one currency but not the same one. Expense skills conside
 out appear as `excluded_currencies` (`[{ currency_code, count }]`, only when non-empty) in the decision, and in the cash forecast
 result. When a business has no currency on record only uncoded expenses are counted and every coded one is listed.
 
-## Bounded reads and `truncated` (R3 follow-up)
+## Exact aggregation and completeness (R3 follow-up, owner rule: never silently truncate a financial report)
 
-`reports.sales_summary`, `reports.compare_businesses` (per business), `reports.daily_briefing`, the admin overview, `marketplace.payouts.summary`
-and `marketplace.vendors.list` no longer read every order of an arbitrary period.
+A report total is either EXACT over the whole period or it is declared INCOMPLETE. There is no third state, and a partial figure is never presented as a total.
 
-- Currencies are detected with ONE indexed query (`select distinct currency_code` over the business's sales channels and the period, vendor seats
-  restricted to their shares; at most 20 currencies). A currency sold only in an old order is still seen, so `mixed_currency` and `currencies[]` are right.
-- The sums read the newest `SEDRA_REPORT_ROW_CAP` orders (default 1000) of EACH currency. `truncated` is `true` as soon as one currency had more
-  (that currency's entry then also carries `truncated: true`); `false` means every order of the period is in the figures. For a period of at most 1000
-  orders per currency nothing changes. `reports.daily_briefing` gains an additive `truncated`; `marketplace.payouts.summary` gains `truncated`; a vendor of
-  `marketplace.vendors.list` gains `sales_truncated: true` only when its read hit the cap (20,000 shares).
+- **Exact (business seats).** `reports.sales_summary`, `reports.compare_businesses`, `reports.daily_briefing`, the admin overview, `marketplace.payouts.summary`
+  and `marketplace.vendors.list` aggregate in the database over the whole period: per-currency sums, counts, by-day and top-products groups, with exact
+  numeric arithmetic. No order rows are read, so there is no row cap: 999, 1,000, 1,001 or 10,000 orders give the same exact sums. Cost is bounded by indexed
+  filters (sales channels of the business, `created_at` window), a fixed number of statements (sales summary 4, one window of the briefing 1, best sellers 1,
+  payouts 1, vendors 1) in one transaction with `set local statement_timeout = 20000`. A statement timeout is a refusal (`report_window_too_large`, HTTP 422,
+  `details.reason`): choose a shorter period. It is never a partial answer. Top products are limited to 10 per currency (a displayed list, not a total).
+- **Completeness field.** Additive and typed: `completeness: "complete" | "incomplete"` on `reports.sales_summary`, each `reports.compare_businesses` business,
+  `reports.daily_briefing`, `marketplace.payouts.summary` and each `marketplace.vendors.list` row. `truncated` stays for compatibility and now means exactly
+  "the figures are incomplete" (`truncated === (completeness === "incomplete")`). When incomplete: `completeness_reason` (`order_totals_unavailable`,
+  `invalid_amounts`, `row_cap`), `covered: { orders, row_cap? }` and EVERY money, percentage and average field is `null` (top level and per currency); what was
+  read is only in clearly labelled `partial: true`, `partial_revenue`, `partial_refunded`, `partial_net_revenue`, `partial_average_order_value`,
+  `partial_by_day`, `partial_top_products` (briefing: `partial_revenue`). Order counts remain counts.
+- **What is incomplete.** (1) A vendor seat: its figures come from per-order shares, read newest first under `SEDRA_REPORT_ROW_CAP` (default 1000 per currency);
+  past the cap the report is incomplete (`row_cap`). (2) Business orders without a readable engine total (no `order_summary` row, or a non-numeric total):
+  `order_totals_unavailable`. (3) A refund or quantity or price that is not a decimal number, or a refund recorded in another currency than its order:
+  `invalid_amounts` (also counted in `invalid_amounts`). Such amounts are never read as 0.
+- **Older Apple builds** (no `X-Sedra-Currency-Reports: grouped`): an incomplete `reports.sales_summary` or `reports.compare_businesses` is refused like a mixed
+  one (403 `forbidden`, `details.reason: app_update_required`, no figures in the refusal); an incomplete `reports.daily_briefing` returns `today` and
+  `yesterday` as null. Complete single-currency answers are unchanged.
+- **Consumers.** Workforce skills (`sales_trend`, `daily_demand_outlook`, `sales_anomaly_watch`, `strategic_insights`, `financial_health_watch`,
+  `discount_impact`) skip an incomplete report (`incomplete_report` in the decision) and never read a null as 0; `daily_briefing` says "sales figures incomplete,
+  not shown" and raises no drop alert; the Sedra admin page shows "Incomplete, not shown". MCP and agent routes return the capability result unchanged. The
+  platform analytics (`salesByBusiness`, app admin overview) were already exact SQL aggregates and are unaffected.
 - A vendor's order shares are read in capped, de-duplicated pages (a share returned twice because new orders arrived during the read is counted once).
-- Apple: show a partial-figures notice when `truncated` is true.
+- Apple: when `completeness` is `incomplete`, show "figures incomplete" and no total; never show `partial_*` as a total.
 
 ## Exact decimals and currency codes (R3 follow-up)
 

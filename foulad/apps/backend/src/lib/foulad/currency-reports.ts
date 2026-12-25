@@ -53,31 +53,56 @@ export function summariseSales(rows: any[], from: Date, to: Date, read: { trunca
       top_products: [...products.entries()].sort((a, b) => (MathBN.gt(b[1].revenue.value(), a[1].revenue.value()) ? 1 : MathBN.lt(b[1].revenue.value(), a[1].revenue.value()) ? -1 : 0)).slice(0, 10).map(([title, v]) => ({ title, units: v.units, revenue: v.revenue.format(cur) })),
     }
   })
+  return assembleSalesSummary(currencies, rows.length - valid.length, from, to, {
+    incomplete: read.truncated === true,
+    reason: read.truncated === true ? "row_cap" : undefined,
+    coveredOrders: valid.length,
+  })
+}
+
+/** How complete a report's figures are (additive on every report that sums orders). `complete`: every order of the period is in the figures. */
+export type Completeness = "complete" | "incomplete"
+
+/**
+ * Turns per-currency entries into the sales summary response (shared by the exact SQL aggregation and by the row-based
+ * builder). INCOMPLETE figures are never presented as totals: every money field of an entry (and every legacy top-level
+ * money field) is null, the covered figures move to clearly labelled `partial_*` fields, and `truncated` is true
+ * (compatibility name: it now means exactly "the figures are incomplete").
+ */
+export function assembleSalesSummary(entries: any[], canceledTotal: number, from: Date, to: Date, o: { incomplete?: boolean; reason?: string; coveredOrders?: number; rowCap?: number } = {}) {
+  const incomplete = o.incomplete === true
+  const currencies = incomplete
+    ? entries.map((e) => ({ ...e, revenue: null, refunded: null, net_revenue: null, average_order_value: null, by_day: [], top_products: [], partial: true, partial_revenue: e.revenue, partial_refunded: e.refunded, partial_net_revenue: e.net_revenue, partial_average_order_value: e.average_order_value, partial_by_day: e.by_day, partial_top_products: e.top_products }))
+    : entries
   const mixed = currencies.length > 1
   const one = currencies.length === 1 ? currencies[0] : null
-  const canceledTotal = rows.length - valid.length
+  const orders = currencies.reduce((n: number, c: any) => n + c.orders, 0)
   const days = new Map<string, number>()
-  for (const c of currencies) for (const d of c.by_day) days.set(d.day, (days.get(d.day) ?? 0) + d.orders)
+  for (const c of entries) for (const d of c.by_day) days.set(d.day, (days.get(d.day) ?? 0) + d.orders)
+  const legacy = (v: any) => (incomplete || mixed ? null : one ? Number(v) : 0)
   return {
     period: { from: from.toISOString(), to: to.toISOString() },
     // Exact per-currency figures: the authoritative part of the response.
     currencies,
     mixed_currency: mixed,
-    // Legacy single-total fields: unchanged for one (or no) currency, null when several (never a mixed sum).
+    // Typed completeness: `complete` means every order of the period is in the figures; `incomplete` means the money fields are null.
+    completeness: (incomplete ? "incomplete" : "complete") as Completeness,
+    ...(incomplete ? { completeness_reason: o.reason ?? "row_cap", covered: { orders: o.coveredOrders ?? orders, ...(o.rowCap ? { row_cap: o.rowCap } : {}) } } : {}),
+    // Legacy single-total fields: unchanged for one (or no) currency, null when several or incomplete (never a mixed or partial sum).
     currency_code: mixed ? null : one?.currency_code ?? null,
-    orders: valid.length,
+    orders,
     canceled_orders: canceledTotal,
-    revenue: mixed ? null : one ? Number(one.revenue) : 0,
-    refunded: mixed ? null : one ? Number(one.refunded) : 0,
-    net_revenue: mixed ? null : one ? Number(one.net_revenue) : 0,
-    average_order_value: mixed ? null : one ? Number(one.average_order_value) : 0,
-    by_day: mixed ? [...days.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([day, orders]) => ({ day, orders, revenue: null })) : (one?.by_day ?? []).map((d) => ({ day: d.day, orders: d.orders, revenue: Number(d.revenue) })),
-    top_products: mixed ? [] : (one?.top_products ?? []).map((p) => ({ title: p.title, units: p.units, revenue: Number(p.revenue) })),
-    // Real value: true when a currency had more orders in the period than the read cap (the newest orders are in the figures).
-    truncated: read.truncated === true,
+    revenue: legacy(one?.revenue ?? 0),
+    refunded: legacy(one?.refunded ?? 0),
+    net_revenue: legacy(one?.net_revenue ?? 0),
+    average_order_value: legacy(one?.average_order_value ?? 0),
+    by_day: incomplete || mixed ? [...days.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([day, n]) => ({ day, orders: n, revenue: null })) : (one?.by_day ?? []).map((d: any) => ({ day: d.day, orders: d.orders, revenue: Number(d.revenue) })),
+    top_products: incomplete || mixed ? [] : (one?.top_products ?? []).map((p: any) => ({ title: p.title, units: p.units, revenue: Number(p.revenue) })),
+    // Compatibility name: true exactly when the figures are incomplete.
+    truncated: incomplete,
     // Present only when a stored amount was not a number: it was left out of the sums, never counted as 0.
     ...(currencies.some((c: any) => c.invalid_amounts) ? { invalid_amounts: currencies.reduce((n: number, c: any) => n + (c.invalid_amounts ?? 0), 0) } : {}),
-    ...(mixed ? { note: "Several currencies: figures are per currency in `currencies`. Amounts are never added across currencies and no exchange rate is applied." } : {}),
+    ...(incomplete ? { note: "Incomplete: only the newest orders were read, so the figures are labelled partial_* and no total is given." } : mixed ? { note: "Several currencies: figures are per currency in `currencies`. Amounts are never added across currencies and no exchange rate is applied." } : {}),
   }
 }
 
@@ -112,7 +137,8 @@ export function compareRow(t: any, s: ReturnType<typeof summariseSales>) {
     default_currency_code: t.default_currency_code ?? null,
     currency_code: s.mixed_currency ? null : s.currency_code ?? t.default_currency_code,
     orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value,
-    // Additive, only when true: the figures are the newest orders of a currency that had more in the period.
+    completeness: s.completeness,
+    // Additive, only when incomplete (compatibility name for "figures are incomplete"): money fields are null.
     ...(s.truncated ? { truncated: true } : {}),
   }
 }
@@ -128,21 +154,34 @@ export function vendorSalesByCurrency(mine: any[]) {
   return { sales_30d: mixed ? null : by.length ? Number(by[0].sales) : 0, sales_30d_by_currency: by, mixed_currency: mixed }
 }
 
-/** Marketplace payout lines per vendor and currency (pure). Legacy per-vendor totals are filled only when the vendor has one currency. */
-export function payoutLines(rows: any[]) {
-  const live = rows.filter((r: any) => r.status !== "canceled")
-  const vendorIds = [...new Set(live.map((r: any) => r.vendor_id))]
-  const lines = vendorIds.map((vendorId) => {
-    const currencies = groupByCurrency(live.filter((r: any) => r.vendor_id === vendorId), (r: any) => r.currency_code).map((g) => {
-      const cur = g.currency_code
-      const sales = new Sum(), commission = new Sum(), payable = new Sum(), pending = new Sum()
-      for (const r of g.rows) {
-        sales.add(r.subtotal); commission.add(r.commission)
-        if (r.status === "fulfilled") payable.add(r.payout); else pending.add(r.payout)
-      }
-      const invalid = sales.invalid + commission.invalid + payable.invalid + pending.invalid
-      return { currency_code: cur, orders: g.rows.length, sales: sales.format(cur), commission: commission.format(cur), payable: payable.format(cur), pending: pending.format(cur), ...(invalid ? { invalid_amounts: invalid } : {}) }
-    })
+/** One vendor's non-canceled order shares in one currency, already summed (by SQL or by `payoutLines`). Amounts are exact decimal strings. */
+export type PayoutGroup = { vendor_id: string; currency_code: unknown; orders: number; sales: unknown; commission: unknown; payable: unknown; pending: unknown; invalid?: number }
+
+/**
+ * Marketplace payout lines per vendor and currency from exact groups (pure). Groups of the same vendor and currency (any spelling of
+ * the code) are merged exactly. Legacy per-vendor totals are filled only when the vendor has one currency.
+ */
+export function payoutLinesFromGroups(groups: PayoutGroup[]) {
+  type Acc = { cur: string; orders: number; sales: Sum; commission: Sum; payable: Sum; pending: Sum; invalid: number }
+  const byVendor = new Map<string, Map<string, Acc>>()
+  const totals = new Map<string, Acc>()
+  const add = (m: Map<string, Acc>, g: PayoutGroup) => {
+    const k = currencyKey(g.currency_code)
+    const a = m.get(k) ?? { cur: k, orders: 0, sales: new Sum(), commission: new Sum(), payable: new Sum(), pending: new Sum(), invalid: 0 }
+    a.orders += g.orders; a.sales.add(g.sales); a.commission.add(g.commission); a.payable.add(g.payable); a.pending.add(g.pending); a.invalid += g.invalid ?? 0
+    m.set(k, a)
+  }
+  for (const g of groups) {
+    const m = byVendor.get(g.vendor_id) ?? new Map<string, Acc>()
+    add(m, g); byVendor.set(g.vendor_id, m); add(totals, g)
+  }
+  const out = (a: Acc) => {
+    const invalid = a.invalid + a.sales.invalid + a.commission.invalid + a.payable.invalid + a.pending.invalid
+    return { currency_code: a.cur, orders: a.orders, sales: a.sales.format(a.cur), commission: a.commission.format(a.cur), payable: a.payable.format(a.cur), pending: a.pending.format(a.cur), ...(invalid ? { invalid_amounts: invalid } : {}) }
+  }
+  const sorted = (m: Map<string, Acc>) => [...m.values()].sort((x, y) => x.cur.localeCompare(y.cur)).map(out)
+  const lines = [...byVendor.entries()].map(([vendorId, m]) => {
+    const currencies = sorted(m)
     const mixed = currencies.length > 1
     const one = currencies.length === 1 ? currencies[0] : null
     return {
@@ -154,14 +193,30 @@ export function payoutLines(rows: any[]) {
       payable: mixed ? null : one ? Number(one.payable) : 0, pending: mixed ? null : one ? Number(one.pending) : 0,
     }
   })
-  const totals = groupByCurrency(live, (r: any) => r.currency_code).map((g) => {
-    const cur = g.currency_code
-    const t = { sales: new Sum(), commission: new Sum(), payable: new Sum(), pending: new Sum() }
-    for (const r of g.rows) { t.sales.add(r.subtotal); t.commission.add(r.commission); (r.status === "fulfilled" ? t.payable : t.pending).add(r.payout) }
-    const invalid = t.sales.invalid + t.commission.invalid + t.payable.invalid + t.pending.invalid
-    return { currency_code: cur, orders: g.rows.length, sales: t.sales.format(cur), commission: t.commission.format(cur), payable: t.payable.format(cur), pending: t.pending.format(cur), ...(invalid ? { invalid_amounts: invalid } : {}) }
-  })
-  return { lines, totals_by_currency: totals }
+  return { lines, totals_by_currency: sorted(totals) }
+}
+
+/** Marketplace payout lines per vendor and currency from order-share rows (pure; canceled shares are left out). */
+export function payoutLines(rows: any[]) {
+  const live = rows.filter((r: any) => r.status !== "canceled")
+  const g = new Map<string, { vendor_id: string; code: unknown; orders: number; sales: Sum; commission: Sum; payable: Sum; pending: Sum }>()
+  for (const r of live) {
+    const k = `${r.vendor_id}|${currencyKey(r.currency_code)}`
+    const a = g.get(k) ?? { vendor_id: r.vendor_id, code: r.currency_code, orders: 0, sales: new Sum(), commission: new Sum(), payable: new Sum(), pending: new Sum() }
+    a.orders++; a.sales.add(r.subtotal); a.commission.add(r.commission); (r.status === "fulfilled" ? a.payable : a.pending).add(r.payout)
+    g.set(k, a)
+  }
+  // Groups hold running Sums (with their invalid counts); the assembler re-adds their exact values.
+  return payoutLinesFromGroups([...g.values()].map((a) => ({ vendor_id: a.vendor_id, currency_code: a.code, orders: a.orders, sales: a.sales.value(), commission: a.commission.value(), payable: a.payable.value(), pending: a.pending.value(), invalid: a.sales.invalid + a.commission.invalid + a.payable.invalid + a.pending.invalid })))
+}
+
+/** A vendor's sales per currency from exact groups `{ currency_code, orders, sales }` (pure). */
+export function vendorSalesFromGroups(groups: Array<{ currency_code: unknown; orders: number; sales: unknown }>) {
+  const m = new Map<string, { orders: number; sales: Sum }>()
+  for (const g of groups) { const k = currencyKey(g.currency_code); const a = m.get(k) ?? { orders: 0, sales: new Sum() }; a.orders += g.orders; a.sales.add(g.sales); m.set(k, a) }
+  const by = [...m.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([code, a]) => ({ currency_code: code, orders: a.orders, sales: a.sales.format(code) }))
+  const mixed = by.length > 1
+  return { sales_30d: mixed ? null : by.length ? Number(by[0].sales) : 0, sales_30d_by_currency: by, mixed_currency: mixed }
 }
 
 /** Revenue of one briefing window per currency (pure). */
@@ -178,16 +233,18 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
   const all = [w.today, w.yesterday, w.todayLw, w.yesterdayLw]
   const codes = [...new Set(all.flatMap((x) => x.byCurrency.map((c) => currencyKey(c.currency_code))))].sort()
   const mixed = codes.length > 1
+  // A window that was not read completely makes every figure of the briefing incomplete: money and percentages are null (partial_* carries what was read).
+  const incomplete = all.some((x: any) => x.truncated === true || x.incomplete === true)
   const rev = (x: ReturnType<typeof briefingWindow>, code: string) => x.byCurrency.find((c) => currencyKey(c.currency_code) === currencyKey(code))?.revenue ?? "0"
   // Whole percent, exact, half away from zero (pctChange); null when last week's revenue was 0.
   const pct = (a: string, b: string) => pctChange(a, b, 0)
   const block = (cur: ReturnType<typeof briefingWindow>, lw: ReturnType<typeof briefingWindow>) => ({
     orders: cur.orders,
-    revenue: mixed ? null : codes.length ? Number(rev(cur, codes[0])) : 0,
-    vs_last_week_pct: mixed ? null : codes.length ? pct(rev(cur, codes[0]), rev(lw, codes[0])) : null,
-    by_currency: codes.map((code) => ({ currency_code: code, orders: cur.byCurrency.find((c) => currencyKey(c.currency_code) === currencyKey(code))?.orders ?? 0, revenue: fixedMoney(rev(cur, code), code), vs_last_week_pct: pct(rev(cur, code), rev(lw, code)), ...(cur.byCurrency.find((c) => currencyKey(c.currency_code) === code)?.invalid ? { invalid_amounts: cur.byCurrency.find((c) => currencyKey(c.currency_code) === code)!.invalid } : {}) })),
+    revenue: mixed || incomplete ? null : codes.length ? Number(rev(cur, codes[0])) : 0,
+    vs_last_week_pct: mixed || incomplete ? null : codes.length ? pct(rev(cur, codes[0]), rev(lw, codes[0])) : null,
+    by_currency: codes.map((code) => ({ currency_code: code, orders: cur.byCurrency.find((c) => currencyKey(c.currency_code) === currencyKey(code))?.orders ?? 0, revenue: incomplete ? null : fixedMoney(rev(cur, code), code), ...(incomplete ? { partial_revenue: fixedMoney(rev(cur, code), code) } : {}), vs_last_week_pct: incomplete ? null : pct(rev(cur, code), rev(lw, code)), ...(cur.byCurrency.find((c) => currencyKey(c.currency_code) === code)?.invalid ? { invalid_amounts: cur.byCurrency.find((c) => currencyKey(c.currency_code) === code)!.invalid } : {}) })),
   })
-  return { currency_code: mixed ? null : codes[0] ?? defaultCurrency, mixed_currency: mixed, today: block(w.today, w.todayLw), yesterday: block(w.yesterday, w.yesterdayLw) }
+  return { currency_code: mixed ? null : codes[0] ?? defaultCurrency, mixed_currency: mixed, completeness: (incomplete ? "incomplete" : "complete") as Completeness, today: block(w.today, w.todayLw), yesterday: block(w.yesterday, w.yesterdayLw) }
 }
 
 
@@ -217,14 +274,14 @@ export const hasMixedBusiness = (rows: Array<{ tenant_id: string; currency_code:
 
 export function legacyAppReport(capability: string, data: any, defaultCurrency: string | null): { updateRequired: true } | { updateRequired: false; data: any } {
   const refused =
-    (capability === "reports.sales_summary" && data?.mixed_currency === true) ||
-    (capability === "reports.compare_businesses" && data?.businesses?.some((b: any) => b.mixed_currency)) ||
+    (capability === "reports.sales_summary" && (data?.mixed_currency === true || data?.completeness === "incomplete")) ||
+    (capability === "reports.compare_businesses" && data?.businesses?.some((b: any) => b.mixed_currency || b.completeness === "incomplete")) ||
     (capability === "marketplace.payouts.summary" && data?.vendors?.some((v: any) => v.mixed_currency))
   if (refused) return { updateRequired: true }
   // Older builds read `today.revenue ?? 0` next to the order count, so a null revenue would show as a false zero beside real
   // orders. For a mixed business the whole money block is withheld (today and yesterday null; both are optional in those
   // builds); grouped clients keep by_currency. Single-currency briefings pass unchanged.
-  if (capability === "reports.daily_briefing") return { updateRequired: false, data: data?.mixed_currency === true ? { ...data, today: null, yesterday: null } : data }
+  if (capability === "reports.daily_briefing") return { updateRequired: false, data: data?.mixed_currency === true || data?.completeness === "incomplete" ? { ...data, today: null, yesterday: null } : data }
   // Older builds label vendor sales_30d with the business's default currency and omit the line when it is absent:
   // keep the figure only when everything the vendor sold is in that currency.
   if (capability === "marketplace.vendors.list" && Array.isArray(data)) {

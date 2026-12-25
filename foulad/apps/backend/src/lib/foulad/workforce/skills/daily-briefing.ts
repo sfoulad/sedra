@@ -1,3 +1,4 @@
+import { reportIncomplete } from "../../currency-totals"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { defineSkill } from "../engine"
 import { SPECIALIST_DEFAULTS } from "../../specialist-identity"
@@ -41,12 +42,12 @@ export default defineSkill({
     const cur = b.currency_code ?? ctx.tenant.currency
     const y = b.yesterday ?? { orders: 0, revenue: 0, vs_last_week_pct: null }
     const drop = Number(ctx.params.anomaly_drop_pct)
-    const anomaly = typeof y.vs_last_week_pct === "number" && y.vs_last_week_pct <= -drop
+    const anomaly = !reportIncomplete(b) && typeof y.vs_last_week_pct === "number" && y.vs_last_week_pct <= -drop
     const pct = (p: number | null): L10n => (p === null || p === undefined ? { en: "no sales the same day last week", ar: "لا مبيعات في نفس اليوم من الأسبوع الماضي" } : { en: `${p > 0 ? "+" : ""}${p}% vs last week`, ar: `${p > 0 ? "+" : ""}${p}% مقارنة بالأسبوع الماضي` })
     const roles = new Map(SPECIALIST_DEFAULTS.map((d) => [d.key as string, d.role]))
     const alerts: L10n = open.length ? { en: open.map((o) => `${roles.get(o.specialist)?.en ?? o.specialist} ${o.n}`).join(", "), ar: open.map((o) => `${roles.get(o.specialist)?.ar ?? o.specialist} ${o.n}`).join("، ") } : { en: "none", ar: "لا يوجد" }
     const lines: L10n[] = [
-      fill({ en: "Yesterday: {o} orders, {r} ({p}).", ar: "أمس: {o} طلبات، {r} ({p})." }, { o: y.orders, r: b.mixed_currency === true ? (y.by_currency ?? []).map((c: any) => money(c.revenue, c.currency_code)).join(", ") : money(y.revenue, cur), p: b.mixed_currency === true ? { en: "per currency, not combined", ar: "لكل عملة دون جمع" } : pct(y.vs_last_week_pct) }),
+      fill({ en: "Yesterday: {o} orders, {r} ({p}).", ar: "أمس: {o} طلبات، {r} ({p})." }, { o: y.orders, r: reportIncomplete(b) ? { en: "sales figures incomplete, not shown", ar: "أرقام المبيعات غير مكتملة ولا تُعرض" } : b.mixed_currency === true ? (y.by_currency ?? []).map((c: any) => money(c.revenue, c.currency_code)).join(", ") : money(y.revenue, cur), p: reportIncomplete(b) ? { en: "no comparison", ar: "لا مقارنة" } : b.mixed_currency === true ? { en: "per currency, not combined", ar: "لكل عملة دون جمع" } : pct(y.vs_last_week_pct) }),
       fill({ en: "Orders to prepare: {f}. Low-stock items: {l}. Approvals waiting: {a}.", ar: "طلبات للتجهيز: {f}. منتجات منخفضة المخزون: {l}. موافقات منتظرة: {a}." }, { f: b.to_fulfill?.count ?? 0, l: (b.low_stock ?? []).length, a: b.pending_approvals ?? 0 }),
       fill({ en: "Open specialist alerts: {x}.", ar: "تنبيهات المختصين المفتوحة: {x}." }, { x: alerts }),
     ]

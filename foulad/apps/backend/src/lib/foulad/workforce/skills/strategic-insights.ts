@@ -4,7 +4,7 @@ import { adviceBody, type Advice, taskAction, fact } from "../advice"
 import { fill, join } from "../text"
 import { localDate, addDays } from "../../booking/time"
 import type { L10n } from "../types"
-import { sameCurrency } from "../../currency-totals"
+import { reportIncomplete, sameCurrency } from "../../currency-totals"
 
 /**
  * Khalid (manager): manager.strategic_insights. Once a month (the first days of the month, once per month) a short
@@ -50,6 +50,7 @@ export default defineSkill({
     if (done && !ctx.run.dry_run) return { decision: { skipped: "already_delivered_this_month", month } }
     const range = (a: string, b: string) => ({ from: new Date(`${a}T00:00:00Z`).toISOString(), to: new Date(`${b}T00:00:00Z`).toISOString() })
     const [m1, m0]: any[] = await Promise.all([ctx.call("reports.sales_summary", range(prevMonthStart, thisMonth)), ctx.call("reports.sales_summary", range(prev2Start, prevMonthStart))])
+    if (reportIncomplete(m1) || reportIncomplete(m0)) return { decision: { skipped: "incomplete_report", month } }
     if (m1?.mixed_currency === true || m0?.mixed_currency === true) return { decision: { skipped: "mixed_currency", month } }
     // Months that each sold in one currency, but different ones, are never compared (see sales-trend).
     if (m1?.currency_code && m0?.currency_code && !sameCurrency(m1.currency_code, m0.currency_code)) return { decision: { skipped: "mixed_currency", month } }

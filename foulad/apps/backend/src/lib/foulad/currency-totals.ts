@@ -34,6 +34,13 @@ export const isKnownCurrency = (c: unknown): boolean => normalizeCurrency(c) !==
 /** Two codes are the same currency only when both are real and equal: `unknown_currency` never equals anything, itself included. */
 export const sameCurrency = (a: unknown, b: unknown): boolean => isKnownCurrency(a) && normalizeCurrency(a) === normalizeCurrency(b)
 
+/**
+ * True when a report declares its figures incomplete (`completeness: "incomplete"`, or the compatibility flag `truncated`).
+ * Every consumer of report totals (workforce skills, overview routes, widgets) must check this BEFORE reading a total: an
+ * incomplete report has null money fields, and a null must never be read as 0.
+ */
+export const reportIncomplete = (r: any): boolean => r?.completeness === "incomplete" || r?.truncated === true
+
 /** A money value that is present but is not a finite decimal number (typed, so a caller can tell bad data from a zero). */
 export class InvalidMoneyError extends Error {
   readonly code = "invalid_money"

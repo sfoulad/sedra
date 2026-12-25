@@ -1,7 +1,7 @@
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
-import { briefingFigures, briefingWindow, payoutLines, vendorSalesByCurrency } from "../currency-reports"
+import { briefingFigures, briefingWindow, payoutLinesFromGroups, vendorSalesFromGroups } from "../currency-reports"
 import { memberPermissions } from "../permissions"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -14,8 +14,8 @@ import { generateInviteCode } from "../invites"
 import { maskEmail } from "../redact"
 import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
-import { boundedPages } from "../currency-totals"
 import { boundedPeriodOrders } from "../report-reads"
+import { briefingWindowFromDb, payoutGroupsFromDb, topUnitsFromDb, vendorSalesGroupsFromDb } from "../sales-aggregates"
 import { tenantInventory } from "./inventory"
 import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
@@ -53,16 +53,16 @@ defineCapability({
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
     const vendors = await mk.listVendors({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: 500, order: { name: "ASC" } })
     const since = new Date(Date.now() - 30 * 864e5)
-    const { rows: orders, truncated: ordersTruncated } = await boundedPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, created_at: { $gte: since } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
+    // Exact SQL groups over every share of the period (no row cap): per vendor and currency.
+    const groups = await vendorSalesGroupsFromDb(ctx, since)
     return Promise.all(vendors.map(async (v: any) => {
-      const mine = orders.filter((o: any) => o.vendor_id === v.id && o.status !== "canceled")
+      const mine = groups.filter((g) => g.vendor_id === v.id)
       return {
         id: v.id, handle: v.handle, name: v.name, name_ar: v.name_ar, status: v.status, commission_rate: v.commission_rate,
         products: (await vendorProductIds(ctx.container, v.id)).length,
-        ...vendorSalesByCurrency(mine),
-        orders_30d: mine.length,
-        // Additive, only when the bounded read stopped at its row cap: the figures cover the newest orders only.
-        ...(ordersTruncated ? { sales_truncated: true } : {}),
+        ...vendorSalesFromGroups(mine),
+        orders_30d: mine.reduce((n, g) => n + g.orders, 0),
+        completeness: "complete",
       }
     }))
   },
@@ -187,14 +187,14 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
-    const { rows, truncated } = await boundedPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), created_at: { $gte: from, $lte: to } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
-    const { lines, totals_by_currency } = payoutLines(rows as any[])
+    const { lines, totals_by_currency } = payoutLinesFromGroups(await payoutGroupsFromDb(ctx, { from, to }))
     const vendors = lines.length ? await mk.listVendors({ id: lines.map((l) => l.vendor_id) }) : []
     return {
       period: { from, to },
       vendors: lines.map((b) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name })),
       totals_by_currency,
-      truncated,
+      completeness: "complete",
+      truncated: false,
       note: "Payouts are not transferred automatically; settle them from your payment provider.",
     }
   },
@@ -380,6 +380,8 @@ defineCapability({
     const BH = 3 * 3600e3 // UTC+3, no DST
     const dayStart = (offsetDays: number) => { const n = new Date(Date.now() + BH); n.setUTCHours(0, 0, 0, 0); return new Date(n.getTime() - BH - offsetDays * 864e5) }
     const sum = async (from: Date, to: Date) => {
+      // A business: exact SQL aggregates over the whole window. A vendor seat reads the newest shares under a cap and is declared incomplete when it is hit.
+      if (!ctx.vendorId) return briefingWindowFromDb(ctx, from, to)
       const read = await boundedPeriodOrders(ctx, { from, to, exclusiveTo: true, fields: ["id", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"] })
       const ok = read.rows.filter((o: any) => o.status !== "canceled")
       return { ...briefingWindow(ok), truncated: read.truncated }
@@ -393,19 +395,22 @@ defineCapability({
     const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })
     const gov = ctx.container.resolve("foulad_agent_governance")
     const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
+    // Best sellers of yesterday: SQL for a business (whole window); from the read shares for a vendor seat.
     const top: Record<string, number> = {}
-    for (const o of yesterday.rows) for (const i of o.items ?? []) top[i.title] = (top[i.title] ?? 0) + Number(i.quantity)
+    if (!ctx.vendorId) for (const r of await topUnitsFromDb(ctx, dayStart(1), dayStart(0))) top[r.title] = r.units
+    else for (const o of yesterday.rows) for (const i of o.items ?? []) top[i.title] = (top[i.title] ?? 0) + Number(i.quantity)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
     const fig = briefingFigures({ today, yesterday, todayLw, yesterdayLw }, t.default_currency_code)
     return {
       business: t.name, scope: ctx.vendorId ? "vendor" : "business", your_role: roleIn(ctx.actor, t.id),
-      currency_code: fig.currency_code, mixed_currency: fig.mixed_currency,
+      currency_code: fig.currency_code, mixed_currency: fig.mixed_currency, completeness: fig.completeness,
       today: fig.today,
       yesterday: { ...fig.yesterday, top_products: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, units]) => ({ title, units })) },
       to_fulfill: { count: toFulfill.length, oldest: toFulfill.slice(-3).map((o: any) => ({ id: o.id, display_id: o.display_id, created_at: o.created_at })) },
       low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
       pending_approvals: pending,
-      truncated: [today, yesterday, todayLw, yesterdayLw].some((w: any) => w.truncated === true),
+      // Compatibility name: true exactly when the figures are incomplete (see completeness).
+      truncated: fig.completeness === "incomplete",
     }
   },
 })
