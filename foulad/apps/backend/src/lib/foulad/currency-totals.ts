@@ -61,3 +61,16 @@ export function groupByCurrency<R>(rows: R[], currencyOf: (r: R) => unknown): Ar
  * and `mixed_currency` is true, so no consumer can read a mixed sum.
  */
 export const isMixed = (currencies: unknown[]) => new Set(currencies.map(currencyKey)).size > 1
+
+/**
+ * Every row of a paged read. A report must not decide "one currency" (or total "the business") from only its newest
+ * page: a row in another currency may be older. `page` must order stably (created_at, then id).
+ */
+export async function allPages<R>(page: (skip: number, take: number) => Promise<R[]>, take = 1000): Promise<R[]> {
+  const out: R[] = []
+  for (;;) {
+    const rows = await page(out.length, take)
+    out.push(...rows)
+    if (rows.length < take) return out
+  }
+}

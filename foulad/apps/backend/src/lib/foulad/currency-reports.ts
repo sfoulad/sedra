@@ -68,7 +68,8 @@ export function summariseSales(rows: any[], from: Date, to: Date) {
     average_order_value: mixed ? null : one ? Number(one.average_order_value) : 0,
     by_day: mixed ? [...days.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([day, orders]) => ({ day, orders, revenue: null })) : (one?.by_day ?? []).map((d) => ({ day: d.day, orders: d.orders, revenue: Number(d.revenue) })),
     top_products: mixed ? [] : (one?.top_products ?? []).map((p) => ({ title: p.title, units: p.units, revenue: Number(p.revenue) })),
-    truncated: rows.length >= 1000,
+    // The caller reads every order of the period (allPages); kept for the response shape.
+    truncated: false,
     ...(mixed ? { note: "Several currencies: figures are per currency in `currencies`. Amounts are never added across currencies and no exchange rate is applied." } : {}),
   }
 }
@@ -180,8 +181,15 @@ export function rankProducts<R extends { currency_code: string; units: number; r
  * Those builds decode the legacy money fields as required numbers and show each as the business's total, so for a
  * business that sold in several currencies no number is honest: any single currency's figure would read as the total.
  * The report is refused with a clear "update the app" answer instead. Single-currency reports pass unchanged.
+ *
+ * The refusal is a 403: those builds keep the last figure on screen after a failed reload unless it is 403 or 404
+ * (Loadable.dropsStaleValue), so any other status would leave a single-currency period's figure beside a mixed one.
  */
 export const LEGACY_APP_REPORTS = new Set(["reports.sales_summary", "reports.compare_businesses", "marketplace.payouts.summary", "marketplace.vendors.list"])
+
+/** Older builds show one admin-overview row per business: true when a business has rows in more than one currency. */
+export const hasMixedBusiness = (rows: Array<{ tenant_id: string; currency_code: string }>): boolean =>
+  new Set(rows.map((r) => `${r.tenant_id}|${currencyKey(r.currency_code)}`)).size > new Set(rows.map((r) => r.tenant_id)).size
 
 export function legacyAppReport(capability: string, data: any, defaultCurrency: string | null): { updateRequired: true } | { updateRequired: false; data: any } {
   const refused =

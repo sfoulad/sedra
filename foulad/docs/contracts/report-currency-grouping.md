@@ -82,8 +82,8 @@ when mixed (the comparison is per currency inside `by_currency`).
 It is one function (`legacyAppReport`, `lib/foulad/currency-reports.ts`), one flag (`LEGACY_CURRENCY_REPORTS_FALLBACK`,
 `lib/foulad/app-client.ts`) and one block in the app invoke route. Both carry a `REMOVE-WHEN:` comment.
 
-`POST /sedra/app/invoke/:capability` and its legacy twin `POST /foulad/app/invoke/:capability` are the same handler and are
-the only surfaces with this behaviour. MCP, the agent API (`/sedra/agent`, `/foulad/agent`, used by the MCP gateway) and
+`POST /sedra/app/invoke/:capability` (and its legacy twin `/foulad/app/...`, the same handler) and
+`GET /sedra/app/admin/overview` are the only surfaces with this behaviour. MCP, the agent API (`/sedra/agent`, `/foulad/agent`, used by the MCP gateway) and
 admin always get the shapes above, whatever headers they send. A build that reads per-currency figures sends
 `X-Sedra-Currency-Reports: grouped` and gets them too. Only the exact value `grouped` (any letter case, surrounding spaces
 ignored; for a repeated header the first value) opts in; any other value, an empty one, or no header is the older view.
@@ -94,11 +94,17 @@ business, as an older build now sees them:
 
 | Capability | Without the header | What build 114 shows |
 |---|---|---|
-| `reports.sales_summary` (mixed) | 422 `unprocessable`, `details.reason` `app_update_required`, `details.legacy_currency_view` true, en/ar `user_message`; no report data at all | business screen: "Sales, 30 days" and "Orders" read "-" |
-| `marketplace.payouts.summary` (any vendor mixed) | same refusal | the "Owed to vendors" section is not shown |
+| `reports.sales_summary` (mixed) | 403 `forbidden`, `details.reason` `app_update_required`, `details.legacy_currency_view` true, en/ar `user_message`; no report data | business screen: "Sales, 30 days" and "Orders" read "-", also after an earlier successful load |
+| `marketplace.payouts.summary` (any vendor mixed) | same refusal | the "Owed to vendors" section is not shown, also after an earlier single-currency period |
 | `reports.compare_businesses` (any business mixed) | same refusal | not called by build 114 |
 | `marketplace.vendors.list` | `sales_30d` is `null` unless all of the vendor's sales are in the business's default currency (the label the app uses); `sales_30d_by_currency` and `mixed_currency` stay; `meta.legacy_currency_view` true when any vendor was changed | the vendor's sales line is omitted |
+| `GET /sedra/app/admin/overview` (any business mixed) | 200 without `sales`, with `legacy_currency_view: true` | platform sales totals, charts and the per-business figures are not shown |
 | `reports.daily_briefing` | not part of the layer: the shapes above (money `null` when mixed, `orders` is the all-currency count) | figure omitted or "-" |
+
+The status is 403 because those builds keep the last loaded figure after a failed reload for every status except 403 and
+404 (`Loadable.dropsStaleValue`). Currency detection reads every order of the period, not only the newest page
+(`truncated` is now always `false`). `by_business` rows are ordered by currency, then gross: amounts of different
+currencies are never ranked against each other.
 
 There is no longer any one-currency figure for a mixed-currency business, so there is no "primary currency" and no
 all-currency `orders` count printed beside one currency's money: a mixed report is refused whole. (An earlier revision of this
@@ -106,7 +112,7 @@ branch chose one currency for old builds; that was removed and must not return.)
 up only for `marketplace.vendors.list`, and only when `tenant` is a string; a failed or impossible lookup leaves the default
 empty (every vendor with sales is then shown without `sales_30d`) and never turns a successful read into an error.
 
-Build 114 does not print the refusal text on the two screens above (it shows a dash or omits the section).
+Build 114 does not print the refusal text on those screens (it shows a dash or omits the section).
 
 **Marker.** `meta.legacy_currency_view: true` (additive) is set on a successful response when the layer changed the answer
 (a vendor's `sales_30d` removed), and `error.details.legacy_currency_view: true` on the `app_update_required` refusal. It is
@@ -122,10 +128,6 @@ builds show an error or an empty screen instead of the refusal. Turn it off only
 registry entry and these paragraphs) only when the minimum supported Sedra Apple build is greater than or equal to the first
 build that sends `X-Sedra-Currency-Reports: grouped`. **That build number is not known yet: Apple has been asked.** Record it
 here when Apple answers; do not guess it, and do not remove the layer before it is recorded.
-
-**Not covered by the header.** `GET /sedra/app/admin/overview` already returns one row per business and currency; build
-114's business list shows the first of a business's rows, with its currency code. The per-currency totals and charts
-there are correct. To be fixed in the app.
 
 ## Consumers inside Core
 
