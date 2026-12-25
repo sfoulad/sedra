@@ -84,3 +84,33 @@ describe("assistants never receive party identity, whatever the role or connecti
     expect(minimiseForAssistant("finance.erp_report", { type: "api_client" }, d)).toEqual(d)
   })
 })
+
+/** The master-data and purchasing reports, in the shape the ledger sends them. */
+describe("added ledger reports", () => {
+  const data: Record<string, any> = {
+    customers: { customers: [{ customer_id: "cus_1", name: SECRET[0], name_ar: SECRET[1], vat_number: SECRET[2], tax_registration_number: SECRET[2], customer_type: "company" }], count: 1 },
+    suppliers: { suppliers: [{ supplier_id: "sup_1", name: SECRET[0], name_ar: SECRET[1], vat_number: SECRET[2], commercial_registration: SECRET[2], billing_address: { address_line1: SECRET[5] }, email: SECRET[3], phone: SECRET[4] }], count: 1 },
+    expenses: { rows: [{ supplier: { id: "sup_1", name: SECRET[0] }, description: SECRET[6], reference: { supplier_invoice_no: "B-9", payment_ref: SECRET[6] }, expense_account: { id: "6100", name: "Rent" } }] },
+    bank_match_suggestions: { transactions: [{ description: SECRET[6], reference: SECRET[6], candidates: [{ party: SECRET[0], amount: "1.000" }] }] },
+    supplier_advances: { advances: [{ supplier: SECRET[0], supplier_id: "sup_1", reference: SECRET[6] }] },
+  }
+
+  it.each(Object.keys(data))("%s carries no party identity for an assistant, through the capability", async (name) => {
+    report.mockImplementation(async () => ({ available: true, report: name, data: data[name] }))
+    const input = name === "expenses" ? { report: name, from: "2026-01-01", to: "2026-01-31" } : { report: name }
+    for (const role of ["manager", "owner"]) {
+      const r = await run(actor("api_client", role, ["reports:read"], ++n), input)
+      expect(r.error).toBeUndefined()
+      for (const s of SECRET) expect(JSON.stringify(r.data)).not.toContain(s)
+    }
+    expect((await run(actor("user", "owner", "*", ++n), input)).data).toEqual({ available: true, report: name, data: data[name] })
+  })
+
+  it("an assistant cannot search customers or suppliers by name or VAT number", async () => {
+    report.mockClear()
+    for (const name of ["customers", "suppliers"]) for (const q of [SECRET[0], SECRET[2]]) {
+      expect((await run(actor("api_client", "owner", "*", ++n), { report: name, q })).ok).toBe(false)
+    }
+    expect(report).not.toHaveBeenCalled()
+  })
+})
