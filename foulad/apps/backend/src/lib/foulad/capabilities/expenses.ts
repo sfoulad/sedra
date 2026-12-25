@@ -116,6 +116,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.expenses.summary",
+  returnsUntrustedContent: true,
   title: "Expenses summary",
   description: "Expenses for a period per currency, by category, by payment method and as a time series (interval day, week or month), in the business timezone. For profit before tax use finance.sales_report: it adds expenses_total (gross), recoverable_vat_total, non_recoverable_vat_total, expenses_cost_total and net_before_tax (net sales minus the cost: gross expenses minus recoverable input VAT, same currency only). Currencies are never added together.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, vendorAware: true,
