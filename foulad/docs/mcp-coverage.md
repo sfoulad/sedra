@@ -5,10 +5,27 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 
 - **Sedra app**: every capability is reachable through `POST /sedra/app/invoke/{capability}`; dedicated routes are listed.
 - **API**: Agent API `POST /sedra/agent/invoke/{capability}` (same pipeline).
-- **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = listed, but assistants hold no people permissions so their calls are refused.
+- **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
 Totals: 341 merchant capabilities; 298 available to AI (68 only as approvals or proposals); 43 people only.
+
+## Reconciliation: what an AI connection can use
+
+Computed from the same code the Core capability catalog and the MCP gateway use (`lib/foulad/mcp-reconcile.ts`; `__tests__/mcp-capability-reconciliation.unit.spec.ts` asserts the invariants). An OAuth connection is capped at manager role for Assistant access (`ai-connections.ts` ACCESS) and viewer for Read only; it never holds platform administration.
+
+| Step | Assistant (manager) | Read only (viewer) | Rule |
+| --- | --- | --- | --- |
+| Registered capabilities | 344 | 344 | `defineCapability` |
+| Release flag on | 344 | 344 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 341 | 341 | `merchant-only.ts` offeredTo |
+| Usable by the connection | 292 | 110 | `merchant-only.ts` usableBy |
+| of which approval or proposal only | 61 | 0 | `registry.ts` requires_approval |
+| Not usable | 49 | 231 | classified in the table below |
+| Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
+| Exposed MCP tools | 294 | 112 | usable capabilities + session tools |
+
+Not usable by an Assistant connection, by class: intentionally human-only 33; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
 
 | Domain | Capability | Sedra app | API | MCP | Role / permission | Approval | Limitation / exemption | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -299,19 +316,19 @@ Totals: 341 merchant capabilities; 298 available to AI (68 only as approvals or 
 | subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.change` | yes (`POST subscription/change`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.get` | yes (`GET subscription`) | yes | yes | manager | - | - | http:subscription-lifecycle, http:subscription-refunds-qa |
-| support | `support.ai.set` | yes (`POST helpdesk/conversations/[id]/ai`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | qa-fixtures |
-| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/[id]/escalate`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.ai.set` | yes (`POST helpdesk/conversations/[id]/ai`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.conversations.create` | yes (`POST helpdesk/conversations`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | qa-fixtures |
+| support | `support.conversations.escalate` | yes (`POST helpdesk/conversations/[id]/escalate`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
 | support | `support.conversations.get` | yes (`GET helpdesk/conversations/[id]`, `GET helpdesk/conversations/[id]/messages`) | yes | yes | viewer + support.view (default operator) | - | - | http:helpdesk-h2 |
 | support | `support.conversations.list` | yes (`GET helpdesk/conversations`) | yes | yes | viewer + support.view (default operator) | - | AI assistants read (machine access). | - |
-| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/[id]/triage`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.conversations.update` | yes (`POST helpdesk/conversations/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
-| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/[id]/discard`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.drafts.send` | yes (`POST helpdesk/drafts/[id]/send`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.conversations.triage` | yes (`POST helpdesk/conversations/[id]/triage`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.conversations.update` | yes (`POST helpdesk/conversations/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
+| support | `support.drafts.discard` | yes (`POST helpdesk/drafts/[id]/discard`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.drafts.send` | yes (`POST helpdesk/drafts/[id]/send`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | http:helpdesk-h2 |
 | support | `support.messages.send` | yes (`POST helpdesk/conversations/[id]/messages`) | yes | yes | viewer + support.reply (default operator) | dry_run + idempotency | An AI assistant's call only creates a draft a person sends. | http:helpdesk-h1, http:helpdesk-h2 |
-| support | `support.messages.update` | yes (`POST helpdesk/messages/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | no (people only) | viewer + support.view (default operator) | - | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
-| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Listed to assistants but refused to them (403 missing_permission): they hold no people permissions. People use it in the Sedra app. | - |
+| support | `support.messages.update` | yes (`POST helpdesk/messages/[id]`) | yes | no (people only) | viewer + support.reply (default operator) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.settings.get` | yes (`GET helpdesk/settings`) | yes | no (people only) | viewer + support.view (default operator) | - | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
+| support | `support.settings.set` | yes (`POST helpdesk/settings`) | yes | no (people only) | viewer + support.manage (default manager) | dry_run + idempotency | Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app. | - |
 | tax | `tax.registration.get` | yes (`GET vat/history`) | yes | yes | manager | - | The registration number is a format check, not verified by the authority. | - |
 | team | `team.invitations.create` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | account-deletion, app, booking, core, helpdesk, mcp, mcp-oauth, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, payments, qa-credentials-reissue, qa-fixtures, refund-proposals |
 | team | `team.invitations.list` | yes (invoke) | yes | no (exempt) | owner | - | Team membership and permissions are changed by people only (privilege escalation). | - |

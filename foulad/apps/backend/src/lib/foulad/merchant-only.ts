@@ -32,15 +32,24 @@ export function offeredTo(actor: Actor, cap: Pick<Capability, "platformOnly">) {
 }
 
 /**
+ * A capability that needs a business permission (people hold those per person; machines never do, permissions.ts
+ * hasPermission) and grants machines neither `machineAccess` nor a `humanApproval` proposal path. The pipeline refuses
+ * every machine call to it with 403 missing_permission, so it is not offered to credentials at all (ADR 0015: the tool
+ * list does not include tools the connection always refuses). Never widens anything: people are unaffected.
+ */
+export const machineRefused = (cap: Pick<Capability, "permission" | "machineAccess" | "humanApproval">) => !!cap.permission && !cap.machineAccess && !cap.humanApproval
+
+/**
  * "usable" in the capability catalog (and so in the MCP tool list): the credential holds the scope, the capability
- * is not reserved for people or platform administrators, and for a business capability at least one of the
+ * is not reserved for people or platform administrators, is not one that needs a people permission machines never hold (machineRefused), and for a business capability at least one of the
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware">) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "permission" | "machineAccess" | "humanApproval">>) {
   if (!offeredTo(actor, cap)) return false
   if (!hasScope(actor, cap.scope)) return false
   if (cap.humanOnly && actor.type !== "user") return false
+  if (actor.type !== "user" && machineRefused(cap)) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true
   return Object.entries(actor.memberships ?? {}).some(
     ([tenantId, role]) => ROLE_RANK[role] >= ROLE_RANK[cap.minRole] && (cap.vendorAware || !actor.vendorScopes?.[tenantId])
