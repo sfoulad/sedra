@@ -138,6 +138,7 @@ describe("customer records through the pipeline", () => {
   const CALLS: Array<[string, Record<string, unknown>]> = [
     ["customers.get", { customer_id: "cus_1" }],
     ["customers.search", { kind: "business" }],
+    ["customers.list", { kind: "business" }],
     ["customers.kind.set", { customer_id: "cus_1", kind: "business" }],
     ["customers.business.create", { business: { company_name: "New Co", cr_number: "12345-1" }, kind: "business" }],
   ]

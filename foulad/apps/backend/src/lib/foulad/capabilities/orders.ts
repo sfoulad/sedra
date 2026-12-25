@@ -287,7 +287,7 @@ defineCapability({
 defineCapability({
   name: "customers.list",
   title: "Review customers",
-  description: "Lists customers of the selected business: the same customers, fields, counts and classification totals as customers.search (one source), paged with offset, newest first by default (order_by: activity, name, created, company). Emails and phone numbers are masked for everyone (contact_masked), even where customers.search shows managers full contact; addresses and payment data are never returned. For AI assistants names and contact details are withheld (has_email, has_phone). Rows carry id, first_name, last_name, email, phone, has_account, created_at plus spending and activity.",
+  description: "Lists customers of the selected business: the same customers, fields, counts and classification totals as customers.search (one source), paged with offset, newest first by default (order_by: activity, name, created, company). Emails and phone numbers are masked for everyone (contact_masked), even where customers.search shows managers full contact; payment data is never returned. A business customer's company details (billing address, VAT, CR) are shown to people only, never to AI assistants. For AI assistants names and contact details are withheld (has_email, has_phone). Rows carry id, first_name, last_name, email, phone, has_account, created_at plus spending and activity.",
   action: "read",
   scope: "customers:read",
   minRole: "viewer",

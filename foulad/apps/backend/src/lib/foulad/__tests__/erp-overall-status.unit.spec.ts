@@ -5,7 +5,7 @@ import { buildSetupStatus } from "../erp/setup"
 
 const now = new Date("2026-12-05T10:00:00Z")
 const noOutbox = { pending: 0, sent: 0, applied: 0, dead_letter: 0, blocked_by_dead_letter: 0, held_registration: 0, held_credit_note_open: 0, held_closed_period: 0 }
-const sync = (over: any = {}) => ({ enabled: true, provisioning: { state: "none" }, outbox: { ...noOutbox, ...(over.outbox ?? {}) }, reconcile: { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0, ...(over.reconcile ?? {}) }, ...(over.top ?? {}) })
+const sync = (over: any = {}) => ({ enabled: true, gateway_configured: true, provisioning: { state: "none" }, outbox: { ...noOutbox, ...(over.outbox ?? {}) }, reconcile: { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0, ...(over.reconcile ?? {}) }, ...(over.top ?? {}) })
 const setupOf = (input: any) => buildSetupStatus({ enabled: true, ineligible: null, missing: null, skippedPreLedger: 0, row: null, ...input })
 const overall = (setupInput: any, syncOver: any = {}) => buildOverallStatus({ setup: setupOf(setupInput), sync: sync(syncOver) })
 const bilingual = (o: any) => { for (const k of ["title", "message"]) { expect(o[k].en).toBeTruthy(); expect(o[k].ar).toBeTruthy() } }
@@ -61,6 +61,19 @@ describe("accounting overall status (one source for setup and sync status)", () 
   it("ready with a dead letter or a mismatch needs attention", () => {
     expect(overall(ready, { outbox: { dead_letter: 2, blocked_by_dead_letter: 1 } })).toMatchObject({ code: "needs_attention", needs_action: true })
     expect(overall(ready, { reconcile: { mismatch: 1 } })).toMatchObject({ code: "needs_attention" })
+  })
+
+  it("no connection to the accounting system: never setting up or up to date, even with events pending or an empty outbox", () => {
+    const noGateway = { top: { gateway_configured: false } }
+    const o = overall({ row: { state: "provisioning", erp_step: "db_ready", requested_at: now } }, noGateway)
+    expect(o).toMatchObject({ code: "connection_not_configured", needs_action: false, syncing_to_ledger: false })
+    expect(overall(ready, { ...noGateway, outbox: { pending: 3 } })).toMatchObject({ code: "connection_not_configured" })
+    expect(overall(ready, { ...noGateway, outbox: { pending: 3 } }).message.en).toContain("3 event(s)")
+    expect(overall(ready, noGateway).code).not.toBe("in_sync")
+    // switches that already decide eligibility keep their own answer
+    expect(overall({ ineligible: "auto_provision_disabled" }, noGateway).code).toBe("not_activated")
+    expect(overall({ row: { state: "requested", requested_at: now }, missing: ["cr_number"] }, noGateway).code).toBe("waiting_for_details")
+    expect(overall({ row: { state: "failed", requested_at: now } }, noGateway).code).toBe("failed")
   })
 
   it("never leaks ledger identifiers, hosts or steps", () => {

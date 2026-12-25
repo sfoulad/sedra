@@ -13,6 +13,7 @@ export type OverallCode =
   | "waiting_for_details"
   | "setting_up"
   | "paused"
+  | "connection_not_configured"
   | "failed"
   | "suspended"
   | "needs_attention"
@@ -63,6 +64,12 @@ export function buildOverallStatus(f: OverallFacts): OverallStatus {
   }
   if (setup.state === "waiting_for_details") {
     return make("waiting_for_details", L("We need a few details to set up accounting", "نحتاج إلى بعض البيانات لإعداد المحاسبة"), L("Your ledger is not created yet because some business details are missing. Nothing is being sent until it is.", "لم يُنشأ دفتر الأستاذ بعد لأن بعض بيانات المنشأة ناقصة. لا يُرسل شيء قبل ذلك."), L("Add the missing details listed in accounting.setup_status; setup continues automatically within minutes.", "أضف البيانات الناقصة المذكورة في حالة الإعداد وسيستمر الإعداد تلقائيًا خلال دقائق."), true)
+  }
+  // The ledger is (or will be) created or fed through the platform's connection to the accounting system. Without it nothing leaves Sedra,
+  // whatever the counts say: never "setting up" or "up to date" in that case.
+  if (sync.gateway_configured === false && (setup.state === "setting_up" || setup.state === "ready")) {
+    const waiting = n(o.pending) + n(o.sent)
+    return make("connection_not_configured", L("Accounting is not connected yet", "المحاسبة غير متصلة بعد"), L(`The platform's connection to the accounting system is not set up, so nothing is leaving Sedra${waiting ? ` (${waiting} event(s) are waiting)` : ""}. Your sales and payments are safe in Sedra.`, `اتصال المنصة بنظام المحاسبة غير مُعدّ، لذلك لا يخرج شيء من سيدرا${waiting ? ` (${waiting} حدث بانتظار الإرسال)` : ""}. مبيعاتك ومدفوعاتك محفوظة في سيدرا.`), L("Nothing to do on your side; Sedra support completes the connection.", "لا يلزمك أي إجراء؛ يُكمل دعم سيدرا الاتصال."), false)
   }
   if (setup.state === "setting_up") {
     const paused = setup.reason === "paused"

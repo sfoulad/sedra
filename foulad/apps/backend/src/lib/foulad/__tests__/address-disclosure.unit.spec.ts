@@ -103,10 +103,10 @@ describe("orders.get", () => {
 describe("customers.list / customers.get / customers.search / customers.notes.update", () => {
   it("customers.list: assistants get ids, account type and has_* only", async () => {
     const forAi = await run("customers.list", ai, { limit: 20, offset: 0 })
-    expect(forAi.customers[0]).toMatchObject({ id: "cus_1", first_name: null, last_name: null, email: null, has_email: true, phone: null, has_phone: true, has_account: true, created_at: "2026-11-01" })
+    expect(forAi.customers[0]).toEqual({ id: "cus_1", first_name: null, last_name: null, full_name: null, email: null, has_email: true, phone: null, has_phone: true, contact_masked: null, has_contact_masked: true, account_type: "registered", has_account: true, created_at: "2026-11-01", orders_count: 1 })
     noPersonalData(forAi)
     const forPerson = await run("customers.list", person, { limit: 20, offset: 0 })
-    expect(forPerson.customers[0]).toMatchObject({ id: "cus_1", first_name: "Layla", last_name: "Q.", email: expect.stringContaining("*"), phone: expect.stringContaining("*"), has_account: true, created_at: "2026-11-01", contact_masked: true })
+    expect(forPerson.customers[0]).toEqual({ id: "cus_1", first_name: "Layla", last_name: "Q.", full_name: "Layla Q.", email: expect.stringContaining("*"), phone: expect.stringContaining("*"), contact_masked: true, account_type: "registered", has_account: true, created_at: "2026-11-01", orders_count: 1 })
   })
   for (const [name, input] of [["customers.get", { customer_id: "cus_1" }], ["customers.search", { limit: 25 }], ["customers.notes.update", { customer_id: "cus_1", notes: null }]] as const) {
     it(`${name}: assistants get no names or contact values; people unchanged`, async () => {
