@@ -16,6 +16,7 @@ import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { availabilityView, publishedStateOf } from "./website-availability"
+import { compareSites, revertChange } from "./website-compare"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
@@ -161,11 +162,21 @@ function defaultConfig(t: any, theme: Theme): SiteConfigT {
  * survive), so draft and published configurations are written as whole documents.
  */
 const JSON_COLS = new Set(["draft", "published", "draft_changed_by"])
-export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}) {
+/** What a draft write was computed from. */
+export type DraftBase = { draft: unknown; theme_id: string }
+const revisionConflict = (draft: unknown) => new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(draft) })
+export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}, expect?: DraftBase) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const json: Record<string, unknown> = { ...cols }
   if ("draft_changed_by" in rest) { json.draft_changed_by = rest.draft_changed_by; delete rest.draft_changed_by }
-  for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
+  for (const [k, v] of Object.entries(json)) {
+    if (v === undefined || !JSON_COLS.has(k)) continue
+    // `expect` is compare-and-swap for the draft: written only while the row still holds the draft and theme that were
+    // read, so a concurrent edit is never overwritten. The draft is the first column written, so a miss writes nothing.
+    const guard = k === "draft" && expect ? expect : null
+    const r = await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?${guard ? " and draft = ?::jsonb and theme_id = ?" : ""} returning id`, [v === null ? null : JSON.stringify(v), siteId, ...(guard ? [JSON.stringify(guard.draft), guard.theme_id] : [])])
+    if (guard && !(r.rows ?? r).length) return null
+  }
   if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
   // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
@@ -221,17 +232,21 @@ export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => 
 export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
-  const site = await getSite(c, tenantId)
-  if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
-  const theme = themeOf(themeId ?? site.theme_id)
-  if (!theme) throw new FouladError("invalid_input", "Unknown theme")
-  if (themeId) assertThemeSelectable(site, themeId)
-  const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
-  if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
-  withIds(merged.data)
-  const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
-  return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
+  // Without if_revision the patch is merged again onto the newer draft when another edit landed in between.
+  for (let attempt = 0; ; attempt++) {
+    const site = await getSite(c, tenantId)
+    if (ifRevision && ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+    const theme = themeOf(themeId ?? site.theme_id)
+    if (!theme) throw new FouladError("invalid_input", "Unknown theme")
+    if (themeId) assertThemeSelectable(site, themeId)
+    const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
+    if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
+    withIds(merged.data)
+    const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
+    const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) }, { draft: site.draft, theme_id: site.theme_id })
+    if (updated) return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
+    if (attempt >= 4) throw revisionConflict((await getSite(c, tenantId)).draft)
+  }
 }
 
 /** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
@@ -835,13 +850,80 @@ export function diffDraft(draft: any, published: any) {
   return out
 }
 
-/** Reverts the draft to the published website ("discard changes"). */
-export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy) {
+/** Reverts the draft to the published website ("discard changes"). With if_revision, only the draft that was reviewed. */
+export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy, ifRevision?: string | null) {
   const site = await getSite(c, tenantId)
+  if (ifRevision && ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
   if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
-  const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
+  const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null }, ifRevision ? { draft: site.draft, theme_id: site.theme_id } : undefined)
+  if (!updated) throw revisionConflict((await getSite(c, tenantId)).draft)
   return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
+}
+
+/* ------------------------------------------------------------------ Website Studio: before and after */
+
+/** The snapshot to compare the draft with: the published website, or an earlier published version. */
+async function baseline(c: C, tenantId: string, site: any, version?: number) {
+  const wanted = version ?? site.published_version
+  const [v] = wanted ? await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: wanted }, { take: 1 }) : [null]
+  if (version && !v) throw new FouladError("not_found", "Version not found")
+  const config = version ? v.config : site.published
+  return config ? { version: wanted as number, theme_id: (v?.theme_id ?? site.theme_id) as string, config } : null
+}
+
+export type CompareInput = { against_version?: number; include_config?: boolean; if_revision?: string }
+
+/**
+ * website.diff: the structural summary (unchanged shape) plus one entry per change. With if_revision it refuses a stale
+ * review, which is how "accept" is confirmed: accepting keeps the change in the draft and writes nothing.
+ */
+export async function compareDraft(c: C, tenantId: string, i: CompareInput = {}) {
+  const site = await getSite(c, tenantId)
+  if (i.if_revision && i.if_revision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+  const base = await baseline(c, tenantId, site, i.against_version)
+  const current = !!base && base.version === site.published_version
+  const changes = base ? compareSites(base, { theme_id: site.theme_id, config: site.draft }) : []
+  return {
+    ...diffDraft(site.draft, base?.config ?? null),
+    draft_changed_by: site.draft_changed_by ?? null, draft_revision: draftRevision(site.draft), published_version: site.published_version,
+    compared_version: base?.version ?? null,
+    // Only the live version can be undone change by change; an earlier version comes back whole (website.rollback).
+    changes: changes.map((x) => ({ ...x, can_discard: current })),
+    ...(i.include_config ? { before: base ? { theme_id: base.theme_id, config: base.config } : null, after: { theme_id: site.theme_id, config: site.draft } } : {}),
+  }
+}
+
+async function planDiscard(c: C, tenantId: string, changeId: string, ifRevision: string) {
+  const site = await getSite(c, tenantId)
+  if (ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+  const base = await baseline(c, tenantId, site)
+  if (!base) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
+  const draft = { theme_id: site.theme_id, config: site.draft }
+  const change = compareSites(base, draft).find((x) => x.id === changeId)
+  if (!change) throw new FouladError("not_found", "That change is no longer in the draft. Compare again.", { reason: "change_not_found" })
+  const next = revertChange(draft, base, changeId)!
+  const theme = themeOf(next.theme_id)
+  const parsed = SiteConfig.safeParse(next.config)
+  if (!theme || !parsed.success) throw new FouladError("conflict", "This change cannot be undone on its own because other changes depend on it", { reason: "discard_conflict", ...(parsed.success ? {} : { issues: issuesOf(parsed.error) }) })
+  withIds(parsed.data)
+  return { site, change, theme, config: parsed.data }
+}
+
+/** Dry run of discarding one change: writes nothing. */
+export async function discardChangePreview(c: C, tenantId: string, changeId: string, ifRevision: string) {
+  const p = await planDiscard(c, tenantId, changeId, ifRevision)
+  return { change: p.change, draft_revision: ifRevision, published_version: p.site.published_version }
+}
+
+/** Puts the published value back for ONE change in the DRAFT. Revision-checked; never publishes. */
+export async function discardChange(c: C, tenantId: string, changeId: string, ifRevision: string, changedBy?: ChangedBy) {
+  const p = await planDiscard(c, tenantId, changeId, ifRevision)
+  const themed = p.theme.id !== p.site.theme_id
+  const [v] = themed ? await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: p.site.published_version }, { take: 1 }) : [null]
+  const updated = await writeSiteJson(c, p.site.id, { draft: p.config }, { ...(themed ? { theme_id: p.theme.id, theme_version: v?.theme_version ?? p.theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString(), action: "discarded_change" } } : {}) }, { draft: p.site.draft, theme_id: p.site.theme_id })
+  if (!updated) throw revisionConflict((await getSite(c, tenantId)).draft)
+  return { draft_revision: draftRevision(updated.draft), published_version: p.site.published_version, discarded_change: changeId, warnings: checkCompat(p.theme, p.config, await activeModules(c, tenantId)) }
 }
 
 /* ------------------------------------------------------------------ validate (D7; docs/contracts/apple-fm.md) */

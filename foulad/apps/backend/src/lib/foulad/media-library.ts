@@ -216,6 +216,7 @@ export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, to
   const s = JSON.stringify(site.draft)
   const count = s.split(fromUrl).length - 1
   if (!count) return { replaced: 0 }
-  await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
+  const written = await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) }, {}, { draft: site.draft, theme_id: site.theme_id })
+  if (!written) throw new FouladError("conflict", "The website draft changed while the image was being replaced. Try again.", { reason: "revision_conflict" })
   return { replaced: count }
 }

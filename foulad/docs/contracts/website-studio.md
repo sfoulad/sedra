@@ -170,6 +170,18 @@ Open questions for Apple are listed in the PR description of the Core change.
 - `website.apply_template` returns `warnings` as an array of strings (theme compatibility sentences). `website.update_draft`
   and `website.validate_draft` return `warnings` as `{pointer, code, message}` objects.
 
+## Before and after (additive)
+
+`website.diff` compares the draft with the published website, or with an earlier version (`against_version`). Each
+entry of `changes` has a stable `id` (`theme`, `token:<name>`, `setting:<key>`, `section:<home|page/slug>:<id>`,
+`section_order:<home|page/slug>`, `page:<slug>`), `before`, `after` and a `summary` in English and Arabic.
+
+- Accept: call `website.diff` with the reviewed `draft_revision` as `if_revision`. Nothing is written.
+- Discard one change: `website.discard_draft` with `change_id` and `if_revision`. Only the draft changes.
+- Refine: `website.update_draft` with `if_revision`.
+- Earlier versions are compared only; restoring one is `website.rollback` (a person approves).
+- A stale revision is refused with 409 `revision_conflict`; publishing is never part of comparing.
+
 ## Tests
 
 `apps/storefront/test/sedra-theme.test.mjs` (goldens EN and AR, ids and paths resolve, hidden sections, presets, contrast,
