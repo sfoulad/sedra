@@ -1,10 +1,16 @@
 import { NO_PLANS } from "./plan-fakes"
 const report = jest.fn()
+const record = jest.fn()
+jest.mock("../customers", () => ({ ...jest.requireActual("../customers"), businessCustomer: (...a: any[]) => record(...a), businessCustomers: (...a: any[]) => record(...a) }))
+jest.mock("../customer-business", () => ({ ...jest.requireActual("../customer-business"), saveClassification: (...a: any[]) => record(...a), createBusinessCustomer: (...a: any[]) => record(...a) }))
+jest.mock("../customer-record-guard", () => ({ assertRecordWritable: async () => {} }))
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 jest.mock("../erp/finance-reports", () => ({ ...jest.requireActual("../erp/finance-reports"), runFinanceReport: (...a: any[]) => report(...a) }))
 import "../capabilities"
 import { invoke } from "../pipeline"
 import { minimiseForAssistant } from "../assistant-minimise"
+import { specialistActor } from "../workforce/engine"
+import supplierBillsDue from "../workforce/skills/finance-supplier-bills-due"
 import { ALL_SCOPES, type Actor, type Scope } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -27,7 +33,7 @@ const ledger = () => ({
 const container = () => {
   const gov = { createAuditLogs: async () => ({ id: "aud_1" }), listIdempotencyRecords: async () => [], createIdempotencyRecords: async () => ({}) }
   const tenants = { listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {}, mode: "single" }], retrieveTenant: async () => ({ id: "ten_a", settings: {} }), listPlans: NO_PLANS.listPlans }
-  return { resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? gov : k === TENANT_MODULE ? tenants : k === "logger" ? console : { ...NO_PLANS, listBusinessModules: async () => [], listTenantModules: async () => [] }) } as any
+  return { resolve: (k: string) => (k === AGENT_GOVERNANCE_MODULE ? gov : k === TENANT_MODULE ? tenants : k === "logger" ? console : { ...NO_PLANS, listBusinessModules: async () => [{ module_id: "commerce.physical", status: "enabled" }], listTenantModules: async () => [] }) } as any
 }
 
 const actor = (type: string, role: string, scopes: Scope[] | "*", n: number): Actor => ({ type: type as any, id: `${type}_${role}_${n}`, scopes, platformAdmin: false, memberships: { ten_a: role as any } })
@@ -59,7 +65,7 @@ describe("assistants never receive party identity, whatever the role or connecti
   })
 
   it("Sedra AI and workflow actors are treated as assistants", () => {
-    for (const type of ["sedra_ai", "workflow", "device"]) expect(JSON.stringify(minimiseForAssistant("finance.erp_report", { type }, ledger()))).not.toContain(SECRET[0])
+    for (const type of ["sedra_ai", "workflow", "device", "system"]) expect(JSON.stringify(minimiseForAssistant("finance.erp_report", { type }, ledger()))).not.toContain(SECRET[0])
   })
 
   it("a signed-in person sees the report unchanged", async () => {
@@ -114,5 +120,109 @@ describe("other finance, approval and Helpdesk results", () => {
     expect(out).not.toContain("fatima")
     expect(out).toContain("Shop")
     expect(out).toContain("Where is my order?")
+  })
+})
+
+/** A customer record as the handlers build it: company identity under `business`, and the merchant's note. */
+const COMPANY = ["Gulf Trading WLL", "CR-55501-1", "220000000000003", "Building 9, Seef", "Pays late, call the owner"]
+const profile = () => ({ company_name: COMPANY[0], cr_number: COMPANY[1], vat_number: COMPANY[2], billing_address: { line1: COMPANY[3], city: "Manama" }, payment_terms: "net_30" })
+const customerRecord = () => ({
+  customer: { id: "cus_1", first_name: "Fatima", last_name: "Ali" },
+  classification: { kind: "business", business: profile() },
+  business_suggestion: { company_name: COMPANY[0], vat_number: COMPANY[2], source: "shopper" },
+  relationship: { status: "active", notes: COMPANY[4] },
+  customers: [{ id: "cus_1", kind: "business", business: profile(), business_suggestion: { company_name: COMPANY[0], vat_number: COMPANY[2] } }],
+})
+
+describe("customer records through the pipeline", () => {
+  const CALLS: Array<[string, Record<string, unknown>]> = [
+    ["customers.get", { customer_id: "cus_1" }],
+    ["customers.search", { kind: "business" }],
+    ["customers.kind.set", { customer_id: "cus_1", kind: "business" }],
+    ["customers.business.create", { business: { company_name: "New Co", cr_number: "12345-1" }, kind: "business" }],
+  ]
+  const call = (a: Actor, capability: string, input: Record<string, unknown>) =>
+    invoke(container(), a, { capability, tenant: "ten_a", input, idempotency_key: `k_${++n}_abcdefgh` }, { channel: a.type === "user" ? "app" : "mcp" })
+  beforeEach(() => record.mockImplementation(async () => customerRecord()))
+
+  it.each(CALLS)("%s gives an assistant no company identity or note, in any role", async (capability, input) => {
+    let answered = 0
+    for (const role of ["viewer", "operator", "manager", "owner"]) {
+      const r = await call(actor("api_client", role, "*", ++n), capability, input)
+      for (const s of COMPANY) expect(JSON.stringify(r)).not.toContain(s)
+      if (!r.ok) continue
+      answered++
+      expect(JSON.stringify(r.data)).toContain("cus_1")
+    }
+    expect(answered).toBeGreaterThan(0)
+  })
+
+  it.each(CALLS.slice(0, 2))("%s is unchanged for a person", async (capability, input) => {
+    const r = await call(actor("user", "owner", "*", ++n), capability, input)
+    expect(JSON.stringify(r.data)).toContain(COMPANY[0])
+    expect(JSON.stringify(r.data)).toContain(COMPANY[2])
+  })
+})
+
+describe("the workforce writes for people, so it keeps names", () => {
+  const payables = () => ({ available: true, report: "payables", currency: "BHD", data: { invoices: [{ invoice: "PINV-1", supplier: "Gulf Paper", outstanding: "20.000", due_date: "2026-01-01" }] } })
+
+  it("finance.supplier_bills_due names the supplier in its task", async () => {
+    report.mockImplementation(async () => payables())
+    const as = specialistActor("ten_a", supplierBillsDue)
+    const tryCall = async (capability: string, input: Record<string, unknown>) =>
+      capability === "finance.erp_report" ? invoke(container(), as, { capability, tenant: "ten_a", input }, { channel: "workflow" }) : { ok: true, data: { events: [] } }
+    const call = async (capability: string, input: Record<string, unknown>) => {
+      const r: any = await tryCall(capability, input)
+      if (!r.ok) throw new Error(r.error?.message)
+      return r.data
+    }
+    const out = await supplierBillsDue.evaluate!({ now: new Date("2026-02-01T00:00:00Z"), params: { due_within_days: 7 }, call, tryCall } as any)
+    const text = JSON.stringify(out.breaches)
+    expect(text).toContain("Gulf Paper")
+    expect(text).not.toContain("null:")
+    expect(text).not.toContain("Pay null")
+  })
+
+  it("only Sedra's own specialists are exempt, not any system actor", () => {
+    const d = { data: { rows: [{ supplier: "Gulf Paper" }] } }
+    expect(minimiseForAssistant("finance.erp_report", { type: "system", id: "sedra_ai" }, d).data.rows[0].supplier).toBeNull()
+    expect(minimiseForAssistant("finance.erp_report", { type: "system", id: "sedra_workforce:ten_a:finance" }, d)).toEqual(d)
+  })
+})
+
+describe("approval previews read by an assistant", () => {
+  const listed = (capability: string, preview: unknown) => JSON.stringify(minimiseForAssistant("approvals.list", { type: "api_client" }, [{ capability, preview }]))
+  const event = { supplier_id: "sup_1", supplier_name: "Gulf Paper", bill_no: "B-9", lines: [{ sku: "A1", qty: "1" }] }
+
+  it.each(["finance.purchases.invoice", "finance.purchases.pay", "finance.purchases.advance", "finance.purchases.return", "finance.purchase_orders.create", "finance.purchase_orders.update"])("%s", (capability) => {
+    const out = listed(capability, { would_enqueue: { type: "x", event } })
+    expect(out).not.toContain("Gulf Paper")
+    expect(out).toContain("sup_1")
+  })
+
+  it("a proposed business customer and party keys inside array rows", () => {
+    expect(listed("customers.business.create", { will_create_business_customer: "Gulf Paper" })).not.toContain("Gulf Paper")
+    expect(listed("orders.create", { bill_to: "business", bill_to_name: "Gulf Paper", items: [{ name: "Chair" }] })).toContain('"bill_to":"business"')
+    const rows = { report: "general_ledger", data: { rows: [{ against: "Gulf Paper", title: "Gulf Paper", bill_to: "Gulf Paper", cr_number: "CR-55501-1", nested: [[{ supplier: "Gulf Paper" }]] }] } }
+    const out = JSON.stringify(minimiseForAssistant("finance.erp_report", { type: "api_client" }, rows))
+    expect(out).not.toContain("Gulf Paper")
+    expect(out).not.toContain("CR-55501-1")
+  })
+})
+
+describe("supplier names under business-owned lists (item_supplier_prices)", () => {
+  const history = [{ date: "2026-01-02", price: "1.000", document: "PINV-1" }]
+  const shapes: Array<[string, unknown]> = [
+    ["as the ledger sends it", { items: [{ sku: "A1", supplier_id: "sup_1", supplier: "Gulf Paper", history }] }],
+    ["on each history row", { items: [{ sku: "A1", supplier_id: "sup_1", history: [{ ...history[0], supplier: "Gulf Paper", supplier_name: "Gulf Paper" }] }] }],
+    ["as an object", { items: [{ sku: "A1", supplier_id: "sup_1", history: [{ ...history[0], supplier: { id: "sup_1", name: "Gulf Paper", name_en: "Gulf Paper" } }] }] }],
+  ]
+  it.each(shapes)("%s", (_label, data) => {
+    for (const role of ["api_client", "sedra_ai"]) {
+      const out = JSON.stringify(minimiseForAssistant("finance.erp_report", { type: role }, { report: "item_supplier_prices", data }))
+      expect(out).not.toContain("Gulf Paper")
+      for (const kept of ["A1", "sup_1", "1.000", "PINV-1"]) expect(out).toContain(kept)
+    }
   })
 })

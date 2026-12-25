@@ -2,13 +2,17 @@ import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson } from "./ai-disclosur
 
 /**
  * Field-level data minimisation for finance, approval and Helpdesk results, applied by the pipeline to every actor that is
- * not a person signed in to Sedra (AI assistants, integrations, Sedra AI, workflow specialists). No scope, role or
- * connection permission lifts it, and it does not depend on what an assistant is told. People's views are unchanged.
+ * not a person signed in to Sedra (AI assistants, integrations, Sedra AI). No scope, role or connection permission lifts
+ * it, and it does not depend on what an assistant is told. People's views are unchanged, and so is what Sedra's own
+ * workforce specialists read: they write tasks and notices for the business's people, which need the names.
  *
  * Default is to withhold: a `name` is kept only inside objects the business owns (accounts, items, team members, ...), so a
  * new field or report does not expose a person or party name by being added. Ids, amounts, dates and statuses stay.
  * Product rule and wording: ai-disclosure.ts.
  */
+
+/** Sedra's scheduled specialists (workforce/engine.ts specialistActor): no connection or credential can produce this actor. */
+const isWorkforce = (actor: any) => actor?.type === "system" && String(actor.id ?? "").startsWith("sedra_workforce:")
 
 type Rule = {
   /** Free-text keys that are also withheld for this capability (text that can name a person or party). */
@@ -18,9 +22,9 @@ type Rule = {
 }
 
 /** Registration numbers, contact values, addresses and bank numbers of a customer or supplier. */
-const IDENTITY_KEY = /(^|_)(vat_number|tax_id|tax_registration_number|commercial_registration|email|phone|mobile|address|iban|account_number)$|^contact_/
+const IDENTITY_KEY = /(^|_)(vat_number|tax_id|tax_registration_number|commercial_registration|cr_number|company_name|company_name_ar|will_create_business_customer|email|phone|mobile|address|iban|account_number)$|^contact_/
 /** Keys that name a party when their value is text (an object under them is walked, so its ids stay). */
-const PARTY_KEY = /^(customer|supplier|party|payer|recipient)$|^(customer|supplier|party|payer|recipient)_name(_ar|_en)?$/
+const PARTY_KEY = /^(customer|supplier|party|payer|recipient|against|bill_to)$|^(customer|supplier|party|payer|recipient|bill_to)_name(_ar|_en)?$/
 /** `name` style keys: withheld unless the parent object is business-owned. */
 const NAME_KEY = /^(name|name_en|name_ar|first_name|last_name|full_name|display_name|username)$/
 const BUSINESS_OWNED = new Set([
@@ -39,34 +43,47 @@ function walk(v: any, rule: Rule, keepName: boolean): any {
     // An edit history shows the old and new value as {from, to}: both are the field's value.
     const change = !scalar && !Array.isArray(x) && ("from" in (x as any) || "to" in (x as any))
     const hit = IDENTITY_KEY.test(k) || PARTY_KEY.test(k) || (NAME_KEY.test(k) && !keepName) || !!rule.text?.test(k)
-    if (k.startsWith("has_") && typeof x === "boolean") out[k] = x
+    // bill_to is also a choice ("business" or "customer"), which names nobody.
+    if ((k.startsWith("has_") && typeof x === "boolean") || (k === "bill_to" && /^(business|customer|retail)$/.test(String(x)))) out[k] = x
     else if (hit && (scalar || change || IDENTITY_KEY.test(k))) {
       out[k] = null
       if (present(x) && !(`has_${k}` in v)) out[`has_${k}`] = true
-    } else out[k] = walk(x, rule, keepName || BUSINESS_OWNED.has(k))
+    }
+    // A party written as an object inside a business-owned list (items[].history[].supplier) is not the business's own name.
+    else out[k] = walk(x, rule, !PARTY_KEY.test(k) && (keepName || BUSINESS_OWNED.has(k)))
   }
   return out
 }
 
 /** Reports whose free text is the ledger's or the business's own reference, not text about a party. */
 const REPORT_REFERENCE_IS_OURS = new Set(["vat", "vat_return", "closed_periods"])
-const REPORT_TEXT = /^(description|remarks?|user_remark|memo|narration|reference|reference_number|payment_ref|content)$/
+const REPORT_TEXT = /^(description|remarks?|user_remark|memo|narration|reference|reference_number|payment_ref|content|title)$/
 
 const PARTY: Rule = {}
+/** Customer records: the merchant's note about the customer is withheld too. */
+const CUSTOMER: Rule = { text: /^notes$/ }
 const RULES: Record<string, Rule | ((data: any) => Rule)> = {
   "finance.erp_report": (data) => ({
     ...(REPORT_REFERENCE_IS_OURS.has(data?.report) ? {} : { text: REPORT_TEXT }),
     keepNames: (d) => d?.report === "fixed_assets",
   }),
   "finance.installments.outstanding": PARTY,
-  "finance.invoices.list": PARTY,
-  "finance.invoices.get": PARTY,
-  "finance.quotations.save": { text: /^notes$/ },
-  "finance.quotations.send": { text: /^notes$/ },
-  "finance.quotations.lost": { text: /^notes$/ },
-  "finance.quotations.convert": { text: /^notes$/ },
-  "finance.quotations.list": { text: /^notes$/ },
-  "finance.quotations.get": { text: /^notes$/ },
+  "customers.get": CUSTOMER,
+  "customers.search": CUSTOMER,
+  "customers.kind.set": CUSTOMER,
+  "customers.business.create": CUSTOMER,
+  "customers.notes.update": CUSTOMER,
+  "customers.relationship.set": CUSTOMER,
+  "customers.contact.update": CUSTOMER,
+  "orders.create": { keepNames: () => true },
+  "finance.invoices.list": { text: /^title$/ },
+  "finance.invoices.get": { text: /^title$/ },
+  "finance.quotations.save": { text: /^(notes|title)$/ },
+  "finance.quotations.send": { text: /^(notes|title)$/ },
+  "finance.quotations.lost": { text: /^(notes|title)$/ },
+  "finance.quotations.convert": { text: /^(notes|title)$/ },
+  "finance.quotations.list": { text: /^(notes|title)$/ },
+  "finance.quotations.get": { text: /^(notes|title)$/ },
   "finance.expenses.create": PARTY,
   "finance.expenses.update": PARTY,
   "finance.expenses.list": PARTY,
@@ -97,12 +114,13 @@ function helpdesk(v: any): any {
 
 /** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
-  if (isPerson(actor)) return data
+  if (isPerson(actor) || isWorkforce(actor)) return data
   if (capability === "approvals.list") {
     return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
   }
   if (capability.startsWith("support.conversations.") || capability.startsWith("support.messages.")) return helpdesk(data)
-  const r = RULES[capability]
+  // Every purchasing capability (their approval previews carry the supplier as accounting will receive it).
+  const r = RULES[capability] ?? (/^finance\.(purchases|purchase_orders)\./.test(capability) ? PARTY : undefined)
   if (!r || data === null || data === undefined) return data
   const rule = typeof r === "function" ? r(data) : r
   return walk(data, rule, !!rule.keepNames?.(data))
