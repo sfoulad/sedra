@@ -82,11 +82,16 @@ test("untrusted results carry the notice in the text and in structuredContent.me
 
 test("an over-limit result is refused whole with a structured error, never cut", () => {
   const big = { ok: true, status: "success", data: { rows: Array.from({ length: 200 }, (_, i) => ({ i, pad: "x".repeat(100) })) } }
-  const out = toToolResult(big, false, { maxBytes: 5000 })
+  const out = toToolResult(big, false, { maxBytes: 5000, enforceLimit: true })
   assert.equal(out.isError, true)
   assert.equal(out.structuredContent.error.code, "result_too_large")
+  assert.equal(toToolResult(big, false, { maxBytes: 5000 }).isError, false, "writes and approvals are never refused for size")
   assert.equal(toToolResult(big, false).isError, false)
   assert.ok(MAX_RESULT_BYTES >= 128 * 1024)
+})
+
+test("a null tenant is not an argument (it falls back to the selected business)", () => {
+  assert.equal(toInvokeBody(cap("a.get", "read"), { tenant: null }, "sel").tenant, "sel")
 })
 
 test("tenant arguments must be plain short strings (no NUL, array or object)", () => {

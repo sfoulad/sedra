@@ -15,6 +15,32 @@ const caps = listCapabilities()
 const described = caps.map((c) => ({ cap: c, d: { ...describeCapability(c), usable: true } }))
 const listed = described.filter(({ d }) => mcpCapabilities([d as any]).length === 1)
 
+/**
+ * Writes the gateway may call idempotent (set/replace semantics), reviewed by hand. A wrong idempotentHint: true is the
+ * unsafe direction, so a new write only joins this list after someone checks its handler; the default is false.
+ */
+const REVIEWED_IDEMPOTENT_WRITES = [
+  "accounting_setup_configure", "bookings_assign", "bookings_cancel_request", "bookings_check_in",
+  "bookings_exceptions_remove", "bookings_locations_upsert", "bookings_no_show", "bookings_reschedule",
+  "bookings_resources_upsert", "bookings_schedule_set", "bookings_services_upsert", "bookings_staff_upsert",
+  "bookings_start", "business_profile_update", "calendar_events_delete", "calendar_preferences_set",
+  "campaigns_cancel", "campaigns_update", "catalog_categories_update", "catalog_prices_bulk_update",
+  "catalog_products_delete", "catalog_products_update", "catalog_variants_delete", "catalog_variants_update",
+  "checkout_settings_set", "customers_contact_update", "customers_kind_set", "customers_notes_update",
+  "delivery_options_delete", "delivery_options_update", "devices_config_update", "finance_bank_accounts_upsert",
+  "finance_budgets_set", "finance_cost_centers_upsert", "finance_departments_upsert", "finance_expenses_delete",
+  "finance_expenses_update", "finance_purchase_orders_cancel", "finance_purchase_orders_update",
+  "finance_purchases_suppliers_upsert", "inventory_levels_bulk_set", "inventory_levels_set", "locations_address_set",
+  "marketplace_vendors_set_commission", "marketplace_vendors_set_status", "media_delete", "media_replace_in_draft",
+  "media_update", "orders_accept", "orders_cancel", "orders_customer_requests_update",
+  "orders_delivery_mark_delivered", "orders_note_update", "orders_ready", "participation_listings_unpublish",
+  "promotions_delete", "promotions_set_status", "promotions_update", "storefront_content_update",
+  "subscription_cancel", "support_ai_set", "support_conversations_update", "support_drafts_discard",
+  "support_messages_update", "support_settings_set", "website_discard_draft", "website_publish", "website_republish",
+  "website_rollback", "website_schedule_cancel", "website_schedule_publish", "website_unpublish",
+  "website_update_draft",
+]
+
 describe("MCP tools vs capability registry", () => {
   it("lists no human-only or platform-only capability", () => {
     const names = new Set(mcpCapabilities(described.map((x) => x.d as any)).map((c) => c.name))
@@ -41,6 +67,16 @@ describe("MCP tools vs capability registry", () => {
       expect(a.readOnlyHint).toBe(cap.action === "read")
       if (cap.action === "read") expect(a).toMatchObject({ destructiveHint: false, idempotentHint: true })
     }
+  })
+
+  it("only reviewed writes carry idempotentHint true", () => {
+    const got = listed.filter(({ cap }) => cap.action !== "read").map(({ d }) => toMcpTool(d as any) as any).filter((t) => t.annotations.idempotentHint).map((t) => t.name).sort()
+    expect(got).toEqual([...REVIEWED_IDEMPOTENT_WRITES].sort())
+  })
+
+  it("a capability the credential cannot use (scope, role) is not listed", () => {
+    const unusable = described.map((x) => ({ ...x.d, usable: false }))
+    expect(mcpCapabilities(unusable as any)).toEqual([])
   })
 
   it("every sensitive or approval-gated capability is marked destructive (money, deletion, publication)", () => {

@@ -163,9 +163,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
   }
 
   /** The catalogue of the given credential (cached 60 s per credential). Callers always name the credential. */
-  private async catalog(a: { hash: string; api: FouladApi } | undefined): Promise<Catalog> {
+  private async catalog(a: { hash: string; api: FouladApi } | undefined, fresh = false): Promise<Catalog> {
     if (!a) throw new Error("Not authenticated")
-    if (this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
+    if (!fresh && this.catalog_ && this.catalog_.hash === a.hash && Date.now() - this.catalog_.at < 60_000) return this.catalog_.value
     const value = await a.api.catalog()
     this.catalog_ = { at: Date.now(), hash: a.hash, value }
     await this.noticeToolSetChange(value)
@@ -200,7 +200,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
     this.server = newServer(offered)
     this.server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
-      const cat = await this.catalog(await this.auth(extra))
+      // Fresh, not the 60 s cache: a permission narrowed in the app shows up on the very next tools/list.
+      const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
       return { tools: [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any }
@@ -213,7 +214,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
       if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
       // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
-      if (args.tenant !== undefined && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
+      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -232,7 +233,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only && !c.human_only)
       if (!cap) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
-      return toToolResult(r.json, cap.returns_untrusted_content)
+      return toToolResult(r.json, cap.returns_untrusted_content, { enforceLimit: cap.action === "read" })
     })
 
     // Workspace text (resource, prompts) per request, from this caller's own catalogue.
@@ -283,7 +284,7 @@ const GUIDE = `# Working with Sedra
 - You act for an authorized person in ONE business. Sedra checks every call against their access.
 - Read first: reports_business_overview, catalog_products_search, orders_list, website_get.
 - Use only figures Sedra returns. Say "not available" rather than estimating. Keep currencies separate.
-- Writes need an idempotency_key. Use dry_run to preview. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
+- Writes need an idempotency_key. Use dry_run to preview on tools that offer it. Big changes (bulk prices, deletions, publishing, refunds) create approvals.
 - Money is recorded only by people: payments_record, payments_confirm, payments_refund_record and payments_reverse called by you are PROPOSALS that a person approves in the Sedra app.
 - Website: website_schema then website_get (note draft_revision), website_update_draft with if_revision, website_preview_link, then ask the owner to publish (website_publish creates an approval).
 - Images: media_import_url (https link) or media_upload_url_create (PUT the file). Reuse library images (media_search). Write alt text in English and Arabic.

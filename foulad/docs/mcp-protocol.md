@@ -23,7 +23,7 @@ UNVERIFIED could not be confirmed from an official page in this audit and must n
 Sources: https://modelcontextprotocol.io/specification/versioning (current revision `2026-07-28`),
 https://modelcontextprotocol.io/specification/2026-07-28/changelog.
 
-The current revision is "MCP 2.0 in practice": it is stateless. No `initialize` handshake, no `Mcp-Session-Id`, every
+The current revision (the spec has no "2.0" name; this is the first stateless one) is stateless. No `initialize` handshake, no `Mcp-Session-Id`, every
 request carries `io.modelcontextprotocol/protocolVersion` and client capabilities in `_meta`, `server/discover` is
 mandatory, `tools/list` must not vary per connection (it may vary by the authorization on the request), all results
 carry `resultType`, server-initiated requests (elicitation, sampling, roots) become multi round-trip results
@@ -59,7 +59,7 @@ migration small. Optional features below are never required for a legacy client.
 | Multiple accounts | OpenAI: `_meta["openai/profile"]` on a read-only tool identifies accounts (apps-sdk/build/mcp-server) | `platform_whoami` and `tenants_list` serve this; marking one with the OpenAI key is a plugin decision | Already available as tools |
 | MCP Apps (SEP-1865, extension `io.modelcontextprotocol/ui`) | Official extension. Clients declare `capabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes`; servers SHOULD check it; without support "tool behaves as standard tool"; UI MIME `text/html;profile=mcp-app`; default CSP is `default-src 'none'` and `connect-src 'none'` (https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx) | Separate PR (widget hosting), negotiated, additive | See the widget request in the plugin repository |
 | Stale list caching (`ttlMs`, `cacheScope`) | Required on `2026-07-28` list results | Deferred with the modern era | n/a |
-| Tool ordering | `2026-07-28`: SHOULD be deterministic | Already sorted by registry order; a drift test pins it | n/a |
+| Tool ordering | `2026-07-28`: SHOULD be deterministic | Registry order today (stable between calls, not pinned by a test) | n/a |
 
 ChatGPT specifics (https://developers.openai.com/apps-sdk/build/mcp-server): tools without UI metadata work; important
 server instructions belong in the first 512 characters; no documented size limit (UNVERIFIED beyond that). Whether
@@ -105,6 +105,10 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
   `data.message`; the person decides in the Sedra app, and `approvals_list` shows the queue.
 - Results are never silently truncated. A result over 256 KiB is refused with `result_too_large` and a hint to narrow
   the request (filters, limit, cursor); pagination (cursor, `has_more`) is owned by Core.
+- Measured on the current registry (308 tools): `tools/list` is 579 KB, of which the output schema adds 127 KB (about 0.4 KB
+  per tool). 40 of 163 writes have no real preview and no longer advertise `dry_run` (they still accept it and never
+  execute); the server instructions say to dry-run "on tools that offer it". Whether to keep dry_run advertised on
+  every write for the rehearsal it gives (validation and policy gate) is an owner decision.
 - Untrusted content: capabilities that return business- or customer-authored text are flagged; the notice is in the text
   and in `structuredContent.meta`.
 

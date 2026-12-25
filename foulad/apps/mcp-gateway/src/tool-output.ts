@@ -10,7 +10,8 @@ export const OUTPUT_SCHEMA = {
   type: "object",
   properties: {
     ok: { type: "boolean" },
-    status: { type: "string", enum: ["success", "dry_run", "pending_approval", "replayed", "error"] },
+    // No enum: clients validate structuredContent against this schema, so a status Core adds later must not break every tool.
+    status: { type: "string" },
     approval_id: { type: "string" },
     data: {},
     error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" }, user_message: { type: "object", properties: { en: { type: "string" }, ar: { type: "string" } } } }, required: ["code", "message"] },
@@ -34,7 +35,7 @@ export const GATEWAY_ERRORS = {
     gatewayError("result_too_large", `The result is ${bytes} bytes, over the ${limit} byte limit. Narrow the request (filters, a smaller limit or a cursor).`, { en: "The result is too large to return. Narrow the request.", ar: "النتيجة كبيرة جدًا. ضيّق الطلب." }, { bytes, limit }),
 }
 
-/** Hard ceiling on one tool result, in bytes of the JSON text. A larger result is refused whole, never silently cut. */
+/** Hard ceiling on one READ result, in bytes of the JSON text. A larger read is refused whole, never silently cut; writes are never refused. */
 export const MAX_RESULT_BYTES = 256 * 1024
 
 /**
@@ -43,7 +44,7 @@ export const MAX_RESULT_BYTES = 256 * 1024
  * structuredContent.meta (clients that read only structuredContent still see it). Rows are never dropped here: Core owns
  * pagination (cursor, has_more); the gateway only refuses an over-limit result with an explicit error.
  */
-export function toToolResult(result: any, untrusted: boolean, opts: { maxBytes?: number } = {}) {
+export function toToolResult(result: any, untrusted: boolean, opts: { maxBytes?: number; enforceLimit?: boolean } = {}) {
   let env: any = result
   if (!env || typeof env !== "object" || typeof env.ok !== "boolean" || typeof env.status !== "string") {
     env = gatewayError("upstream_error", "Sedra returned an unexpected response", { en: "Sedra returned an unexpected response. Try again later.", ar: "أعاد Sedra استجابة غير متوقعة. حاول لاحقًا." })
@@ -52,7 +53,8 @@ export function toToolResult(result: any, untrusted: boolean, opts: { maxBytes?:
   let text = JSON.stringify(env)
   const limit = opts.maxBytes ?? MAX_RESULT_BYTES
   const bytes = new TextEncoder().encode(text).length
-  if (bytes > limit) {
+  // Only reads are ever refused for size: a write (or a pending approval) that already happened must be reported as it is.
+  if (opts.enforceLimit && bytes > limit) {
     env = GATEWAY_ERRORS.result_too_large(bytes, limit)
     text = JSON.stringify(env)
   }
