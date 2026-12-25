@@ -590,13 +590,22 @@ export function includeCanceledParam(v: unknown): boolean | undefined {
   return v === "true" || v === true ? true : v === "false" || v === false ? false : undefined
 }
 
-/** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total. */
+/** Row order of the transaction list. Totals of different currencies are not comparable: `total` orders within each currency (currencies in code order). */
+export function transactionOrder(key: string, dir: number) {
+  return (a: Pick<SaleRow, "currency_code" | "total" | "created_at">, b: Pick<SaleRow, "currency_code" | "total" | "created_at">) => {
+    if (key !== "total") return (+a.created_at - +b.created_at) * dir
+    const c = String(a.currency_code).toLowerCase().localeCompare(String(b.currency_code).toLowerCase())
+    return c || (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) * dir
+  }
+}
+
+/** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total (total: within each currency). */
 export async function salesTransactions(c: C, f: Filters, opts: { includeCanceled?: boolean } = {}) {
   const rows = transactionRows(await salesRows(c, f), f.payment_status, opts.includeCanceled)
   const dir = f.sort?.startsWith("-") ? -1 : 1
   const key = (f.sort ?? "-created_at").replace(/^-/, "")
   if (!["created_at", "total"].includes(key)) throw new FouladError("invalid_input", "sort must be created_at or total (prefix - for descending)")
-  rows.sort((a, b) => (key === "total" ? (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) : +a.created_at - +b.created_at) * (f.sort ? dir : -1))
+  rows.sort(transactionOrder(key, f.sort ? dir : -1))
   const page = rows.slice(f.offset, f.offset + f.limit)
   const m = (v: any, cur: string) => fmtMoney(v, cur)
   return {

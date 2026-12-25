@@ -21,6 +21,16 @@ at the fix commit.
 | `admin/routes/sedra/page.tsx` | Showed `sales_30d.revenue` labelled with the business default, with BHD-or-2 decimals | Fixed: one labelled figure per currency, each with its own decimals |
 | `lib/foulad/workforce/skills/discount-impact.ts` | Added discount totals across currencies before looking at the currency | Fixed: skips with `mixed_currency` |
 
+## Fixed in the follow-up audit
+
+| Where | Finding | Status |
+|---|---|---|
+| `lib/foulad/erp/feed.ts` inbound reconciliation | Amounts of all currencies added on both sides; a row matched on the number alone | Fixed: compared per currency (`totals.feed.*.by_currency`); with an ERP that predates it and several currencies, counts and rows only |
+| `capabilities/intelligence.ts` `productPerformance` sort by revenue | Ranked amounts of different currencies against each other | Fixed: ranked within each currency; `limit` applies per currency |
+| `lib/foulad/reporting.ts` `salesTransactions` sort by total; `lib/foulad/analytics.ts` `salesByBusiness` | Same | Fixed: currency first, then amount |
+| `lib/foulad/workforce/finance-loaders.ts` cash forecast | Instalments of a foreign-currency plan added to ledger-currency cash | Fixed: those invoices are counted from their ledger-currency open balance |
+| `lib/foulad/workforce/skills/receivables-followup.ts` | Instalment amount shown without its currency | Fixed |
+
 ## Checked, already correct (grouped by currency, exact)
 
 | Where | Basis |
@@ -49,7 +59,6 @@ at the fix commit.
 | `subscriptions/refunds.ts:65,502`, `shopper-phone/admin.ts:34` | One invoice (one currency) / USD cost estimates |
 | Unit counts (`total_units_stocked`, notification totals, byte totals) | Not money |
 
-| `lib/foulad/erp/feed.ts` inbound reconciliation totals | Sums feed amounts of all currencies on both Core and ERP sides to compare them; a match flag only, never returned as a figure. Not changed (needs a per-currency ERP contract) |
 | MCP widgets / output schemas, storefront | The gateway declares no output schema or widget for these reports; the storefront reads none of them |
 
 ## Exchange rates

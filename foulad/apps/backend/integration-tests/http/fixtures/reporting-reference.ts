@@ -295,7 +295,8 @@ export async function salesTransactions(c: C, f: Filters, opts: { includeCancele
   const dir = f.sort?.startsWith("-") ? -1 : 1
   const key = (f.sort ?? "-created_at").replace(/^-/, "")
   if (!["created_at", "total"].includes(key)) throw new FouladError("invalid_input", "sort must be created_at or total (prefix - for descending)")
-  rows.sort((a, b) => (key === "total" ? (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) : +a.created_at - +b.created_at) * (f.sort ? dir : -1))
+  // Deliberate change since the frozen implementation: totals of different currencies are not comparable, so a total sort orders by currency code first.
+  rows.sort((a, b) => (key === "total" ? String(a.currency_code).toLowerCase().localeCompare(String(b.currency_code).toLowerCase()) : 0) || (key === "total" ? (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) : +a.created_at - +b.created_at) * (f.sort ? dir : -1))
   const page = rows.slice(f.offset, f.offset + f.limit)
   const m = (v: any, cur: string) => fmtMoney(v, cur)
   return {

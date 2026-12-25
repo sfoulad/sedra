@@ -1,4 +1,5 @@
-import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, generateEntityId, MathBN } from "@medusajs/framework/utils"
+import { Sum, currencyKey, exact } from "../currency-totals"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { erpGatewayConfig, feedEvents, reconcileEvents, type ErpGatewayConfig, type FeedPage, type ReconcileResult } from "./client"
@@ -173,6 +174,28 @@ export async function pullErpFeeds(c: any, opts: Parameters<typeof pullErpFeed>[
 
 const amountOf = (d: any): number | null => { const v = d?.total ?? d?.amount; return typeof v === "number" && Number.isFinite(v) ? v : null }
 const same = (a: number | null, b: number | null) => a !== null && b !== null && Math.abs(a - b) < 0.0005
+/** Both sides name a currency and they differ: the same number is not the same amount. */
+const otherCurrency = (a: unknown, b: unknown) => !!a && !!b && currencyKey(a) !== currencyKey(b)
+const differs = (a: unknown, b: unknown) => MathBN.gte(MathBN.sub(exact(a), exact(b)).abs(), 0.0005)
+
+/**
+ * Whether Core's journal amounts of one kind and side (issues or cancellations) disagree with the ERP's published total.
+ * Amounts are only added and compared within one currency. An ERP that reports per currency is compared per currency.
+ * One that reports a single figure is compared only when Core's rows are of one currency; with several there is no
+ * comparable total (the counts, and each row against its document, are still checked).
+ */
+export function feedAmountsDiffer(mine: Array<{ currency?: string | null; amount: string | number }>, erpTotal: number, erpByCurrency?: Record<string, number>): boolean {
+  const core = new Map<string, Sum>()
+  for (const m of mine) {
+    const k = currencyKey(m.currency)
+    core.set(k, (core.get(k) ?? new Sum()).add(m.amount))
+  }
+  if (erpByCurrency) {
+    const erp = new Map(Object.entries(erpByCurrency).map(([k, v]) => [currencyKey(k), v]))
+    return [...new Set([...core.keys(), ...erp.keys()])].some((k) => differs(core.get(k)?.value(), erp.get(k)))
+  }
+  return core.size <= 1 && differs([...core.values()][0]?.value(), erpTotal)
+}
 
 export type InboundReconcileSummary = { checked: number; matched: number; mismatch: number; erp_missing: number; totals: "matched" | "behind" | "mismatch" | null; skipped?: string }
 
@@ -211,6 +234,7 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
     const f = res.found[r.event_id]
     const cancel = (ERP_FEED_CANCEL_TYPES as readonly string[]).includes(r.type)
     const status: "matched" | "mismatch" | "erp_missing" = !f ? "erp_missing"
+      : otherCurrency(r.data?.currency, f.currency) ? "mismatch"
       : cancel ? (f.cancelled === true && same(amountOf(r.data), f.amount) ? "matched" : "mismatch")
       : same(amountOf(r.data), f.amount) ? "matched" : "mismatch"
     out.checked += 1
@@ -221,19 +245,23 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
   const feedTotals = res.totals?.feed
   if (feedTotals) {
     const { rows: mine } = await pg(c).raw(
-      `select type, count(*)::int as n,
+      `select type, coalesce(data->>'currency', '') as currency, count(*)::int as n,
               coalesce(sum(case when jsonb_typeof(data->'total') = 'number' then (data->>'total')::numeric
-                                when jsonb_typeof(data->'amount') = 'number' then (data->>'amount')::numeric else 0 end), 0)::float as amount
-         from foulad_erp_inbound where tenant_id = ? and deleted_at is null group by type`, [tenantId])
+                                when jsonb_typeof(data->'amount') = 'number' then (data->>'amount')::numeric else 0 end), 0)::text as amount
+         from foulad_erp_inbound where tenant_id = ? and deleted_at is null group by 1, 2`, [tenantId])
     let behind = false, mismatch = false
     for (const kind of Object.keys(KIND_OF).map((t) => KIND_OF[t]).filter((k, i, a) => a.indexOf(k) === i)) {
       const t = feedTotals[kind] ?? { published: 0, published_amount: 0, cancelled: 0, cancelled_amount: 0 }
-      const pick = (types: readonly string[]) => mine.filter((m: any) => types.includes(m.type) && KIND_OF[m.type] === kind).reduce((a: any, m: any) => ({ n: a.n + m.n, amount: a.amount + Number(m.amount) }), { n: 0, amount: 0 })
+      const pick = (types: readonly string[]) => {
+        const rows = mine.filter((m: any) => types.includes(m.type) && KIND_OF[m.type] === kind)
+        return { rows, n: rows.reduce((a: number, m: any) => a + m.n, 0) }
+      }
+      const by = (key: "published_amount" | "cancelled_amount") => t.by_currency && Object.fromEntries(Object.entries(t.by_currency).map(([cur, v]) => [cur, v[key]]))
       const issued = pick(ERP_FEED_ISSUE_TYPES), cancelled = pick(ERP_FEED_CANCEL_TYPES)
-      for (const [core, erp, erpAmount] of [[issued, t.published, t.published_amount], [cancelled, t.cancelled, t.cancelled_amount]] as const) {
+      for (const [core, erp, erpAmount, erpByCurrency] of [[issued, t.published, t.published_amount, by("published_amount")], [cancelled, t.cancelled, t.cancelled_amount, by("cancelled_amount")]] as const) {
         if (core.n > erp) mismatch = true
         else if (core.n < erp) behind = true
-        else if (Math.abs(core.amount - erpAmount) >= 0.0005) mismatch = true
+        else if (feedAmountsDiffer(core.rows, erpAmount, erpByCurrency)) mismatch = true
       }
     }
     if (behind && !mismatch && opts.caughtUp) { mismatch = true; problems.push({ event_id: "*", reason: "totals_unreachable" }) }

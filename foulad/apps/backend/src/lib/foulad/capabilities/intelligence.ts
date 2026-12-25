@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { buildDashboard } from "../dashboard"
 import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
+import { rankProducts } from "../currency-reports"
 import { findOrderIds } from "../order-queries"
 import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
@@ -98,8 +99,7 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
     }
   }
   const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
-  rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
-  return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
+  return { orders_considered: ids.length, products: rankProducts(rows, sort, limit), truncated: ids.length >= 2000 }
 }
 
 /** website.status (also read by the campaign-opportunity job for readiness). */
@@ -171,7 +171,7 @@ defineCapability({
 defineCapability({
   name: "reports.product_performance",
   title: "Product performance",
-  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded).",
+  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded). A revenue ranking is made within each currency (limit applies to each); amounts in different currencies are never compared.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), sort: z.enum(["revenue", "units"]).default("revenue"), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, i) => {
