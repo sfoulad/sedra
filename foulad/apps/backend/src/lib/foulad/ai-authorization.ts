@@ -28,7 +28,7 @@ const merchantContext = (a: Actor): Actor => ({ ...merchantOnlyActor(a), context
 type C = any
 
 const OPERATOR_SCOPES = GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive")
-export const presetScopes = (a: Access): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES)
+export const presetScopes = (a: Access, env: NodeJS.ProcessEnv = process.env): readonly Scope[] => offeredScopes(a === "read_only" ? READ_ONLY_SCOPES : OPERATOR_SCOPES, env)
 
 export const SCOPE_INFO: Record<Scope, { en: string; ar: string; group: string }> = {
   "platform:read": { en: "See which businesses and features you can use", ar: "عرض الأنشطة والميزات المتاحة", group: "business" },

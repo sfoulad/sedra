@@ -40,18 +40,26 @@ export function offeredTo(actor: Actor, cap: Pick<Capability, "platformOnly">) {
 export const machineRefused = (cap: Pick<Capability, "permission" | "machineAccess" | "humanApproval">) => !!cap.permission && !cap.machineAccess && !cap.humanApproval
 
 /**
+ * The role a credential needs for a capability: `minRole`, or the higher `machineMinRole` that a machineAccess capability
+ * sets for non-user actors (pipeline.ts refuses a lower role with tenant_forbidden). Only narrows what is listed.
+ */
+export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capability, "minRole"> & Partial<Pick<Capability, "machineAccess" | "machineMinRole">>) =>
+  actor.type !== "user" && cap.machineAccess && cap.machineMinRole && ROLE_RANK[cap.machineMinRole] > ROLE_RANK[cap.minRole] ? cap.machineMinRole : cap.minRole
+
+/**
  * "usable" in the capability catalog (and so in the MCP tool list): the credential holds the scope, the capability
  * is not reserved for people or platform administrators, is not one that needs a people permission machines never hold (machineRefused), and for a business capability at least one of the
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "permission" | "machineAccess" | "humanApproval">>) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
   if (!offeredTo(actor, cap)) return false
   if (!hasScope(actor, cap.scope)) return false
   if (cap.humanOnly && actor.type !== "user") return false
   if (actor.type !== "user" && machineRefused(cap)) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true
+  const floor = machineRoleFloor(actor, cap)
   return Object.entries(actor.memberships ?? {}).some(
-    ([tenantId, role]) => ROLE_RANK[role] >= ROLE_RANK[cap.minRole] && (cap.vendorAware || !actor.vendorScopes?.[tenantId])
+    ([tenantId, role]) => ROLE_RANK[role] >= ROLE_RANK[floor] && (cap.vendorAware || !actor.vendorScopes?.[tenantId])
   )
 }

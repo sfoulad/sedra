@@ -10,7 +10,9 @@ import { presetScopes } from "./ai-authorization"
 import { CLASS_LABEL, GATEWAY_META_TOOLS, MCP_CLASS_LABEL, classifyCapability, connectionActor, domainRollup, reconcile, toolNameOf, type McpClass, type UnavailableClass } from "./mcp-reconcile"
 
 /** The actor of an OAuth connection at an access level (the consent page's Read only and Assistant). */
-export const accessActor = (a: Access) => connectionActor(presetScopes(a), ACCESS[a].role)
+export const accessActor = (a: Access) => connectionActor(presetScopes(a, DOC_ENV), ACCESS[a].role)
+/** The generated docs describe the default deployment: every release flag on, every runtime gate off, whatever the CI or developer environment sets. */
+export const DOC_ENV: NodeJS.ProcessEnv = {}
 
 /** An e2e acceptance suite: its short name and source text (used for the "Tests" column). */
 export type E2eSuite = readonly [name: string, source: string]
@@ -35,7 +37,7 @@ export function classificationRows() {
   const asst = accessActor("assistant"), ro = accessActor("read_only")
   return listCapabilities().filter((c) => !c.platformOnly).sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({
     capability: c.name, domain: c.name.split(".")[0], tool: toolNameOf(c.name), scope: c.scope, min_role: c.minRole,
-    assistant: classifyCapability(asst, c), read_only: classifyCapability(ro, c),
+    assistant: classifyCapability(asst, c, DOC_ENV), read_only: classifyCapability(ro, c, DOC_ENV),
   }))
 }
 export type ClassificationRow = ReturnType<typeof classificationRows>[number]
@@ -78,7 +80,7 @@ export function renderMcpCoverage(suites: readonly E2eSuite[]): string {
     return `| ${c.name.split(".")[0]} | \`${c.name}\` | yes${r.length ? ` (${r.map((x) => `\`${x}\``).join(", ")})` : " (invoke)"} | yes | ${mcp} | ${role} | ${approval} | ${exempt ?? (c.humanOnly ? "people only" : aiRefused(c) ? "Not offered to assistants (they hold no people permissions; a call is refused with 403 missing_permission). People use it in the Sedra app." : "-")} | ${tests.join(", ") || "-"} |`
   })
   const cls = classificationRows()
-  const rec = (a: Access) => reconcile(accessActor(a))
+  const rec = (a: Access) => reconcile(accessActor(a), DOC_ENV)
   const asst = rec("assistant"), ro = rec("read_only")
   const byClass = new Map<UnavailableClass, number>()
   for (const u of asst.unavailable) byClass.set(u.verdict!.class, (byClass.get(u.verdict!.class) ?? 0) + 1)
@@ -90,10 +92,10 @@ Generated from the capability registry by \`npx medusa exec ./src/scripts/mcp-ma
 
 - **Sedra app**: every capability is reachable through \`POST /sedra/app/invoke/{capability}\`; dedicated routes are listed.
 - **API**: Agent API \`POST /sedra/agent/invoke/{capability}\` (same pipeline).
-- **MCP**: \`yes\` = tool available to AI assistants; \`approval\` = the call creates an approval request; \`proposal\` = money action, approved and executed as the approving person; \`no (exempt)\` = people only (reason given); \`no (people only)\` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
+- **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): \`yes\` = tool available to AI assistants; \`approval\` = the call creates an approval request; \`proposal\` = money action, approved and executed as the approving person; \`no (exempt)\` = people only (reason given); \`no (people only)\` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: ${rows.length} merchant capabilities; ${caps.filter((c) => !c.humanOnly && !aiRefused(c)).length} available to AI (${caps.filter((c) => c.humanApproval || c.action === "sensitive").length} only as approvals or proposals); ${caps.filter((c) => c.humanOnly || aiRefused(c)).length} people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds \`payments:sensitive\` and is capped at manager): ${rows.length} merchant capabilities; ${caps.filter((c) => !c.humanOnly && !aiRefused(c)).length} available to AI (${caps.filter((c) => c.humanApproval || c.action === "sensitive").length} only as approvals or proposals); ${caps.filter((c) => c.humanOnly || aiRefused(c)).length} people only.
 
 ## Reconciliation: what an AI connection can use
 
@@ -146,7 +148,7 @@ ${exemptRoutes.join("\n")}
  * __tests__/mcp-capability-reconciliation.unit.spec.ts. Regenerate with UPDATE_MCP_COVERAGE=1.
  */
 export function renderMcpToolCatalog(): string {
-  const asst = reconcile(accessActor("assistant")), ro = new Set(reconcile(accessActor("read_only")).usable.map((c) => c.name))
+  const asst = reconcile(accessActor("assistant"), DOC_ENV), ro = new Set(reconcile(accessActor("read_only"), DOC_ENV).usable.map((c) => c.name))
   const props = (s: any) => Object.entries(s?.properties ?? {}).map(([k]) => `\`${k}\`${(s.required ?? []).includes(k) ? "*" : ""}`).join(", ") || "none"
   const cell = (t: string) => t.replace(/\|/g, "/").replace(/\s+/g, " ").trim()
   const rows = [...asst.usable].sort((a, b) => a.name.localeCompare(b.name)).map((c) => {

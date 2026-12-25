@@ -60,16 +60,23 @@ const inOrder = (rows: Map<string, AreaCoverage>) => AREA_ORDER.filter((a) => ro
  * ticks). A tool is attributed to the one scope it requires, so the per-scope rows add up to the per-area rows.
  * Business module, plan and entitlement checks still apply per business at call time.
  */
-export function consentCoverage(scopes: readonly Scope[], role: Role) {
+export function consentCoverage(scopes: readonly Scope[], role: Role, env: NodeJS.ProcessEnv = process.env) {
   require("./capabilities") // registers the registry when this runs outside the request pipeline
-  const r = reconcile(connectionActor(scopes, role))
+  const r = reconcile(connectionActor(scopes, role), env)
+  // approvals.revise answers a person's request for changes on the assistant's OWN earlier proposal and needs the scope of
+  // that capability (platform.ts). A connection holding no write scope has no proposal to revise, so it is not presented as
+  // something it can change (the page says Read only "can't change anything").
+  const canPropose = scopes.some((s) => !s.endsWith(":read"))
   const areas = new Map<string, AreaCoverage>()
   const byScope = new Map<string, Map<string, AreaCoverage>>()
+  let tools = 0
   for (const c of r.usable) {
+    if (c.name === "approvals.revise" && !canPropose) continue
+    tools++
     const kind = kindOf(c), area = areaOf(c.name)
     addTo(areas, area, kind)
     if (!byScope.has(c.scope)) byScope.set(c.scope, new Map())
     addTo(byScope.get(c.scope)!, area, kind)
   }
-  return { areas: inOrder(areas), byScope: Object.fromEntries([...byScope].map(([s, rows]) => [s, inOrder(rows)])) as Record<string, AreaCoverage[]>, tools: r.usable.length }
+  return { areas: inOrder(areas), byScope: Object.fromEntries([...byScope].map(([s, rows]) => [s, inOrder(rows)])) as Record<string, AreaCoverage[]>, tools }
 }

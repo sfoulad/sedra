@@ -1,6 +1,6 @@
 import { ROLE_RANK, hasScope, type Actor, type Role, type Scope } from "./authz"
 import { listCapabilities, isCapabilityEnabled, type Capability } from "./registry"
-import { machineRefused, offeredTo, usableBy } from "./merchant-only"
+import { machineRefused, machineRoleFloor, offeredTo, usableBy } from "./merchant-only"
 import { moduleOfCapability } from "./business-modules"
 import { CAPABILITY_EXEMPT, COVERAGE_NOTES } from "./mcp-coverage"
 
@@ -53,8 +53,9 @@ export function whyUnavailable(actor: Actor, cap: Capability<any>, env: NodeJS.P
   }
   if (!hasScope(actor, cap.scope)) return { class: "missing_permission", rule: `scope ${cap.scope} is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)`, detail: `Needs scope ${cap.scope}` }
   if (cap.tenantScoped && !actor.platformAdmin) {
-    const reached = Object.values(actor.memberships ?? {}).some((r: Role) => ROLE_RANK[r] >= ROLE_RANK[cap.minRole])
-    if (!reached) return { class: "missing_permission", rule: `minimum role ${cap.minRole} is above the role of this connection (ai-connections.ts ACCESS)`, detail: `Needs role ${cap.minRole}` }
+    const floor = machineRoleFloor(actor, cap)
+    const reached = Object.values(actor.memberships ?? {}).some((r: Role) => ROLE_RANK[r] >= ROLE_RANK[floor])
+    if (!reached) return { class: "missing_permission", rule: `minimum role ${floor} is above the role of this connection (ai-connections.ts ACCESS${floor !== cap.minRole ? "; registry machineMinRole, pipeline.ts" : ""})`, detail: `Needs role ${floor}` }
   }
   if (actor.type !== "user" && machineRefused(cap)) return { class: "missing_permission", rule: `people permission ${cap.permission} (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)`, detail: `Needs the business permission ${cap.permission}` }
   return null
@@ -113,6 +114,7 @@ const truthy = (v: unknown) => /^(1|true|on|yes)$/i.test(String(v ?? "").trim())
 export const RUNTIME_GATES: Record<string, { env: string; reason: string }> = {
   "accounting.setup_configure": { env: "SEDRA_ACCOUNTING_SETUP_WRITES", reason: "409 accounting_setup_writes_disabled" },
   "accounting.opening_balances.capture": { env: "SEDRA_ACCOUNTING_SETUP_WRITES", reason: "409 accounting_setup_writes_disabled" },
+  "finance.vat.record_payment": { env: "SEDRA_ERP_VAT_PAYMENT_EMITTER", reason: "409 vat_payment_disabled (fail closed, in preview too)" },
   "finance.bank.allocate": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },
   "finance.bank.allocation.correct": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },
   "finance.bank.allocation.reverse": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },

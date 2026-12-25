@@ -13,8 +13,8 @@
   "assistant": {
    "read_only": 144,
    "direct": 87,
-   "approval": 57,
-   "disabled": 4,
+   "approval": 56,
+   "disabled": 5,
    "missing": 0,
    "prohibited": 50
   },
@@ -182,8 +182,8 @@
    "domain": "finance",
    "read_only": 22,
    "direct": 4,
-   "approval": 25,
-   "disabled": 2,
+   "approval": 24,
+   "disabled": 3,
    "missing": 0,
    "prohibited": 1,
    "fully_supported": false
@@ -2810,8 +2810,10 @@
    "scope": "orders:write",
    "min_role": "viewer",
    "assistant": {
-    "class": "approval",
-    "rule": "registry.humanApproval: AI proposes, the approving person runs it (pipeline.ts proposal)"
+    "class": "disabled",
+    "rule": "runtime gate off by default",
+    "gate": "SEDRA_ERP_VAT_PAYMENT_EMITTER",
+    "note": "409 vat_payment_disabled (fail closed, in preview too)"
    },
    "read_only": {
     "class": "prohibited",

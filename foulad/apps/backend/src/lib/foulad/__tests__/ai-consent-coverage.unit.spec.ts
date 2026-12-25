@@ -3,7 +3,7 @@ import "../capabilities"
 import { ACCESS, type Access } from "../ai-connections"
 import { SCOPE_INFO, presetScopes } from "../ai-authorization"
 import { AREA_ORDER, areaOf, consentCoverage } from "../ai-consent-coverage"
-import { accessActor } from "../mcp-coverage-doc"
+import { DOC_ENV, accessActor } from "../mcp-coverage-doc"
 import { reconcile } from "../mcp-reconcile"
 
 /**
@@ -15,13 +15,15 @@ const ACCESSES = Object.keys(ACCESS) as Access[]
 const sum = (rows: { read: number; write: number; approval: number }[]) => rows.reduce((n, r) => n + r.read + r.write + r.approval, 0)
 
 describe.each(ACCESSES)("consent coverage: %s", (access) => {
-  const cov = consentCoverage(presetScopes(access), ACCESS[access].role)
-  const r = reconcile(accessActor(access))
+  const cov = consentCoverage(presetScopes(access, DOC_ENV), ACCESS[access].role, DOC_ENV)
+  const r = reconcile(accessActor(access), DOC_ENV)
+  // approvals.revise is not presented to a connection that holds no write scope (it has no proposal to revise).
+  const presented = r.usable.length - (access === "read_only" ? 1 : 0)
 
   it("counts every offered tool exactly once, by area and by scope", () => {
-    expect(cov.tools).toBe(r.usable.length)
-    expect(sum(cov.areas)).toBe(r.usable.length)
-    expect(Object.values(cov.byScope).reduce((n, rows) => n + sum(rows), 0)).toBe(r.usable.length)
+    expect(cov.tools).toBe(presented)
+    expect(sum(cov.areas)).toBe(presented)
+    expect(Object.values(cov.byScope).reduce((n, rows) => n + sum(rows), 0)).toBe(presented)
     for (const row of cov.areas) {
       const parts = Object.values(cov.byScope).flatMap((rows) => rows.filter((x) => x.area === row.area))
       expect(parts.reduce((n, x) => n + x.read, 0)).toBe(row.read)
@@ -31,7 +33,7 @@ describe.each(ACCESSES)("consent coverage: %s", (access) => {
   })
 
   it("only lists scopes the access level grants, and areas the page can label", () => {
-    const granted = new Set<string>(presetScopes(access))
+    const granted = new Set<string>(presetScopes(access, DOC_ENV))
     for (const s of Object.keys(cov.byScope)) expect(granted.has(s)).toBe(true)
     for (const row of cov.areas) expect(AREA_ORDER as readonly string[]).toContain(row.area)
     for (const c of r.registry) expect(AREA_ORDER as readonly string[]).toContain(areaOf(c.name))
@@ -43,12 +45,12 @@ describe.each(ACCESSES)("consent coverage: %s", (access) => {
 })
 
 describe("consent coverage: no hidden grants", () => {
-  it("Read only grants no change or approval (bar the one listed exception) and no payment scope", () => {
-    const cov = consentCoverage(presetScopes("read_only"), ACCESS.read_only.role)
+  it("Read only is presented as unable to change anything, and holds no payment scope", () => {
+    const cov = consentCoverage(presetScopes("read_only", DOC_ENV), ACCESS.read_only.role, DOC_ENV)
     const changes = cov.areas.reduce((n, a) => n + a.write + a.approval, 0)
-    expect(changes).toBe(1) // approvals.revise: revises the assistant's own earlier proposal; there is none under Read only
-    expect(presetScopes("read_only")).not.toContain("payments:sensitive")
-    expect(presetScopes("assistant")).not.toContain("payments:sensitive")
+    expect(changes).toBe(0) // approvals.revise (own earlier proposal; none exists under Read only) is not presented as a change
+    expect(presetScopes("read_only", DOC_ENV)).not.toContain("payments:sensitive")
+    expect(presetScopes("assistant", DOC_ENV)).not.toContain("payments:sensitive")
   })
 
   // A scope named *:read that nevertheless grants a change. Each is shown on the consent page (covers) and described in the
@@ -59,7 +61,7 @@ describe("consent coverage: no hidden grants", () => {
     "operations:read": /request for changes/,
   }
   it("a read scope that grants changes says so in its text", () => {
-    const cov = consentCoverage(presetScopes("assistant"), ACCESS.assistant.role)
+    const cov = consentCoverage(presetScopes("assistant", DOC_ENV), ACCESS.assistant.role, DOC_ENV)
     for (const [scope, rows] of Object.entries(cov.byScope)) {
       if (!scope.endsWith(":read") || !rows.some((x) => x.write + x.approval > 0)) continue
       expect({ scope, listed: scope in READ_SCOPES_WITH_CHANGES }).toEqual({ scope, listed: true })
@@ -68,7 +70,7 @@ describe("consent coverage: no hidden grants", () => {
   })
 
   it("every scope has English and Arabic text", () => {
-    for (const s of presetScopes("assistant")) {
+    for (const s of presetScopes("assistant", DOC_ENV)) {
       expect(SCOPE_INFO[s].en.length).toBeGreaterThan(5)
       expect(SCOPE_INFO[s].ar).toMatch(/[\u0600-\u06FF]/)
     }

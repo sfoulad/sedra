@@ -5,11 +5,12 @@ import "../capabilities"
 import { describeCapability } from "../registry"
 import { CAPABILITY_EXEMPT, COVERAGE_NOTES } from "../mcp-coverage"
 import { GATEWAY_META_TOOLS, reconcile, toolNameOf, whyUnavailable, type UnavailableClass } from "../mcp-reconcile"
-import { accessActor, classificationRows, loadCoverageSuites, renderMcpCapabilityClasses, renderMcpCoverage, renderMcpToolCatalog } from "../mcp-coverage-doc"
+import { DOC_ENV, accessActor, classificationRows, loadCoverageSuites, renderMcpCapabilityClasses, renderMcpCoverage, renderMcpToolCatalog } from "../mcp-coverage-doc"
 import { MCP_CLASS_LABEL, RUNTIME_GATES, classifyCapability, gateOn, type McpClass } from "../mcp-reconcile"
 import { accountingSetupWritesEnabled } from "../accounting-setup"
 import { bankAllocationEnabled } from "../erp/bank-allocation-state"
-import { machineRefused } from "../merchant-only"
+import { VAT_PAYMENT_EMITTER_ENV, vatPaymentEmitterEnabled } from "../erp/purchasing"
+import { machineRefused, machineRoleFloor } from "../merchant-only"
 import { ACCESS, type Access } from "../ai-connections"
 import { ROLE_RANK, hasScope } from "../authz"
 
@@ -25,7 +26,7 @@ const ACCESSES = Object.keys(ACCESS) as Access[]
 
 describe.each(ACCESSES)("MCP reconciliation: %s connection", (access) => {
   const actor = accessActor(access)
-  const r = reconcile(actor)
+  const r = reconcile(actor, DOC_ENV)
   const exposedNames = new Set(r.usable.map((c) => c.name))
 
   it("every exposed tool maps to exactly one capability or is a listed gateway session tool", () => {
@@ -58,7 +59,7 @@ describe.each(ACCESSES)("MCP reconciliation: %s connection", (access) => {
       expect({ n: c.name, platformOnly: !!c.platformOnly }).toEqual({ n: c.name, platformOnly: false })
       expect({ n: c.name, needsPeoplePermission: machineRefused(c) }).toEqual({ n: c.name, needsPeoplePermission: false })
       expect({ n: c.name, scope: hasScope(actor, c.scope) }).toEqual({ n: c.name, scope: true })
-      if (c.tenantScoped) expect({ n: c.name, role: ROLE_RANK[ACCESS[access].role] >= ROLE_RANK[c.minRole] }).toEqual({ n: c.name, role: true })
+      if (c.tenantScoped) expect({ n: c.name, role: ROLE_RANK[ACCESS[access].role] >= ROLE_RANK[machineRoleFloor(actor, c)] }).toEqual({ n: c.name, role: true })
       if (c.feature) expect(r.enabled).toContain(c)
     }
   })
@@ -83,7 +84,7 @@ describe.each(ACCESSES)("MCP reconciliation: %s connection", (access) => {
     expect(gaps).toEqual([])
     // Partition: registry = usable + offered-but-unavailable + not offered.
     expect(r.usable.length + r.unavailable.length + r.unoffered.length).toBe(r.registry.length)
-    for (const c of r.usable) expect(whyUnavailable(actor, c)).toBeNull()
+    for (const c of r.usable) expect(whyUnavailable(actor, c, DOC_ENV)).toBeNull()
   })
 
   it("every human-only and platform-only capability is unavailable, never exposed", () => {
@@ -97,15 +98,15 @@ describe("MCP reconciliation: across access levels", () => {
   // revise, so it can change nothing. It is the only write allowed here; a new entry needs the same reasoning.
   const READ_ONLY_WRITE_ALLOWED = ["approvals.revise"]
   it("a Read only connection exposes no write, approval or proposal tool (bar the listed exception) and is a subset of Assistant", () => {
-    const asst = new Set(reconcile(accessActor("assistant")).usable.map((c) => c.name))
-    for (const c of reconcile(accessActor("read_only")).usable) {
+    const asst = new Set(reconcile(accessActor("assistant"), DOC_ENV).usable.map((c) => c.name))
+    for (const c of reconcile(accessActor("read_only"), DOC_ENV).usable) {
       expect({ n: c.name, a: READ_ONLY_WRITE_ALLOWED.includes(c.name) ? "read" : c.action }).toEqual({ n: c.name, a: "read" })
       expect(asst.has(c.name)).toBe(true)
     }
   })
 
   it("every people-only merchant capability has a documented reason", () => {
-    const undocumented = reconcile(accessActor("assistant")).registry.filter((c) => c.humanOnly && !c.platformOnly && !c.mcpExempt && !CAPABILITY_EXEMPT[c.name] && !COVERAGE_NOTES[c.name]).map((c) => c.name)
+    const undocumented = reconcile(accessActor("assistant"), DOC_ENV).registry.filter((c) => c.humanOnly && !c.platformOnly && !c.mcpExempt && !CAPABILITY_EXEMPT[c.name] && !COVERAGE_NOTES[c.name]).map((c) => c.name)
     expect(undocumented).toEqual([])
   })
 
@@ -138,7 +139,7 @@ describe("MCP gateway and docs agree with the registry", () => {
     if (process.env.UPDATE_MCP_COVERAGE === "1") fs.writeFileSync(path.join(FOULAD, "docs/mcp-tool-catalog.md"), out)
     const doc = read(FOULAD, "docs/mcp-tool-catalog.md")
     expect(doc).toBe(out)
-    for (const t of reconcile(accessActor("assistant")).tools) expect(doc).toContain(`| \`${t.tool}\` |`)
+    for (const t of reconcile(accessActor("assistant"), DOC_ENV).tools) expect(doc).toContain(`| \`${t.tool}\` |`)
   })
 })
 
@@ -149,13 +150,13 @@ describe("owner classification: one class per capability", () => {
   it("every merchant capability has exactly one class per connection, and platform-only ones are not listed", () => {
     const names = new Set(rows.map((r) => r.capability))
     expect(names.size).toBe(rows.length)
-    for (const c of reconcile(accessActor("assistant")).registry) expect(names.has(c.name)).toBe(!c.platformOnly)
+    for (const c of reconcile(accessActor("assistant"), DOC_ENV).registry) expect(names.has(c.name)).toBe(!c.platformOnly)
     for (const r of rows) for (const k of [r.assistant, r.read_only]) { expect(classes).toContain(k.class); expect(k.rule.length).toBeGreaterThan(3) }
   })
 
   it("classes agree with the exposed tool list and with each capability's own flags", () => {
-    const exposed = new Set(reconcile(accessActor("assistant")).usable.map((c) => c.name))
-    const by = new Map(reconcile(accessActor("assistant")).registry.map((c) => [c.name, c]))
+    const exposed = new Set(reconcile(accessActor("assistant"), DOC_ENV).usable.map((c) => c.name))
+    const by = new Map(reconcile(accessActor("assistant"), DOC_ENV).registry.map((c) => [c.name, c]))
     for (const r of rows) {
       const c = by.get(r.capability)!, k = r.assistant.class
       const live = k === "read_only" || k === "direct" || k === "approval"
@@ -177,14 +178,14 @@ describe("owner classification: one class per capability", () => {
   })
 
   it("runtime gates match the code that enforces them", () => {
-    const on = { SEDRA_ACCOUNTING_SETUP_WRITES: "1", SEDRA_ERP_BANK_ALLOCATION: "1" }, off = {}
+    const on = { SEDRA_ACCOUNTING_SETUP_WRITES: "1", SEDRA_ERP_BANK_ALLOCATION: "1", [VAT_PAYMENT_EMITTER_ENV]: "1" }, off = {}
     for (const [name, g] of Object.entries(RUNTIME_GATES)) {
       expect(gateOn(name, off)).toBe(false); expect(gateOn(name, on)).toBe(true)
-      const real = g.env === "SEDRA_ACCOUNTING_SETUP_WRITES" ? accountingSetupWritesEnabled : bankAllocationEnabled
+      const real = ({ SEDRA_ACCOUNTING_SETUP_WRITES: accountingSetupWritesEnabled, SEDRA_ERP_BANK_ALLOCATION: bankAllocationEnabled, [VAT_PAYMENT_EMITTER_ENV]: vatPaymentEmitterEnabled } as Record<string, (e: NodeJS.ProcessEnv) => boolean>)[g.env]
       expect(real(off)).toBe(false); expect(real(on)).toBe(true)
-      expect(reconcile(accessActor("assistant")).registry.some((c) => c.name === name)).toBe(true)
+      expect(reconcile(accessActor("assistant"), DOC_ENV).registry.some((c) => c.name === name)).toBe(true)
     }
-    const cap = reconcile(accessActor("assistant")).registry.find((c) => c.name === "accounting.setup_configure")!
+    const cap = reconcile(accessActor("assistant"), DOC_ENV).registry.find((c) => c.name === "accounting.setup_configure")!
     expect(classifyCapability(accessActor("assistant"), cap, off).class).toBe("disabled")
     expect(classifyCapability(accessActor("assistant"), cap, on).class).toBe("approval")
   })

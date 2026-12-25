@@ -5,10 +5,10 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 
 - **Sedra app**: every capability is reachable through `POST /sedra/app/invoke/{capability}`; dedicated routes are listed.
 - **API**: Agent API `POST /sedra/agent/invoke/{capability}` (same pipeline).
-- **MCP**: `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
+- **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals: 342 merchant capabilities; 298 available to AI (68 only as approvals or proposals); 44 people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 342 merchant capabilities; 298 available to AI (68 only as approvals or proposals); 44 people only.
 
 ## Reconciliation: what an AI connection can use
 
@@ -35,8 +35,8 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | --- | --- | --- |
 | Read-only | 144 | 109 |
 | Direct execution permitted | 87 | 1 |
-| Human approval required | 57 | 0 |
-| Available but currently disabled | 4 | 0 |
+| Human approval required | 56 | 0 |
+| Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
 | Intentionally prohibited | 50 | 232 |
 
@@ -57,7 +57,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | delivery | yes | 1 | 3 | 0 | 0 | 0 | 0 |
 | devices | yes | 2 | 1 | 0 | 0 | 0 | 0 |
 | domains | no | 1 | 1 | 0 | 0 | 0 | 1 |
-| finance | no | 22 | 4 | 25 | 2 | 0 | 1 |
+| finance | no | 22 | 4 | 24 | 3 | 0 | 1 |
 | inventory | yes | 3 | 2 | 0 | 0 | 0 | 0 |
 | locations | yes | 0 | 1 | 0 | 0 | 0 | 0 |
 | marketplace | no | 3 | 1 | 0 | 0 | 0 | 2 |
@@ -243,7 +243,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `finance.sales_report` | Read-only | Read-only | - |
 | `finance.transactions` | Read-only | Read-only | - |
 | `finance.vat.close_period` | Human approval required | Intentionally prohibited | - |
-| `finance.vat.record_payment` | Human approval required | Intentionally prohibited | - |
+| `finance.vat.record_payment` | Available but currently disabled | Intentionally prohibited | gate SEDRA_ERP_VAT_PAYMENT_EMITTER; 409 vat_payment_disabled (fail closed, in preview too) |
 | `inventory.levels.bulk_set` | Direct execution permitted | Intentionally prohibited | - |
 | `inventory.levels.export` | Read-only | Read-only | - |
 | `inventory.levels.list` | Read-only | Read-only | - |
