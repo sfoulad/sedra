@@ -6,7 +6,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 jest.mock("@medusajs/medusa/core-flows", () => ({ createCustomersWorkflow: () => ({ run: async () => ({ result: [] }) }) }))
 jest.mock("../scope", () => ({ TenantScope: {} }))
 jest.mock("../media-library", () => ({ ingestImage: jest.fn() }))
-jest.mock("../admin-audit", () => ({ audit: jest.fn(async () => undefined) }))
+jest.mock("../admin-audit", () => ({ audit: jest.fn(async () => undefined), auditInTransaction: jest.fn(async () => undefined) }))
 import { eraseCustomer } from "../customers"
 import { PROTECTED_TRANSACTION_TABLES } from "../customer-lifecycle"
 
@@ -15,9 +15,9 @@ describe("account erasure keeps transaction records", () => {
     const sql: string[] = []
     const touched: string[] = []
     const c: any = { resolve: (k: string) => {
-      if (k === ContainerRegistrationKeys.PG_CONNECTION) return { raw: async (q: string) => { sql.push(q); return { rows: [] } } }
+      if (k === ContainerRegistrationKeys.PG_CONNECTION) { const raw = async (q: string) => { sql.push(q); return { rows: [] } }; return { raw, transaction: async (fn: any) => fn({ raw }) } }
       if (k === Modules.AUTH) return { listAuthIdentities: async () => [], deleteAuthIdentities: async () => undefined }
-      if (k === Modules.CUSTOMER) return { listCustomerAddresses: async () => [{ id: "addr1" }], deleteCustomerAddresses: async () => undefined, updateCustomers: async (_id: string, d: any) => { touched.push(JSON.stringify(Object.keys(d))) } }
+      if (k === Modules.CUSTOMER) return { listCustomers: async () => [], listCustomerAddresses: async () => [{ id: "addr1" }], deleteCustomerAddresses: async () => undefined, updateCustomers: async (_id: string, d: any) => { touched.push(JSON.stringify(Object.keys(d))) } }
       if (k === Modules.ORDER || k === Modules.PAYMENT || k === Modules.CART) throw new Error(`erasure touched ${String(k)}`)
       if (String(k).includes("tenant")) return { listCustomerRelationships: async () => [], updateCustomerRelationships: async () => undefined }
       return { createAuditLogs: async () => undefined }

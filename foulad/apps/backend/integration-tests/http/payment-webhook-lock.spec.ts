@@ -7,6 +7,7 @@ import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
 import { refundLockKey } from "../../src/lib/foulad/refund-lock"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { setRootContainer } from "../../src/lib/foulad/root-container"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import paymentWebhookLocked from "../../src/subscribers/payment-webhook-locked"
 
 jest.setTimeout(480 * 1000)
@@ -146,21 +147,126 @@ medusaIntegrationTestRunner({
         expect(await capturedOn("pay_wh_key")).toBe(11000)
       })
 
-      it("a wait over the 4 s bound is the retryable 409 refund_in_progress out of the subscriber (the event bus re-runs it), nothing changed; the redelivery then succeeds once", async () => {
+      /** Spy at the emit boundary: records every re-emit (and delivers none; the tests deliver them by hand, as the bus would after the delay). */
+      const captureEmits = () => {
+        const bus: any = c().resolve(Modules.EVENT_BUS)
+        const emitted: Array<{ event: any; options: any }> = []
+        const original = bus.emit.bind(bus)
+        const spy = jest.spyOn(bus, "emit").mockImplementation((async (event: any, options: any) => {
+          if (event?.name === PaymentWebhookEvents.WebhookReceived) emitted.push({ event, options })
+          else return original(event, options) // the module's own internal events (audit rows) still flow
+        }) as any)
+        open.push(async () => { spy.mockRestore() })
+        return emitted
+      }
+      /** What the bus hands the subscriber on the delayed run: the emitted data, serialized the way the Redis bus stores it. */
+      const redeliver = (e: { event: any }) => paymentWebhookLocked({ event: { name: e.event.name, data: JSON.parse(JSON.stringify(e.event.data)) }, container: c() } as any)
+      const lockLostRows = async () => (await c().resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ capability: "payments.webhook.lock_lost" })) as any[]
+
+      it("a wait over the 4 s bound is NOT thrown and NOT dropped: nothing changes, the SAME event is re-emitted with a delay and a counter; once the lock is free the re-emitted event captures exactly once and a replay does nothing", async () => {
         const o = await order(t.a)
         const s = await sandbox(o.id, "pay_wh_to", 11)
         const w = signed("payment.captured", s, 11)
+        const emitted = captureEmits()
         const h = await hold(t.a, o.id)
         const t0 = Date.now()
         const r: any = await settle(deliver(w))
         expect(Date.now() - t0).toBeGreaterThanOrEqual(3500)
-        expect([r.ok, r.reason]).toEqual([false, "refund_in_progress"])
+        expect(r.ok).toBe(true) // returned normally: the event is completed, the retry is the delayed re-emit
         expect(await capturedOn("pay_wh_to")).toBe(0)
+        expect(emitted).toHaveLength(1)
+        const { event, options } = emitted[0]
+        expect(event.name).toBe(PaymentWebhookEvents.WebhookReceived)
+        expect(options).toEqual({ delay: 15000, attempts: 3 })
+        expect(event.data.sedra_lock_retry).toEqual({ attempt: 1 })
+        const { sedra_lock_retry: _c, ...rest } = event.data
+        expect(rest).toEqual({ provider: "sedra_sandbox", payload: { data: w.body, rawData: { type: "Buffer", data: [...Buffer.from(w.raw)] }, headers: { "x-foulad-sandbox-signature": w.sig } } }) // payload, raw body and signature untouched
+        expect(await lockLostRows()).toHaveLength(0)
         await h.release()
-        expect((await settle(deliver(w))).ok).toBe(true) // the redelivery
+        const again: any = await settle(redeliver(emitted[0])) // the delayed run, signature validated again by the provider
+        expect(again.ok).toBe(true)
+        expect(emitted).toHaveLength(1)
         expect(await capturedOn("pay_wh_to")).toBe(11000)
-        await settle(deliver(w)) // and another redelivery: still one capture
+        await settle(redeliver(emitted[0])) // a replay (also the provider's own redelivery): still one capture
+        await settle(deliver(w))
         expect(await capturedOn("pay_wh_to")).toBe(11000)
+        expect(emitted).toHaveLength(1)
+      })
+
+      it("the holder outlasts every re-emit: the schedule is walked 15 s, 1 min, 5 min, 15 min, 1 h; the last loss is logged and audited (failed), nothing is changed and nothing is emitted again", async () => {
+        const o = await order(t.a)
+        const s = await sandbox(o.id, "pay_wh_final", 11)
+        const w = signed("payment.captured", s, 11)
+        const emitted = captureEmits()
+        const errors: string[] = []
+        const logger: any = c().resolve("logger")
+        const errSpy = jest.spyOn(logger, "error").mockImplementation(((m: any) => { errors.push(String(m)) }) as any)
+        open.push(async () => { errSpy.mockRestore() })
+        const h = await hold(t.a, o.id)
+        expect((await settle(deliver(w))).ok).toBe(true)
+        for (let i = 1; i <= 5; i++) {
+          expect(emitted).toHaveLength(i)
+          expect(emitted[i - 1].event.data.sedra_lock_retry).toEqual({ attempt: i })
+          expect(emitted[i - 1].options.delay).toBe([15000, 60000, 300000, 900000, 3600000][i - 1])
+          expect(await lockLostRows()).toHaveLength(0)
+          expect((await settle(redeliver(emitted[i - 1]))).ok).toBe(true) // the re-emitted event loses again
+        }
+        expect(emitted).toHaveLength(5) // the last re-emit lost: nothing is scheduled any more
+        const rows = await lockLostRows()
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ tenant_id: t.a.tenant.id, status: "failed", error: "refund_in_progress", actor_type: "system", actor_id: "payment-webhook" })
+        expect(rows[0].input_redacted).toMatchObject({ session_id: s, order_id: o.id, payment_id: "pay_wh_final", reemits: 5 })
+        expect(JSON.stringify(rows[0])).not.toContain(w.sig)
+        expect(errors.filter((m) => m.includes("LOCK_LOST_FINAL"))).toHaveLength(1)
+        expect(errors.join("\n")).not.toContain(w.sig)
+        expect(await capturedOn("pay_wh_final")).toBe(0)
+        expect((await capturedAt("pay_wh_final")).captured_at).toBeNull()
+        // operations.failed (the failed audit rows of the business) shows it
+        const failed: any[] = await c().resolve(AGENT_GOVERNANCE_MODULE).listAuditLogs({ tenant_id: t.a.tenant.id, status: ["failed", "denied"] })
+        expect(failed.map((r) => r.capability)).toContain("payments.webhook.lock_lost")
+        await h.release()
+        // the payment still completes by a later delivery (the provider's own retry or a manual replay)
+        expect((await settle(deliver(w))).ok).toBe(true)
+        expect(await capturedOn("pay_wh_final")).toBe(11000)
+      }, 240000)
+
+      it("end to end with the real event bus of the test runner (the in-memory bus, which never retries by itself): the lost lock is re-emitted by the subscriber with its delay, and the delayed event captures exactly once", async () => {
+        const o = await order(t.a)
+        const s = await sandbox(o.id, "pay_wh_bus", 11)
+        const w = signed("payment.captured", s, 11)
+        let lost = false
+        const logger: any = c().resolve("logger")
+        const warnOriginal = logger.warn.bind(logger)
+        const spy = jest.spyOn(logger, "warn").mockImplementation(((m: any, ...a: any[]) => { if (String(m).includes("lost the order lock; re-emitted 1/5")) lost = true; return warnOriginal(m, ...a) }) as any)
+        open.push(async () => { spy.mockRestore() })
+        const h = await hold(t.a, o.id)
+        const r = await api.post("/hooks/payment/sedra_sandbox", w.body, { headers: { "x-foulad-sandbox-signature": w.sig, "content-type": "application/json" }, validateStatus: () => true } as any)
+        expect(r.status).toBe(200)
+        for (let i = 0; i < 60 && !lost; i++) await sleep(500) // 5 s route delay + 4 s lock wait
+        expect(lost).toBe(true)
+        expect(await capturedOn("pay_wh_bus")).toBe(0)
+        await h.release()
+        let captured = 0
+        for (let i = 0; i < 80 && !captured; i++) { await sleep(500); captured = await capturedOn("pay_wh_bus") } // the 15 s re-emit
+        expect(captured).toBe(11000)
+        await sleep(1500)
+        expect(await capturedOn("pay_wh_bus")).toBe(11000)
+      }, 120000)
+
+      it("forged and unsigned notifications are refused at once with the lock held: no re-emit, no record, nothing changed", async () => {
+        const o = await order(t.a)
+        const s = await sandbox(o.id, "pay_wh_forged", 11)
+        const emitted = captureEmits()
+        const h = await hold(t.a, o.id, [refundLockKey("pay_wh_forged")])
+        const forged = signed("payment.captured", s, 11, "not-the-secret")
+        const t0 = Date.now()
+        const bad: any = await settle(deliver(forged))
+        const unsigned: any = await settle(deliver({ ...signed("payment.captured", s, 11), sig: "" }))
+        expect(Date.now() - t0).toBeLessThan(3000) // no lock wait
+        for (const r of [bad, unsigned]) expect(r.ok === true || r.reason !== "refund_in_progress").toBe(true)
+        expect(emitted).toHaveLength(0)
+        expect(await capturedOn("pay_wh_forged")).toBe(0)
+        await h.release()
       })
 
       it("an invalid signature takes NO lock: it is refused at once even while the key is held, and nothing changes", async () => {

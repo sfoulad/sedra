@@ -17,6 +17,12 @@ jest.setTimeout(480 * 1000)
  * final guarded write. Real PostgreSQL; the release runs through a container whose connection pauses at an exact statement (a barrier), while
  * a second connection changes the related refunds. Nothing is delivered to a gateway.
  *
+ * Labels: tests titled "[#439]" prove protection that #434 alone does not give (each fails when its piece is reverted: the guard, the bounded
+ * single-deadline share-lock wait, the full id-ordered locking); tests titled "[#434 regression]" pass on #434 alone and pin its behaviour. The
+ * "[known limit]" test documents what no design can close for a writer that skips the order credit lock: every production inserter of a
+ * payment.refunded outbox row takes it (emitPaymentRefunded, the external-refund record/confirm paths, offline refunds and reversals, the webhook locks,
+ * supersede), so this limit is not reachable from production code.
+ *
  * Oracle independent of the release code: a DEFERRED constraint trigger (fires at commit, fresh snapshot) records every held -> pending move of
  * a credit-note hold that commits while a related refund still waits / is dead-lettered / none is applied, into cnh_violation.
  */
@@ -81,10 +87,10 @@ medusaIntegrationTestRunner({
        * A container whose connection reports every statement of the release to `hook` before running it (a barrier or jitter point), on the
        * release transaction ("trx") and on the shared pool ("pool"). Everything else resolves to the real container.
        */
-      const hooked = (hook: (s: Stmt) => Promise<void>) => {
+      const hooked = (hook: (s: Stmt) => Promise<void>, after?: (s: Stmt) => Promise<void>) => {
         const real = c(), rpg = pg()
         const wrap = (target: any, via: "trx" | "pool") => new Proxy(target, {
-          get: (o, k) => (k === "raw" ? async (sql: string, ...a: any[]) => { await hook({ via, sql: String(sql) }); return o.raw(sql, ...a) }
+          get: (o, k) => (k === "raw" ? async (sql: string, ...a: any[]) => { await hook({ via, sql: String(sql) }); const out = await o.raw(sql, ...a); if (after) await after({ via, sql: String(sql) }); return out }
             : k === "transaction" ? (fn: any, ...r: any[]) => o.transaction((trx: any) => fn(wrap(trx, "trx")), ...r)
             : typeof o[k] === "function" ? o[k].bind(o) : o[k]),
         })
@@ -131,14 +137,14 @@ medusaIntegrationTestRunner({
 
       const violations = async () => (await pg().raw("select event_id, waiting, applied from cnh_violation")).rows
 
-      it("oracle self-check: the deferred trigger records a hold that commits while a related refund waits (so a clean run proves something)", async () => {
+      it("[#434 regression] oracle self-check: the deferred trigger records a hold that commits while a related refund waits (so a clean run proves something)", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "pending" }])
         await pg().raw("update foulad_erp_outbox set status = 'pending' where id = ?", [s.hold.id])   // not through the release: a stale move
         expect((await violations()).map((v: any) => v.event_id)).toEqual([s.cn.event_id])
         await cleanup(s.orderId)
       })
 
-      it("baseline: a hold whose related refund was applied is released, the schedule becomes due now, the payload is untouched", async () => {
+      it("[#434 regression] baseline: a hold whose related refund was applied is released, the schedule becomes due now, the payload is untouched", async () => {
         const later = new Date(Date.now() + 3600e3)
         const s = await scenario([{ id: "r1", status: "applied" }], { nextAttemptAt: later })
         const p = await preview(s.tenant)
@@ -153,7 +159,7 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("lock order: order credit lock, then the bound rows FOR UPDATE, then the assessment on the SAME transaction reading the related refunds FOR SHARE (again before the write), then the guarded write", async () => {
+      it("[#439] lock order: order credit lock, then the bound rows FOR UPDATE, then ALL related refund rows FOR SHARE in id order (no row limit), then the assessment read on the SAME transaction (again before the write), then the guarded write", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "skipped" }])
         const p = await preview(s.tenant)
         const b = barrier()
@@ -162,22 +168,57 @@ medusaIntegrationTestRunner({
         b.open()
         expect((await run).released).toBe(1)
         const seen = b.log.filter((x) => x.via === "trx").map((x) => x.sql.replace(/\s+/g, " ").trim())
-        const idx = (re: RegExp) => seen.findIndex((x) => re.test(x))
-        const assess = /select event_id, status from foulad_erp_outbox.* for share$/
-        const iAdvisory = idx(/pg_advisory_xact_lock/), iBound = idx(/event_id in .* order by id for update/), iAssess = idx(assess), iWrite = idx(/^update foulad_erp_outbox set status = 'pending'/)
-        expect([iAdvisory, iBound, iAssess, iWrite].every((i) => i >= 0)).toBe(true)
+        const idx = (re: RegExp, from = 0) => seen.findIndex((x, i) => i >= from && re.test(x))
+        const share = /type = 'payment.refunded' and payload->>'order_id' in|type = 'payment.refunded' and payload->>'order_id' = \? order by id for share$/
+        const assess = /^select event_id, status from foulad_erp_outbox/
+        const iAdvisory = idx(/pg_advisory_xact_lock/), iBound = idx(/event_id in .* order by id for update/), iShare = idx(/order by id for share$/), iAssess = idx(assess, iShare), iWrite = idx(/^update foulad_erp_outbox set status = 'pending'/)
+        expect([iAdvisory, iBound, iShare, iAssess, iWrite].every((i) => i >= 0)).toBe(true)
         expect(iAdvisory).toBeLessThan(iBound)
-        expect(iBound).toBeLessThan(iAssess)
+        expect(iBound).toBeLessThan(iShare)
+        expect(iShare).toBeLessThan(iAssess)
         expect(iAssess).toBeLessThan(iWrite)
-        expect(seen.filter((x) => assess.test(x)).length).toBeGreaterThanOrEqual(2)   // judged again immediately before the writes
-        expect(seen.findIndex((x, i) => i > iAssess && assess.test(x))).toBeLessThan(iWrite)
-        // The assessment never ran on the shared pool connection in the handler.
-        expect(b.log.filter((x) => x.via === "pool" && /select event_id, status from foulad_erp_outbox/.test(x.sql))).toEqual([])
+        expect(seen.filter((x) => /order by id for share$/.test(x)).length).toBeGreaterThanOrEqual(2)   // locked and judged again immediately before the writes
+        expect(seen.filter((x) => assess.test(x) && /limit 200/.test(x))).toEqual([])                  // no 200-row cap on the release transaction
+        void share
+        expect(b.log.filter((x) => x.via === "pool" && assess.test(x.sql.trim()))).toEqual([])
         expect(await violations()).toEqual([])
         await cleanup(s.orderId)
       })
 
-      it("a related refund NEWLY ENQUEUED (by a writer holding no lock) between the assessment and the write voids the release: release_set_changed, nothing released", async () => {
+      it("[#439] more than 200 related refunds are all share-locked: a refund beyond the 200th cannot move while the release decides", async () => {
+        const s = await scenario([{ id: "r0", status: "applied" }])
+        for (let i = 0; i < 210; i++) await addRefund(s.tenant, s.orderId, `${s.orderId}_bulk${i}`, "applied", s.biz.erp_business_id)
+        const last = (await pg().raw("select id from foulad_erp_outbox where payload->>'order_id' = ? and type = 'payment.refunded' and deleted_at is null order by id desc limit 1", [s.orderId])).rows[0].id
+        const p = await preview(s.tenant)
+        const b = barrier()
+        const run = runRelease(hooked(b.hook), s.tenant, p.event_ids, p.digest)
+        await Promise.race([b.reached, run.then((r) => { throw new Error(`release ended before the write: ${JSON.stringify(r)}`) })])
+        let done = false
+        const writer = setStatus(last, "pending").then(() => { done = true })
+        await sleep(500)
+        expect(done).toBe(false)
+        b.open()
+        expect((await run).released).toBe(1)
+        await writer
+        expect(await violations()).toEqual([])
+        await cleanup(s.orderId)
+      })
+
+      it("[known limit] a related refund inserted by a writer that holds NO order credit lock and commits after the guarded UPDATE but before the release commits is not seen (commit order: before the release)", async () => {
+        const s = await scenario([{ id: "r1", status: "applied" }])
+        const p = await preview(s.tenant)
+        // The insert runs right after the release's guarded UPDATE statement, on another connection, and commits before the release does.
+        const run = runRelease(hooked(async () => {}, async (st) => { if (WRITE.test(st.sql)) await addRefund(s.tenant, s.orderId, `${s.orderId}_skiplock`, "pending", s.biz.erp_business_id) }), s.tenant, p.event_ids, p.digest)
+        expect((await run).released).toBe(1)
+        expect((await row(s.cn.event_id)).status).toBe("pending")
+        expect((await pg().raw("select count(*)::int as n from foulad_erp_outbox where payload->>'order_id' = ? and type = 'payment.refunded' and status = 'pending' and deleted_at is null", [s.orderId])).rows[0].n).toBe(1)
+        // Pinned so a change of this window is noticed: the independent oracle sees it (consequence: ERP answers credit_note_open again, the cancellation is held again).
+        expect((await violations()).map((v: any) => v.event_id)).toEqual([s.cn.event_id])
+        await pg().raw("truncate cnh_violation")
+        await cleanup(s.orderId)
+      })
+
+      it("[#439] a related refund NEWLY ENQUEUED (by a writer holding no lock) between the assessment and the write voids the release: release_set_changed, nothing released", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }])
         const p = await preview(s.tenant)
         const b = barrier()
@@ -193,7 +234,7 @@ medusaIntegrationTestRunner({
       })
 
       for (const to of ["pending", "failed_permanent", "held", "sent"] as const) {
-        it(`a related refund moving to ${to} (writer takes no order lock) waits for the release: serialised after it, never a stale release`, async () => {
+        it(`[#434 regression] a related refund moving to ${to} (writer takes no order lock) waits for the release: serialised after it, never a stale release`, async () => {
           const s = await scenario([{ id: "r1", status: "applied" }])
           const p = await preview(s.tenant)
           const b = barrier()
@@ -213,7 +254,7 @@ medusaIntegrationTestRunner({
         })
       }
 
-      it("the opposite interleaving: a refund that moved BEFORE the release locked it is seen by the assessment (hold stays, release_set_changed)", async () => {
+      it("[#434 regression] the opposite interleaving: a refund that moved BEFORE the release locked it is seen by the assessment (hold stays, release_set_changed)", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }])
         const p = await preview(s.tenant)
         await setStatus(s.refunds[0].id, "pending")
@@ -222,7 +263,7 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("delivery worker: a claim never waits on or breaks the release (it skips rows the release holds); a refund sent but not yet applied keeps the hold from releasing until the worker applies it", async () => {
+      it("[#434 regression] delivery worker: a claim never waits on or breaks the release (it skips rows the release holds); a refund sent but not yet applied keeps the hold from releasing until the worker applies it", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }, { id: "r2", status: "pending" }])
         // The worker claims r2 (pending -> sent) and the gateway call is held open: the hold must not be released on the stale "applied only" view.
         let reachSend!: () => void, finish!: () => void
@@ -255,7 +296,7 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("lock timeout: a writer that keeps a related refund row locked past the bounded wait makes the release refuse with the retryable refund_in_progress, nothing written", async () => {
+      it("[#439] lock timeout: a writer that keeps a related refund row locked past the bounded wait makes the release refuse with the retryable refund_in_progress, nothing written", async () => {
         const s = await scenario([{ id: "r1", status: "applied" }])
         const p = await preview(s.tenant)
         let hold!: () => void, locked!: () => void
@@ -273,7 +314,29 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("both lock orders: emitters' order (order lock, then the row) serialises behind the release; the inverse (row first, then the order lock) is a real cycle that Postgres breaks: one side aborts, bounded time, never a stale release", async () => {
+      it("[#439] one total deadline: two orders whose related rows are each held for less than the wait bound, one after the other, do not add up to a long wait; the release refuses with refund_in_progress once the single deadline passes", async () => {
+        const a = await scenario([{ id: "r1", status: "applied" }])
+        const b = await scenario([{ id: "r1", status: "applied" }])
+        const p = await preview(a.tenant)
+        expect(p.event_ids).toEqual(expect.arrayContaining([a.cn.event_id, b.cn.event_id]))
+        const holdRow = (id: string, ms: number) => { let at!: () => void; const got = new Promise<void>((r) => (at = r)); const done = pg().transaction(async (trx: any) => { await trx.raw("update foulad_erp_outbox set updated_at = now() where id = ?", [id]); at(); await sleep(ms) }); return { got, done } }
+        // The release locks the orders in id order of their rows; hold both related rows, the first for 2.5 s and the second for 6 s (a per-statement bound of 4 s would accept
+        // both waits and the release would wait about 6 s in total while holding both order locks).
+        const h1 = holdRow(a.refunds[0].id, 2500), h2 = holdRow(b.refunds[0].id, 6000)
+        await Promise.all([h1.got, h2.got])
+        const t0 = Date.now()
+        const reason = await reasonOf(runRelease(c(), a.tenant, p.event_ids, p.digest))
+        const took = Date.now() - t0
+        await Promise.all([h1.done, h2.done])
+        expect(reason).toBe("refund_in_progress")
+        expect(took).toBeLessThan(5500)
+        expect((await row(a.cn.event_id)).status).toBe("held")
+        expect((await row(b.cn.event_id)).status).toBe("held")
+        await cleanup(a.orderId)
+        await cleanup(b.orderId)
+      })
+
+      it("[#439] both lock orders: emitters' order (order lock, then the row) serialises behind the release; the inverse (row first, then the order lock) is a real cycle that Postgres breaks: one side aborts, bounded time, never a stale release", async () => {
         // Same order as the release: the writer waits on the order lock the release holds, then runs after it.
         const a = await scenario([{ id: "r1", status: "applied" }])
         const pa = await preview(a.tenant)
@@ -318,7 +381,7 @@ medusaIntegrationTestRunner({
         await cleanup(s.orderId)
       })
 
-      it("randomised interleavings: parallel releases, refund status flips, delivery passes and locked emitters never produce a stale release, a double release or a deadlock", async () => {
+      it("[#439 + #434] randomised interleavings: parallel releases, refund status flips, delivery passes and locked emitters never produce a stale release, a double release or a deadlock", async () => {
         const ITER = Number(process.env.SEDRA_CNH_ITER ?? 30)
         const seed = Number(process.env.SEDRA_CNH_SEED ?? Date.now() % 1e6)
         const rand = rng(seed)
@@ -333,7 +396,16 @@ medusaIntegrationTestRunner({
           // Both holds of the tenant that are eligible now form the bound set (two orders: the lock order over several orders).
           const bound = await preview(s.tenant)
           const jitter = async () => { await sleep(Math.floor(rand() * 12)) }
-          const hook = async (st: Stmt) => { await jitter(); if (WRITE.test(st.sql)) await sleep(Math.floor(rand() * 40)) }   // widest at the decisive point: between the assessment and the write
+          const inject = rand() < 0.5
+          let injected = false
+          const hook = async (st: Stmt) => {
+            await jitter()
+            if (WRITE.test(st.sql)) {
+              await sleep(Math.floor(rand() * 40))
+              // A related refund inserted WITHOUT the order lock, committed right before the first guarded UPDATE of this iteration: only the guard can stop it.
+              if (inject && !injected) { injected = true; await addRefund(s.tenant, s.orderId, `${s.orderId}_nolock`, "pending", s.biz.erp_business_id) }
+            }
+          }   // widest at the decisive point: between the assessment and the write
           const md5Before = Object.fromEntries((await pg().raw("select event_id, md5(payload::text) as m from foulad_erp_outbox where event_id in (?, ?)", [s.cn.event_id, s2.cn.event_id])).rows.map((r: any) => [r.event_id, r.m]))
           const K = 2 + Math.floor(rand() * 3)
           const rels = Array.from({ length: K }, (_, j) => (async () => {
@@ -369,6 +441,7 @@ medusaIntegrationTestRunner({
             const h = await row(x.cn.event_id)
             const n = wins.filter((ids) => ids.includes(x.cn.event_id)).length
             const rowsOf = (await pg().raw("select md5(payload::text) as m from foulad_erp_outbox where event_id = ? and deleted_at is null", [x.cn.event_id])).rows
+            if (injected && x === s && bound.event_ids.includes(s.cn.event_id) && n > 0) anomalies.push(`release despite a lock-free related refund committed before its guarded UPDATE ${x.cn.event_id}`)   // fails with the guard removed
             if (n > 1) anomalies.push(`double release ${x.cn.event_id}: ${n}`)                       // a second send of the credit would credit twice
             if ((h.status !== "held") !== (n === 1)) anomalies.push(`status/${n} mismatch ${x.cn.event_id}: ${h.status}`)
             if (rowsOf.length !== 1 || rowsOf[0].m !== md5Before[x.cn.event_id]) anomalies.push(`row or payload changed ${x.cn.event_id}`)
