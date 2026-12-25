@@ -7,12 +7,13 @@
  * in-memory stand-ins (test/support/gateway-harness.mjs). No network, no secrets, no model calls.
  *
  * Convention: a test asserts the SECURE behaviour. Where production does not yet behave that way, the test is marked
- * `todo` with the finding id (see the PR description): it runs, reports, and does not fail the suite. Remove `todo`
- * when the finding is fixed.
+ * `gapTest` (support/expected-gap.mjs) with the finding id: it passes while the gap exists and FAILS with "finding MCP-SEC-nn
+ * fixed: convert this expected-gap test" once the secure behaviour appears, so a fix forces a visible change in CI.
  */
 import test from "node:test"
 import assert from "node:assert/strict"
 import * as H from "./support/gateway-harness.mjs"
+import { gapTest } from "./support/expected-gap.mjs"
 
 const quiet = console.warn, loud = console.log
 console.warn = () => {}
@@ -72,7 +73,7 @@ test("authorization code: bound to its client and its redirect_uri; the state is
   assert.equal((await H.exchange(env, g)).status, 200, "the legitimate exchange still works after failed attempts")
 })
 
-test("authorization code: the token request may not omit a redirect_uri that the authorization request carried (RFC 6749 4.1.3, FINDING MCP-SEC-08)", { todo: "accepted when omitted" }, async () => {
+gapTest(test, "authorization code: the token request may not omit a redirect_uri that the authorization request carried (RFC 6749 4.1.3, FINDING MCP-SEC-08)", "accepted when omitted", async () => {
   const g = await H.grant(env, core)
   assert.equal((await H.exchange(env, g, { redirect_uri: undefined })).status, 400)
 })
@@ -183,7 +184,7 @@ test("scope: the token never grants more than Sedra's one scope to the gateway; 
   // The gateway only requires "sedra"; real authority is the Core connection behind the grant (scopes chosen on the consent page).
   assert.ok(t.body.scope.split(" ").includes("sedra"))
 })
-test("scope: unsupported scopes requested at authorization are not echoed into the token (FINDING MCP-SEC-03)", { todo: "library echoes requested scopes it does not support" }, async () => {
+gapTest(test, "scope: unsupported scopes requested at authorization are not echoed into the token (FINDING MCP-SEC-03)", "library echoes requested scopes it does not support", async () => {
   const g = await H.grant(env, core, { query: { scope: "sedra admin owner:*" } })
   const t = await H.exchange(env, g)
   assert.equal(t.body.scope, "sedra")
@@ -207,7 +208,7 @@ test("refresh rotation: a refresh gives a new refresh token and the other client
   assert.equal((await H.refresh(env, g.reg.client_id, r1.body.refresh_token)).status, 200, "the new token works")
 })
 
-test("refresh reuse: a rotated-out refresh token is dead once the successor is used, and presenting it revokes the grant (FINDING MCP-SEC-01)", { todo: "workers-oauth-provider 1.4.0 keeps the previous token valid indefinitely and each use re-arms it" }, async () => {
+gapTest(test, "refresh reuse: a rotated-out refresh token is dead once the successor is used, and presenting it revokes the grant (FINDING MCP-SEC-01)", "workers-oauth-provider 1.4.0 keeps the previous token valid indefinitely and each use re-arms it", async () => {
   const g = await H.grant(env, core)
   const t = await H.exchange(env, g)
   const r1 = t.body.refresh_token
@@ -294,7 +295,7 @@ test("DCR: wildcard redirect URIs are stored literally and never match a real ho
   const w = (await dcr({ redirect_uris: ["https://*.chatgpt.com/cb"] })).body
   for (const ru of ["https://a.chatgpt.com/cb", "https://chatgpt.com/cb", "https://evil.example/cb", "https://x.evil.example/?https://*.chatgpt.com/cb"]) assert.equal((await authorize({ client_id: w.client_id, redirect_uri: ru })).status, 400, ru)
 })
-test("DCR: wildcard redirect URIs are refused at registration (FINDING MCP-SEC-07)", { todo: "accepted and stored; harmless today because matching is exact, but misleading in the consent page and a footgun if matching changes" }, async () => {
+gapTest(test, "DCR: wildcard redirect URIs are refused at registration (FINDING MCP-SEC-07)", "accepted and stored; harmless today because matching is exact, but misleading in the consent page and a footgun if matching changes", async () => {
   assert.equal((await dcr({ redirect_uris: ["https://*.chatgpt.com/cb"] })).status, 400)
 })
 
@@ -343,12 +344,12 @@ test("DCR: oversized or malformed registration bodies are refused (1 MiB cap, in
   refused(wrongType)
 })
 
-test("DCR: a registration may not carry thousands of redirect URIs or a huge logo/name payload (FINDING MCP-SEC-05)", { todo: "5000 redirect URIs and 10 kB names are stored; only the 1 MiB body cap applies" }, async () => {
+gapTest(test, "DCR: a registration may not carry thousands of redirect URIs or a huge logo/name payload (FINDING MCP-SEC-05)", "5000 redirect URIs and 10 kB names are stored; only the 1 MiB body cap applies", async () => {
   const r = await dcr({ redirect_uris: Array.from({ length: 5000 }, (_, i) => `https://a.example/${i}`) })
   assert.equal(r.status, 400)
 })
 
-test("DCR and /authorize: unauthenticated callers can write to KV without limit from one address (FINDING MCP-SEC-02)", { todo: "no rate limit on /register or /authorize; each call is a KV write against a 1,000/day allowance" }, async () => {
+gapTest(test, "DCR and /authorize: unauthenticated callers can write to KV without limit from one address (FINDING MCP-SEC-02)", "no rate limit on /register or /authorize; each call is a KV write against a 1,000/day allowance", async () => {
   const e = H.makeEnv()
   let writes = 0
   const put = e.OAUTH_KV.put

@@ -69,8 +69,8 @@ describe("registry: untrusted content marking", () => {
   it("reads of customer-authored text are flagged returnsUntrustedContent", () => {
     for (const n of CUSTOMER_TEXT) {
       const c = caps().find((x) => x.name === n)
-      if (!c) continue
-      expect({ n, flagged: !!c.returnsUntrustedContent }).toEqual({ n, flagged: true })
+      expect({ n, listed: !!c }).toEqual({ n, listed: true }) // a rename must update this list, never drop coverage
+      expect({ n, flagged: !!c?.returnsUntrustedContent }).toEqual({ n, flagged: true })
     }
   })
 
