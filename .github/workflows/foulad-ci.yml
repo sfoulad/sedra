@@ -204,7 +204,7 @@ jobs:
       - name: Unit tests
         run: npm run test:unit:ci -- --json --outputFile="$RUNNER_TEMP/unit.json"
       - name: Integration shards cover every spec exactly once (deterministic assignment)
-        run: node ../../tools/ops/check-integration-shards.mjs 4
+        run: node ../../tools/ops/check-integration-shards.mjs 8
       - name: Changelog fragments fold into the changelog (offline)
         working-directory: ${{ github.workspace }}
         run: node --test foulad/tools/ops/changelog-collect.test.mjs
@@ -219,7 +219,7 @@ jobs:
         with: { name: jest-unit, path: "${{ runner.temp }}/unit.json", retention-days: 7, if-no-files-found: error }
 
   backend-integration:
-    name: backend-integration (shard ${{ matrix.shard }}/4)
+    name: backend-integration (shard ${{ matrix.shard }}/8)
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -227,9 +227,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults: { run: { working-directory: foulad/apps/backend } }
     # Each shard is its own runner with its own postgres and redis.
+    # Shard count and memory: the integration run needs `--experimental-vm-modules` (Medusa loads code with dynamic import()),
+    # and with that flag every spec file's vm context stays reachable after the file ends, about 180 MB of heap per spec
+    # file. One in-band Jest process therefore grows with the number of files in its shard: at 30 files it reached the
+    # 6144 MB heap limit and aborted with exit 134. Keep a shard at or below about 20 spec files (121 files / 8 = 15-16
+    # now); raise the shard count here, in `--shard=N/8` below, in check-integration-shards and in `--expect-files` of the
+    # qa-evidence job together when the suite grows.
     services:
       postgres:
         image: postgres:16-alpine
@@ -269,8 +275,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # The integration runner loads the application from src (no build needed). Scheduled jobs are off in the test server
       # (integration-tests/setup.js sets SEDRA_DISABLE_SCHEDULED_JOBS=1; a production runtime ignores it).
-      - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/4
-        run: npm run test:integration:http -- --shard=${{ matrix.shard }}/4 --json --outputFile="$RUNNER_TEMP/integration-${{ matrix.shard }}.json"
+      - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/8
+        run: npm run test:integration:http -- --shard=${{ matrix.shard }}/8 --json --outputFile="$RUNNER_TEMP/integration-${{ matrix.shard }}.json"
       - name: Keep the shard result (foulad/main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/foulad/main'
         continue-on-error: true
@@ -455,7 +461,7 @@ jobs:
           node foulad/tools/ops/qa-evidence.mjs --suite backend-unit --context ci --checkout . --commit "$GITHUB_SHA" \
             --jest-json results/jest-unit/unit.json --expect-files 1 --emit evidence/backend-unit.json
           node foulad/tools/ops/qa-evidence.mjs --suite backend-http-integration --context ci --checkout . --commit "$GITHUB_SHA" \
-            --jest-json results/jest-integration-*/integration-*.json --expect-files 4 --emit evidence/backend-http-integration.json
+            --jest-json results/jest-integration-*/integration-*.json --expect-files 8 --emit evidence/backend-http-integration.json
       - uses: actions/upload-artifact@v4
         with: { name: qa-evidence, path: evidence, retention-days: 30, if-no-files-found: error }
 

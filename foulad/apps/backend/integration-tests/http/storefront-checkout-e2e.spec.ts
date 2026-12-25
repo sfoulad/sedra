@@ -144,6 +144,11 @@ medusaIntegrationTestRunner({
         expect(await run("orders.fulfillment.create", { order_id: orderId })).toMatchObject({ ok: false, error: { code: "conflict" } })
       })
 
+      it("a freshly provisioned region accepts the offline payment provider (no one-time migration needed)", async () => {
+        const { data: [region] } = await getContainer().resolve("query").graph({ entity: "region", fields: ["payment_providers.id"], filters: { id: shop.region_id } })
+        expect((region as any).payment_providers.map((p: any) => p.id)).toContain("pp_offline_sedra")
+      })
+
       it("guest checkout is refused: no payment session and no completion without a signed-in customer, and no order exists", async () => {
         const cartId = await newCart(guest())
         const pc = await api.post("/store/payment-collections", { cart_id: cartId }, guest())
