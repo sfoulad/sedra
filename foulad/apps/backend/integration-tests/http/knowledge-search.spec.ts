@@ -141,6 +141,37 @@ medusaIntegrationTestRunner({
         expect(bad.status).toBe(400)
       })
 
+      it("memory gaps: Arabic spelling variants match, and an objective or policy is read by id", async () => {
+        const c = getContainer()
+        const w = async (cap: string, input: any) => {
+          const r: any = await invoke(c, owner(ctx.a.id), { capability: cap, tenant: ctx.a.id, input, idempotency_key: `ksg-${cap}-${JSON.stringify(input)}`.slice(0, 100) }, { channel: "app" })
+          if (!r.ok) throw new Error(`${cap}: ${JSON.stringify(r.error)}`)
+          return r.data
+        }
+        await w("memory.entries.write", { kind: "fact", title: "ساعات العمل", body: "نفتح من الساعة ٩ صباحا" })
+        const find = await call(ctx.viewer, "memory.entries.search", "ksearch-a", { q: "صباحاً 9" })
+        expect(find.status).toBe(200)
+        const byDigit = await call(ctx.viewer, "memory.entries.search", "ksearch-a", { q: "٩ صباحا" })
+        expect(byDigit.data.data.count).toBeGreaterThan(0)
+        const obj = await w("memory.objectives.save", { title: "Grow saffron sales", kpi: "manual", target_value: 100, unit: "BHD" })
+        const pol = await w("memory.policies.save", { title: "Saffron discount cap", statement: "Never discount saffron above 10%", rule_type: "max_discount_percent", params: { value: 10 } })
+        const objId = obj.objective?.id ?? obj.id
+        const polId = pol.policy?.id ?? pol.id
+        const one = await call(ctx.viewer, "memory.objectives.list", "ksearch-a", { id: objId })
+        expect(one.data.data.objectives.map((o: any) => o.id)).toEqual([objId])
+        const none = await call(ctx.viewer, "memory.objectives.list", "ksearch-a", { id: "obj_doesnotexist01" })
+        expect(none.data.data.objectives).toEqual([])
+        const pl = await call(ctx.viewer, "memory.policies.list", "ksearch-a", { id: polId })
+        expect(pl.data.data.policies.map((p: any) => p.id)).toEqual([polId])
+        const f = await call(ctx.viewer, "knowledge.fetch", "ksearch-a", { id: `policy:${polId}` })
+        expect(f.data.data.text).toContain("Never discount saffron")
+        const fo = await call(ctx.viewer, "knowledge.fetch", "ksearch-a", { id: `objective:${objId}` })
+        expect(fo.data.data.text).toContain("Target: 100")
+        // another business's list never contains this id
+        const other = await call(ctx.viewer, "memory.objectives.list", "ksearch-b", { id: objId })
+        expect(other.status).toBe(403)
+      })
+
       it("each source call is audited under the caller (nested reads), tenant A only", async () => {
         const gov: any = getContainer().resolve(require("../../src/modules/agent-governance").AGENT_GOVERNANCE_MODULE)
         const rows = await gov.listAuditLogs({ capability: "catalog.products.search", tenant_id: ctx.b.id }, { take: 5 })

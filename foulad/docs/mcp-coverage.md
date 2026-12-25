@@ -208,12 +208,12 @@ Totals: 344 merchant capabilities; 300 available to AI (68 only as approvals or 
 | memory | `memory.entries.archive` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | memory | `memory.entries.confirm` | yes (invoke) | yes | proposal | operator | AI: approval, runs as the approving person | - | - |
 | memory | `memory.entries.get` | yes (invoke) | yes | yes | viewer | - | - | - |
-| memory | `memory.entries.search` | yes (invoke) | yes | yes | viewer | - | - | - |
+| memory | `memory.entries.search` | yes (invoke) | yes | yes | viewer | - | - | http:knowledge-search |
 | memory | `memory.entries.write` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:knowledge-search, http:workspace-office-readiness |
 | memory | `memory.handoff.write` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
-| memory | `memory.objectives.list` | yes (invoke) | yes | yes | viewer | - | - | http:living-workforce |
+| memory | `memory.objectives.list` | yes (invoke) | yes | yes | viewer | - | - | http:knowledge-search, http:living-workforce |
 | memory | `memory.objectives.progress` | yes (invoke) | yes | yes | viewer | - | - | - |
-| memory | `memory.objectives.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
+| memory | `memory.objectives.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:knowledge-search |
 | memory | `memory.objectives.set_status` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
 | memory | `memory.plans.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
 | memory | `memory.plans.get` | yes (invoke) | yes | yes | viewer | - | - | - |
@@ -221,8 +221,8 @@ Totals: 344 merchant capabilities; 300 available to AI (68 only as approvals or 
 | memory | `memory.plans.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | memory | `memory.policies.check` | yes (invoke) | yes | yes | viewer | - | - | - |
 | memory | `memory.policies.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
-| memory | `memory.policies.list` | yes (invoke) | yes | yes | viewer | - | - | - |
-| memory | `memory.policies.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
+| memory | `memory.policies.list` | yes (invoke) | yes | yes | viewer | - | - | http:knowledge-search |
+| memory | `memory.policies.save` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:knowledge-search |
 | memory | `memory.recommendations.list` | yes (invoke) | yes | yes | viewer | - | - | http:living-workforce |
 | memory | `memory.recommendations.propose` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:living-workforce, http:workspace-office-readiness |
 | memory | `memory.recommendations.respond` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | http:workspace-office-readiness |
