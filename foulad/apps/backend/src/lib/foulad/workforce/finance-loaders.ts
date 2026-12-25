@@ -17,6 +17,8 @@ export async function loadExpenseRows(ctx: any, days: number): Promise<ExpenseRo
     const r: any = await ctx.tryCall("finance.expenses.list", { from_date: addDays(today, -days), to_date: today, limit: 200, ...(cursor ? { cursor } : {}) })
     if (!r.ok) return page === 0 ? null : out
     for (const e of r.data?.expenses ?? []) {
+      // Business currency only: expenses in another currency are never added to these totals (no exchange rate in Core).
+      if (e.currency_code && ctx.tenant?.currency && String(e.currency_code).toLowerCase() !== String(ctx.tenant.currency).toLowerCase()) continue
       const amount = num(e.amount)
       if (!e.date || !Number.isFinite(amount)) continue
       const payee = String(e.supplier ?? "").trim()

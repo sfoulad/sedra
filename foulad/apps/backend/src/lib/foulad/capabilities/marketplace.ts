@@ -1,6 +1,7 @@
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
+import { briefingFigures, briefingWindow, payoutLines, vendorSalesByCurrency } from "../currency-reports"
 import { memberPermissions } from "../permissions"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -18,7 +19,6 @@ import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY 
 import { assertWithinLimit, staffUsage } from "../business-modules"
 import { assertQaActorMayAct } from "../qa-scope"
 
-const r3 = (n: number) => Math.round(n * 1000) / 1000
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
 const range = (i: { from?: string; to?: string }) => ({ from: i.from ? new Date(i.from) : new Date(Date.now() - 30 * 864e5), to: i.to ? new Date(i.to) : new Date() })
 
@@ -57,7 +57,7 @@ defineCapability({
       return {
         id: v.id, handle: v.handle, name: v.name, name_ar: v.name_ar, status: v.status, commission_rate: v.commission_rate,
         products: (await vendorProductIds(ctx.container, v.id)).length,
-        sales_30d: r3(mine.reduce((s: number, o: any) => s + Number(o.subtotal), 0)),
+        ...vendorSalesByCurrency(mine),
         orders_30d: mine.length,
       }
     }))
@@ -183,21 +183,12 @@ defineCapability({
     const { from, to } = range(input)
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
     const rows = await mk.listVendorOrders({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), created_at: { $gte: from, $lte: to } }, { take: 10000 })
-    const by: Record<string, any> = {}
-    for (const r of rows as any[]) {
-      if (r.status === "canceled") continue
-      by[r.vendor_id] ??= { vendor_id: r.vendor_id, currency_code: r.currency_code, sales: 0, commission: 0, payable: 0, pending: 0, orders: 0 }
-      const b = by[r.vendor_id]
-      b.orders++
-      b.sales += Number(r.subtotal)
-      b.commission += Number(r.commission)
-      if (r.status === "fulfilled") b.payable += Number(r.payout)
-      else b.pending += Number(r.payout)
-    }
-    const vendors = Object.keys(by).length ? await mk.listVendors({ id: Object.keys(by) }) : []
+    const { lines, totals_by_currency } = payoutLines(rows as any[])
+    const vendors = lines.length ? await mk.listVendors({ id: lines.map((l) => l.vendor_id) }) : []
     return {
       period: { from, to },
-      vendors: Object.values(by).map((b: any) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name, sales: r3(b.sales), commission: r3(b.commission), payable: r3(b.payable), pending: r3(b.pending) })),
+      vendors: lines.map((b) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name })),
+      totals_by_currency,
       note: "Payouts are not transferred automatically; settle them from your payment provider.",
     }
   },
@@ -383,9 +374,9 @@ defineCapability({
     const BH = 3 * 3600e3 // UTC+3, no DST
     const dayStart = (offsetDays: number) => { const n = new Date(Date.now() + BH); n.setUTCHours(0, 0, 0, 0); return new Date(n.getTime() - BH - offsetDays * 864e5) }
     const sum = async (from: Date, to: Date) => {
-      const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lt: to.toISOString() } }, 1000, 0, ["id", "total", "status", "items.title", "items.quantity", "items.unit_price"])
+      const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lt: to.toISOString() } }, 1000, 0, ["id", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"])
       const ok = rows.filter((o: any) => o.status !== "canceled")
-      return { orders: ok.length, revenue: r3(ok.reduce((s: number, o: any) => s + Number(o.total), 0)), rows: ok }
+      return briefingWindow(ok)
     }
     const [today, yesterday, todayLw, yesterdayLw] = await Promise.all([
       sum(dayStart(0), new Date()), sum(dayStart(1), dayStart(0)),
@@ -398,12 +389,13 @@ defineCapability({
     const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
     const top: Record<string, number> = {}
     for (const o of yesterday.rows) for (const i of o.items ?? []) top[i.title] = (top[i.title] ?? 0) + Number(i.quantity)
-    const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
+    const fig = briefingFigures({ today, yesterday, todayLw, yesterdayLw }, t.default_currency_code)
     return {
-      business: t.name, scope: ctx.vendorId ? "vendor" : "business", currency_code: t.default_currency_code, your_role: roleIn(ctx.actor, t.id),
-      today: { orders: today.orders, revenue: today.revenue, vs_last_week_pct: pct(today.revenue, todayLw.revenue) },
-      yesterday: { orders: yesterday.orders, revenue: yesterday.revenue, vs_last_week_pct: pct(yesterday.revenue, yesterdayLw.revenue), top_products: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, units]) => ({ title, units })) },
+      business: t.name, scope: ctx.vendorId ? "vendor" : "business", your_role: roleIn(ctx.actor, t.id),
+      currency_code: fig.currency_code, mixed_currency: fig.mixed_currency,
+      today: fig.today,
+      yesterday: { ...fig.yesterday, top_products: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, units]) => ({ title, units })) },
       to_fulfill: { count: toFulfill.length, oldest: toFulfill.slice(-3).map((o: any) => ({ id: o.id, display_id: o.display_id, created_at: o.created_at })) },
       low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
       pending_approvals: pending,

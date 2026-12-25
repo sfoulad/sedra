@@ -17,6 +17,7 @@ import { websiteUrl } from "../website-address"
 import { decimalsOf, isExternalRefund } from "../offline-payments"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
+import { Sum, fixedMoney } from "../currency-totals"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -90,13 +91,13 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
       if (o.status === "canceled") continue
       for (const it of o.items ?? []) {
         const key = `${it.product_id ?? it.title}:${o.currency_code}`
-        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: 0, orders: new Set<string>() }
-        r.units += Number(it.quantity ?? 0); r.revenue += Number(it.total ?? 0); r.orders.add(o.id)
+        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
+        r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
         by.set(key, r)
       }
     }
   }
-  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.toFixed(decimalsOf(r.currency_code))), orders: r.orders.size }))
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
   rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
   return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
 }
@@ -230,17 +231,17 @@ defineCapability({
     for (const x of rows as any[]) {
       if (isExternalRefund(x)) continue // provider-portal refunds are gateway money, not offline cash (see finance.reconciliation)
       const k = `${x.method}:${x.currency_code}`
-      const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0 }
-      const amt = Number(x.amount)
-      if (x.kind === "payment") { a.payments += amt; if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
-      else if (x.kind === "refund") a.refunds += amt
-      else a.reversals += amt
+      const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0, _p: new Sum(), _r: new Sum(), _v: new Sum() }
+      const amt = x.amount
+      if (x.kind === "payment") { a._p.add(amt); if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
+      else if (x.kind === "refund") a._r.add(amt)
+      else a._v.add(amt)
       a.records++
       by.set(k, a)
     }
     const methods = [...by.values()].map((a) => {
-      const d = decimalsOf(a.currency_code), fx = (n: number) => n.toFixed(d)
-      return { ...a, payments: fx(a.payments), refunds: fx(a.refunds), reversals: fx(a.reversals), net_received: fx(a.payments - a.refunds - a.reversals) }
+      const { _p, _r, _v, ...rest } = a
+      return { ...rest, payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
     return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }

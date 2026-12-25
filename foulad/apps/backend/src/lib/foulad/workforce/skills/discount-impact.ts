@@ -30,6 +30,7 @@ export default defineSkill({
     if (!p.ok) return { breaches: [], decision: { judged: false, reason: "promotions_unavailable" } }
     const codes = ((p.data?.promotions ?? p.data?.codes ?? p.data ?? []) as any[]).map((c) => ({ code: c.code ?? c.id, amount: Number(c.discount_total ?? 0) })).filter((c) => c.amount > 0)
     const discount = codes.reduce((a, c) => a + c.amount, 0)
+    if (s?.mixed_currency === true) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const revenue = Number(s.revenue ?? s.total_revenue ?? 0)
     const breaches: any[] = []
     const dec: Record<string, unknown> = { judged: true }

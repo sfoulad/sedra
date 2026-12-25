@@ -34,8 +34,9 @@ export default defineSkill({
     const from = addDays(monthStart, -92)
     const r: any = await ctx.tryCall("finance.expenses.list", { from_date: from, to_date: today, limit: 200 })
     if (!r.ok) return { breaches: [], decision: { expenses_available: false } }
-    const rows: any[] = (r.data?.expenses ?? []).filter((e: any) => Number.isFinite(num(e.amount)) && e.date)
-    const cur = String(r.data?.expenses?.[0]?.currency_code ?? ctx.tenant.currency ?? "").toUpperCase()
+    const cur = String(ctx.tenant.currency ?? r.data?.expenses?.[0]?.currency_code ?? "").toUpperCase()
+    // Business currency only: expenses in another currency are never added to these totals or labelled with this currency.
+    const rows: any[] = (r.data?.expenses ?? []).filter((e: any) => Number.isFinite(num(e.amount)) && e.date && (!e.currency_code || String(e.currency_code).toUpperCase() === cur))
     const breaches: Breach[] = []
     const thisMonth = new Map<string, number>(), prior = new Map<string, number>(), label = new Map<string, string>()
     for (const e of rows) {

@@ -3,6 +3,8 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { Sum, currencyKey } from "../currency-totals"
+import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
 import { defineCapability } from "../registry"
@@ -241,38 +243,7 @@ defineCapability({
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
   const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])
-  const valid = rows.filter((o: any) => o.status !== "canceled")
-  const byDay: Record<string, { orders: number; revenue: number }> = {}
-  const products: Record<string, { units: number; revenue: number }> = {}
-  let revenue = 0
-  let refunded = 0
-  for (const o of valid) {
-    refunded += (o.payment_collections ?? []).reduce((n: number, pc: any) => n + Number(pc?.refunded_amount ?? 0), 0)
-    const day = new Date(o.created_at).toISOString().slice(0, 10)
-    byDay[day] ??= { orders: 0, revenue: 0 }
-    byDay[day].orders++
-    byDay[day].revenue += Number(o.total)
-    revenue += Number(o.total)
-    for (const i of o.items ?? []) {
-      products[i.title] ??= { units: 0, revenue: 0 }
-      products[i.title].units += Number(i.quantity)
-      products[i.title].revenue += Number(i.quantity) * Number(i.unit_price)
-    }
-  }
-  const r3 = (n: number) => Math.round(n * 1000) / 1000
-  return {
-    period: { from: from.toISOString(), to: to.toISOString() },
-    currency_code: valid[0]?.currency_code ?? null,
-    orders: valid.length,
-    canceled_orders: rows.length - valid.length,
-    revenue: r3(revenue),
-    refunded: r3(refunded),
-    net_revenue: r3(revenue - refunded),
-    average_order_value: valid.length ? r3(revenue / valid.length) : 0,
-    by_day: Object.entries(byDay).sort().map(([day, v]) => ({ day, orders: v.orders, revenue: r3(v.revenue) })),
-    top_products: Object.entries(products).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10).map(([title, v]) => ({ title, units: v.units, revenue: r3(v.revenue) })),
-    truncated: rows.length >= 1000,
-  }
+  return summariseSales(rows, from, to)
 }
 
 const period = z.object({
@@ -285,7 +256,7 @@ defineCapability({
   name: "reports.sales_summary",
   vendorAware: true,
   title: "Sales summary",
-  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are in the business currency (BHD has 3 decimals).",
+  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -328,7 +299,7 @@ defineCapability({
 defineCapability({
   name: "reports.compare_businesses",
   title: "Compare business performance",
-  description: "Compares sales across every business this identity can report on (it silently skips businesses it is not authorized for). Default period: last 30 days.",
+  description: "Compares sales across every business this identity can report on (it silently skips businesses it is not authorized for). Default period: last 30 days. Each business lists exact per-currency figures in `currencies`; a business with several currencies has mixed_currency true and null legacy revenue/average_order_value/currency_code. totals_by_currency groups across businesses by currency; nothing is converted or added across currencies, and businesses are sorted by revenue only when all share one currency (sorted_by says which).",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -345,9 +316,23 @@ defineCapability({
       if (ctx.actor.type === "api_client" && (await entitlementsOf(ctx.container, t.id)).features.ai_integrations !== true) continue
       // Vendor seats only ever see their own share of a marketplace.
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
-      out.push({ tenant: t.handle, name: t.name, currency_code: s.currency_code ?? t.default_currency_code, orders: s.orders, revenue: s.revenue, average_order_value: s.average_order_value })
+      out.push(compareRow(t, s))
     }
-    return { period: { from, to }, businesses: out.sort((a, b) => b.revenue - a.revenue), note: "Revenue is not currency-converted between businesses." }
+    const comparable = out.every((b) => !b.mixed_currency) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
+    const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum }>()
+    for (const b of out) for (const c of b.currencies) {
+      const k = currencyKey(c.currency_code)
+      const a = totalsBy.get(k) ?? { currency_code: c.currency_code, businesses: 0, orders: 0, revenue: new Sum() }
+      a.businesses++; a.orders += c.orders; a.revenue.add(c.revenue)
+      totalsBy.set(k, a)
+    }
+    // Sorting by revenue is only meaningful when every business reports the same single currency; otherwise by orders.
+    const sorted = comparable ? out.sort((a, b) => Number(b.revenue) - Number(a.revenue)) : out.sort((a, b) => b.orders - a.orders)
+    return {
+      period: { from, to }, businesses: sorted, sorted_by: comparable ? "revenue" : "orders",
+      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.revenue.format(a.currency_code) })),
+      note: "Revenue is not currency-converted between businesses; totals are per currency and never added across currencies.",
+    }
   },
 })
 

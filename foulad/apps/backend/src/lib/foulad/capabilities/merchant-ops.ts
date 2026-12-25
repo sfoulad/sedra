@@ -25,6 +25,7 @@ import { vatRegistrationOf } from "../vat"
 import { setOrderMetadataKey } from "../order-metadata"
 import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
 import { usageSnapshot } from "../usage-limits"
+import { Sum } from "../currency-totals"
 
 /**
  * Merchant operations shared by the Sedra app and AI assistants: customers (data-minimised for AI), orders
@@ -287,14 +288,14 @@ defineCapability({
         const seen = new Set<string>()
         for (const a of adj) {
           const key = `${a.code ?? "automatic"}:${o.currency_code}`
-          const row = by.get(key) ?? { code: a.code ?? null, currency_code: o.currency_code, orders: 0, discount_total: 0 }
-          row.discount_total += Number(a.amount ?? 0)
+          const row = by.get(key) ?? { code: a.code ?? null, currency_code: o.currency_code, orders: 0, discount_total: new Sum() }
+          row.discount_total.add(a.amount)
           if (!seen.has(key)) { row.orders++; seen.add(key) }
           by.set(key, row)
         }
       }
     }
-    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.toFixed(decimalsOf(x.currency_code)) })), orders_considered: ids.length }
+    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code) })), orders_considered: ids.length }
   },
 })
 

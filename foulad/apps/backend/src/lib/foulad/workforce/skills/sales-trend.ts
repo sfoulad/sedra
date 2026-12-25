@@ -34,6 +34,7 @@ export default defineSkill({
       ctx.call("reports.sales_summary", { from: new Date(end - 7 * dayMs).toISOString(), to: new Date(end).toISOString() }),
       ctx.call("reports.sales_summary", { from: new Date(end - 14 * dayMs).toISOString(), to: new Date(end - 7 * dayMs).toISOString() }),
     ])
+    if (a?.mixed_currency === true || b?.mixed_currency === true) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const cur = Number(a.revenue ?? a.total_revenue ?? 0), prev = Number(b.revenue ?? b.total_revenue ?? 0)
     const curN = Number(a.orders ?? a.order_count ?? 0), prevN = Number(b.orders ?? b.order_count ?? 0)
     if (prevN < Number(ctx.params.min_orders) || prev <= 0) return { breaches: [], decision: { judged: false, reason: "not_enough_history", earlier_orders: prevN } }
