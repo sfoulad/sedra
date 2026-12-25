@@ -280,6 +280,14 @@ async function commitDraft(c: C, site: any, next: SiteConfigT, o: { themeId?: st
   return updated
 }
 
+/** Stores the "accepted" review marks beside the edit history (same row, compare-and-swap on the draft; the draft itself is not changed). */
+export async function saveAcceptedMarks(c: C, site: any, accepted: Record<string, string>) {
+  const h = readHistory(site.draft_changed_by)
+  const by = { ...((site.draft_changed_by ?? {}) as any), [HISTORY_KEY]: { ...h, v: 1, accepted } }
+  const res = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw("update foulad_website set draft_changed_by = ?::jsonb, updated_at = now() where id = ? and draft = ?::jsonb returning id", [JSON.stringify(by), site.id, JSON.stringify(site.draft)])
+  if (!(res?.rows?.length)) throw new FouladError("conflict", "The website draft changed while accepting.", { reason: "revision_conflict" })
+}
+
 /** Optional preview of another theme: the draft rendered as that theme's starter with the business's real data. */
 export type PreviewParams = { theme_id?: string; theme_version?: number }
 
@@ -355,6 +363,9 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   const [v] = await svc.listWebsiteVersions({ tenant_id: tenantId, version }, { take: 1 })
   if (!v) throw new FouladError("not_found", "Version not found")
   const site = await getSite(c, tenantId)
+  // Re-validated with the publish safeguards BEFORE the draft is overwritten, so a refused rollback leaves the draft and theme as they were.
+  const unsafe = publishSafeguardIssues(site.published, v.config)
+  if (unsafe.length) throw new FouladError("conflict", "That version cannot be restored: it would remove a mandatory component or make mandatory text unreadable", { reason: "publish_safeguards_failed", issues: unsafe })
   await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
   return publish(c, tenantId, actor, `rollback to version ${version}`)
 }

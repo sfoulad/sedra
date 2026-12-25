@@ -9,8 +9,9 @@ Colours `primary`, `accent` (`secondary` is accepted as an alias of `accent`), `
 storefront renders them); `button_style`; `radius` steps 0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32 px; `spacing` (`compact`, `comfortable`, `spacious`; smallest section gap 28, 44, 60 px); `motion`; `header` (`style`, `sticky`, `centered`);
 `appearance`; `art`; `gradient` (two colours, angle in 45-degree steps); section animations `none`, `fade`, `rise`, `zoom`, `slide`, `stagger` (CSS only; every animation is off for visitors who prefer reduced motion). There is no field for CSS, scripts, font files or URLs.
 
-Enforcement (one rule for the app route, Apple, the Studio, ChatGPT, Claude and the direct API, because it lives in `validateDraft`): a font, radius, artwork or gradient angle that CHANGES to a value outside the catalogue is refused with `token_not_approved`
-(an unchanged legacy value is never re-judged).
+Enforcement: `website.design.apply` accepts only catalogue values (palette, preset, radius step, artwork, gradient angle, fonts, animations) and refuses anything else with `token_not_approved`. In addition, the one validator (`validateDraft`) refuses a font that CHANGES to a family outside the list for every write that goes through it (an unchanged legacy value is never re-judged). `website.update_draft` and `website.validate_draft` keep their published schema: any `<n>px` radius and any gradient angle stay accepted there.
+
+Known gap (not fixed here, tracked as WS-01, WS-04 and WS-06 on `fix/website-studio-security-gaps`): the app `POST website/draft` route without an AI `assisted_by`, `website.apply_template` and `media.replace_in_draft` do not call the validator yet, so the font rule and the legal-page rule are not enforced on those entry points at write time. The publish safeguards (legal pages, newly failing contrast) still apply at publish, rollback, republish and scheduled publish.
 
 ## Accessibility findings (WCAG 2.2 AA)
 

@@ -81,5 +81,5 @@ dropped automatically when that change is edited again. `website.changes.discard
 
 Sign-in and registration, the cart, checkout and the customer consent shown at checkout and registration are rendered by storefront code; no section, token or navigation value can remove or
 hide them (`website.contrast_check` returns them as `mandatory.intrinsic`). Legal notices are guarded by Core: a page whose slug is a policy (terms, privacy, refund, returns, shipping, cookies, legal,
-warranty, exchange) cannot be removed or have all its sections hidden, and a footer link to one cannot be removed: `mandatory_component_removed`, `mandatory_component_hidden`, on every draft write through the validator
+warranty, exchange) cannot be removed or have all its sections hidden, and a footer link to one cannot be removed: `mandatory_component_removed`, `mandatory_component_hidden`, on every draft write through the validator (not yet on the app `POST website/draft` route without AI `assisted_by`, `website.apply_template` and `media.replace_in_draft`, which the security-fix branch routes through it)
 and on publish (also rollback, republish and scheduled publish): `409 conflict`, `details.reason: publish_safeguards_failed`, `details.issues`. The set is the exported constant `MANDATORY_STOREFRONT` (`website-mandatory.ts`).

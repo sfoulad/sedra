@@ -55,6 +55,17 @@ export const VALIDATION_CODES: Record<string, CodeInfo> = {
   unknown_reference: e("data_integrity", "A product, category or service that is not this business's"),
   // Accessibility
   contrast_insufficient: e("accessibility", "Text or a button label would not reach 4.5:1 contrast"),
+  // Website Studio editor and design (docs/contracts/website-editor.md, website-design.md)
+  token_not_approved: e("design", "A font (every write) or a design token (website.design.apply: palette, preset, radius step, gradient angle) outside the approved catalogue"),
+  accessibility_failed: e("accessibility", "Minimum font size or tap-target spacing of the design tokens (WCAG 2.2 AA)"),
+  mandatory_component_removed: e("mandatory", "A legal page or footer policy link would be removed"),
+  mandatory_component_hidden: e("mandatory", "A legal page would have no visible section"),
+  section_not_found: e("editor", "The section id is not in this website"),
+  scope_not_found: e("editor", "The page slug does not exist"),
+  section_type_immutable: e("editor", "The type and id of a section cannot be changed; add a new section"),
+  invalid_move: e("editor", "The section cannot move that far"),
+  operation_invalid: e("editor", "An editor operation or design input is incomplete or contradictory"),
+  change_not_found: e("editor", "The change id is not part of the comparison"),
   // Advisory (warnings)
   text_too_long: w("mobile_first", "Text longer than the mobile-first recommendation (still within the schema maximum)"),
   too_many_items: w("mobile_first", "More sections or items than recommended (carousel, featured, FAQ, gallery, features)"),

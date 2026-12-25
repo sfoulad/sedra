@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
-import { getSite, validateDraft, updateDraft, draftRevision, themeOf, DEFAULT_THEME_ID, type SiteConfigT } from "../website"
+import { getSite, validateDraft, updateDraft, draftRevision, saveAcceptedMarks } from "../website"
 import { effectiveAssistedBy, changedBy } from "./website"
 import { ASSISTED_BY } from "../apple-fm/shapes"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -9,7 +9,6 @@ import { EditOp, applyOperations, compareConfigs, revertUnit, unitValue } from "
 import { APPEARANCES, APPROVED_FONTS, ARTWORK, BUTTON_STYLES, COLOR_KEYS, GRADIENT_ANGLES, HEADER_STYLES, MOTIONS, RADIUS_STEPS, SPACINGS, TYPE_SCALES, blockingFindings, designFindings, paletteById, presetTokens } from "../website-design"
 import { ACCEPTED_MAX, DRAFT_KEYS, hashOf, historyView, readHistory, restorable } from "../website-history"
 import { mandatoryReport } from "../website-mandatory"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 /**
  * Website Studio editor and design capabilities (docs/contracts/website-editor.md, website-design.md). Each one builds a
@@ -95,7 +94,9 @@ export function designPatch(current: any, i: z.infer<typeof DesignInput>) {
   if (colors) { const { secondary, ...rest } = colors; tokens.colors = { ...(tokens.colors ?? {}), ...rest, ...(secondary ? { accent: secondary } : {}) }; if (secondary && colors.accent && colors.accent !== secondary) issues.push({ pointer: "/colors/secondary", code: "operation_invalid", message: "secondary is the accent colour; give only one of them" }) }
   if (header) tokens.header = { ...(tokens.header ?? {}), ...header }
   if (gradient) tokens.gradient = { from: gradient.from, to: gradient.to, angle: gradient.angle ?? 135 }
-  if (radius !== undefined) tokens.radius = `${radius}px`
+  if (radius !== undefined) { if (!(RADIUS_STEPS as readonly number[]).includes(radius)) issues.push({ pointer: "/radius", code: "token_not_approved", message: `The radius must be one of: ${RADIUS_STEPS.map((x) => `${x}px`).join(", ")}` }); else tokens.radius = `${radius}px` }
+  if (gradient?.angle !== undefined && !(GRADIENT_ANGLES as readonly number[]).includes(gradient.angle)) issues.push({ pointer: "/gradient/angle", code: "token_not_approved", message: `The gradient angle must be one of: ${GRADIENT_ANGLES.join(", ")}` })
+  for (const k of ["font_latin", "font_arabic", "heading_font"] as const) { const v = (flat as any)[k]; const list: readonly string[] = k === "font_arabic" ? APPROVED_FONTS.arabic : k === "heading_font" ? [...APPROVED_FONTS.latin, ...APPROVED_FONTS.arabic] : APPROVED_FONTS.latin; if (v !== undefined && !list.includes(v)) issues.push({ pointer: `/${k}`, code: "token_not_approved", message: `${k} must be one of: ${list.join(", ")}` }) }
   if (!Object.keys(tokens).length && !issues.length) issues.push({ pointer: "", code: "operation_invalid", message: "Give at least one design token, a palette or a preset" })
   const cur = current ?? {}
   const merged: any = { ...cur, ...tokens, colors: { ...(cur.colors ?? {}), ...(tokens.colors ?? {}) } }
@@ -222,14 +223,9 @@ defineCapability({
     const known = new Set(cmp.changes.filter((c) => c.actionable).map((c) => c.id))
     const unknown = i.change_ids.filter((x) => !known.has(x))
     if (unknown.length) throw new FouladError("invalid_input", "Some changes are not part of the current comparison", { reason: "change_not_found", change_ids: unknown })
-    const h = readHistory(site.draft_changed_by)
-    const accepted = { ...h.accepted }
+    const accepted = { ...readHistory(site.draft_changed_by).accepted }
     for (const id of i.change_ids) accepted[id] = hashOf(unitValue(site.draft, id))
-    const keep = Object.fromEntries(Object.entries(accepted).filter(([id]) => known.has(id)).slice(-ACCEPTED_MAX))
-    const by = { ...((site.draft_changed_by ?? {}) as any), edit_history: { ...h, v: 1, accepted: keep } }
-    const pg = ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-    const res = await pg.raw("update foulad_website set draft_changed_by = ?::jsonb, updated_at = now() where id = ? and draft = ?::jsonb returning id", [JSON.stringify(by), site.id, JSON.stringify(site.draft)])
-    if (!res?.rows?.length) throw new FouladError("conflict", "The website draft changed while accepting.", { reason: "revision_conflict" })
+    await saveAcceptedMarks(ctx.container, site, Object.fromEntries(Object.entries(accepted).filter(([id]) => known.has(id)).slice(-ACCEPTED_MAX)))
     return { accepted: i.change_ids, draft_revision: draftRevision(site.draft), published: false }
   },
 })

@@ -5,7 +5,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { draftRevision, getSite, publish, updateDraft, writeSiteJson } from "../../src/lib/foulad/website"
-import { schedulePublish } from "../../src/lib/foulad/theme-store"
+import { runDueSchedules, schedulePublish } from "../../src/lib/foulad/theme-store"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { WEBSITE_MODULE } from "../../src/modules/website"
 import { BUSINESS_MODULE } from "../../src/modules/business"
@@ -273,28 +273,50 @@ medusaIntegrationTestRunner({
         expect(await versions()).toBe(ctx.published)
       })
 
-      it("rollback and scheduled publication re-validate with the publish safeguards", async () => {
+      it("rollback and scheduled publication re-validate with the publish safeguards at execution time", async () => {
         const c = getContainer()
-        // version 2 drops nothing; then a hostile history entry (version without legal page) cannot be restored over a published one
+        // a hostile history entry (a version without the legal page) cannot be restored over the live site, and the refusal leaves the draft untouched
         const web: any = c.resolve(WEBSITE_MODULE)
         const s = await getSite(c, ctx.t.id)
+        const draftBefore = JSON.stringify(s.draft); const themeBefore = [s.theme_id, s.theme_version]
         await web.createWebsiteVersions({ tenant_id: ctx.t.id, version: 99, theme_id: s.theme_id, theme_version: s.theme_version, config: { ...(s.published as any), pages: [], navigation: { header: [], footer: [] } }, published_by: "test", note: "old" })
         const { rollback } = require("../../src/lib/foulad/website")
         await expect(rollback(c, ctx.t.id, 99, "test")).rejects.toMatchObject({ details: { reason: "publish_safeguards_failed" } })
+        const after = await getSite(c, ctx.t.id)
+        expect(after.published_version).toBe(1)
+        expect(JSON.stringify(after.draft)).toBe(draftBefore)
+        expect([after.theme_id, after.theme_version]).toEqual(themeBefore)
+        // a due schedule whose frozen draft lost the legal page (written around the validator) publishes nothing and fails closed
+        await writeSiteJson(c, s.id, { draft: { ...(s.draft as any), pages: [] } })
+        const bad = await getSite(c, ctx.t.id)
+        const row = await web.createWebsiteSchedules({ tenant_id: ctx.t.id, run_at: new Date(Date.now() - 1000), state: "scheduled", draft_revision: draftRevision(bad.draft), theme_id: bad.theme_id, theme_version: bad.theme_version ?? 1, config: {}, scheduled_by: "user:test" })
+        const out = await runDueSchedules(c)
+        expect(out.published).toBe(0)
+        const [r] = await web.listWebsiteSchedules({ id: row.id }, { take: 1 })
+        expect(r.state).not.toBe("published")
         expect((await getSite(c, ctx.t.id)).published_version).toBe(1)
-        void schedulePublish
+        await writeSiteJson(c, s.id, { draft: s.draft as any }) // leave the draft as it was
       })
 
-      it("editing after a publish is scheduled voids the schedule (an approved snapshot cannot be changed by section, design, undo or discard operations)", async () => {
+      it("editing after a publish is scheduled voids the schedule: section, design, undo and discard operations all change the approved snapshot", async () => {
         const c = getContainer()
-        const run_at = new Date(Date.now() + 3600 * 1000).toISOString()
-        const s0 = await schedulePublish(c, ctx.t.id, "user:test", { run_at, if_revision: await rev() })
-        expect(s0).toBeTruthy()
-        const state = async () => (await api.get(`${P("editco")}/schedule`, H(ctx.tok_owner))).data
-        expect((await state()).scheduled ?? (await state())).toBeTruthy()
-        await app("edit", { if_revision: await rev(), operations: [{ op: "announcement.set", text: { en: "after schedule" } }] })
-        const after = await state()
-        expect(JSON.stringify(after)).toMatch(/void/i)
+        const web: any = c.resolve(WEBSITE_MODULE)
+        const stateOf = async (id: string) => (await web.listWebsiteSchedules({ id }, { take: 1 }))[0].state
+        const run_at = () => new Date(Date.now() + 3600 * 1000).toISOString()
+        const schedule = async () => { const r: any = await schedulePublish(c, ctx.t.id, "user:test", { run_at: run_at(), if_revision: await rev() }); const id = r.schedule.id; expect(await stateOf(id)).toBe("scheduled"); return id }
+        const steps: Array<() => Promise<any>> = [
+          async () => app("edit", { if_revision: await rev(), operations: [{ op: "announcement.set", text: { en: "after schedule" } }] }),
+          async () => app("design", { if_revision: await rev(), palette: "sand" }),
+          async () => app("draft/undo", {}),
+          async () => app("draft/redo", {}),
+          async () => app("changes/discard", { if_revision: await rev(), change_ids: ["setting:announcement"] }),
+        ]
+        for (const step of steps) {
+          const id = await schedule()
+          const r = await step()
+          expect(r.status).toBe(200)
+          expect(await stateOf(id)).toBe("void")
+        }
       })
 
       it("every writing operation changes the draft revision (an approval bound to a revision cannot survive it)", async () => {

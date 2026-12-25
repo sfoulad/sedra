@@ -125,15 +125,13 @@ describe("design tokens and accessibility", () => {
     expect(f.find((x) => x.id === "tap_target")).toMatchObject({ passed: true, ratio: 28 })
     expect(f.find((x) => x.id === "reduced_motion")!.message).toMatch(/not played/)
   })
-  it("rejects fonts, radius steps, artwork and gradient angles outside the catalogue, but only when changed", () => {
+  it("rejects fonts outside the catalogue on every write, but only when changed (radius, art and angles are enforced by design.apply input)", () => {
     const prev = { font_latin: "Inter", radius: "8px", font_arabic: "Tajawal" }
     expect(designTokenIssues(prev, { ...prev, font_latin: "Comic Sans" }).map((i) => i.code)).toEqual(["token_not_approved"])
     expect(designTokenIssues(prev, { ...prev, font_latin: "x;}body{display:none" })).toHaveLength(1)
-    expect(designTokenIssues(prev, { ...prev, radius: "13px" })).toHaveLength(1)
-    expect(designTokenIssues(prev, { ...prev, art: "neon" })).toHaveLength(1)
-    expect(designTokenIssues(prev, { ...prev, gradient: { from: "#111111", to: "#222222", angle: 77 } })).toHaveLength(1)
     expect(designTokenIssues({ ...prev, font_latin: "Legacy Font" }, { ...prev, font_latin: "Legacy Font" })).toEqual([])
-    expect(designTokenIssues(prev, { ...prev, font_latin: APPROVED_FONTS.latin[3], radius: "16px" })).toEqual([])
+    expect(designTokenIssues(prev, { ...prev, font_latin: APPROVED_FONTS.latin[3], radius: "13px" })).toEqual([])
+    expect(designTokenIssues(prev, { ...prev, heading_font: "Amiri" })).toEqual([])
   })
   it("the catalogue is closed: no css, no free fonts, secondary maps to accent", () => {
     const c: any = designCatalog()

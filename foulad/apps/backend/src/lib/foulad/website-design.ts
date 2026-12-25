@@ -107,24 +107,20 @@ export const presetTokens = (id: string) => ((PRESET_IDS as readonly string[]).i
 export const paletteById = (id: string) => designCatalog().palettes.find((p) => p.id === id) ?? null
 
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)
-const radiusPx = (v: unknown) => (typeof v === "string" && /^\d{1,2}px$/.test(v) ? Number.parseInt(v, 10) : null)
 
 /**
- * Catalogue enforcement for design tokens that CHANGED between two branding objects (an unchanged value is never
- * re-judged, so an existing website keeps working). One code, `token_not_approved`, for everyone (people and AI).
+ * Catalogue enforcement for the FONT tokens that changed between two branding objects, run by the one validator for every
+ * actor (a font name is interpolated into the storefront's CSS, so it must be a known family; an unchanged legacy value
+ * is never re-judged). Radius steps, gradient angles and the rest of the catalogue are enforced by website.design.apply,
+ * because the published schema of website.update_draft keeps accepting any "<n>px" radius and any gradient angle.
  */
 export function designTokenIssues(prev: any, next: any): DraftIssue[] {
   const out: DraftIssue[] = []
   const was = (k: string) => JSON.stringify(prev?.[k] ?? null)
-  const bad = (k: string, msg: string, sub = "") => out.push({ pointer: `/branding/${k}${sub}`, code: "token_not_approved", message: msg })
-  const inList = (k: string, list: readonly (string | number)[], label: string) => { if (next?.[k] !== undefined && next[k] !== null && was(k) !== JSON.stringify(next[k]) && !list.includes(next[k])) bad(k, `${label} must be one of: ${list.join(", ")}`) }
-  inList("font_latin", APPROVED_FONTS.latin, "The Latin font")
-  inList("font_arabic", APPROVED_FONTS.arabic, "The Arabic font")
-  inList("heading_font", APPROVED_FONTS.latin, "The heading font")
-  inList("art", ARTWORK, "The artwork set")
-  if (next?.radius !== undefined && was("radius") !== JSON.stringify(next.radius)) { const n = radiusPx(next.radius); if (n === null || !(RADIUS_STEPS as readonly number[]).includes(n)) bad("radius", `The radius must be one of: ${RADIUS_STEPS.map((x) => `${x}px`).join(", ")}`) }
-  const g = next?.gradient
-  if (g && was("gradient") !== JSON.stringify(g) && typeof g.angle === "number" && !(GRADIENT_ANGLES as readonly number[]).includes(g.angle)) bad("gradient", `The gradient angle must be one of: ${GRADIENT_ANGLES.join(", ")}`, "/angle")
+  const check = (k: string, list: readonly string[], label: string) => { if (typeof next?.[k] === "string" && was(k) !== JSON.stringify(next[k]) && !list.includes(next[k])) out.push({ pointer: `/branding/${k}`, code: "token_not_approved", message: `${label} must be one of: ${list.join(", ")}` }) }
+  check("font_latin", APPROVED_FONTS.latin, "The Latin font")
+  check("font_arabic", APPROVED_FONTS.arabic, "The Arabic font")
+  check("heading_font", [...APPROVED_FONTS.latin, ...APPROVED_FONTS.arabic], "The heading font")
   return out
 }
 
