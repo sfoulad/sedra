@@ -1,0 +1,6 @@
+accounting: a person can resolve a one-fil (0.001) discrepancy with accounting.resolve_rounding, without changing history
+
+- New people-only capability `accounting.resolve_rounding` (manager plus `vat.manage`, MCP-exempt, refused for an acting administrator, tenant-scoped, dry run first, idempotency key). It acknowledges a difference of exactly 0.001 between Core's figure and the ledger's for an applied invoice, payment receipt or refund; 0, 0.002 and larger are refused with stable codes (`nothing_to_resolve`, `discrepancy_exceeds_one_fil`). One resolution per document; a closed or filed period, a dead-lettered document and another business's document are refused.
+- Nothing is rewritten and nothing is sent: the original payload, event id, status and amounts are untouched, no ERP event is created and no entry is posted. The resolution is a record on the original row (`meta.rounding_resolution`, no migration) plus an audit entry.
+- `accounting.sync_status`: additive `reconcile.resolved_rounding` and `reconcile_discrepancies` (state `open_discrepancy`, `within_tolerance` or `resolved_rounding`). A resolved row no longer counts in `reconcile.mismatch`. The reconciliation sweep skips resolved rows and writes only `meta.reconcile`.
+- No flag changes; production flags stay off. Contract: docs/contracts/erp-gateway.md.

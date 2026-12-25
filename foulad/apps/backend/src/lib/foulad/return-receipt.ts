@@ -24,6 +24,8 @@ import type { CapabilityContext } from "./registry"
  * Medusa's confirm is not cumulative across rounds (it takes a line's received quantity from the round being confirmed and marks the
  * return received only when that round covers every line), so a partial round would leave the return half received with no credit
  * and no way to finish it. A short delivery is therefore refused (`partial_receipt_unsupported`), not guessed (owner decision pending).
+ * The accounting flow now credits a platform administrator's confirmed partial rounds (erp/return-receipt.ts); this staff path stays
+ * all-at-once.
  */
 
 export type ReceiptLineInput = { item_id: string; received_quantity: number; damaged_quantity: number }

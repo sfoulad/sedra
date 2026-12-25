@@ -25,6 +25,7 @@ const PRODUCERS = /invoiceDocument\(|quotationPdf\(|expenseAttachment\(|attachme
 
 /** Routes that match the scan but serve no financial document body, each with the reason. */
 const ROUTE_EXEMPT: Record<string, string> = {
+  "admin/accounting/recovery-report/route.ts": "Platform-context admin route (superAdmin): JSON counts and amounts per cause from SELECTs, no document body and no party data; the acting-as header is ignored on platform routes. The per-business capability accounting.recovery_report is denied while acting.",
   "businesses/[tenant]/inventory/export/route.ts": "Stock levels CSV (quantities, no prices or party data): operational, not financial; the grant is session-bound like every merchant route.",
   "businesses/[tenant]/finance/reports/[report]/route.ts": "Runs finance.erp_report through the capability pipeline: party-level and document-level reports are refused there (ACT_AS_ALLOWED_REPORTS), aggregates stay.",
   "businesses/[tenant]/finance/invoices/route.ts": "JSON list of invoice records through finance.invoices.list (record read, no document body; the PDF has its own route).",
@@ -34,6 +35,7 @@ const ROUTE_EXEMPT: Record<string, string> = {
   "businesses/[tenant]/finance/quotations/[id]/convert/route.ts": "Write capability finance.quotations.convert, refused while acting; serves no document.",
   "businesses/[tenant]/finance/quotations/[id]/lost/route.ts": "Write capability finance.quotations.lost, refused while acting; serves no document.",
   "businesses/[tenant]/finance/quotations/[id]/send/route.ts": "Write capability finance.quotations.send (issues and sends the document), refused while acting by the finance.* write rule; serves no body.",
+  "businesses/[tenant]/finance/bank-statement-lines/route.ts": "GET over finance.bank.statement_lines, which is in ACT_AS_DENIED_READ_CAPABILITIES: the pipeline refuses it while acting (act_as_financial_download); serves JSON lines, no document body.",
   "businesses/[tenant]/finance/bank-statements/route.ts": "POST import of statement lines (finance.bank_statements.import), a financial write refused while acting; serves nothing.",
   "businesses/[tenant]/billing/invoices/route.ts": "Sedra's own subscription invoices of this business as JSON records (no PDF, no body).",
   "businesses/[tenant]/billing/invoices/[id]/route.ts": "One Sedra subscription invoice record as JSON (no PDF, no body).",

@@ -29,6 +29,12 @@ export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) =>
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
 export const HELD_INVOICE_AMENDED = "invoice_amended"
 export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
+/**
+ * Containment of a deployed ERP fault in the money-only refund credit note: a confirmed external refund (invoice_ref + tax_lines) is kept
+ * as a `held` row with the event as built and is not sent. Never releasable (release-allowlist.ts); lifting it takes a code change once
+ * the ERP fix is deployed.
+ */
+export const HELD_REFUND_CREDIT_FAULT = "erp_refund_credit_fault"
 
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
 export type ExternalRefundInfo = { provider: string; provider_refund_reference: string; confirmed_at: string; confirmation_source: ConfirmationSource }
@@ -40,7 +46,7 @@ const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? 0 : v)
 const dec = (v: unknown) => roundMoney(num(typeof v === "object" && v && "value" in (v as any) ? (v as any).value : v))
 
-type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
+export type Basis = { sku: string; net: string; tax: string; gross: string; rate: string; qty: number }
 
 /** The summed percent rate (2 decimals) of a line's persisted Medusa tax lines; null when none carries a rate. Shared with the invoice line treatment (line-tax-treatment.ts). */
 export function persistedTaxRate(taxLines: any[] | undefined): string | null {
@@ -60,7 +66,7 @@ function rateOf(taxLines: any[] | undefined, net: string, tax: string): string {
  * What was invoiced, line by line: items and delivery, net of discounts, with Core's own tax. A line without a positive net or
  * tax is not part of the basis. Returns `hasTaxData: false` when no line carries any tax figure.
  */
-function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
+export function basisOf(order: any, deliverySku: string): { lines: Basis[]; hasTaxData: boolean } {
   const lines: Basis[] = []
   let hasTaxData = false
   for (const i of order.items ?? []) {
@@ -108,9 +114,11 @@ export function refundTaxLines(order: any, refund: unknown, deliverySku: string,
   const r = dec(refund)
   if (!MathBN.gt(r, 0)) return { ok: false, reason: "invalid_amount" }
   const { lines, hasTaxData } = basisOf(order, deliverySku)
-  if (!hasTaxData || !lines.length) return { ok: true, tax_lines: [] }
+  if (!lines.length) return { ok: true, tax_lines: [] }
   const total = sumMoney(lines.map((l) => l.gross))
+  // The cap comes before the tax-data check: an order without VAT is capped at its invoice total too.
   if (compareMoney(r, total) > 0 || (priorRefunded !== undefined && compareMoney(addMoney(r, dec(priorRefunded)), total) > 0)) return { ok: false, reason: "invalid_amount" }
+  if (!hasTaxData) return { ok: true, tax_lines: [] }
   const share = (amount: string) => roundMoney(MathBN.div(MathBN.mult(amount, r), total))
   const out = lines.map((l) => ({ sku: l.sku, rate: l.rate, taxable_amount: share(l.net), tax_amount: share(l.tax), gross: l.gross }))
   const residue = subMoney(r, sumMoney(out.flatMap((l) => [l.taxable_amount, l.tax_amount])))
@@ -155,6 +163,26 @@ export function returnedValue(order: any, lines: CreditLine[], deliverySku: stri
   const bySku = new Map<string, { gross: string; qty: number }>()
   for (const l of basis) if (l.sku !== deliverySku) { const p = bySku.get(l.sku); bySku.set(l.sku, { gross: addMoney(p?.gross ?? 0, l.gross), qty: (p?.qty ?? 0) + l.qty }) }
   return sumMoney(lines.map((r) => { const b = bySku.get(r.sku); if (!b || !(b.qty > 0)) return "0.000"; const q = Math.min(r.qty, b.qty); return roundMoney(MathBN.div(MathBN.mult(b.gross, q), b.qty)) }))
+}
+
+/**
+ * What ONE credit note for these returned units comes to, rounded as the posted invoice is (events.ts buildInvoicedEvent): net per line,
+ * tax once on the summed figure. Rounding tax line by line instead can exceed the invoice by a fils that was never charged.
+ */
+export function returnNoteValue(order: any, lines: CreditLine[]): string {
+  const bySku = new Map<string, { net: string; tax: any; qty: number }>()
+  for (const i of order.items ?? []) {
+    const qty = Number(num(i.quantity))
+    if (!(qty > 0)) continue
+    const discount = i.discount_subtotal !== undefined && i.discount_subtotal !== null ? MathBN.convert(i.discount_subtotal) : MathBN.add(0, ...(i.adjustments ?? []).map((a: any) => a.amount))
+    const sku = String(i.variant_sku || i.variant_id || i.id)
+    const p = bySku.get(sku)
+    bySku.set(sku, { net: addMoney(p?.net ?? 0, roundMoney(MathBN.sub(i.subtotal ?? 0, discount))), tax: MathBN.add(p?.tax ?? 0, i.tax_total ?? 0), qty: (p?.qty ?? 0) + qty })
+  }
+  const share = (v: any, sku: string, q: number) => MathBN.div(MathBN.mult(v, Math.min(q, bySku.get(sku)!.qty)), bySku.get(sku)!.qty)
+  const known = lines.filter((l) => bySku.has(l.sku))
+  const net = sumMoney(known.map((l) => roundMoney(share(bySku.get(l.sku)!.net, l.sku, l.qty))))
+  return addMoney(net, roundMoney(MathBN.add(0, ...known.map((l) => share(bySku.get(l.sku)!.tax, l.sku, l.qty)))))
 }
 
 /**

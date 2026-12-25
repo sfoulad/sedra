@@ -35,6 +35,8 @@ Send `Authorization: Bearer <access_token>`; on 401, refresh once, then sign in 
 | --- | --- |
 | `GET /me` | `user`, `status` (`active`, `application_pending`, `application_rejected`, `no_access`), `experience`, `is_super_admin`, `businesses[]` (`tenant_id, handle, name, mode, role, vendor, currency_code, primary_color`), `application`, `pending_approvals`, `pending_applications` (super admin). Additive (2026-11-29): `routing` (route, reasons, phone, onboarding, pending invitations, pending verification) and per business `verification_status`, `can_transact`, `commercial_reason`. See [merchant-onboarding.md](merchant-onboarding.md).  **P0 2026-12-05:** `businesses[]` lists only businesses where the person holds a membership, platform administrators included (the platform-wide list is `GET /sedra/app/admin/tenants`); each business adds `pending_approvals` (a count). `pending_approvals` counts the active business (`?tenant=<id>`, or the only membership; otherwise 0); additive `business_context`. `is_super_admin` and `experience` still show the platform role, which grants no access to any business in merchant routes. |
 | `POST /invitations/redeem` `{ code }` | Join with an invite code `SDR-XXXX-XXXX` (needed with Apple "Hide my email"; email invitations auto-accept on sign-in) |
+| `GET /me/delete-request` | Account deletion preview (additive): `can_delete`, `blockers` (`sole_owner`, `platform_admin`), `shopper_account { linked, default, options }`, `erased`, `retained` codes. Changes nothing. |
+| `POST /me/delete-request` `{ confirm: "DELETE", reauth?, delete_shopper_account?, shopper_token? }` | Delete my account. `delete_shopper_account` (optional, default false) also erases the linked shopper account and then requires `shopper_token` (fresh strong sign-in of that shopper; `403 shopper_token_required`, `invalid_shopper_token`, `shopper_step_up_required`); response adds `shopper_account: none\|retained\|deleted`. Financial, order and audit records are retained: [account-deletion.md](account-deletion.md). |
 | `POST /push/register` `{ token, environment: sandbox\|production, app_version? }` | APNs device token (hex) |
 | `POST /push/unregister` `{ token }` | On sign-out |
 
@@ -56,7 +58,7 @@ Phone App Check (shopper `/sedra/customer/auth/phone/start` and `verify`): a fic
 | `GET /marketplaces` | Marketplaces accepting vendors (for option b) |
 | `POST /applications` | `kind: own_store \| marketplace_vendor`, `marketplace` (handle, for b), `business_name`, `business_name_ar?`, `category?`, `description?`, `phone?`, `website?`, `instagram?`, `commercial_registration?` |
 | `GET /applications` | My applications + how many are pending in the queue |
-| `POST /applications/:id/withdraw` | Withdraw while pending |
+| `POST /applications/:id/withdraw` | Withdraw while pending; additive `409` with `details.reason` `approval_in_progress` (retryable) while an administrator is deciding it |
 
 ## Business operations (merchants, vendors, super admin)
 
@@ -79,7 +81,7 @@ Full list with schemas: [mcp-tool-catalog.md](mcp-tool-catalog.md) (same registr
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /admin/applications?status=pending[&include_test=1]` | Waiting list in queue order. QA applications are hidden unless `include_test=1` (rows carry `is_test`; `excluded_test_applications`). See [platform-metrics.md](platform-metrics.md). |
-| `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. |
+| `POST /admin/applications/:id/decide` `{ decision, note?, handle?, commission_rate? }` | Approve: own store gets a new business provisioned (sales channel, stock location, shipping, storefront key); marketplace vendor gets a vendor seat. The applicant becomes owner. Errors (additive `details.reason`, all `409`): `approval_in_progress` (retryable: another caller is deciding this application; try again), `approval_failed` (retryable: a step failed, nothing active is left without an owner; the same call can be repeated), `business_collision` (the business address belongs to another application; retryable), `business_setup_incomplete` (the earlier business setup could not be completed or discarded; an operator action, not retryable by the client), `application_changed` (the application was decided or withdrawn meanwhile), `applicant_account_deleted`. A rejected application's `result` is now `{}` (it was `null`); clients should treat both as empty. Additive response field `notices_pending: true`: the application IS decided, but its audit row or notices could not be written; repeating the same approve completes them (marker `result.notices_pending`, counted by the inspection report). | |
 | `POST /admin/tenants` `{ handle, name, mode: single\|marketplace, default_locale }` | Create a business or a marketplace |
 | `POST /admin/tenants/:id` `{ mode?, status?, accepting_vendors? }` | Switch to marketplace, suspend, open or close vendor applications |
 

@@ -1,0 +1,1 @@
+- Core: the correction of a period-blocked event (still unavailable) is now atomic: claim, replacement and audit rows commit together or not at all, one replacement per original is enforced by the database, stranded claims are shown as uncorrected and can be recovered, and `retry_failed` cannot requeue a corrected original. Migration adds `foulad_erp_outbox.supersedes`.

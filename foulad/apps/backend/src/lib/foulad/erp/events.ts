@@ -1,7 +1,8 @@
 import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
-import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo } from "./external-refund-event"
+import { externalRefundViolation, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
+import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
@@ -86,6 +87,8 @@ export type InvoicedEvent = {
   type: "order.invoiced"; event_id: string; order_id: string; date: string
   customer_id?: string; walkin_key?: string; customer_name: string | null
   lines: AdapterLine[]
+  /** Customer advances (deposits) applied explicitly to THIS invoice, atomically with it (sedra-erp erp-booking-advances.md, section 3): 1 to 20 distinct deposits, each amount above 0. Never inferred by ERP. */
+  advances?: Array<{ advance_event_id: string; amount: number }>
   /** Only with SEDRA_ERP_LINE_TAX_CLASS: always `false`. Line prices are NET of VAT; the flag pins the ERP to exclusive pricing whatever the business preference says. */
   prices_include_tax?: false
   /** 2 to 12 instalments adding up to the invoice total (ERP payment_plan); only when the order has instalment terms. */
@@ -94,10 +97,12 @@ export type InvoicedEvent = {
 /** Core's own figures for reconciliation (never sent). */
 export type InvoicedCore = { currency: string; vat_registered: boolean; item_subtotal: number; discount_total: number; item_tax_total: number; shipping_total: number; shipping_tax_total: number; total: number; expected_invoice_total: number }
 export type CapturedEvent = { type: "payment.captured"; event_id: string; order_id: string; date: string; amount: number; provider: ErpProvider }
-export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string }
+export type CancelledEvent = { type: "order.cancelled"; event_id: string; order_id: string; date: string; credit_amount?: string; tax_lines?: RefundTaxLine[] }
 export type ReturnedEvent = { type: "order.returned"; event_id: string; order_id: string; date: string; lines: { sku: string; qty: number }[] }
 /** Refunds recorded outside Sedra add invoice_ref, tax_lines and external_refund (external-refund-event.ts); every other refund keeps the five base fields. */
-export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number } & Partial<ExternalRefundEnrichment>
+export type RefundedEvent = { type: "payment.refunded"; event_id: string; order_id: string; date: string; amount: number
+  /** Refund of a customer advance (a booking deposit that no invoice absorbed): names the `deposit.received` event; excludes invoice_ref, tax_lines and external_refund (sedra-erp erp-booking-advances.md, section 2). */
+  advance_event_id?: string } & Partial<ExternalRefundEnrichment>
 /**
  * FINAL contract (contracts issue 39). A reversal cancels the receipt only: ERP posts a NEW reversing entry dated `date` (Dr receivable or
  * advance, Cr bank or cash for `amount`); the original documents are never amended; the invoice is outstanding again; the order value is
@@ -110,7 +115,8 @@ export type ReversedEvent = {
   type: "payment.reversed"; event_id: string; order_id: string; payment_id: string; original_event_id: string; reversal_reference: string
   amount: string; currency: string; date: string; reason: string; authorized_by_role: "owner"
 }
-export type DepositEvent = { type: "deposit.received"; event_id: string; date: string; amount: number; customer_id?: string; walkin_key?: string; customer_name?: string }
+/** `order_id` is the booking key, informational only (ERP keeps it in the remark). `provider` is a card provider only; `psp_fee` needs a provider and is below the amount, and Core sets it only from a gateway-reported figure (none is exposed today). */
+export type DepositEvent = { type: "deposit.received"; event_id: string; order_id?: string; date: string; amount: number; customer_id?: string; walkin_key?: string; customer_name?: string; provider?: ErpPspProvider; psp_fee?: number }
 export type SettledEvent = { type: "payout.settled"; event_id: string; date: string; provider: ErpPspProvider; amount: number; reference?: string }
 export type ChargebackEvent = { type: "chargeback.opened"; event_id: string; order_id: string; date: string; provider: ErpPspProvider; amount: number; fee: number }
 export type ProductEvent = {
@@ -129,6 +135,8 @@ export type ErpProfile = {
 export type ProfileEvent = { type: "profile.updated"; event_id: string; profile: ErpProfile }
 
 export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input" | "marketplace_unsupported"
+  /** ERP's own settlement detail codes (sedra-erp#123), see settlement-event.ts. */
+  | "settlement_incomplete" | "settlement_identity_mismatch" | "settlement_fee_exceeds_gross"
   /** Tax-treatment holds (SEDRA_ERP_LINE_TAX_CLASS only, line-tax-treatment.ts): the invoice is kept as a `held` row with this reason, never dead-lettered, never sent. */
   | TaxHoldReason
 export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
@@ -288,28 +296,50 @@ function capturedSum(payment: any, cur: string) {
 }
 const capturedAt = (payment: any) => payment.captured_at ?? (payment.captures ?? []).map((c: any) => c.created_at).filter(Boolean).sort().pop() ?? new Date()
 
-/** deposit.received: a captured payment that settles a booking (no order, so no invoice yet): a customer advance in ERP. */
-export function buildDepositEvent(payment: any, booking: { customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
+/**
+ * deposit.received: a captured payment that settles a booking (no order, so no invoice yet): a customer advance in ERP.
+ * `booking.id` becomes the informational order_id (the booking key, bkg_<id>); the link to the invoice or a refund is the explicit advance_event_id, never this.
+ * `provider` is sent for the three card gateways only (ERP then books the receipt to PSP Clearing until payout.settled; without it the receipt goes straight to
+ * Bank and later overstates it): a cash, bank or other payment carries none. `psp_fee` only when the gateway adapter reported an exact fee (`opts.gatewayFee`):
+ * no adapter exposes one today, so none is sent and none is ever estimated.
+ */
+/**
+ * SEDRA_ERP_DEPOSIT_PROVIDER (fail-closed, OFF unless 1/true/on/yes): send the deposit's advance-contract fields on deposit.received: `provider`
+ * (credimax|benefit|tap; routes the receipt to PSP Clearing in ERP), `psp_fee` (only when the gateway exposes it) and the booking `order_id`.
+ * Enable only after sedra-erp #125 is DEPLOYED and compatibility is verified: an older ERP refuses the unknown field (422) and the deposit would
+ * dead-letter. OFF = the event is byte-identical to what main sent before this contract.
+ */
+export const DEPOSIT_PROVIDER_ENV = "SEDRA_ERP_DEPOSIT_PROVIDER"
+export const depositProviderEnabled = (env: NodeJS.ProcessEnv = process.env) => /^(1|true|on|yes)$/i.test(String(env[DEPOSIT_PROVIDER_ENV] ?? "").trim())
+
+export function buildDepositEvent(payment: any, booking: { id?: string | null; customer_id?: string | null; customer_name?: string | null }, opts: { timeZone?: string; pspFee?: unknown; /** depositProviderEnabled(env); absent = off */ withProvider?: boolean }): Built<DepositEvent, { currency: string; provider_id: string | null }> {
   const cur = String(payment.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
   const amount = capturedSum(payment, cur)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   const name = String(booking.customer_name ?? "").trim().slice(0, 140)
+  const provider = providerOf(payment.provider_id)
+  const on = opts.withProvider === true
+  const psp = on && (ERP_PSP_PROVIDERS as readonly string[]).includes(provider) ? (provider as ErpPspProvider) : null
+  const fee = psp && opts.pspFee !== undefined && opts.pspFee !== null ? roundMoney(opts.pspFee, cur) : null
+  if (fee !== null && !(Number.isFinite(fee) && fee >= 0 && fee < amount)) return { ok: false, reason: "invalid_amount" }
   return {
     ok: true,
     event: {
-      type: "deposit.received", event_id: depositEventId(payment.id), date: localDate(capturedAt(payment), opts.timeZone), amount,
+      type: "deposit.received", event_id: depositEventId(payment.id), ...(on && booking.id ? { order_id: booking.id.startsWith("bkg_") ? booking.id : `bkg_${booking.id}` } : {}), date: localDate(capturedAt(payment), opts.timeZone), amount,
       ...(booking.customer_id ? { customer_id: String(booking.customer_id) } : { walkin_key: WALKIN_KEY }),
       customer_name: booking.customer_id ? name || undefined : "Walk-in customer",
+      ...(psp ? { provider: psp } : {}), ...(psp && fee !== null ? { psp_fee: fee } : {}),
     },
     core: { currency: cur, provider_id: payment.provider_id ?? null },
   }
 }
 
 /** order.cancelled: a full credit note for what is still returnable (ERP never edits or cancels an issued invoice). */
-export function buildCancelledEvent(order: { id: string; currency_code?: string; canceled_at?: string | Date | null }, opts: { timeZone?: string }): Built<CancelledEvent> {
+export function buildCancelledEvent(order: { id: string; currency_code?: string; canceled_at?: string | Date | null }, opts: { timeZone?: string }, correction?: { credit_amount: string; tax_lines: RefundTaxLine[] }): Built<CancelledEvent> {
   if (!isBhd(order.currency_code)) return { ok: false, reason: "unsupported_currency" }
-  return { ok: true, event: { type: "order.cancelled", event_id: cancelledEventId(order.id), order_id: order.id, date: localDate(order.canceled_at ?? new Date(), opts.timeZone) }, core: undefined }
+  // With a correction (earlier credits exist) the event carries only the REMAINING amount and its tax lines; without it, the full credit note.
+  return { ok: true, event: { type: "order.cancelled", event_id: cancelledEventId(order.id), order_id: order.id, date: localDate(order.canceled_at ?? new Date(), opts.timeZone), ...(correction ? { credit_amount: correction.credit_amount, tax_lines: correction.tax_lines } : {}) }, core: undefined }
 }
 
 /** order.returned: the received return lines (sku, qty), merged per sku (ERP refuses a duplicate sku). */
@@ -566,19 +596,20 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance", "bank.allocated", "bank.allocation_reversed", "bank.allocation_corrected"] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
 const ALLOWED: Record<ErpEventType, string[]> = {
-  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "prices_include_tax", "payment_plan"],
+  "order.invoiced": ["type", "event_id", "order_id", "date", "customer_id", "walkin_key", "customer_name", "lines", "prices_include_tax", "payment_plan", "advances"],
   "payment.captured": ["type", "event_id", "order_id", "date", "amount", "psp_fee", "provider"],
   "order.returned": ["type", "event_id", "order_id", "date", "lines"],
-  "order.cancelled": ["type", "event_id", "order_id", "date"],
-  "payment.refunded": ["type", "event_id", "order_id", "date", "amount", "invoice_ref", "tax_lines", "external_refund"],
+  // credit_amount + tax_lines (amount-aware cancel, cancel-correction.ts) are accepted by the mirror only once ERP confirms them; until then they are held, never sent.
+  "order.cancelled": ["type", "event_id", "order_id", "date", ...(CANCEL_AMOUNT_WIRE_CONFIRMED ? ["credit_amount", "tax_lines"] : [])],
+  "payment.refunded": ["type", "event_id", "order_id", "date", "amount", "invoice_ref", "tax_lines", "external_refund", "advance_event_id"],
   // Final contract of contracts issue 39 (docs/contracts/erp-gateway.md); emitted only behind the same gates as payment.refunded.
   "payment.reversed": ["type", "event_id", "order_id", "payment_id", "original_event_id", "reversal_reference", "amount", "currency", "date", "reason", "authorized_by_role"],
-  "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name"],
+  "deposit.received": ["type", "event_id", "order_id", "date", "amount", "customer_id", "walkin_key", "customer_name", "provider", "psp_fee"],
   "payout.settled": ["type", "event_id", "date", "provider", "amount", "reference", "gross", "fee_total", "adjustment"],  // = SETTLED_EXTRA_FIELDS (settlement-event.ts); literal here: settlement-event imports this module, a top-level read would hit an import cycle
   "chargeback.opened": ["type", "event_id", "order_id", "date", "amount", "fee", "provider"],
   "customer.upserted": ["type", "event_id", "customer_id", "version", "name_en", "name_ar", "customer_type", "email", "phone", "billing_address", "vat_number"],
@@ -594,6 +625,10 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "supplier.advance_paid": ["type", "event_id", "date", "supplier_id", "supplier_name", "amount", "paid_from", "purchase_order_event_id", "reference"],
   "supplier.advance_allocated": ["type", "event_id", "date", "advance_event_id", "purchase_event_id", "amount"],
   "bank.cleared": ["type", "event_id", "date", "items"],
+  // Bank statement allocation (contracts issue 39, proposal v1; docs/contracts/bank-allocation.md). Same gates as the other banking events.
+  "bank.allocated": ["type", "event_id", "allocation_id", "bank_account_code", "statement_line_id", "date", "items", "authorized_by_role", "note"],
+  "bank.allocation_reversed": ["type", "event_id", "allocation_id", "reverses", "reason", "date", "authorized_by_role"],
+  "bank.allocation_corrected": ["type", "event_id", "allocation_id", "version", "supersedes", "bank_account_code", "statement_line_id", "date", "items", "authorized_by_role", "note", "reason"],
   "department.upserted": ["type", "event_id", "code", "name_en", "parent_code"],
   "bank_account.upserted": ["type", "event_id", "code", "account_name", "bank_name", "iban", "account_number", "is_default"],
   "bank.statement_imported": ["type", "event_id", "bank_account_code", "lines"],
@@ -616,6 +651,22 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "inventory.counted": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse", "unit_cost"],
   "inventory.written_off": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse"],
   "inventory.reversed": ["type", "event_id", "source_ref", "original_event_id", "effective_at", "reason"],
+}
+
+/** order.invoiced `advances` (ERP `_customer_advances`, code `advances_invalid`): 1 to 20 distinct {advance_event_id, amount} with a positive 3-decimal amount. */
+function advancesViolation(a: unknown, money: (v: unknown) => boolean): string | null {
+  if (a === undefined) return null
+  if (!Array.isArray(a) || a.length < 1 || a.length > 20) return "advances_invalid: 1 to 20 advances"
+  for (const x of a) if (!x || typeof x !== "object" || Object.keys(x).sort().join() !== "advance_event_id,amount" || typeof x.advance_event_id !== "string" || !ID_RE.test(x.advance_event_id) || !money(x.amount)) return "advances_invalid: advance_event_id and amount"
+  return new Set(a.map((x: any) => x.advance_event_id)).size === a.length ? null : "advances_invalid: duplicate advance"
+}
+
+/** deposit.received `provider` and `psp_fee` (ERP `_deposit_psp`, code `deposit_psp_invalid`): a card provider only; a fee needs a provider and stays below the amount. */
+function depositPspViolation(ev: any, money: (v: unknown, zero?: boolean) => boolean): string | null {
+  if (ev.provider !== undefined && !(ERP_PSP_PROVIDERS as readonly string[]).includes(ev.provider)) return "deposit_psp_invalid: provider is credimax, benefit or tap only"
+  if (ev.psp_fee === undefined) return null
+  if (ev.provider === undefined) return "deposit_psp_invalid: psp_fee needs a provider"
+  return money(ev.psp_fee, true) && ev.psp_fee < ev.amount ? null : "deposit_psp_invalid: psp_fee must be below the amount"
 }
 
 /** ERP's inventory reason sets per event type (inventory_events.py REASONS); a reversal's reason is a free lower case code. */
@@ -659,6 +710,41 @@ function inventoryContractViolation(ev: any): string | null {
     if (t === "inventory.adjusted" && n < 0) return "unit_cost: only for an increase"
   }
   return null
+}
+
+/** Bank statement allocation (proposal v1): ids, exact BHD decimal strings and the three event shapes. */
+export const ALLOCATION_ID_RE = /^alc_[0-9a-f]{24}$/
+export const STATEMENT_LINE_RE = /^[A-Za-z0-9_.:-]{8,90}#\d{1,3}$/
+const ALLOCATION_AMOUNT_RE = /^\d{1,9}\.\d{3}$/
+function allocationContractViolation(ev: any): string | null {
+  if (ev.event_id.length > 90) return "event_id: at most 90 characters"
+  if (typeof ev.allocation_id !== "string" || !ALLOCATION_ID_RE.test(ev.allocation_id)) return "allocation_id: invalid"
+  const dateOk = typeof ev.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ev.date) && !Number.isNaN(Date.parse(ev.date)) && new Date(ev.date).toISOString().slice(0, 10) === ev.date
+  if (!dateOk) return "date: ISO date expected"
+  if (!["manager", "owner"].includes(ev.authorized_by_role)) return "authorized_by_role: manager or owner"
+  const text = (v: unknown, required: boolean) => (v === undefined && !required) || (typeof v === "string" && (!required || v.trim().length > 0) && v.length <= 140 && !/[\u0000-\u001f<>]/.test(v))
+  if (ev.type === "bank.allocation_reversed") {
+    if (ev.event_id !== `alloc_${ev.allocation_id}:reversed`) return "event_id: must be alloc_<allocation_id>:reversed"
+    if (typeof ev.reverses !== "string" || !new RegExp(`^alloc_${ev.allocation_id}:v[0-9]{1,3}$`).test(ev.reverses)) return "reverses: a version of this allocation"
+    return text(ev.reason, true) ? null : "reason: invalid"
+  }
+  if (!CODE_RE.test(String(ev.bank_account_code ?? ""))) return "bank_account_code: invalid"
+  if (typeof ev.statement_line_id !== "string" || !STATEMENT_LINE_RE.test(ev.statement_line_id) || Number(ev.statement_line_id.split("#")[1]) > 499) return "statement_line_id: invalid"
+  if (!text(ev.note, false)) return "note: invalid"
+  if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 50) return "items: 1 to 50 items"
+  const seen = new Set<string>()
+  for (const [i, it] of ev.items.entries()) {
+    const extra = Object.keys(it ?? {}).filter((k) => !["event_id", "amount"].includes(k))
+    if (!it || extra.length || typeof it.event_id !== "string" || !ID_RE.test(it.event_id)) return `items[${i}]: invalid`
+    if (seen.has(it.event_id)) return "items: distinct event ids"
+    seen.add(it.event_id)
+    if (typeof it.amount !== "string" || !ALLOCATION_AMOUNT_RE.test(it.amount) || !/[1-9]/.test(it.amount)) return `items[${i}].amount: invalid`
+  }
+  if (ev.type === "bank.allocated") return ev.event_id === `alloc_${ev.allocation_id}:v1` ? null : "event_id: must be alloc_<allocation_id>:v1"
+  if (!Number.isInteger(ev.version) || ev.version < 2 || ev.version > 999) return "version: 2 or more"
+  if (ev.event_id !== `alloc_${ev.allocation_id}:v${ev.version}`) return "event_id: must be alloc_<allocation_id>:v<version>"
+  if (ev.supersedes !== `alloc_${ev.allocation_id}:v${ev.version - 1}`) return "supersedes: the previous version of this allocation"
+  return text(ev.reason, true) ? null : "reason: invalid"
 }
 
 /** ERP's closed sets (events.py ASSET_CATEGORIES and EXPENSE_CATEGORIES). */
@@ -726,14 +812,21 @@ export function erpContractViolation(ev: any): string | null {
     return null
   }
   switch (t) {
-    case "order.invoiced": return party() ?? skuLines(true, true) ?? (ev.prices_include_tax !== undefined && ev.prices_include_tax !== false ? "prices_include_tax: false or absent (line prices are net)" : null) ?? planViolation(ev.payment_plan, ev.date)
+    case "order.invoiced": return party() ?? skuLines(true, true) ?? (ev.prices_include_tax !== undefined && ev.prices_include_tax !== false ? "prices_include_tax: false or absent (line prices are net)" : null) ?? planViolation(ev.payment_plan, ev.date) ?? advancesViolation(ev.advances, money)
     case "order.returned": return skuLines(false)
-    case "order.cancelled": return null
+    case "order.cancelled": return cancelAmountViolation(ev)
     case "payment.captured":
       if (!money(ev.amount)) return "amount: invalid"
       if (ev.provider !== undefined && !["credimax", "benefit", "tap", "cash", "bank_transfer", "other"].includes(ev.provider)) return "provider: invalid"
       return null
-    case "payment.refunded": return (money(ev.amount) ? null : "amount: invalid") ?? externalRefundViolation(ev)
+    case "payment.refunded":
+      if (ev.advance_event_id !== undefined) {
+        // The refund of a customer advance: no invoice, no credit note, no VAT, so none of the enrichment fields (ERP refund_advance_invalid).
+        if (typeof ev.advance_event_id !== "string" || !ID_RE.test(ev.advance_event_id)) return "refund_advance_invalid: advance_event_id invalid"
+        if (["invoice_ref", "tax_lines", "external_refund"].some((k) => ev[k] !== undefined)) return "refund_advance_invalid: advance_event_id excludes invoice_ref, tax_lines and external_refund"
+        return money(ev.amount) ? null : "amount: invalid"
+      }
+      return (money(ev.amount) ? null : "amount: invalid") ?? externalRefundViolation(ev)
     case "payment.reversed":
       if (ev.event_id.length > 90) return "event_id: at most 90 characters"
       for (const f of ["payment_id", "original_event_id", "reversal_reference"]) if (typeof ev[f] !== "string" || !ID_RE.test(ev[f])) return `${f}: invalid`
@@ -742,7 +835,7 @@ export function erpContractViolation(ev: any): string | null {
       if (typeof ev.reason !== "string" || !ev.reason.trim() || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason)) return "reason: invalid"
       return ev.authorized_by_role === "owner" ? null : "authorized_by_role: owner"
     case "opening.receivable": return (money(ev.amount) ? null : "amount: invalid") ?? party()
-    case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? party()
+    case "deposit.received": return (money(ev.amount) ? null : "amount: invalid") ?? depositPspViolation(ev, money) ?? party()
     case "payout.settled":
       if (!ERP_PSP_PROVIDERS.includes(ev.provider)) return "provider: invalid"
       return money(ev.amount) ? (ev.reference === undefined || SHORT_RE.test(String(ev.reference)) ? settledDetailViolation(ev) : "reference: invalid") : "amount: invalid"
@@ -821,6 +914,10 @@ export function erpContractViolation(ev: any): string | null {
     case "bank.cleared":
       if (!Array.isArray(ev.items) || ev.items.length < 1 || ev.items.length > 200 || !ev.items.every((i: unknown) => typeof i === "string" && ID_RE.test(i)) || new Set(ev.items).size !== ev.items.length) return "items: 1 to 200 distinct event ids"
       return null
+    case "bank.allocated":
+    case "bank.allocation_reversed":
+    case "bank.allocation_corrected":
+      return allocationContractViolation(ev)
     case "department.upserted":
       if (!CODE_RE.test(String(ev.code ?? ""))) return "code: invalid"
       if (typeof ev.name_en !== "string" || !ev.name_en.trim() || ev.name_en.length > 140 || /[\u0000-\u001f<>]/.test(ev.name_en)) return "name_en: required"

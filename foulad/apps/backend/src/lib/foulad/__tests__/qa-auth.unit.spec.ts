@@ -9,6 +9,9 @@ import { devSecretMatches, qaSecretMatches, testCredential, testCredentialsEnabl
 import { appActor, signInWith, userForIdentity, verifyDev } from "../app-auth"
 import { actorFromUser } from "../actor"
 
+// These fixtures have no database: the deletion marker lookup (real SQL, covered by the real-PostgreSQL account-deletion specs) is stubbed to "not deleted".
+jest.mock("../account-deleted", () => ({ isAccountDeleted: async () => false, assertAccountActive: async () => undefined }))
+
 /** QA-scoped test credential: production keeps only the hash; QA access is always confined. */
 const QA = "q".repeat(48)
 const DEV = "d".repeat(40)

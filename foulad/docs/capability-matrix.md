@@ -58,6 +58,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | Variable | Area | Kind | Code default | Who can change | What must be true to enable |
 | --- | --- | --- | --- | --- | --- |
 | `CUSTOMER_PHONE_SIGNIN` | Customer authentication | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Enables shopper phone sign-in (1). Needs FIREBASE_PROJECT_ID. |
+| `SEDRA_ACCOUNT_DELETION_JOB_ENABLED` | Retention | activation | off | owner (Railway variable, redeploy) | Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry. |
 | `SEDRA_ACCOUNTING_SETUP_WRITES` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows writes of the accounting setup (financial year start, books start date). Reads are always on. |
 | `SEDRA_ACT_AS_ENABLED` | Platform administration | activation | off | owner (Railway variable, redeploy) | Act as Business for platform admins (owner decision 2026-12-09). Any value other than 1/true/on/yes is off. |
 | `SEDRA_BH_LOCATOR` | Address | activation | off (unset) | owner (Railway variable, redeploy) | Official Bahrain address locator; needs BH_LOCATOR_TOKEN (government token). |
@@ -68,6 +69,8 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_CUSTOMER_AUTH_V2` | Customer authentication | activation | mode on | owner (Railway variable, redeploy) | Customer authentication v2 (ADR 0019): sign-in required, guest checkout prohibited. On by default; 1 or unset = everywhere, qa = test businesses only, anything else = off (development and tests only). |
 | `SEDRA_DISABLE_ERP_AUTO_PROVISION` | Accounting (ERP) | kill switch | real-merchant provisioning off | owner (Railway variable, redeploy) | Always wins over SEDRA_ERP_REAL_MERCHANT_ACTIVATION: no new ledger is started for a real merchant. |
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
+| `SEDRA_ERP_BANK_ALLOCATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows matching bank statement lines to ledger items (finance.bank.allocate, finance.bank.allocation.correct, finance.bank.allocation.reverse, bank.allocated, bank.allocation_corrected, bank.allocation_reversed) and shows its two reads. Fail closed: unset refuses the three writes, their previews and the emit (409 bank_allocation_disabled) and the reads answer available false. Needs erp_sync on and a ready ledger. Leave off until the ERP engine has the matching Company switch on and the recorded-exchange test (sedra-erp #124) has passed on synthetic businesses. |
+| `SEDRA_ERP_DEPOSIT_PROVIDER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of the advance-contract fields on deposit.received: provider (credimax, benefit, tap; routes the receipt to PSP Clearing in ERP), psp_fee when the gateway exposes it, and the booking order_id. Off: the deposit event is byte-identical to before. Enable only after ERP #125 (booking advances) is deployed and compatibility is verified; an older ERP refuses the unknown fields (422). |
 | `SEDRA_ERP_EXPENSE_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract. |
 | `SEDRA_ERP_INVENTORY_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Inventory movement ledger and its ERP events. Needs erp_sync on and a ledger; the wire event types are provisional until the gateway confirms them. |
 | `SEDRA_ERP_LINE_TAX_CLASS` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Adds the original per-line tax_class and rate (from the order's persisted tax lines) to order.invoiced lines. Held until ERP confirms the two optional line fields; leave off until then. |
@@ -139,6 +142,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | --- | --- | --- |
 | `foulad-advance-subscriptions` | `25 1 * * *` | Always runs; charging is refused by the charging guard while SUBSCRIPTION_CHARGING_LIVE is false. |
 | `foulad-catalog-image-repair` | `23 * * * *` | Always runs. |
+| `foulad-complete-account-deletions` | `7,37 * * * *` | Off by default: runs (at :07 and :37 of every hour) only when SEDRA_ACCOUNT_DELETION_JOB_ENABLED is 1, true, on or yes; otherwise it logs one line and does nothing. |
 | `foulad-database-backup` | `30 23 * * *` | Runs when the BACKUP_* variables are set. |
 | `foulad-expire-approvals` | `*/15 * * * *` | Always runs. |
 | `foulad-expire-test-approvals` | `*/30 * * * *` | Always runs (test businesses only). |
@@ -203,11 +207,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-335 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+345 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 243 | 26 | 54 |
+| (no module gate) | 253 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 50 | 1 | 8 |
 | devices.vending | 3 | 0 | 0 |
@@ -216,7 +220,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-929 route files under `src/api`. Counts by prefix first; the full list follows.
+939 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -224,7 +228,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 358 |
+| `/foulad/app` | 363 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -234,7 +238,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 358 |
+| `/sedra/app` | 363 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -279,6 +283,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/admin/accounting/:tenant/resume` POST
 - `/foulad/app/admin/accounting/:tenant/suspend` POST
 - `/foulad/app/admin/accounting/pause` POST
+- `/foulad/app/admin/accounting/recovery-report` GET
 - `/foulad/app/admin/act-as` GET, POST
 - `/foulad/app/admin/act-as/:id/end` POST
 - `/foulad/app/admin/address/blocks` GET
@@ -448,9 +453,13 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/experience` GET
 - `/foulad/app/businesses/:tenant/finance/assets` POST
 - `/foulad/app/businesses/:tenant/finance/bank-accounts` POST
+- `/foulad/app/businesses/:tenant/finance/bank-allocations` GET, POST
+- `/foulad/app/businesses/:tenant/finance/bank-allocations/:id/correct` POST
+- `/foulad/app/businesses/:tenant/finance/bank-allocations/:id/reverse` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances` POST
 - `/foulad/app/businesses/:tenant/finance/bank-clearances/clearable` GET
 - `/foulad/app/businesses/:tenant/finance/bank-reconciliation/movements` GET
+- `/foulad/app/businesses/:tenant/finance/bank-statement-lines` GET
 - `/foulad/app/businesses/:tenant/finance/bank-statements` POST
 - `/foulad/app/businesses/:tenant/finance/budgets` POST
 - `/foulad/app/businesses/:tenant/finance/cost-centers` POST
@@ -588,7 +597,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/me/avatar` DELETE, POST
 - `/foulad/app/me/customer-account` GET, POST
 - `/foulad/app/me/data-export` GET
-- `/foulad/app/me/delete-request` POST
+- `/foulad/app/me/delete-request` GET, POST
 - `/foulad/app/me/identities` GET
 - `/foulad/app/me/identities/:provider` DELETE
 - `/foulad/app/me/identities/:provider/link` POST
@@ -708,6 +717,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/admin/accounting/:tenant/resume` 
 - `/sedra/app/admin/accounting/:tenant/suspend` 
 - `/sedra/app/admin/accounting/pause` 
+- `/sedra/app/admin/accounting/recovery-report` 
 - `/sedra/app/admin/act-as` 
 - `/sedra/app/admin/act-as/:id/end` 
 - `/sedra/app/admin/address/blocks` 
@@ -877,9 +887,13 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/experience` 
 - `/sedra/app/businesses/:tenant/finance/assets` 
 - `/sedra/app/businesses/:tenant/finance/bank-accounts` 
+- `/sedra/app/businesses/:tenant/finance/bank-allocations` 
+- `/sedra/app/businesses/:tenant/finance/bank-allocations/:id/correct` 
+- `/sedra/app/businesses/:tenant/finance/bank-allocations/:id/reverse` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances` 
 - `/sedra/app/businesses/:tenant/finance/bank-clearances/clearable` 
 - `/sedra/app/businesses/:tenant/finance/bank-reconciliation/movements` 
+- `/sedra/app/businesses/:tenant/finance/bank-statement-lines` 
 - `/sedra/app/businesses/:tenant/finance/bank-statements` 
 - `/sedra/app/businesses/:tenant/finance/budgets` 
 - `/sedra/app/businesses/:tenant/finance/cost-centers` 
@@ -1183,7 +1197,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-181 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+185 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1192,6 +1206,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `APNS_KEY_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs key id. |
 | `APNS_PRIVATE_KEY` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs auth key (.p8). |
 | `APNS_TEAM_ID` | Push notifications | credential | unset | owner (Railway variable, redeploy) | APNs team id. |
+| `APNS_TIMEOUT_MS` | Push notifications | config | unset | owner (Railway variable, redeploy) | Upper bound in milliseconds for one APNs delivery (default 10000). Optional. |
 | `APP_JWT_SECRET` | Platform | secret | unset | owner (Railway variable, redeploy) | App session token signing secret. |
 | `APPLE_AUDIENCES` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Apple sign-in audiences (bundle ids and services ids). |
 | `APPLE_TEAM_ID` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Apple developer team id. |
@@ -1261,6 +1276,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `RECONCILE_TENANT_ID` | Platform | script | unset | owner (Railway variable, redeploy) | Reconcile script: tenant. |
 | `REDIS_URL` | Platform | runtime | unset | Railway | Redis connection. |
 | `RESEND_API_KEY` | Email | credential | unset | owner (Railway variable, redeploy) | Resend API key. |
+| `SEDRA_ACCOUNT_DELETION_JOB_ENABLED` | Retention | activation | off | owner (Railway variable, redeploy) | Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry. |
 | `SEDRA_ACCOUNT_URL` | Customer authentication | config | unset | owner (Railway variable, redeploy) | Shopper account page URL; default https://sedra.one/account. |
 | `SEDRA_ACCOUNTING_SETUP_WRITES` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows writes of the accounting setup (financial year start, books start date). Reads are always on. |
 | `SEDRA_ACT_AS_ENABLED` | Platform administration | activation | off | owner (Railway variable, redeploy) | Act as Business for platform admins (owner decision 2026-12-09). Any value other than 1/true/on/yes is off. |
@@ -1299,7 +1315,9 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_EMAIL_PROVIDER` | Email | config | provider none | owner (Railway variable, redeploy) | cloudflare, resend or none. Unset: Resend when RESEND_API_KEY and SEDRA_EMAIL_FROM are set, otherwise no provider. |
 | `SEDRA_EMAIL_TENANT_MONTHLY_BUDGET` | Email | config | unset | owner (Railway variable, redeploy) | Per-business monthly email budget. |
 | `SEDRA_ERP_BACKFILL_PER_PASS` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Backfill rows per job pass. |
+| `SEDRA_ERP_BANK_ALLOCATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows matching bank statement lines to ledger items (finance.bank.allocate, finance.bank.allocation.correct, finance.bank.allocation.reverse, bank.allocated, bank.allocation_corrected, bank.allocation_reversed) and shows its two reads. Fail closed: unset refuses the three writes, their previews and the emit (409 bank_allocation_disabled) and the reads answer available false. Needs erp_sync on and a ready ledger. Leave off until the ERP engine has the matching Company switch on and the recorded-exchange test (sedra-erp #124) has passed on synthetic businesses. |
 | `SEDRA_ERP_BUSINESS_PARTY` | Accounting (ERP) | ignored | unset | owner (Railway variable, redeploy) | Documented in a code comment only; not read. |
+| `SEDRA_ERP_DEPOSIT_PROVIDER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of the advance-contract fields on deposit.received: provider (credimax, benefit, tap; routes the receipt to PSP Clearing in ERP), psp_fee when the gateway exposes it, and the booking order_id. Off: the deposit event is byte-identical to before. Enable only after ERP #125 (booking advances) is deployed and compatibility is verified; an older ERP refuses the unknown fields (422). |
 | `SEDRA_ERP_EXPENSE_EMITTER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Sends expense events to the ERP. Needs erp_sync on, a configured gateway, a ready ledger and the confirmed wire contract. |
 | `SEDRA_ERP_EXPENSE_HOLD_CODES` | Accounting (ERP) | config | unset | owner (Railway variable, redeploy) | Extra gateway error codes that hold an expense instead of failing it. |
 | `SEDRA_ERP_GATEWAY_URL` | Accounting (ERP) | config | gateway not configured | owner (Railway variable, redeploy) | ERP gateway base URL (https only). With the key id and signing secret it is the gateway configuration; unset means nothing is sent and outbox rows wait. |
