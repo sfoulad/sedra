@@ -4,6 +4,7 @@ import { adviceBody, type Advice, taskAction, fact } from "../advice"
 import { fill, join } from "../text"
 import { localDate, addDays } from "../../booking/time"
 import type { L10n } from "../types"
+import { currencyKey } from "../../currency-totals"
 
 /**
  * Khalid (manager): manager.strategic_insights. Once a month (the first days of the month, once per month) a short
@@ -49,6 +50,9 @@ export default defineSkill({
     if (done && !ctx.run.dry_run) return { decision: { skipped: "already_delivered_this_month", month } }
     const range = (a: string, b: string) => ({ from: new Date(`${a}T00:00:00Z`).toISOString(), to: new Date(`${b}T00:00:00Z`).toISOString() })
     const [m1, m0]: any[] = await Promise.all([ctx.call("reports.sales_summary", range(prevMonthStart, thisMonth)), ctx.call("reports.sales_summary", range(prev2Start, prevMonthStart))])
+    if (m1?.mixed_currency === true || m0?.mixed_currency === true) return { decision: { skipped: "mixed_currency", month } }
+    // Months that each sold in one currency, but different ones, are never compared (see sales-trend).
+    if (m1?.currency_code && m0?.currency_code && currencyKey(m1.currency_code) !== currencyKey(m0.currency_code)) return { decision: { skipped: "mixed_currency", month } }
     const orders = Number(m1?.orders ?? 0)
     if (orders < Number(ctx.params.min_orders)) return { decision: { skipped: "not_enough_data", month, orders } }
     const cur = String(m1.currency_code ?? ctx.tenant.currency).toUpperCase()
