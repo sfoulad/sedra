@@ -81,7 +81,8 @@ export default defineSkill({
       decision.books = { dead_letter: dead, mismatch, reconciliation_required: rec }
     } else decision.books = { available: false, state: sync.ok ? sync.data?.provisioning?.state ?? "none" : "unavailable" }
     const s: any = await ctx.tryCall("reports.sales_summary", {})
-    if (s.ok && Number(s.data?.orders) >= Number(ctx.params.min_orders) && Number(s.data?.revenue) > 0) {
+    if (s.ok && s.data?.mixed_currency === true) decision.refund_share_skipped = "mixed_currency"
+    else if (s.ok && Number(s.data?.orders) >= Number(ctx.params.min_orders) && Number(s.data?.revenue) > 0) {
       const share = Math.round((Number(s.data.refunded) / Number(s.data.revenue)) * 1000) / 10
       decision.refund_share = share
       if (share >= Number(ctx.params.refund_share)) {

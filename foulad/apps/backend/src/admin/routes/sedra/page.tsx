@@ -5,8 +5,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { fetchJson } from "../../lib/sdk"
 
-const bhd = (n: number | null | undefined, cur = "bhd") =>
-  n === null || n === undefined ? "–" : new Intl.NumberFormat("en-BH", { style: "currency", currency: cur.toUpperCase(), minimumFractionDigits: cur === "bhd" ? 3 : 2 }).format(n)
+// Intl applies each currency's own minor units (BHD 3, JPY 0).
+const money = (n: number | string | null | undefined, cur = "bhd") =>
+  n === null || n === undefined ? "–" : new Intl.NumberFormat("en-BH", { style: "currency", currency: cur.toUpperCase() }).format(Number(n))
+// One total per currency, each labelled with its own code; currencies are never combined.
+const revenue = (sales: any, fallback?: string) =>
+  sales?.currencies?.length
+    ? sales.currencies.map((c: any) => money(c.revenue, c.currency_code)).join(" · ")
+    : money(sales?.revenue, sales?.currency_code ?? fallback)
 
 const statusColor = (s: string) => (["success", "executed", "succeeded", "active"].includes(s) ? "green" : ["denied", "failed", "rejected", "revoked"].includes(s) ? "red" : s === "pending" || s === "pending_approval" ? "orange" : "grey") as any
 
@@ -25,7 +31,7 @@ function Overview({ data }: { data: any }) {
             </div>
             <Text size="small" className="text-ui-fg-subtle">{t.handle} · {t.role}</Text>
             <div className="grid grid-cols-2 gap-2 pt-2">
-              <Text size="small">Revenue 30d</Text><Text size="small" weight="plus">{bhd(t.sales_30d?.revenue, t.currency)}</Text>
+              <Text size="small">Revenue 30d</Text><Text size="small" weight="plus">{revenue(t.sales_30d, t.currency)}</Text>
               <Text size="small">Orders 30d</Text><Text size="small" weight="plus">{t.sales_30d?.orders ?? "–"}</Text>
               <Text size="small">Products</Text><Text size="small" weight="plus">{t.products}</Text>
               <Text size="small">Customers</Text><Text size="small" weight="plus">{t.customers}</Text>
