@@ -72,12 +72,14 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.
 4. **Consent** shows:
    - who is asking. The first line is something that can be checked; a self-declared name is never the heading:
-     - **Verified domain: claude.ai — Client ID Metadata Document**, only for a pinned `client_id` URL
-       (`VERIFIED_CIMD_CLIENTS` in the gateway's `security.ts` and Core's `ai-authorization.ts`, kept in sync). Today
-       that is only Claude Code's published document, `https://claude.ai/oauth/claude-code-client-metadata`. Whole
-       hosts are not trusted: another path on the same host (an open redirect, user content) could serve a
-       document that is not the platform's. Add an entry only from the platform's own published documentation.
-       Claude on the web and ChatGPT register dynamically today, so they show as unverified.
+     - **Verified**, only for a pinned `client_id` URL (`VERIFIED_CIMD_CLIENTS` in the gateway's `security.ts` and Core's
+       `ai-authorization.ts`, kept in sync) used with a pinned redirect URI: Claude (`claude.ai`), Claude Code
+       (`claude.ai`, loopback) and ChatGPT (`https://chatgpt.com/oauth/client.json` returning to
+       `https://chatgpt.com/connector_platform_oauth_redirect`). ChatGPT's published document is also re-fetched and
+       compared at authorization time. Whole hosts are not trusted, and a name, logo or hostname never verifies. Full
+       model, what "verified" does and does not assert: [mcp-client-verification.md](mcp-client-verification.md).
+       ChatGPT's per-app forms (`https://chatgpt.com/oauth/<callback id>/client.json`) and dynamically registered
+       clients show as unverified.
      - **Unverified app published at <host>**: any other CIMD client, including other paths on a platform's host.
      - **Unverified app: name provided by the app itself**: a dynamically registered client, whatever its redirect host.
      - The name the app gave (control and bidi characters removed), and "Returns to: <redirect host>" as information.
