@@ -24,6 +24,10 @@ the business profile. Category grids have no image field. Errors: `unknown_slot`
 `merchant_selected` is the assistant's statement that the person chose the image. Core cannot verify a click; the
 human-approved publish is the control that keeps anything from going live unseen.
 
+The Website Studio view has an Images tab (`widget/website-studio/panels/media.js`): choose a slot, compare published,
+draft and choice, crop, give both descriptions, then "Use this image". Its file picker appears only where the host
+offers file upload (ChatGPT); elsewhere it says to upload in the Sedra app.
+
 ## Handing over a file, per client
 
 | Client | Path | Status |
