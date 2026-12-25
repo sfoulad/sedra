@@ -172,6 +172,7 @@ medusaIntegrationTestRunner({
         // manual run afterwards finds nothing left to do. Exactly one run resolved it and closed the task.
         await settle()
         await execute("inventory.stock_watch")
+        await settle() // the event run records its outcome only when it finishes
         const total = async (k: string) => (await runs("inventory.stock_watch")).reduce((n, r) => n + Number(r.outcome?.[k] ?? 0), 0)
         expect(await total("resolved")).toBe(1)
         expect(await total("tasks_closed")).toBe(1)
