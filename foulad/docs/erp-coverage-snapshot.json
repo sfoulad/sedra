@@ -1,0 +1,367 @@
+{
+ "source": "sfoulad/sedra-erp",
+ "ref": "8ea5a43",
+ "commit": "8ea5a43b261240f59aa76377f88129d211dd8af1",
+ "reports": [
+  {
+   "id": "ageing_by_terms",
+   "module": "reports_purchasing",
+   "from_required": false,
+   "filters": [
+    "side"
+   ]
+  },
+  {
+   "id": "balance_sheet",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "bank_match_suggestions",
+   "module": "reports_banking",
+   "from_required": false,
+   "filters": [
+    "bank_account_code",
+    "window_days"
+   ]
+  },
+  {
+   "id": "bank_reconciliation",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "budget_vs_actual",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "cash_flow",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "chart_of_accounts",
+   "module": "reports_expense",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "closed_periods",
+   "module": "reports_finance",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "commitments",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "cost_center_pl",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "customer_payment_behaviour",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "customer_profitability",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "customer_statement",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "customers",
+   "module": "reports_tax",
+   "from_required": false,
+   "filters": [
+    "limit",
+    "q"
+   ]
+  },
+  {
+   "id": "data_integrity",
+   "module": "reports_finance",
+   "from_required": false,
+   "filters": [
+    "draft_days"
+   ]
+  },
+  {
+   "id": "expense_duplicates",
+   "module": "reports_expense",
+   "from_required": false,
+   "filters": [
+    "amount",
+    "supplier_id",
+    "supplier_invoice_no",
+    "window_days"
+   ]
+  },
+  {
+   "id": "expenses",
+   "module": "reports_expense",
+   "from_required": true,
+   "filters": [
+    "category",
+    "expense_account",
+    "limit",
+    "paid_through",
+    "supplier_id"
+   ]
+  },
+  {
+   "id": "fixed_assets",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "general_ledger",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "inventory_reconciliation",
+   "module": "reports_inventory",
+   "from_required": false,
+   "filters": [
+    "skus"
+   ]
+  },
+  {
+   "id": "inventory_valuation",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "item_supplier_prices",
+   "module": "reports_procurement",
+   "from_required": false,
+   "filters": [
+    "sku",
+    "supplier_id"
+   ]
+  },
+  {
+   "id": "monthly_expenses",
+   "module": "reports_finance",
+   "from_required": false,
+   "filters": [
+    "months"
+   ]
+  },
+  {
+   "id": "opening_status",
+   "module": "setup_reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "payables",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "payment_plans",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "product_profitability",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "profit_and_loss",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "purchase_orders",
+   "module": "reports_procurement",
+   "from_required": false,
+   "filters": [
+    "po_id",
+    "status",
+    "supplier_id"
+   ]
+  },
+  {
+   "id": "purchase_returns",
+   "module": "reports_purchasing",
+   "from_required": false,
+   "filters": [
+    "supplier_id"
+   ]
+  },
+  {
+   "id": "readiness",
+   "module": "readiness",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "receivables",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "receivables_ageing",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "setup_status",
+   "module": "setup_reports",
+   "from_required": false,
+   "filters": [
+    "start_date"
+   ]
+  },
+  {
+   "id": "supplier_advances",
+   "module": "reports_purchasing",
+   "from_required": false,
+   "filters": [
+    "supplier_id"
+   ]
+  },
+  {
+   "id": "supplier_statement",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "suppliers",
+   "module": "reports_expense",
+   "from_required": false,
+   "filters": [
+    "limit",
+    "q"
+   ]
+  },
+  {
+   "id": "tax_registrations",
+   "module": "reports_tax",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "trial_balance",
+   "module": "reports",
+   "from_required": false,
+   "filters": []
+  },
+  {
+   "id": "vat",
+   "module": "reports",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "vat_return",
+   "module": "reports_finance",
+   "from_required": true,
+   "filters": []
+  },
+  {
+   "id": "warehouses",
+   "module": "reports_inventory",
+   "from_required": false,
+   "filters": []
+  }
+ ],
+ "event_types": [
+  "asset.acquired",
+  "bank.allocated",
+  "bank.allocation_corrected",
+  "bank.allocation_reversed",
+  "bank.cleared",
+  "bank.statement_imported",
+  "bank_account.upserted",
+  "budget.set",
+  "chargeback.opened",
+  "cost_center.upserted",
+  "customer.payment_terms_set",
+  "customer.upserted",
+  "department.upserted",
+  "deposit.received",
+  "expense.recorded",
+  "expense.reversed",
+  "funding_account.upserted",
+  "inventory.adjusted",
+  "inventory.counted",
+  "inventory.fulfilment_mode",
+  "inventory.reversed",
+  "inventory.transferred",
+  "inventory.written_off",
+  "opening.balance",
+  "opening.payable",
+  "opening.receivable",
+  "order.amended",
+  "order.cancelled",
+  "order.fulfilled",
+  "order.invoiced",
+  "order.returned",
+  "payment.captured",
+  "payment.refunded",
+  "payment.reversed",
+  "payment_terms.upserted",
+  "payout.settled",
+  "product.upserted",
+  "profile.updated",
+  "purchase.invoiced",
+  "purchase.paid",
+  "purchase.refunded",
+  "purchase.returned",
+  "purchase_order.cancelled",
+  "purchase_order.create",
+  "purchase_order.issued",
+  "purchase_order.opened",
+  "purchase_order.received",
+  "purchase_order.updated",
+  "quotation.issued",
+  "supplier.advance_allocated",
+  "supplier.advance_paid",
+  "supplier.payment_terms_set",
+  "supplier.upserted",
+  "tax.registration_upserted",
+  "vat.payment_recorded",
+  "vat.period_closed"
+ ],
+ "http_methods": [
+  "apply_event",
+  "document",
+  "export",
+  "feed_events",
+  "reconcile",
+  "report",
+  "status"
+ ]
+}

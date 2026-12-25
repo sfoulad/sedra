@@ -1,0 +1,2407 @@
+{
+ "description": "Source of truth for docs/erp-coverage-matrix.md. States: exposed, human-only, internal-only, not_integrated, unverified (every state but exposed carries a reason or a via). Report rows must be classified for Core, Apple and MCP with a state other than unverified. The ERP side is docs/erp-coverage-snapshot.json.",
+ "snapshot": "docs/erp-coverage-snapshot.json",
+ "apple_source": "sfoulad/sedra-ios origin/main @ 54b4bda (inventory read 2026-12-25, excludes #98); maintained by hand, not checked against code here",
+ "rows": [
+  {
+   "id": "report.ageing_by_terms",
+   "kind": "report",
+   "name": "ageing_by_terms",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.balance_sheet",
+   "kind": "report",
+   "name": "balance_sheet",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.bank_match_suggestions",
+   "kind": "report",
+   "name": "bank_match_suggestions",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: banking."
+  },
+  {
+   "id": "report.bank_reconciliation",
+   "kind": "report",
+   "name": "bank_reconciliation",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: banking."
+  },
+  {
+   "id": "report.budget_vs_actual",
+   "kind": "report",
+   "name": "budget_vs_actual",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.cash_flow",
+   "kind": "report",
+   "name": "cash_flow",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.chart_of_accounts",
+   "kind": "report",
+   "name": "chart_of_accounts",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.closed_periods",
+   "kind": "report",
+   "name": "closed_periods",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: vat_reports+erp_accounting."
+  },
+  {
+   "id": "report.commitments",
+   "kind": "report",
+   "name": "commitments",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.cost_center_pl",
+   "kind": "report",
+   "name": "cost_center_pl",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.customer_payment_behaviour",
+   "kind": "report",
+   "name": "customer_payment_behaviour",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.customer_profitability",
+   "kind": "report",
+   "name": "customer_profitability",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.customer_statement",
+   "kind": "report",
+   "name": "customer_statement",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.customers",
+   "kind": "report",
+   "name": "customers",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.data_integrity",
+   "kind": "report",
+   "name": "data_integrity",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.expense_duplicates",
+   "kind": "report",
+   "name": "expense_duplicates",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: expenses."
+  },
+  {
+   "id": "report.expenses",
+   "kind": "report",
+   "name": "expenses",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: expenses."
+  },
+  {
+   "id": "report.fixed_assets",
+   "kind": "report",
+   "name": "fixed_assets",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.general_ledger",
+   "kind": "report",
+   "name": "general_ledger",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.inventory_reconciliation",
+   "kind": "report",
+   "name": "inventory_reconciliation",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "The ERP compares quantities and movement event ids that Core must supply from its own stock; a caller must never assert them and Core has no shared lookup yet. Needs its own change"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not offer it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not offer it, so no tool"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified; answers 503 migration_not_ready until the inventory_movements capability is ready. Core: not integrated.",
+   "e2e": "None.",
+   "activation": "Not offered."
+  },
+  {
+   "id": "report.inventory_valuation",
+   "kind": "report",
+   "name": "inventory_valuation",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.item_supplier_prices",
+   "kind": "report",
+   "name": "item_supplier_prices",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.monthly_expenses",
+   "kind": "report",
+   "name": "monthly_expenses",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: expenses."
+  },
+  {
+   "id": "report.opening_status",
+   "kind": "report",
+   "name": "opening_status",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.payables",
+   "kind": "report",
+   "name": "payables",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.payment_plans",
+   "kind": "report",
+   "name": "payment_plans",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.product_profitability",
+   "kind": "report",
+   "name": "product_profitability",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.profit_and_loss",
+   "kind": "report",
+   "name": "profit_and_loss",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.purchase_orders",
+   "kind": "report",
+   "name": "purchase_orders",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.purchase_returns",
+   "kind": "report",
+   "name": "purchase_returns",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.readiness",
+   "kind": "report",
+   "name": "readiness",
+   "erp": "implemented",
+   "core": {
+    "state": "internal-only",
+    "via": "accounting.setup_status (readiness.erp_migration, accounting-setup-erp-migration.ts)",
+    "reason": "Operator detail (schema, tables, indexes); Core folds it into accounting.setup_status instead of offering it raw"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Reached only through accounting.setup_status; no raw readiness screen"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a tool; its merchant-facing content is in accounting_setup_status"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: reads it internally.",
+   "e2e": "Unit tests of accounting.setup_status with a fake; no live-ERP end-to-end verified.",
+   "activation": "Internal read for accounting.setup_status."
+  },
+  {
+   "id": "report.receivables",
+   "kind": "report",
+   "name": "receivables",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.receivables_ageing",
+   "kind": "report",
+   "name": "receivables_ageing",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.setup_status",
+   "kind": "report",
+   "name": "setup_status",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.supplier_advances",
+   "kind": "report",
+   "name": "supplier_advances",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.supplier_statement",
+   "kind": "report",
+   "name": "supplier_statement",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.suppliers",
+   "kind": "report",
+   "name": "suppliers",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: purchasing."
+  },
+  {
+   "id": "report.tax_registrations",
+   "kind": "report",
+   "name": "tax_registrations",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: vat_reports+erp_accounting."
+  },
+  {
+   "id": "report.trial_balance",
+   "kind": "report",
+   "name": "trial_balance",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "report.vat",
+   "kind": "report",
+   "name": "vat",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: vat_reports+erp_accounting."
+  },
+  {
+   "id": "report.vat_return",
+   "kind": "report",
+   "name": "vat_return",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "ErpReportKind in SedraKit (22 ids; 17 in the picker, 5 reached elsewhere)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: in foulad/main; production deployment state not verified here.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); plan gate: vat_reports+erp_accounting."
+  },
+  {
+   "id": "report.warehouses",
+   "kind": "report",
+   "name": "warehouses",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.erp_report (added in PR 457, strict per-report filters)"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "No Apple screen or ErpReportKind case yet (Apple inventory @54b4bda: all extension reports except vat_return and closed_periods, and inventory_valuation, have no app screen)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_erp_report"
+   },
+   "approval": "none (read-only)",
+   "deployment": "ERP: unverified: ERP docs disagree (README is silent; erp-reports-finance-intelligence.md says deployed); extension reports may be missing on a given deployment. Core: PR 457, not merged.",
+   "e2e": "Unit tests with an ERP fake and an integration test of the route (empty state); no live-ERP end-to-end verified.",
+   "activation": "Read-only. Needs a ready ledger binding (erpEligible); no extra plan gate."
+  },
+  {
+   "id": "event.asset.acquired",
+   "kind": "workflow",
+   "name": "asset.acquired",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.assets.acquire"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_assets_acquire"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank.allocated",
+   "kind": "workflow",
+   "name": "bank.allocated",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank.allocate"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_allocate"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_BANK_ALLOCATION (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank.allocation_corrected",
+   "kind": "workflow",
+   "name": "bank.allocation_corrected",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank.allocation.correct"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_allocation_correct"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_BANK_ALLOCATION (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank.allocation_reversed",
+   "kind": "workflow",
+   "name": "bank.allocation_reversed",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank.allocation.reverse"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_allocation_reverse"
+   },
+   "approval": "proposal (humanApproval); owner seat",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_BANK_ALLOCATION (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank.cleared",
+   "kind": "workflow",
+   "name": "bank.cleared",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank.clear"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_clear"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank.statement_imported",
+   "kind": "workflow",
+   "name": "bank.statement_imported",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank_statements.import"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_statements_import"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.bank_account.upserted",
+   "kind": "setting",
+   "name": "bank_account.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.bank_accounts.upsert"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_bank_accounts_upsert"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.budget.set",
+   "kind": "setting",
+   "name": "budget.set",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.budgets.set"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_budgets_set"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.chargeback.opened",
+   "kind": "workflow",
+   "name": "chargeback.opened",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic emitter"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.cost_center.upserted",
+   "kind": "setting",
+   "name": "cost_center.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.cost_centers.upsert"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_cost_centers_upsert"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.customer.payment_terms_set",
+   "kind": "setting",
+   "name": "customer.payment_terms_set",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for payment terms"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.customer.upserted",
+   "kind": "setting",
+   "name": "customer.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic customer master emitter"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.department.upserted",
+   "kind": "setting",
+   "name": "department.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.departments.upsert"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_departments_upsert"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.deposit.received",
+   "kind": "workflow",
+   "name": "deposit.received",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic emitter"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.expense.recorded",
+   "kind": "workflow",
+   "name": "expense.recorded",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.expenses.create / update"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_expenses_create / update"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_EXPENSE_EMITTER. Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.expense.reversed",
+   "kind": "workflow",
+   "name": "expense.reversed",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.expenses.update / delete"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_expenses_update / delete"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_EXPENSE_EMITTER. Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.funding_account.upserted",
+   "kind": "setting",
+   "name": "funding_account.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "unverified",
+    "reason": "Referenced in expense-emit.ts and client.ts; no capability and no confirmed emitter (unlisted in ERP_EVENT_TYPES)"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "unverified",
+    "reason": "Depends on the Core finding"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.inventory.adjusted",
+   "kind": "workflow",
+   "name": "inventory.adjusted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic from inventory movements (INVENTORY_RELEASE_TYPES in release-allowlist.ts)"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.inventory.counted",
+   "kind": "workflow",
+   "name": "inventory.counted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic from inventory movements"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.inventory.fulfilment_mode",
+   "kind": "setting",
+   "name": "inventory.fulfilment_mode",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.inventory.reversed",
+   "kind": "workflow",
+   "name": "inventory.reversed",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic from inventory movements"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.inventory.transferred",
+   "kind": "workflow",
+   "name": "inventory.transferred",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.inventory.written_off",
+   "kind": "workflow",
+   "name": "inventory.written_off",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic from inventory movements"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.opening.balance",
+   "kind": "workflow",
+   "name": "opening.balance",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "accounting.opening_balances.capture"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "accounting_opening_balances_capture"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ACCOUNTING_SETUP_WRITES (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.opening.payable",
+   "kind": "workflow",
+   "name": "opening.payable",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "accounting.opening_balances.capture"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "accounting_opening_balances_capture"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ACCOUNTING_SETUP_WRITES (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.opening.receivable",
+   "kind": "workflow",
+   "name": "opening.receivable",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.opening_receivables.import"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_opening_receivables_import"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.order.amended",
+   "kind": "workflow",
+   "name": "order.amended",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.order.cancelled",
+   "kind": "workflow",
+   "name": "order.cancelled",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "orders.cancel (follow-on)"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.order.fulfilled",
+   "kind": "workflow",
+   "name": "order.fulfilled",
+   "erp": "implemented",
+   "core": {
+    "state": "unverified",
+    "reason": "Provisional wire type in inventory-movement.ts only"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No tool: Core only has a provisional wire type for it"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.order.invoiced",
+   "kind": "workflow",
+   "name": "order.invoiced",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "payments.paid_session.complete and order completion"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.order.returned",
+   "kind": "workflow",
+   "name": "order.returned",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "orders.customer_requests.decide (follow-on)"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.payment.captured",
+   "kind": "workflow",
+   "name": "payment.captured",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "payments.record"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "payments.record"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.payment.refunded",
+   "kind": "workflow",
+   "name": "payment.refunded",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "payments.refund_record / refund_record_external / refund_external_confirm"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "payments.refund_record / refund_record_external / refund_external_confirm"
+   },
+   "approval": "proposal (humanApproval); external refunds need independent confirmation",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_STANDALONE_REFUND (external refunds). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.payment.reversed",
+   "kind": "workflow",
+   "name": "payment.reversed",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "payments.reverse"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "payments.reverse"
+   },
+   "approval": "proposal (humanApproval); owner-only in the ERP",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.payment_terms.upserted",
+   "kind": "setting",
+   "name": "payment_terms.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for payment terms"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.payout.settled",
+   "kind": "workflow",
+   "name": "payout.settled",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic emitter"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.product.upserted",
+   "kind": "setting",
+   "name": "product.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "automatic catalog master emitter"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.profile.updated",
+   "kind": "setting",
+   "name": "profile.updated",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "business profile and accounting setup (accounting.setup_configure)"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase.invoiced",
+   "kind": "workflow",
+   "name": "purchase.invoiced",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.invoice"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_invoice"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase.paid",
+   "kind": "workflow",
+   "name": "purchase.paid",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.pay"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_pay"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase.refunded",
+   "kind": "workflow",
+   "name": "purchase.refunded",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.refund"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_refund"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase.returned",
+   "kind": "workflow",
+   "name": "purchase.returned",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.return"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_return"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase_order.cancelled",
+   "kind": "workflow",
+   "name": "purchase_order.cancelled",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchase_orders.cancel"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchase_orders_cancel"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_PROCUREMENT (off; events held). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase_order.create",
+   "kind": "workflow",
+   "name": "purchase_order.create",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchase_orders.create"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchase_orders_create"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_PROCUREMENT (off; events held). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase_order.issued",
+   "kind": "workflow",
+   "name": "purchase_order.issued",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core sends purchase_order.create and purchase_order.opened instead"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.purchase_order.opened",
+   "kind": "workflow",
+   "name": "purchase_order.opened",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchase_orders.open"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchase_orders_open"
+   },
+   "approval": "proposal (humanApproval); the opened marker is the approval the ERP checks",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_PROCUREMENT (off; events held). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase_order.received",
+   "kind": "workflow",
+   "name": "purchase_order.received",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchase_orders.receive"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchase_orders_receive"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_PROCUREMENT (off; events held). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.purchase_order.updated",
+   "kind": "workflow",
+   "name": "purchase_order.updated",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchase_orders.update"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "finance.purchase_orders.update is not integrated in Apple"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchase_orders_update"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_PROCUREMENT (off; events held). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.quotation.issued",
+   "kind": "workflow",
+   "name": "quotation.issued",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core sends quotation.upserted, .sent, .lost and .converted; the ERP snapshot registers quotation.issued only"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.supplier.advance_allocated",
+   "kind": "workflow",
+   "name": "supplier.advance_allocated",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.advance_allocate"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_advance_allocate"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.supplier.advance_paid",
+   "kind": "workflow",
+   "name": "supplier.advance_paid",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.advance"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "The Apple inventory does not itemise this event"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_advance"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.supplier.payment_terms_set",
+   "kind": "setting",
+   "name": "supplier.payment_terms_set",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for payment terms"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.supplier.upserted",
+   "kind": "setting",
+   "name": "supplier.upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.purchases.suppliers.upsert"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "finance.purchases.suppliers.upsert is not integrated in Apple"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_purchases_suppliers_upsert"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.tax.registration_upserted",
+   "kind": "setting",
+   "name": "tax.registration_upserted",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "POST vat route (record VAT registration); read with tax.registration.get"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "No direct tool; it follows the capability named in Core integration"
+   },
+   "approval": "automatic follow-on of a person's action (no separate approval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.vat.payment_recorded",
+   "kind": "workflow",
+   "name": "vat.payment_recorded",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.vat.record_payment"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Feature compiled off in Apple (PurchaseOrderFeature, VATPaymentFeature or BankAllocationFeature)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_vat_record_payment"
+   },
+   "approval": "proposal (humanApproval)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Behind SEDRA_ERP_VAT_PAYMENT_EMITTER (off). Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.vat.period_closed",
+   "kind": "workflow",
+   "name": "vat.period_closed",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "finance.vat.close_period"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple finance screens; no 202 approval handling for several (see apple-erp-inventory)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_vat_close_period"
+   },
+   "approval": "proposal (humanApproval); closes the period only after a person records the filing",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.quotation.upserted",
+   "kind": "workflow",
+   "name": "quotation.upserted",
+   "erp": "not_in_snapshot",
+   "core": {
+    "state": "exposed",
+    "via": "finance.quotations.save"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple quotation screens (ErpQuotationWrite swallows a 202: decode risk)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_quotations_save"
+   },
+   "approval": "send and convert are approvals for API clients; save and lost are direct writes for machines with the operator floor",
+   "deployment": "ERP: the snapshot commit does not register this type; unverified whether another ERP build serves it. Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.quotation.sent",
+   "kind": "workflow",
+   "name": "quotation.sent",
+   "erp": "not_in_snapshot",
+   "core": {
+    "state": "exposed",
+    "via": "finance.quotations.send"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple quotation screens (ErpQuotationWrite swallows a 202: decode risk)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_quotations_send"
+   },
+   "approval": "send and convert are approvals for API clients; save and lost are direct writes for machines with the operator floor",
+   "deployment": "ERP: the snapshot commit does not register this type; unverified whether another ERP build serves it. Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.quotation.lost",
+   "kind": "workflow",
+   "name": "quotation.lost",
+   "erp": "not_in_snapshot",
+   "core": {
+    "state": "exposed",
+    "via": "finance.quotations.lost"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple quotation screens (ErpQuotationWrite swallows a 202: decode risk)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_quotations_lost"
+   },
+   "approval": "send and convert are approvals for API clients; save and lost are direct writes for machines with the operator floor",
+   "deployment": "ERP: the snapshot commit does not register this type; unverified whether another ERP build serves it. Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "event.quotation.converted",
+   "kind": "workflow",
+   "name": "quotation.converted",
+   "erp": "not_in_snapshot",
+   "core": {
+    "state": "exposed",
+    "via": "finance.quotations.convert"
+   },
+   "apple": {
+    "state": "exposed",
+    "via": "Apple quotation screens (ErpQuotationWrite swallows a 202: decode risk)"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_quotations_convert"
+   },
+   "approval": "send and convert are approvals for API clients; save and lost are direct writes for machines with the operator floor",
+   "deployment": "ERP: the snapshot commit does not register this type; unverified whether another ERP build serves it. Core: in foulad/main; production state not verified here.",
+   "e2e": "Unit and integration tests with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.apply_event",
+   "kind": "method",
+   "name": "apply_event",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "transport for every event row"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.document",
+   "kind": "method",
+   "name": "document",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "merchant-branded PDFs, issued once per document and language (finance.invoices.document_link, finance.quotations.pdf)"
+   },
+   "apple": {
+    "state": "unverified",
+    "reason": "Not itemised in the Apple inventory"
+   },
+   "mcp": {
+    "state": "exposed",
+    "via": "finance_invoices_document_link, finance_quotations_pdf"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.export",
+   "kind": "method",
+   "name": "export",
+   "erp": "implemented",
+   "core": {
+    "state": "internal-only",
+    "reason": "Operator export; not merchant-facing"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.feed_events",
+   "kind": "method",
+   "name": "feed_events",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "Core inbound ERP-originated events (invoices, credit notes, depreciation)"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.reconcile",
+   "kind": "method",
+   "name": "reconcile",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "accounting.recovery_report and requeue lookups (recovery.ts)"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.report",
+   "kind": "method",
+   "name": "report",
+   "erp": "implemented",
+   "core": {
+    "state": "exposed",
+    "via": "transport for every report row"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  },
+  {
+   "id": "method.status",
+   "kind": "method",
+   "name": "status",
+   "erp": "implemented",
+   "core": {
+    "state": "internal-only",
+    "via": "ERP status probe (accounting.sync_status uses Core's outbox view)",
+    "reason": "Operator probe"
+   },
+   "apple": {
+    "state": "internal-only",
+    "reason": "Not an app surface"
+   },
+   "mcp": {
+    "state": "internal-only",
+    "reason": "Not a merchant tool"
+   },
+   "approval": "none",
+   "deployment": "ERP: unverified for a given deployment. Core: in foulad/main.",
+   "e2e": "Unit tests with an ERP fake.",
+   "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
+  }
+ ]
+}
