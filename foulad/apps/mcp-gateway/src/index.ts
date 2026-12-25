@@ -13,6 +13,8 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
+import { validTenantArg } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
@@ -70,6 +72,7 @@ const GATEWAY_TOOLS = [
     title: "Select business context",
     description: "Sets the default business (tenant) for this session so later tools can omit the `tenant` argument. Use tenants_list to see which businesses you may operate.",
     inputSchema: { type: "object", properties: { tenant: { type: "string", description: "Business handle or id" } }, required: ["tenant"], additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Select business context", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -77,6 +80,7 @@ const GATEWAY_TOOLS = [
     title: "Show selected business",
     description: "Returns the business currently selected for this session, if any.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { title: "Show selected business", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ]
@@ -207,7 +211,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult({ ok: false, status: "error", error: { code: "rate_limited", message: "Too many tool calls; slow down." } }, false)
+      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
+      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
+      if (args.tenant !== undefined && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -215,13 +221,16 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         const r = await a.api.invoke("tenant.config.get", { tenant: args.tenant, input: {} })
         if (!r.json.ok) return toToolResult(r.json, false)
         this.setState({ tenant: r.json.data.handle })
-        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, false)
+        // The business name is business-authored text: flagged like any other untrusted content.
+        return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, true)
       }
 
       const cat = await this.catalog(a)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
-      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only)
-      if (!cap) return toToolResult({ ok: false, status: "error", error: { code: "not_found", message: `Unknown tool ${name}` } }, false)
+      // Human-only and platform-only capabilities are never listed, so they are not callable either (defence in depth:
+      // Core refuses them too). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
+      const cap = cat.capabilities.find((c) => toolName(c.name) === name && !c.platform_only && !c.human_only)
+      if (!cap) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
       const r = await a.api.invoke(cap.name, toInvokeBody(cap, args, this.state.tenant))
       return toToolResult(r.json, cap.returns_untrusted_content)
     })

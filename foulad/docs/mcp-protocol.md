@@ -84,3 +84,36 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
 | Elicitation, tasks, subscriptions, `ttlMs` | Need the modern era; no Sedra flow requires them | Same as above |
 | Deep links | Needs Core link targets and an Apple universal-link decision | Owner and Apple |
 | Description rewrite of the longest capabilities | Descriptions live in Core capability files owned by other branches; a length-budget test ratchets instead | Owners trim, then lower the budget |
+
+## 6. Tool contract (what `tools/list` and `tools/call` return)
+
+- Every tool has `title`, `inputSchema`, `outputSchema` and the four annotations. `outputSchema` is the Core envelope
+  (`ok`, `status`, optional `approval_id`, `data`, `error`, `meta`), valid for every status and for gateway-made errors;
+  `data` is untyped until Core has per-capability output schemas. `structuredContent` always satisfies it, and
+  `content[0].text` carries the same JSON for clients that ignore structured output.
+- Annotations come from Core metadata. `readOnlyHint` is true exactly for reads. `destructiveHint` is true for sensitive,
+  approval-gated and delete/cancel/publish/overwrite capabilities (a proposal is how an assistant asks a person for
+  something irreversible). `idempotentHint` is true for reads and set/replace writes (update, delete, publish, cancel,
+  state transitions) and false for creates and records, even though every write takes an `idempotency_key`.
+  `openWorldHint` is true for URL imports.
+- `dry_run` is advertised (schema field and the note "Supports dry_run.") only where Core implements a preview
+  (`dry_run_preview` in the capability descriptor; an older Core falls back to `supports_dry_run`). A `dry_run` sent to any
+  write is still a dry run: nothing executes.
+- Errors and approvals: an error has a stable `error.code`, `message`, optional `details.reason` and a bilingual
+  `user_message` (Core and gateway alike: `rate_limited`, `not_found`, `invalid_input`, `result_too_large`,
+  `upstream_error`). A pending approval is `status: pending_approval` with `approval_id`, `data.preview` and
+  `data.message`; the person decides in the Sedra app, and `approvals_list` shows the queue.
+- Results are never silently truncated. A result over 256 KiB is refused with `result_too_large` and a hint to narrow
+  the request (filters, limit, cursor); pagination (cursor, `has_more`) is owned by Core.
+- Untrusted content: capabilities that return business- or customer-authored text are flagged; the notice is in the text
+  and in `structuredContent.meta`.
+
+## 7. Drift protection
+
+- Core: `src/lib/foulad/__tests__/mcp-tools-drift.unit.spec.ts` runs the gateway's `toMcpTool` over the real registry and
+  fails on: a human-only or platform-only capability listed; a missing title, output schema or annotation; a read that is
+  not read-only, idempotent and non-destructive; a sensitive or approval-gated tool not marked destructive; `dry_run`
+  advertised without a preview (or the reverse); a write without `idempotency_key`; a description over the length budget.
+- Gateway: `test/tool-quality.test.mjs` (hints, dry_run, output schema validated with the SDK's JSON Schema validator for
+  every status, size cap, error shapes, tenant argument) next to `tool-annotations.test.mjs` and
+  `tool-list-changed.test.mjs`.

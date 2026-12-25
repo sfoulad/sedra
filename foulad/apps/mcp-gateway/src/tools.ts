@@ -1,4 +1,8 @@
 import type { CapabilityDescriptor } from "./foulad-api"
+import { advertisesDryRun, isIdempotent } from "./tool-hints.ts"
+import { OUTPUT_SCHEMA } from "./tool-output.ts"
+
+export { toToolResult } from "./tool-output.ts"
 
 /** MCP tool names must match ^[a-zA-Z0-9_-]{1,64}$ in common clients. */
 export const toolName = (capability: string) => capability.replace(/\./g, "_")
@@ -20,8 +24,10 @@ const GATEWAY_FIELDS = {
  */
 const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|refund|reverse|void|unpublish|revoke|rollback|discard|deactivate|disable|archive|withdraw|leave|suspend|levels[._]set|bulk[._]set|bulk[._]update|set[._]status|reschedule|no[._]show|publish|moderate)([._]|$)/
 const OPEN_WORLD = /(^|[._])(import_url|fetch_url|web_)/
-export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean }) =>
-  c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || DESTRUCTIVE.test(c.name)
+// Sensitive and approval-gated capabilities (money, deletion, publication) are always destructive: a proposal is how an
+// assistant asks a person to do something that may be irreversible, and OpenAI/Anthropic review checks the hint against that.
+export const isDestructive = (c: Pick<CapabilityDescriptor, "name" | "action"> & { destructive?: boolean; requires_approval?: boolean; assistant_approval?: unknown }) =>
+  c.action === "read" ? false : typeof c.destructive === "boolean" ? c.destructive : c.action === "sensitive" || c.requires_approval === true || !!c.assistant_approval || DESTRUCTIVE.test(c.name)
 export const isOpenWorld = (c: { name: string; open_world?: boolean }) => (typeof c.open_world === "boolean" ? c.open_world : OPEN_WORLD.test(c.name))
 
 /**
@@ -48,28 +54,30 @@ export function toMcpTool(c: CapabilityDescriptor) {
   if (c.tenant_scoped) properties.tenant = GATEWAY_FIELDS.tenant
   if (c.requires_idempotency_key) {
     properties.idempotency_key = GATEWAY_FIELDS.idempotency_key
-    properties.dry_run = GATEWAY_FIELDS.dry_run
     required.push("idempotency_key")
   }
+  if (advertisesDryRun(c)) properties.dry_run = GATEWAY_FIELDS.dry_run
   if (c.requires_approval) properties.reason = GATEWAY_FIELDS.reason
   const notes = [
     c.requires_approval ? ((c as any).approval_executes_as === "approver"
       ? "Proposal only: nothing is recorded. A person reviews and approves it in the Sedra app, and it is then recorded under their name."
       : "Requires human approval: this call only creates an approval request; nothing changes until a manager approves it in the Sedra app.") : null,
-    c.action !== "read" ? "Supports dry_run." : null,
+    c.assistant_approval ? `May create an approval request for a person to decide (${c.assistant_approval.reason}).` : null,
+    advertisesDryRun(c) ? "Supports dry_run." : null,
     `Scope: ${c.scope}; minimum role: ${c.min_role}.`,
   ].filter(Boolean)
   return {
     name: toolName(c.name),
     title: c.title,
-    description: `${c.description} ${notes.join(" ")}`.trim(),
+    // Core's own text sometimes claims "Supports dry_run." by hand; the claim is derived from the descriptor instead.
+    description: `${c.description.replace(/\s*Supports dry_run\.?/g, "")} ${notes.join(" ")}`.trim(),
     inputSchema: { type: "object", properties, ...(required.length ? { required: [...new Set(required)] } : {}), additionalProperties: false },
+    outputSchema: OUTPUT_SCHEMA,
     annotations: {
       title: c.title,
       readOnlyHint: c.action === "read",
       destructiveHint: isDestructive(c as any),
-      // Reads are naturally idempotent; writes are idempotent per idempotency_key (a retry never repeats the change).
-      idempotentHint: true,
+      idempotentHint: isIdempotent(c as any),
       openWorldHint: isOpenWorld(c as any),
     },
   }
@@ -84,15 +92,5 @@ export function toInvokeBody(c: CapabilityDescriptor, args: Record<string, any>,
     ...(idempotency_key ? { idempotency_key } : {}),
     ...(dry_run ? { dry_run: true } : {}),
     ...(reason ? { reason } : {}),
-  }
-}
-
-export function toToolResult(result: any, untrusted: boolean) {
-  // Compact JSON keeps tool results small for the assistant's context window.
-  const text = JSON.stringify(result)
-  return {
-    content: [{ type: "text" as const, text: untrusted ? `${UNTRUSTED_NOTICE}\n\n${text}` : text }],
-    structuredContent: result,
-    isError: !result?.ok,
   }
 }
