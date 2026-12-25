@@ -79,9 +79,9 @@ describe("registry: untrusted content marking", () => {
     expect(src).toMatch(/returnsUntrustedContent \? \{ untrusted_content: true, notice: UNTRUSTED_NOTICE \}/)
   })
 
-  // FINDING MCP-SEC-09b (low): reads that return free text written by staff, vendors or recorded in audit errors, not flagged.
-  // it.failing passes while the finding is open and fails once the capabilities are flagged: then turn it into it().
-  it.failing("reads that return free text authored by staff or recorded from callers are flagged too", () => {
+  // Finding MCP-SEC-09b (reads of staff-, vendor- or caller-authored free text were not flagged): fixed on main by #465
+  // (87f19e00c0 "honest tool hints, output schema..."), which marked these capabilities. Now a regression guard.
+  it("reads that return free text authored by staff or recorded from callers are flagged too", () => {
     const SHOULD = ["bookings.staff.list", "operations.audit_log", "operations.failed", "promotions.list", "website.versions.list", "support.settings.get"]
     for (const n of SHOULD) expect({ n, flagged: !!caps().find((x) => x.name === n)?.returnsUntrustedContent }).toEqual({ n, flagged: true })
   })
