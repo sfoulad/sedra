@@ -7,6 +7,7 @@
  * write permissions with :has(). The server never relies on that: it drops write permissions under read only.
  */
 import { appleJsUrl, csp, errorRef, GOOGLE_GSI, referrerPolicy, type ClientIdentity, type Locale, type PageScripts } from "./security"
+import { identityLine } from "./client-identity-view"
 import { dirOf, groupOf, GROUP_ORDER, langCookie, own, t, type Group } from "./i18n"
 
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
@@ -185,11 +186,7 @@ export function clientHeader(st: { oauthReq: { redirectUri: string }; client: Cl
   const c = st.client
   const h = `<bdi dir="ltr">${esc(host)}</bdi>`
   const name = c.name ? `<p class="kv">${T.nameByApp} <strong><bdi>${esc(c.name)}</bdi></strong></p>` : ""
-  const primary = c.verified_domain
-    ? `<p class="id"><span class="badge">${T.verified}</span> <strong>${esc(c.verified_platform ?? c.verified_domain)}</strong> <span class="host" dir="ltr">${esc(c.verified_domain)}</span><span class="sub">${T.verifiedSub}</span></p>`
-    : c.metadata_host
-      ? `<p class="id unverified">${T.unverifiedAt} <span class="host" dir="ltr">${esc(c.metadata_host)}</span><span class="sub">${T.cimd}</span></p>`
-      : `<p class="id unverified">${T.unverifiedSelf(h)}</p>`
+  const primary = identityLine(c, locale, h)
   const loopback = c.redirect_loopback ? `<p class="kv">${T.loopback}</p>` : ""
   return `<p class="lead">${T.appWants}</p>${primary}${name}<p class="kv">${T.returnsTo} <code dir="ltr">${esc(host)}</code></p>${loopback}`
 }
