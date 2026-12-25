@@ -105,9 +105,9 @@ medusaIntegrationTestRunner({
         expect(JSON.stringify(compare.data)).not.toContain("qa-market")
       })
 
-      // FINDING MCP-SEC-12 (low): a NUL byte, an array or an object as the tenant reaches the lookup unvalidated and the call answers 500 "internal" (no data leaks).
-      // it.failing passes while the defect exists and fails once it is fixed: then change it to it().
-      it.failing("a tenant that is not a plain string (NUL byte, array, object) is refused with a 4xx, not a 500", async () => {
+      // Finding MCP-SEC-12 (a NUL byte, array or object as the tenant answered 500): fixed on main by #465 (87f19e00c0), which validates the
+      // tenant reference in the pipeline (invalid_tenant, 4xx). Now a regression guard.
+      it("a tenant that is not a plain string (NUL byte, array, object) is refused with a 4xx, not a 500", async () => {
         for (const tenant of ["qa-market\u0000", ["qa-market"], { id: ctx.market.id }]) {
           const r = await invoke(ctx.shopCred.token, "catalog.products.search", { tenant, input: {} })
           expect(r.status).toBeGreaterThanOrEqual(400)
