@@ -48,20 +48,21 @@ const key = (scn, name, run) => `acc-${run}-${crypto.createHash("sha256").update
  */
 export async function runScenario(scn, env) {
   const t0 = Date.now()
-  const rec = { id: scn.id, family: scn.family, profile: scn.profile, capability: scn.capability, status: "pass", steps: [], problems: [] }
-  if (scn.status === "pending_input") return { ...rec, status: "pending_input", note: scn.reason }
-  if (scn.status === "not_applicable") return { ...rec, status: "not_applicable", note: scn.reason }
+  const rec = { id: scn.id, family: scn.family, profile: scn.profile, capability: scn.capability, status: "PASSED", steps: [], problems: [] }
+  if (scn.status === "not_applicable") return { ...rec, status: "NOT_APPLICABLE", note: scn.reason }
+  if (scn.status === "blocked") return { ...rec, status: "BLOCKED", blocked: scn.blocked, note: scn.reason }
   const state = env.state
   const profileId = scn.variant === "expired" ? "P3x" : scn.profile
   const prof = state.profiles?.[profileId]
-  if (!prof) return { ...rec, status: "blocked", note: `fixture profile ${profileId} is not set up` }
+  if (!prof) return { ...rec, status: "BLOCKED", note: `fixture profile ${profileId} is not set up` }
   const vars = varsFor(state, scn.profile === "P6" || scn.variant === "expired" ? (scn.variant === "expired" ? "P3" : scn.profile) : scn.profile)
   vars["own.dummy_approval_id"] ??= "apr_00000000000000000000000000"
+  for (let n = 0; n < 10; n++) vars[`step.${n}.approval_id`] = `{{step.${n}.approval_id}}`
 
   let steps
-  try { steps = resolveTemplate(scn.steps, vars) } catch (e) { if (e instanceof UnresolvedError) return { ...rec, status: "blocked", note: e.message }; throw e }
+  try { steps = resolveTemplate(scn.steps, vars) } catch (e) { if (e instanceof UnresolvedError) return { ...rec, status: "BLOCKED", note: e.message }; throw e }
   let resolvedDb
-  try { resolvedDb = resolveTemplate(scn.expected_db, vars) } catch (e) { if (e instanceof UnresolvedError) return { ...rec, status: "blocked", note: e.message }; throw e }
+  try { resolvedDb = resolveTemplate(scn.expected_db, vars) } catch (e) { if (e instanceof UnresolvedError) return { ...rec, status: "BLOCKED", note: e.message }; throw e }
 
   const own = prof.tenant_id, partner = state.partner.tenant_id
   const ops = env.ops ?? undefined
@@ -69,7 +70,11 @@ export async function runScenario(scn, env) {
   const lookup = { approvals: [] }
   let actorId = prof.connection_id
   const actorIds = { api_client: prof.connection_id, user: env.humans?.owner?.user_id }
-  for (const [i, st] of steps.entries()) {
+  for (const [i, st0] of steps.entries()) {
+    let st = st0
+    if (JSON.stringify(st0).includes("{{step.")) {
+      try { st = resolveTemplate(st0, Object.fromEntries(rec.steps.map((_s, j) => [`step.${j}.approval_id`, lookup.approvals[j]]))) } catch (e) { if (e instanceof UnresolvedError) { rec.status = "BLOCKED"; rec.note = `step ${i} needs the approval id of an earlier step: ${e.message}`; break } throw e }
+    }
     const out = { i, kind: st.kind }
     try {
       switch (st.kind) {
@@ -109,7 +114,7 @@ export async function runScenario(scn, env) {
         }
         case "app_invoke": {
           const h = env.humans[st.as]
-          if (!h) { out.observed = { outcome: "blocked" }; rec.status = "blocked"; rec.note = `human identity ${st.as} not set up`; break }
+          if (!h) { out.observed = { outcome: "blocked" }; rec.status = "BLOCKED"; rec.note = `human identity ${st.as} not set up`; break }
           actorIds.user = h.user_id
           const tenant = st.target === "partner" ? state.partner.handle : prof.handle
           const r = await env.core("POST", `/sedra/app/invoke/${st.capability}`, { token: h.token, body: { tenant, input: st.input ?? {}, idempotency_key: key(scn, `${i}`, env.execId ?? state.run) } })
@@ -120,7 +125,7 @@ export async function runScenario(scn, env) {
         }
         case "app_authorization_options": {
           const h = env.humans[st.as]
-          if (!h) { rec.status = "blocked"; rec.note = `human identity ${st.as} not set up`; out.observed = { outcome: "blocked" }; break }
+          if (!h) { rec.status = "BLOCKED"; rec.note = `human identity ${st.as} not set up`; out.observed = { outcome: "blocked" }; break }
           const r = await env.core("GET", "/sedra/app/ai/authorization-options", { token: h.token })
           const biz = (r.json?.businesses ?? []).find((b) => b.handle === prof.handle)
           out.observed = { outcome: biz && biz.can_authorize === false ? "denied" : "allowed", reason: biz?.reason }
@@ -145,18 +150,18 @@ export async function runScenario(scn, env) {
         default: rec.problems.push(`unknown step kind ${st.kind}`)
       }
     } catch (e) { out.observed = { outcome: "error" }; out.error = String(e.message ?? e).slice(0, 200); rec.problems.push(`step ${i} threw: ${out.error}`) }
-    if (out.observed?.outcome === "blocked") { rec.status = "blocked"; }
+    if (out.observed?.outcome === "blocked") { rec.status = "BLOCKED"; }
     const why = out.observed && st.expect ? matchExpect(out.observed, st.expect) : null
     if (why) rec.problems.push(`step ${i} (${st.kind}${st.tool ? " " + st.tool : ""}): ${why}`)
     rec.steps.push(out)
   }
-  if (rec.status === "blocked") return { ...rec, ms: Date.now() - t0 }
+  if (rec.status === "BLOCKED") return { ...rec, ms: Date.now() - t0 }
   if (env.db && before) {
     const ev = evaluate(env.db, before, { ...scn, expected_db: resolvedDb }, { own, partner, actorId, actorIds, vars }, ops)
     rec.db = ev.db; rec.audit = ev.audit
     rec.problems.push(...ev.problems)
   } else rec.note = "database verification not run (no scratch database URL): HTTP outcome only"
-  rec.status = rec.problems.length ? "fail" : "pass"
+  rec.status = rec.problems.length ? "FAILED" : "PASSED"
   rec.ms = Date.now() - t0
   return rec
 }

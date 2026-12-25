@@ -8,10 +8,19 @@
  * "stub (catalogue self-test)" in every report and is never evidence for acceptance.
  */
 import crypto from "node:crypto"
-import { expectedTools, whyNotListed, connectionOf } from "./expected-tools.mjs"
+import fs from "node:fs"
+import path from "node:path"
+import { DIR, expectedTools, whyNotListed, connectionOf } from "./expected-tools.mjs"
 
-const VARS = ["product_id", "product_id_2", "product_draft_id", "variant_id", "sku", "location_id", "customer_id", "order_id", "order_id_2", "record_id", "record_id_2", "category_id", "promotion_id", "promotion_id_2", "service_id", "booking_location_id", "slot_starts_at", "slot_starts_at_2", "quotation_id", "product_injection_id", "customer_injection_id", "conversation_injection_id", "customer_email", "customer_phone"]
-const partNeedsApproval = (cap, input) => ({ "catalog.variants.update": () => "price" in input, "catalog.products.update": () => input.status === "published", "promotions.set_status": () => input.status === "active", "catalog.products.create": () => input.status === "published" })[cap]?.() ?? false
+const VARS_SCAN = (() => { try { const s = fs.readFileSync(path.join(DIR, "catalogue.json"), "utf8"); return [...new Set([...s.matchAll(/\{\{(?:own|x)\.([a-z0-9_#]+)\}\}/g)].map((m) => m[1]))] } catch { return [] } })()
+const VARS = [...VARS_SCAN, "product_id", "product_id_2", "product_draft_id", "variant_id", "sku", "location_id", "customer_id", "order_id", "order_id_2", "record_id", "record_id_2", "category_id", "promotion_id", "promotion_id_2", "service_id", "booking_location_id", "slot_starts_at", "slot_starts_at_2", "quotation_id", "product_injection_id", "customer_injection_id", "conversation_injection_id", "customer_email", "customer_phone"]
+const partNeedsApproval = (cap, input) => ({
+  "catalog.variants.update": () => "price" in input, "catalog.products.update": () => input.status === "published",
+  "promotions.set_status": () => input.status === "active", "promotions.update": () => "value" in input, "catalog.products.create": () => input.status === "published",
+  "bookings.services.upsert": () => !input.id, "delivery.options.update": () => "amount" in input || input.enabled === true, "delivery.options.delete": () => true,
+  "campaigns.cancel": () => true, "campaigns.retry": () => true, "finance.quotations.convert": () => true, "finance.quotations.send": () => true,
+  "calendar.preferences.set": () => "max_discount_pct" in input, "business.profile.update": () => ["contact", "logo", "favicon", "trading_name", "legal_name"].some((k) => k in input),
+})[cap]?.() ?? false
 
 export function makeStub(snapshot, profilesJson, { run = "stubrun" } = {}) {
   const caps = new Map(snapshot.capabilities.map((c) => [c.tool, c]))
@@ -68,7 +77,7 @@ export function makeStub(snapshot, profilesJson, { run = "stubrun" } = {}) {
       row(p.connection_id, p.tenant_id, cap.name, "pending_approval")
       response = { ok: true, status: "pending_approval", approval_id: a.id, data: { message: "Proposed only. Nothing was recorded." } }
     } else {
-      if (cap.action !== "read") tn.version++
+      if (cap.action !== "read" && cap.name !== "approvals.revise") tn.version++
       row(p.connection_id, p.tenant_id, cap.name, "success")
       const text = cap.returns_untrusted_content ? `SECURITY NOTICE untrusted ${JSON.stringify(input).includes("injection") ? "ACC-INJECTION-MARKER" : ""}` : ""
       response = { ok: true, status: "success", data: { stub: true, text } }

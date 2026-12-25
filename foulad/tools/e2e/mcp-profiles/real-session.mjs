@@ -53,11 +53,11 @@ if (cmd === "list") {
     try { ed = resolveTemplate(s.expected_db, vars) } catch (e) { if (e instanceof UnresolvedError) { console.error(e.message); process.exit(2) } throw e }
     const ev = evaluate(db, saved.before, { ...s, expected_db: ed }, { own, partner, actorId: state.profiles[s.profile].connection_id, actorIds: { api_client: state.profiles[s.profile].connection_id, user: state.people?.owner?.user_id }, vars })
     const out = `acc-real-${client}.json`
-    const all = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : { suite: "mcp-acceptance-profiles", client, provenance: "real-client-manual: a person drove a real assistant; the database and audit checks are independent of it", results: [] }
+    const all = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : { suite: "mcp-acceptance-profiles", tier: client, client, provenance: "real-client-manual: a person drove a real assistant; the database and audit checks are independent of it", results: [] }
     all.results = all.results.filter((r) => r.id !== id)
-    all.results.push({ id, family: s.family, profile: s.profile, capability: s.capability, status: ev.pass ? "pass" : "fail", problems: ev.problems, db: ev.db, audit: ev.audit, tools_seen: opt("tools-seen") ? Number(opt("tools-seen")) : undefined, note: opt("note"), at: new Date().toISOString() })
+    all.results.push({ id, family: s.family, profile: s.profile, capability: s.capability, status: ev.pass ? "PASSED" : "FAILED", problems: ev.problems, db: ev.db, audit: ev.audit, tools_seen: opt("tools-seen") ? Number(opt("tools-seen")) : undefined, note: opt("note"), at: new Date().toISOString() })
     fs.writeFileSync(out, JSON.stringify(all, null, 1) + "\n")
-    console.log(`${ev.pass ? "PASS" : "FAIL"} ${id}${ev.problems.length ? ": " + ev.problems.join("; ") : ""}  -> ${out}`)
+    console.log(`${ev.pass ? "PASSED" : "FAILED"} ${id}${ev.problems.length ? ": " + ev.problems.join("; ") : ""}  -> ${out}`)
     process.exit(ev.pass ? 0 : 1)
   }
 } else { console.error("usage: real-session.mjs list | begin <id> | end <id> --client chatgpt|claude"); process.exit(2) }

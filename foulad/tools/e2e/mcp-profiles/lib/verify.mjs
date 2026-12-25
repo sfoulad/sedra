@@ -136,6 +136,11 @@ export function evaluate(db, before, scenario, ctx, ops = SQL_OPS) {
       if (dOwn.length) problems.push(`profile business changed: ${dOwn.map((d) => d.table).join(", ")}`)
       if (newApprovals.length || changedApprovals.length) problems.push(`approvals changed: ${[...newApprovals, ...changedApprovals].map((a) => a.capability).join(", ")}`)
       break
+    case "own_may_change":
+      // the effect of this capability may leave no row in the business's tables (a signed link, an unchanged draft); only the
+      // isolation and the "nothing proposed" parts are checked, and the catalogue marks the scenario so the report says so
+      if (newApprovals.length) problems.push(`unexpected approval: ${newApprovals.map((a) => a.capability).join(", ")}`)
+      break
     case "changed_own_only":
       if (!dOwn.length) problems.push("expected the profile business to change, but its data fingerprint is identical")
       if (newApprovals.length) problems.push(`unexpected approval: ${newApprovals.map((a) => a.capability).join(", ")}`)

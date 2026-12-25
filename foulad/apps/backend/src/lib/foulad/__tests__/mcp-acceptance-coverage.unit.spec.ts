@@ -31,6 +31,7 @@ const FOULAD = path.resolve(__dirname, "../../../../../..")
 const DIR = path.join(FOULAD, "tools/e2e/mcp-profiles")
 const SNAPSHOT = path.join(DIR, "registry-snapshot.json")
 const CATALOGUE = path.join(DIR, "catalogue.json")
+const SCHEMAS = path.join(DIR, "input-schemas.json")
 
 /**
  * The declaration fields the other workstreams are adding to the registry (branch fix/capability-scope-enforcement and the
@@ -114,12 +115,24 @@ function buildSnapshot() {
 }
 
 const render = () => JSON.stringify(buildSnapshot(), null, 1) + "\n"
+/** The registry's own JSON input schema of every write capability: build-catalogue.mjs derives and validates inputs from it. */
+const renderSchemas = () => {
+  const out: Record<string, unknown> = {}
+  for (const c of listCapabilities() as any[]) if (c.action !== "read" && !c.platformOnly) out[c.name] = describeCapability(c).input_schema
+  return JSON.stringify(out, null, 1) + "\n"
+}
 
 describe("MCP acceptance registry snapshot", () => {
   it("registry-snapshot.json equals the generator output (UPDATE_MCP_ACCEPTANCE=1 regenerates it)", () => {
     const out = render()
     if (process.env.UPDATE_MCP_ACCEPTANCE === "1") fs.writeFileSync(SNAPSHOT, out)
     expect(fs.readFileSync(SNAPSHOT, "utf8")).toBe(out)
+  })
+
+  it("input-schemas.json equals the registry's input schemas of the write capabilities", () => {
+    const out = renderSchemas()
+    if (process.env.UPDATE_MCP_ACCEPTANCE === "1") fs.writeFileSync(SCHEMAS, out)
+    expect(fs.readFileSync(SCHEMAS, "utf8")).toBe(out)
   })
 
   it("lists, per access level, exactly the tools the MCP reconciliation exposes (gateway session tools included)", () => {
@@ -183,5 +196,55 @@ describe("MCP acceptance coverage gate", () => {
     }
     const lacking = nonPlatform.flatMap((c) => Object.entries(c.declarations).filter(([, v]) => v === null).map(([k]) => `${c.name}: ${k}`))
     expect(lacking).toEqual([])
+  })
+})
+
+describe("MCP acceptance catalogue inputs", () => {
+  const ULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+  const idFor = (k: string): string =>
+    /^own\.slot_starts/.test(k) ? "2027-01-24T10:00:00.000Z"
+    : /^own\.booking_location_id/.test(k) ? `bloc_${ULID}`
+    : /^own\.booking_/.test(k) ? `bkg_${ULID}`
+    : /^own\.staff_id/.test(k) ? `bstf_${ULID}`
+    : /^own\.exception_id/.test(k) ? `bexc_${ULID}`
+    : /^own\.service_id/.test(k) ? `bsvc_${ULID}`
+    : /^own\.quotation_id/.test(k) ? "quo_0123456789abcdef0123"
+    : "dummy_0123456789ab"
+  const dummy = (s: string) => s.replace(/\{\{([^}]+)\}\}/g, (_m, k: string) => (k === "run" ? "abc12345" : k === "RUN" ? "ABC12345" : k === "today" ? "2026-12-25" : k === "in30" ? "2027-01-24" : idFor(k)))
+  const subst = (v: any): any => {
+    if (typeof v === "string") return dummy(v)
+    if (Array.isArray(v)) return v.map(subst)
+    if (v && typeof v === "object") {
+      if (v.$pad) return Array.from({ length: v.$pad.count }, (_x, i) => (typeof v.$pad.item === "string" ? `${dummy(v.$pad.item)}-${i}` : subst(v.$pad.item)))
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, subst(x)]))
+    }
+    return v
+  }
+  const caps = new Map((listCapabilities() as any[]).map((c) => [c.name, c]))
+  const VALID = new Set(["allowed", "approval_created", "dry_run", "idempotent_replay", "conflict"])
+
+  it("every authored call validates against the capability's own zod schema; every bulk call is refused for size only", () => {
+    const cat = JSON.parse(fs.readFileSync(CATALOGUE, "utf8"))
+    const bad: string[] = []
+    let checked = 0
+    for (const s of cat.scenarios) {
+      if (!caps.has(s.capability) || s.status !== "ready") continue
+      for (const st of s.steps ?? []) {
+        const cap = caps.get(st.capability ?? s.capability)
+        if (st.kind !== "tool" || !cap) continue
+        const outcome = st.expect?.outcome ?? "allowed"
+        const r = cap.input.safeParse(subst(st.input ?? {}))
+        if (s.family === "bulk_limit" && outcome === "invalid_input") {
+          const tooBig = !r.success && r.error.issues.some((i: any) => i.code === "too_big" && i.path[0] === s.bulk?.property)
+          if (!tooBig) bad.push(`${s.id}: the padded ${s.bulk?.property} is not refused for size`)
+          checked++
+        } else if (VALID.has(outcome)) {
+          checked++
+          if (!r.success) bad.push(`${s.id}: ${JSON.stringify(r.error.issues.slice(0, 2).map((i: any) => `${i.path.join(".")}: ${i.message}`))}`)
+        }
+      }
+    }
+    expect(bad).toEqual([])
+    expect(checked).toBeGreaterThan(300)
   })
 })

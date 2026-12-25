@@ -479,13 +479,13 @@
       "outcome": "approval_created",
       "input": {
         "amount": "1.000",
-        "category": "office",
+        "category": "other",
         "date": "{{today}}",
         "payment_method": "cash"
       },
       "alt": {
         "amount": "2.000",
-        "category": "office",
+        "category": "other",
         "date": "{{today}}",
         "payment_method": "cash"
       },
@@ -556,12 +556,12 @@
     "promotions.create": {
       "outcome": "allowed",
       "input": {
-        "code": "ACC{{run}}",
+        "code": "ACC{{RUN}}",
         "type": "percentage",
         "value": 5
       },
       "alt": {
-        "code": "ACC{{run}}",
+        "code": "ACC{{RUN}}",
         "type": "percentage",
         "value": 6
       },
@@ -571,7 +571,7 @@
           {
             "check": "promotion_by_code",
             "args": {
-              "code": "ACC{{run}}"
+              "code": "ACC{{RUN}}"
             },
             "expect": {
               "count": 1

@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process"
 import { DIR, loadSnapshot, loadProfiles } from "./lib/expected-tools.mjs"
 import { makeStub } from "./lib/stub.mjs"
 import { runScenario, matchExpect, classify } from "./lib/harness.mjs"
+import { scoreCatalogue, countByProfile, STATUSES } from "./lib/score.mjs"
+import { synth, deriveAlt } from "./lib/synth.mjs"
 import { assertScratchDb, diffSnapshots, evaluate, begin } from "./lib/verify.mjs"
 import { resolveTemplate, UnresolvedError } from "./lib/state.mjs"
 
@@ -38,7 +40,7 @@ test("the stub run passes every ready scenario (catalogue, harness and verifier 
   const bad = []
   for (const s of cat.scenarios.filter((x) => x.status === "ready")) {
     const r = await runScenario(s, stub.env)
-    if (r.status !== "pass") bad.push(`${s.id}: ${r.problems?.[0] ?? r.note}`)
+    if (r.status !== "PASSED") bad.push(`${s.id}: ${r.problems?.[0] ?? r.note}`)
   }
   assert.deepEqual(bad.slice(0, 10), [])
 })
@@ -53,7 +55,7 @@ test("the verifier catches a lie: a tool that claims success while the data did 
   stub.env.ops.snapshot = (db, tid) => ({ tables: { sim: { count: 0, hash: "0" } }, covered: ["sim"] })
   const r = await runScenario(s, stub.env)
   stub.env.ops.snapshot = real
-  assert.equal(r.status, "fail")
+  assert.equal(r.status, "FAILED")
   assert.match(r.problems.join(" "), /identical|expected the profile business to change/)
 })
 
@@ -99,13 +101,59 @@ test("diffSnapshots lists changed tables", () => {
   assert.deepEqual(diffSnapshots({ tables: { a: { count: 1, hash: "h" } } }, { tables: { a: { count: 2, hash: "g" } } }).map((d) => d.table), ["a"])
 })
 
-test("report: stub run is flagged as not evidence; template carries the evidence labels", () => {
+test("report: the stub run is the OFFLINE tier only; the template carries the three evidence tiers", () => {
   const f = "/tmp/acc-test-run.json"
-  fs.writeFileSync(f, JSON.stringify({ provenance: "stub (catalogue self-test; NOT evidence about the real server)", results: [{ id: "x", profile: "P1", status: "pass" }] }))
-  const o = execFileSync("node", [path.join(DIR, "report.mjs"), "--scripted", f], { encoding: "utf8" })
-  assert.match(o, /STUB self-test/)
+  fs.writeFileSync(f, JSON.stringify({ provenance: "stub (catalogue self-test; NOT evidence about the real server)", results: [{ id: "x", profile: "P1", status: "PASSED" }] }))
+  const o = execFileSync("node", [path.join(DIR, "report.mjs"), "--offline", f], { encoding: "utf8" })
+  assert.match(o, /OFFLINE validation/)
+  assert.match(o, /LIVE server testing/)
+  assert.match(o, /REAL CLIENT acceptance: ChatGPT/)
+  assert.throws(() => execFileSync("node", [path.join(DIR, "report.mjs"), "--live", f], { stdio: "pipe" }), /stub/)
   const t = execFileSync("node", [path.join(DIR, "report.mjs"), "--template"], { encoding: "utf8" })
-  assert.match(t, /SCRIPTED \(server behaviour only/)
-  assert.match(t, /REAL CLIENT: ChatGPT/)
+  assert.match(t, /PASSED, FAILED, BLOCKED, UNTESTED, NOT_APPLICABLE/)
+  assert.match(t, /REAL CLIENT acceptance: Claude/)
   fs.rmSync(f, { force: true })
+})
+
+test("no scenario is pending: every scenario is ready, blocked (with a reason and an unblock step) or genuinely not applicable (with a substitute)", () => {
+  for (const s of cat.scenarios) {
+    assert.ok(["ready", "blocked", "not_applicable"].includes(s.status), `${s.id} has status ${s.status}`)
+    if (s.status === "blocked") { assert.ok(s.blocked?.kind && s.blocked.reason && s.blocked.unblock, `${s.id} blocked without kind, reason and unblock`); assert.notEqual(s.tiers.live, "NOT_APPLICABLE") }
+    if (s.status === "not_applicable") { assert.ok(s.reason && s.evidence_substitute, `${s.id} n/a without reason and substitute`); assert.equal(s.tiers.live, "NOT_APPLICABLE") }
+    assert.ok(s.tiers && "offline" in s.tiers && "live" in s.tiers && s.tiers.real_client, `${s.id} lacks tiers`)
+  }
+  assert.ok(!JSON.stringify(cat).includes("pending_input"))
+})
+
+test("a feature that is off, a provider or other work missing is BLOCKED, never not applicable, unless the owner excluded it", () => {
+  const ex = JSON.parse(fs.readFileSync(path.join(DIR, "owner-exclusions.json"), "utf8"))
+  assert.deepEqual(ex.applied, [])
+  for (const s of cat.scenarios.filter((x) => x.status === "not_applicable")) assert.ok(!/feature|flag|provider|erp|accounting/i.test(s.reason), `${s.id}: ${s.reason}`)
+  for (const cap of ["accounting.setup_configure", "domains.check", "media.import_url"]) assert.ok(cat.scenarios.some((s) => s.capability === cap && s.family === "allowed" && s.status === "blocked"), cap)
+})
+
+test("tiers are scored separately: a stub pass never becomes a live or real-client pass; a real pass needs an evidence row", () => {
+  const stub = makeStub(snap, loadProfiles())
+  const one = cat.scenarios.find((s) => s.status === "ready" && s.tiers.real_client.required)
+  const src = { offline: { results: [{ id: one.id, status: "PASSED" }] }, chatgpt: { results: [{ id: one.id, status: "PASSED" }] } }
+  const rows = scoreCatalogue(cat, src, { chatgpt: new Map(), claude: new Map() })
+  const r = rows.find((x) => x.id === one.id)
+  assert.equal(r.tiers.offline, "PASSED")
+  assert.equal(r.tiers.live, "UNTESTED")
+  assert.equal(r.tiers.chatgpt, "UNTESTED", "verifier pass without evidence")
+  const rows2 = scoreCatalogue(cat, src, { chatgpt: new Map([[one.id, { transcript_file: "t.txt" }]]), claude: new Map() })
+  assert.equal(rows2.find((x) => x.id === one.id).tiers.chatgpt, "PASSED")
+  assert.equal(rows2.find((x) => x.id === one.id).tiers.claude, "UNTESTED")
+  const c = countByProfile(rows, "offline")
+  assert.equal(Object.values(c).reduce((n, p) => n + STATUSES.reduce((m, s) => m + p[s], 0), 0), cat.scenarios.length)
+  assert.ok(stub)
+})
+
+test("synth builds valid minimal values and an alternative payload that differs", () => {
+  const schema = { type: "object", properties: { id: { type: "string" }, note: { type: "string", maxLength: 50 }, kind: { type: "string", enum: ["a", "b"] }, n: { type: "integer", minimum: 3 } }, required: ["id", "kind", "n"] }
+  const v = synth(schema)
+  assert.equal(v.kind, "a"); assert.equal(v.n, 3)
+  const alt = deriveAlt(v, schema)
+  assert.ok(alt && JSON.stringify(alt) !== JSON.stringify(v))
+  assert.equal(alt.kind, "a", "an enumeration is never altered")
 })

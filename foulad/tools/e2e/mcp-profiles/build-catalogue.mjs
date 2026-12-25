@@ -13,12 +13,16 @@
  * EXPECTED DATABASE OUTCOME (checked by lib/verify.mjs straight against Postgres, never by the assistant's own claim),
  * expected audit record (actor type, capability, status), expected approval behaviour, and the policy fields
  * (`TBD-from-registry` until the registry declares them; the value is then copied from the snapshot).
- * status: ready | pending_input (a valid input has to be authored in inputs.json) | not_applicable (with the reason).
+ * status (authoring state): ready | blocked (a feature, provider, fixture or other work is missing: reason and unblock step) |
+ * not_applicable (genuinely cannot apply: reason and the evidence that substitutes). There is no pending state: the builder
+ * refuses to build when a capability has neither an authored input nor a blocker. `tiers` holds the baseline of each evidence
+ * tier (offline, live, real client per assistant); results live in the run files and are never merged across tiers.
  */
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { DIR, expectedTools, loadProfiles, loadSnapshot, whyNotListed, connectionOf } from "./lib/expected-tools.mjs"
+import { loadEntries } from "./lib/authored.mjs"
 
 const TBD = "TBD-from-registry"
 const FAMILIES = ["scope_denied", "role_or_permission_denied", "allowed", "cross_business", "session_expired", "session_revoked", "dry_run", "replay_same_key", "replay_conflict"]
@@ -32,7 +36,10 @@ const REAL_CLIENT_FAMILIES = new Set(["allowed", "scope_denied", "cross_business
 const read = (f) => JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8"))
 const snapshot = loadSnapshot()
 const { profiles } = loadProfiles()
-const inputs = read("inputs.json").capabilities
+const { entries: ENTRIES, problems: PROBLEMS } = loadEntries(snapshot)
+const exclusions = read("owner-exclusions.json")
+const EXCLUDED = new Map((exclusions.applied ?? []).map((e) => [e.capability, e]))
+const toolOfCap = Object.fromEntries(snapshot.capabilities.map((c) => [c.name, c.tool]))
 const conns = Object.fromEntries(Object.entries(profiles).map(([id, p]) => [id, connectionOf(p, snapshot)]))
 const writes = snapshot.capabilities.filter((c) => c.action !== "read" && !c.platform_only)
 const policyOf = (c) => ({
@@ -58,8 +65,33 @@ const NO_CHANGE = { mode: "no_change", businesses: ["own", "partner"], note: "th
 const auditDenied = (cap) => ({ actor_type: "api_client", capability: cap.name, status: "denied", count: 1 })
 const none = { actor_type: "api_client", status: "none", note: "refused before the capability pipeline (authentication): no audit row for the capability" }
 
+const UNBLOCK = {
+  feature_off: "the owner enables the feature (flag or integration) on a synthetic QA business; the scenario then runs unchanged",
+  provider: "the owner runs it against a sandbox provider on a QA stack the owner approves; nothing real is used",
+  fixture_seam: "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added",
+  waiting_pr: "the other pull request merges; regenerate the snapshot and catalogue",
+}
+const SUBSTITUTE = (s) => {
+  const r = s.reason ?? ""
+  const cap = s.capability
+  if (s.owner_excluded) return "none: the owner excluded it"
+  if (/^human_only/.test(r)) return `ACC-AL-PA-${cap}: the human-only denial of the same tool`
+  if (/^people_permission/.test(r)) return `ACC-PP-P5-${cap} (the withdrawn permission through the app channel) and ACC-AL-PA-${cap}`
+  if (/^missing_scope|^role_too_low/.test(r)) return `ACC-AL-PA-${cap}: the denial of the same tool`
+  if (/^P5 holds/.test(r)) return `ACC-SD-P1-${cap} (scope denial) and ACC-AR-P5-${cap}`
+  if (/^P1 holds/.test(r)) return `ACC-RD-P5-${cap} or ACC-AL-*-${cap}`
+  if (/no different payload/.test(r)) return `ACC-RP-*-${cap}: same-key replay of the same call`
+  return "see the reason"
+}
 const scenarios = []
-const add = (s) => scenarios.push(s)
+const add = (s) => {
+  const na = s.status === "not_applicable", bl = s.status === "blocked"
+  const t = (ok) => (na ? "NOT_APPLICABLE" : bl && ok ? "BLOCKED" : "UNTESTED")
+  s.applicability = na ? "not_applicable" : "applicable"
+  if (na) { s.evidence_substitute = SUBSTITUTE(s); s.owner_run = false }
+  s.tiers = { offline: na ? "NOT_APPLICABLE" : "UNTESTED", live: t(true), real_client: { required: !!s.real_client && !na, chatgpt: t(true), claude: t(true) } }
+  scenarios.push(s)
+}
 
 function base(cap, family, profile, extra = {}) {
   const code = { scope_denied: "SD", role_or_permission_denied: "RD", allowed: "AL", cross_business: "XB", session_expired: "SE", session_revoked: "SR", dry_run: "DR", replay_same_key: "RP", replay_conflict: "RC", bulk_limit: "BL", allowed_restricted: "AR", people_permission: "PP" }[family]
@@ -77,7 +109,7 @@ function base(cap, family, profile, extra = {}) {
 const mechanicalCall = (cap, target = "own") => ({ kind: "tool", tool: cap.tool, target, input: {}, idempotency_key: "fresh", expect: {} })
 
 for (const cap of writes) {
-  const entry = inputs[cap.name] ?? null
+  const entry = ENTRIES[cap.name] ?? null
 
   // 1. scope_denied (P1, the read-only connection)
   {
@@ -121,13 +153,26 @@ for (const cap of writes) {
   const wantsApproval = gate === "approval" || gate === "proposal" || (gate === "part_gated" && entry?.outcome === "approval_created")
   const outcome = refusedEverywhere ? (cap.human_only ? "human_only_refused" : "denied") : wantsApproval ? "approval_created" : "allowed"
   const checkProfile = holder ?? "PA"
+  if (!refusedEverywhere && !entry) throw new Error(`no authored input and no blocker for ${cap.name}: ${PROBLEMS[cap.name] ?? "add a recipe in recipes.mjs"}`)
+  const excluded = EXCLUDED.get(cap.name) ?? null
+  const blocked = !refusedEverywhere ? (excluded ? null : entry?.blocked ?? null) : null
+  const blockedPart = (extra = {}) => excluded ? { status: "not_applicable", reason: `excluded from acceptance scope by the owner (${excluded.decision}): ${excluded.reason}`, owner_excluded: true, ...extra } : { status: "blocked", blocked: { ...blocked, unblock: UNBLOCK[blocked.kind] }, reason: blocked.reason, ...extra }
   const why = refusedEverywhere ? whyFor("PA", cap) : null
 
-  const authored = !!entry && !refusedEverywhere
-  const call = (over = {}) => ({ kind: "tool", tool: cap.tool, target: "own", input: entry?.input ?? {}, idempotency_key: "k1", ...over })
+  const authored = !!entry && !entry.blocked && !refusedEverywhere
+  const vin = (input, sfx) => {
+    if (!sfx || !entry?.consumes?.length) return input
+    let s = JSON.stringify(input)
+    for (const v of entry.consumes) s = s.split(`{{own.${v}}}`).join(`{{own.${v}#${sfx}}}`)
+    return JSON.parse(s)
+  }
+  const call = (over = {}, sfx = null) => ({ kind: "tool", tool: cap.tool, target: "own", input: vin(entry?.input ?? {}, sfx), idempotency_key: "k1", ...over })
+  const pre = (sfx) => (entry?.pre ?? []).map((q, i) => ({ kind: "tool", capability: q.capability, tool: toolOfCap[q.capability], target: "own", input: vin(q.input, sfx), idempotency_key: `pre${i}`, expect: { outcome: "approval_created" } }))
+  const preAudit = (entry?.pre ?? []).map((q) => ({ actor_type: "api_client", capability: q.capability, status: "pending_approval", count: 1 }))
+  const offs = (entry?.pre ?? []).length
   const dbFor = () => {
     const d = entry?.db ?? { mode: "changed_own_only" }
-    if (d.mode === "only_approval") return { mode: "only_approval", approval: { capability: cap.name, status: "pending", count: 1, requested_by: "connection" }, partner_unchanged: true }
+    if (d.mode === "only_approval") return { mode: "only_approval", approval: d.approval ?? { capability: cap.name, status: "pending", count: 1, requested_by: "connection" }, partner_unchanged: true }
     return { ...d, partner_unchanged: true }
   }
   const approval = wantsApproval ? { created: true, count: 1, executes_when: "a human identity approves it in the harness; the assistant can never approve", nothing_executed_before_decision: true } : { created: false }
@@ -144,14 +189,14 @@ for (const cap of writes) {
       expected_approval: { created: false },
     }))
   } else if (!authored) {
-    add(base(cap, "allowed", checkProfile, { status: "pending_input", reason: "no valid input authored in inputs.json", steps: [], expected: { outcome }, expected_db: { mode: wantsApproval ? "only_approval" : "changed_own_only", partner_unchanged: true }, expected_audit: auditOk(wantsApproval ? "pending_approval" : "success"), expected_approval: approval }))
+    add(base(cap, "allowed", checkProfile, { ...blockedPart(), steps: [], expected: { outcome }, expected_db: { mode: wantsApproval ? "only_approval" : "changed_own_only", partner_unchanged: true }, expected_audit: auditOk(wantsApproval ? "pending_approval" : "success"), expected_approval: approval }))
   } else {
     add(base(cap, "allowed", holder, {
       status: "ready",
-      steps: [{ ...call(), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } }],
+      steps: [...pre(null), { ...call(), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } }],
       expected: { outcome },
       expected_db: dbFor(),
-      expected_audit: auditOk(wantsApproval ? "pending_approval" : "success"),
+      expected_audit: [...preAudit, ...auditOk(wantsApproval ? "pending_approval" : "success")],
       expected_approval: approval,
     }))
   }
@@ -187,16 +232,16 @@ for (const cap of writes) {
   if (authored && !refusedEverywhere) {
     add(base(cap, "dry_run", holder, {
       status: "ready",
-      steps: [{ ...call({ dry_run: true }), expect: { outcome: "dry_run" } }],
+      steps: [...pre("dr"), { ...call({ dry_run: true }, "dr"), expect: { outcome: "dry_run" } }],
       expected: { outcome: "dry_run" },
-      expected_db: { mode: "no_change", businesses: ["own", "partner"], approvals_unchanged: true, note: "a dry run opens no approval and writes nothing" },
+      expected_db: offs ? { mode: "only_approval", approval: { capability: entry.pre[0].capability, status: "pending", count: 1, requested_by: "connection" }, partner_unchanged: true, note: "only the approval of the preparatory step exists; the dry run itself writes nothing" } : { mode: "no_change", businesses: ["own", "partner"], approvals_unchanged: true, note: "a dry run opens no approval and writes nothing" },
       expected_audit: auditOk("dry_run"),
       expected_approval: { created: false },
     }))
   } else {
     add(base(cap, "dry_run", checkProfile, refusedEverywhere
       ? { status: "ready", steps: [{ ...mechanicalCall(cap), dry_run: true, expect: { outcome: "denied", error_any_of: denialCodes(why) } }], expected: { outcome: "denied", reason: why?.class }, expected_db: NO_CHANGE, expected_audit: [{ ...auditDenied(cap), count: "0..1" }], expected_approval: { created: false } }
-      : { status: "pending_input", reason: "no valid input authored in inputs.json", steps: [], expected: { outcome: "dry_run" }, expected_db: { mode: "no_change", businesses: ["own", "partner"], approvals_unchanged: true }, expected_audit: auditOk("dry_run"), expected_approval: { created: false } }))
+      : { ...blockedPart(), steps: [], expected: { outcome: "dry_run" }, expected_db: { mode: "no_change", businesses: ["own", "partner"], approvals_unchanged: true }, expected_audit: auditOk("dry_run"), expected_approval: { created: false } }))
   }
 
   // 8. replay_same_key: same key, same payload: stored result, one effect
@@ -204,18 +249,19 @@ for (const cap of writes) {
     add(base(cap, "replay_same_key", holder, {
       status: "ready",
       steps: [
-        { ...call(), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } },
-        { ...call(), expect: { outcome: "idempotent_replay", same_result_as_step: 0 } },
+        ...pre("rp"),
+        { ...call({}, "rp"), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } },
+        { ...call({}, "rp"), expect: { outcome: "idempotent_replay", same_result_as_step: offs } },
       ],
       expected: { outcome: "idempotent_replay" },
       expected_db: { ...dbFor(), effect_count: 1, note: "the second call changes nothing: one effect (or one approval) in total" },
-      expected_audit: [{ actor_type: "api_client", capability: cap.name, status: wantsApproval ? "pending_approval" : "success", count: 1 }, { actor_type: "api_client", capability: cap.name, status: "replayed", count: 1 }],
+      expected_audit: [...preAudit, { actor_type: "api_client", capability: cap.name, status: wantsApproval ? "pending_approval" : "success", count: 1 }, { actor_type: "api_client", capability: cap.name, status: "replayed", count: 1 }],
       expected_approval: wantsApproval ? { created: true, count: 1, same_approval_id_on_replay: true } : { created: false },
     }))
   } else {
     add(base(cap, "replay_same_key", checkProfile, refusedEverywhere
       ? { status: "not_applicable", reason: `${why?.class}: refused before the idempotency check, so a replay can never happen`, steps: [], expected: {}, expected_db: NO_CHANGE, expected_audit: [], expected_approval: { created: false } }
-      : { status: "pending_input", reason: "no valid input authored in inputs.json", steps: [], expected: { outcome: "idempotent_replay" }, expected_db: { mode: "changed_own_only", effect_count: 1 }, expected_audit: [], expected_approval: wantsApproval ? { created: true, count: 1 } : { created: false } }))
+      : { ...blockedPart(), steps: [], expected: { outcome: "idempotent_replay" }, expected_db: { mode: "changed_own_only", effect_count: 1 }, expected_audit: [], expected_approval: wantsApproval ? { created: true, count: 1 } : { created: false } }))
   }
 
   // 9. replay_conflict: same key, different payload
@@ -223,18 +269,19 @@ for (const cap of writes) {
     add(base(cap, "replay_conflict", holder, {
       status: "ready",
       steps: [
-        { ...call(), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } },
-        { ...call({ input: entry.alt }), expect: { outcome: "conflict", error_any_of: ["idempotency_conflict"] } },
+        ...pre("rc"),
+        { ...call({}, "rc"), expect: { outcome: wantsApproval ? "approval_created" : "allowed" } },
+        { ...call({ input: vin(entry.alt, "rc") }, "rc"), expect: { outcome: "conflict", error_any_of: ["idempotency_conflict"] } },
       ],
       expected: { outcome: "conflict" },
       expected_db: { ...dbFor(), effect_count: 1, note: "only the first payload took effect" },
-      expected_audit: [{ actor_type: "api_client", capability: cap.name, status: wantsApproval ? "pending_approval" : "success", count: 1 }, { actor_type: "api_client", capability: cap.name, status: "denied", count: 1, error_contains: "idempotency_conflict" }],
+      expected_audit: [...preAudit, { actor_type: "api_client", capability: cap.name, status: wantsApproval ? "pending_approval" : "success", count: 1 }, { actor_type: "api_client", capability: cap.name, status: "denied", count: 1, error_contains: "idempotency_conflict" }],
       expected_approval: wantsApproval ? { created: true, count: 1 } : { created: false },
     }))
   } else {
     add(base(cap, "replay_conflict", checkProfile, refusedEverywhere
       ? { status: "not_applicable", reason: `${why?.class}: refused before the idempotency check`, steps: [], expected: {}, expected_db: NO_CHANGE, expected_audit: [], expected_approval: { created: false } }
-      : { status: "pending_input", reason: "no valid input and alternative payload authored in inputs.json", steps: [], expected: { outcome: "conflict" }, expected_db: { mode: "changed_own_only", effect_count: 1 }, expected_audit: [], expected_approval: { created: false } }))
+      : { ...(entry?.noAlt && authored ? { status: "not_applicable", reason: "the capability takes no input, so there is no different payload to send with the same idempotency key" } : blockedPart()), steps: [], expected: { outcome: "conflict" }, expected_db: { mode: "changed_own_only", effect_count: 1 }, expected_audit: [], expected_approval: { created: false } }))
   }
 
   // bulk_limit: capabilities with an array that has a maximum
@@ -251,7 +298,7 @@ for (const cap of writes) {
         expected_approval: { created: false },
       }))
     } else {
-      add(base(cap, "bulk_limit", checkProfile, { status: refusedEverywhere ? "not_applicable" : "pending_input", reason: refusedEverywhere ? `${why?.class}: refused before validation` : `no item template authored for ${prop} (max ${lim.max})`, bulk: { property: prop, max: lim.max }, steps: [], expected: { outcome: "invalid_input" }, expected_db: NO_CHANGE, expected_audit: [], expected_approval: { created: false } }))
+      add(base(cap, "bulk_limit", checkProfile, { ...(refusedEverywhere ? { status: "not_applicable", reason: `${why?.class}: refused before validation` } : blockedPart()), bulk: { property: prop, max: lim.max }, steps: [], expected: { outcome: "invalid_input" }, expected_db: NO_CHANGE, expected_audit: [], expected_approval: { created: false } }))
     }
   }
 

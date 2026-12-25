@@ -21,7 +21,7 @@ export function saveState(state, file = DEFAULT_STATE) {
 export function varsFor(state, profileId) {
   const own = state.profiles?.[profileId]?.vars ?? {}
   const x = state.partner?.vars ?? {}
-  const flat = { run: state.run, today: new Date().toISOString().slice(0, 10), in30: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) }
+  const flat = { run: state.run, RUN: String(state.run).toUpperCase(), today: new Date().toISOString().slice(0, 10), in30: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) }
   for (const [k, v] of Object.entries(own)) flat[`own.${k}`] = v
   for (const [k, v] of Object.entries(x)) flat[`x.${k}`] = v
   return flat
