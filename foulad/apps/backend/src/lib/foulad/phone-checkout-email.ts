@@ -1,4 +1,4 @@
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { phoneSessionCutoff } from "./step-up"
 import { kvGet, kvSet } from "./onboarding/kv"
 import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
@@ -22,8 +22,11 @@ import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
  * Those rules leave other sessions alone. The checkout sign-in policy (#73) is unchanged and runs before these guards.
  *
  * Every session (receipt email): an account without an email of its own carries a placeholder address, which Medusa
- * copies onto its cart. It is never accepted as an order's email: POST /store/carts and /store/carts/:id refuse it,
- * and a cart with it, or with no email, cannot start a payment session or complete (400 checkout_email_required).
+ * copies onto its cart. It is never accepted as an order's email: POST /store/carts and /store/carts/:id refuse it
+ * (and refuse clearing a cart's email), a cart with it, or with no email, cannot start a payment session (400
+ * checkout_email_required) or complete, and attaching a cart to such an account keeps the cart's own address.
+ * Completion does not apply this once a payment was started (`paymentStarted`): money may already be held or taken,
+ * and a refusal would leave it without an order. The older-email rule above still applies then.
  */
 type C = any
 const TTL_S = 14 * 24 * 3600
@@ -35,6 +38,14 @@ export const normEmail = (e: unknown) => String(e ?? "").trim().toLowerCase()
 export const isReceiptEmail = (e: unknown) => {
   const email = normEmail(e)
   return !!email && !email.endsWith("@customers.sedra.invalid")
+}
+/**
+ * A payment session that did not fail or get canceled. Also "pending": an `authorized` webhook completes the cart
+ * before Medusa marks its session authorized.
+ */
+async function paymentStarted(c: C, cartId: string): Promise<boolean> {
+  const { data: [cart] } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "cart", fields: ["id", "payment_collection.payment_sessions.status"], filters: { id: cartId } })
+  return (cart?.payment_collection?.payment_sessions ?? []).some((s: any) => !["error", "canceled"].includes(String(s.status)))
 }
 const emailRequired = (res: any) => res.status(400).json({ type: "invalid_data", code: "checkout_email_required", message: "Enter the email address for this order.", reason: "checkout_email_required" })
 
@@ -73,7 +84,8 @@ function afterSuccess(res: any, after: (body: any) => Promise<any>) {
 export function markSessionEmail() {
   return async (req: any, res: any, next: any) => {
     try {
-      if (typeof req.body?.email === "string" && req.body.email.trim() && !isReceiptEmail(req.body.email)) return emailRequired(res)
+      const sent = req.body?.email
+      if (typeof sent === "string" && sent.trim() ? !isReceiptEmail(sent) : sent === null && !!req.params?.id) return emailRequired(res)
       const s = await gatedPhoneSession(req)
       if (!s) return next()
       const email = typeof req.body?.email === "string" ? normEmail(req.body.email) : ""
@@ -93,27 +105,34 @@ export function markSessionEmail() {
 }
 
 /**
- * POST /store/carts/:id/customer (Medusa's transfer copies the account email onto the cart): for a restricted
- * session the cart keeps the email it had (it was entered in this browser), or none; never the account's.
+ * POST /store/carts/:id/customer (Medusa's transfer copies the account email onto the cart): the cart keeps its own
+ * address when the account only has a placeholder; for a restricted session it keeps the email it had (it was entered
+ * in this browser), or none, never the account's.
  */
 export function phoneCartTransfer() {
   return async (req: any, res: any, next: any) => {
     try {
       const s = await gatedPhoneSession(req)
-      if (!s) return next()
       const carts = req.scope.resolve(Modules.CART)
       const [before] = await carts.listCarts({ id: req.params.id }, { take: 1, select: ["id", "email"] })
       const previousRaw: string | null = before?.email ?? null
       const previous = normEmail(previousRaw)
-      await restrict(req.scope, req.params.id, s.accountEmail)
-      if (previous && previous !== s.accountEmail) await kvSet(req.scope, SUPPLIED(req.params.id), previous, TTL_S, true)
+      if (!s && !isReceiptEmail(previous)) return next()
+      if (s) {
+        await restrict(req.scope, req.params.id, s.accountEmail)
+        if (previous && previous !== s.accountEmail) await kvSet(req.scope, SUPPLIED(req.params.id), previous, TTL_S, true)
+      }
       afterSuccess(res, async (body) => {
         const [after] = await carts.listCarts({ id: req.params.id }, { take: 1, select: ["id", "email"] })
-        if (normEmail(after?.email) === s.accountEmail && (await suppliedEmailOf(req.scope, req.params.id)) !== s.accountEmail) {
-          const email = previous && previous !== s.accountEmail ? previousRaw : null
+        const current = normEmail(after?.email)
+        const restore = async (email: string | null) => {
           await carts.updateCarts(req.params.id, { email })
-          if (body?.cart) body = { ...body, cart: { ...body.cart, email } }
+          return body?.cart ? { ...body, cart: { ...body.cart, email } } : body
         }
+        if (s && current === s.accountEmail && (await suppliedEmailOf(req.scope, req.params.id)) !== s.accountEmail) {
+          return restore(previous && previous !== s.accountEmail && isReceiptEmail(previous) ? previousRaw : null)
+        }
+        if (current !== previous && isReceiptEmail(previous) && !isReceiptEmail(current)) return restore(previousRaw)
         return body
       })
       next()
@@ -135,7 +154,7 @@ export async function cartEmailAllowed(c: C, cartId: string, cartEmail: unknown)
 /** For the completeCartWorkflow validate hook: every completion (also by a payment webhook). */
 export async function assertCartEmailAllowed(c: C, cartId: string) {
   const [cart] = await c.resolve(Modules.CART).listCarts({ id: cartId }, { take: 1, select: ["id", "email"] })
-  if (cart && (!isReceiptEmail(cart.email) || !(await cartEmailAllowed(c, cartId, cart.email)))) {
+  if (cart && (!(await cartEmailAllowed(c, cartId, cart.email)) || (!isReceiptEmail(cart.email) && !(await paymentStarted(c, cartId))))) {
     const { MedusaError } = require("@medusajs/framework/utils")
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "Enter the email address for this order. Reason: checkout_email_required")
   }
@@ -143,7 +162,7 @@ export async function assertCartEmailAllowed(c: C, cartId: string) {
 
 /**
  * Completion (POST /store/carts/:id/complete) and payment sessions (POST /store/payment-collections/:id/payment-sessions):
- * a cart without a receipt email is refused for every session; a cart carrying the account's older email that this phone session did not supply is cleared and refused; a payment
+ * a cart without a receipt email is refused for every session (completion: unless a payment was started); a cart carrying the account's older email that this phone session did not supply is cleared and refused; a payment
  * session of such a session is created without the account, so the provider only sees the cart's email.
  */
 export function phoneCheckoutEmailGuard(source: "cart" | "payment_collection") {
@@ -153,7 +172,8 @@ export function phoneCheckoutEmailGuard(source: "cart" | "payment_collection") {
       const refuse = () => emailRequired(res)
       if (cartId) {
         const [cart] = await req.scope.resolve(Modules.CART).listCarts({ id: cartId }, { take: 1, select: ["id", "email"] })
-        if (cart && !isReceiptEmail(cart.email)) return refuse()
+        // A new payment always needs the address; completion does not once a payment was started.
+        if (cart && !isReceiptEmail(cart.email) && !(source === "cart" && (await paymentStarted(req.scope, cartId)))) return refuse()
       }
       const s = await gatedPhoneSession(req)
       if (!s) return next()
