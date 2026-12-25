@@ -211,11 +211,18 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
 
 /** Replaces one image URL by another everywhere in the website DRAFT (published site unchanged until publish). */
 export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string) {
-  const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
-  if (!site) throw new FouladError("not_found", "No website yet")
-  const s = JSON.stringify(site.draft)
-  const count = s.split(fromUrl).length - 1
-  if (!count) return { replaced: 0 }
-  await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
-  return { replaced: count }
+  // Compare and swap on the draft that was read, and start again on the newer one when an edit was saved in between.
+  for (let attempt = 1; ; attempt++) {
+    const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
+    if (!site) throw new FouladError("not_found", "No website yet")
+    const s = JSON.stringify(site.draft)
+    const count = s.split(fromUrl).length - 1
+    if (!count) return { replaced: 0 }
+    try {
+      await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) }, {}, site.draft)
+      return { replaced: count }
+    } catch (e: any) {
+      if (e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
+    }
+  }
 }

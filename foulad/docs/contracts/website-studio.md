@@ -194,3 +194,19 @@ A shared platform capability for Website Studio criterion 3. Curated, licensed i
   reference the URL, so using an image costs them no storage and does not count against their media allowance.
 - **Apple**: no new write surface for merchants. Add a "Sedra library" source to the image picker using `media.library.search`;
   fields are additive. There is no HTTP route yet beyond the capability pipeline; Apple should say if it wants a dedicated app route.
+
+## Section editor (`website.editor.apply`, additive)
+
+`{ if_revision, operations: [1..20] }`, applied in order to the draft and saved once, or not at all. Operations:
+`add {section, page?, index?}`, `remove {id}`, `move {id, index}`, `duplicate {id}`, `set_hidden {id, hidden}`,
+`update {id, set}` (null removes a field; `id`, `type` and `hidden` are refused), `set_navigation {header?, footer?}`,
+`set_footer {footer}`, `restore {values}` (the `previous` of an earlier result: undo and redo). A section saved without an
+id is addressed as `home-<index>`. Result: `draft_revision`, `changed_keys`, `previous`, `warnings`, `draft` (`home`,
+`pages`, `navigation`, `footer`); `dry_run` saves nothing. Refusals: `revision_conflict` (409), and 400 with
+`details.reason` `unknown_section`, `unknown_page`, `field_not_editable`, `essential_element` or
+`draft_validation_failed` (the same validation as `website.update_draft`).
+
+`essential_element` protects the merchant's legal notices: policy links in the footer and header menu (the storefront's
+own test for its Policies group), policy pages, and text sections headed as a notice. Sign in, cart and checkout are
+storefront chrome that no configuration path reaches. `website.update_draft` and the Sedra app's draft route are
+unchanged and do not apply this rule; publishing stays a person's approval.
