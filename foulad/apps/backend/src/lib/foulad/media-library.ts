@@ -149,13 +149,17 @@ export async function fetchExternalImage(rawUrl: string) {
 /* ---------------------------------------------------------------- short-lived upload URLs */
 
 const signKey = () => crypto.createHmac("sha256", process.env.APP_JWT_SECRET || process.env.JWT_SECRET || "dev-only-jwt_secret").update("sedra-media-upload").digest()
-const used = new Map<string, number>()
 export function createUploadToken(tenantId: string, actor: any, ttlMs = 15 * 60_000) {
   const payload = Buffer.from(JSON.stringify({ t: tenantId, a: `${actor.type}:${actor.id}`, e: Date.now() + ttlMs, n: crypto.randomBytes(9).toString("base64url") })).toString("base64url")
   const sig = crypto.createHmac("sha256", signKey()).update(payload).digest("base64url")
   return { token: `${payload}.${sig}`, expires_at: new Date(Date.now() + ttlMs).toISOString() }
 }
-export function redeemUploadToken(token: string) {
+/**
+ * Verifies the link, then spends it ONCE in the shared store (Redis cache plus lock in production), so a second instance or a
+ * restart cannot replay it (WS-08); production without the shared store refuses. The person or assistant it was issued to must
+ * still be a team member (operator or above) of the business when it is used.
+ */
+export async function redeemUploadToken(c: C, token: string) {
   const [payload, sig] = String(token).split(".")
   if (!payload || !sig) throw new FouladError("unauthenticated", "Invalid upload link")
   const want = crypto.createHmac("sha256", signKey()).update(payload).digest()
@@ -163,10 +167,24 @@ export function redeemUploadToken(token: string) {
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new FouladError("unauthenticated", "Invalid upload link")
   const p = JSON.parse(Buffer.from(payload, "base64url").toString())
   if (Date.now() > p.e) throw new FouladError("unauthenticated", "The upload link expired", { reason: "expired" })
-  if (used.has(p.n)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
-  used.set(p.n, p.e)
-  for (const [k, e] of used) if (e < Date.now()) used.delete(k)
-  const [type, id] = String(p.a).split(":")
+  const [type, ...rest] = String(p.a).split(":")
+  const id = rest.join(":")
+  // Membership first: a revoked person's link is refused without spending it.
+  const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: p.t, actor_type: type, actor_id: id }, { take: 1 })
+  if (!members.length || !["owner", "manager", "operator"].includes(members[0].role)) throw new FouladError("forbidden", "The upload link is no longer valid for this business", { reason: "membership_revoked" })
+  const { isProductionRuntime } = require("./runtime-env") as typeof import("./runtime-env")
+  if (isProductionRuntime() && !String(process.env.REDIS_URL ?? "").trim()) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+  const { withLock, kvGet, kvSet, KvUnavailable } = require("./onboarding/kv") as typeof import("./onboarding/kv")
+  const key = `media-upload-nonce:${p.n}`
+  try {
+    await withLock(c, key, async () => {
+      if (await kvGet(c, key, true)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
+      await kvSet(c, key, 1, Math.max(60, Math.ceil((p.e - Date.now()) / 1000) + 60), true)
+    })
+  } catch (e) {
+    if (e instanceof KvUnavailable) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+    throw e
+  }
   return { tenantId: p.t as string, actor: { type, id } }
 }
 
@@ -209,13 +227,42 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
   return { removed: a.id, freed_bytes: a.total_bytes }
 }
 
-/** Replaces one image URL by another everywhere in the website DRAFT (published site unchanged until publish). */
-export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string) {
+/** The image fields of a website configuration (the same key set the library-only check uses); gallery images carry `url`. */
+const REPLACE_KEYS = new Set(["image_url", "image_mobile_url", "logo_dark", "favicon_url", "logo_url"])
+/** The business profile owns these: an AI client may not change them through the website (the same rule as website.update_draft). */
+const PROFILE_OWNED_IMAGE_KEYS = new Set(["logo_url", "favicon_url"])
+
+/**
+ * Replaces one image URL by another in the website DRAFT (published site unchanged until publish). Only values of image fields
+ * that EQUAL `fromUrl` change (never a substring of a link, a text or a profile-owned logo/favicon for AI clients), the result
+ * goes through the same validator and the one draft write path (attribution, if_revision, schedule voiding) (WS-04).
+ */
+export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, o: { ifRevision?: string | null; changedBy?: any; ai?: boolean } = {}) {
   const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
   if (!site) throw new FouladError("not_found", "No website yet")
-  const s = JSON.stringify(site.draft)
-  const count = s.split(fromUrl).length - 1
+  const { draftRevision, updateDraft, validateDraft } = require("./website") as typeof import("./website")
+  const rev = draftRevision(site.draft)
+  if (o.ifRevision && o.ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
+  const draft = JSON.parse(JSON.stringify(site.draft))
+  let count = 0
+  const walk = (v: any, key: string | null, parentIsImages: boolean) => {
+    if (Array.isArray(v)) { v.forEach((x, i) => { if (x && typeof x === "object" && !Array.isArray(x)) walkObj(x, key === "images") ; else walk(x, key, false) }); return }
+    if (v && typeof v === "object") walkObj(v, false)
+  }
+  const walkObj = (o2: any, inGallery: boolean) => {
+    for (const k of Object.keys(o2)) {
+      const v = o2[k]
+      const isImageField = REPLACE_KEYS.has(k) || (inGallery && k === "url")
+      if (typeof v === "string") {
+        if (isImageField && v === fromUrl && !(o.ai && PROFILE_OWNED_IMAGE_KEYS.has(k))) { o2[k] = toUrl; count++ }
+      } else walk(v, k, false)
+    }
+  }
+  walkObj(draft, false)
   if (!count) return { replaced: 0 }
-  await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
+  const changed = Object.fromEntries(Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(site.draft?.[k])).map((k) => [k, draft[k]]))
+  const v = await validateDraft(c, tenantId, { patch: changed, assisted_by: "manual" }, { compatAsWarnings: true })
+  if (!v.valid) throw new FouladError("invalid_input", "The change did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
+  await updateDraft(c, tenantId, v.normalized_patch as any, undefined, o.ifRevision, o.changedBy)
   return { replaced: count }
 }

@@ -115,13 +115,14 @@ defineCapability({
 defineCapability({
   name: "media.replace_in_draft",
   title: "Replace an image in the website draft",
-  description: "Replaces every use of one image URL in the website DRAFT with another image from the library (the live website changes only after publishing).",
+  description: "Replaces every use of one image URL in the website DRAFT with another image from the library (the live website changes only after publishing). Only image fields that equal from_url change; for AI clients the logo and favicon (business profile) are left alone. Pass if_revision (from website.get) so a concurrent edit is never overwritten.",
   action: "write", scope: "storefront:write", minRole: "operator", tenantScoped: true,
-  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64) }).strict(),
+  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64), if_revision: z.string().max(32).optional() }).strict(),
   handler: async (ctx, i) => {
     const [a] = await svc(ctx).listMediaAssets({ id: i.to_asset_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
-    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)), to_url: a.url }
+    const { changedBy } = require("./website") as typeof import("./website")
+    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url, { ifRevision: i.if_revision, ai: ctx.actor.type === "api_client", changedBy: { ...changedBy(ctx), ...(ctx.actor.type === "api_client" ? { assisted_by: "cloud" } : {}) } })), to_url: a.url }
   },
 })
 

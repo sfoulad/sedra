@@ -3,7 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
 import { domainView } from "../domain-status"
-import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, draftContentHash, assertThemeSelectable, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
@@ -11,6 +11,8 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
+import { FONTS } from "../website-guard"
+import { contentIssues } from "../website-guard"
 import { WEBSITE_MODULE } from "../../../modules/website"
 
 /** Website customization for the app, Agent API and MCP. Publishing is sensitive (human approval for AI). */
@@ -26,9 +28,13 @@ import { WEBSITE_MODULE } from "../../../modules/website"
 export const effectiveAssistedBy = (actor: { type: string }, declared?: AssistedBy | null): AssistedBy | undefined => (actor.type === "api_client" ? "cloud" : declared ?? undefined)
 
 export async function assistedPatch(c: any, tenantId: string, i: { patch: Record<string, unknown>; theme_id?: string; if_revision?: string | null; assisted_by?: AssistedBy | null }, vendorId: string | null = null) {
-  if (!isAiAssisted(i.assisted_by)) return i.patch
-  const v = await validateDraft(c, tenantId, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by }, { vendorId })
-  if (!v.valid) throw new FouladError("invalid_input", "The AI draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
+  // ONE validator for every client and every value (or absence) of assisted_by (WS-01). `assisted_by` is a recorded label;
+  // the strictness never depends on it: AI-labelled writes also get the AI key allowlist, people keep their profile keys.
+  const ai = isAiAssisted(i.assisted_by)
+  // A retired theme keeps its earlier answer for people: 409 theme_retired, before the content is looked at.
+  if (i.theme_id && !ai) assertThemeSelectable(await getSite(c, tenantId), i.theme_id)
+  const v = await validateDraft(c, tenantId, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by ?? "manual" }, { vendorId, compatAsWarnings: !ai })
+  if (!v.valid) throw new FouladError("invalid_input", "The draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
   return v.normalized_patch as Record<string, unknown>
 }
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
@@ -73,14 +79,27 @@ defineCapability({
   name: "website.publish", title: "Publish the website",
   description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({ note: z.string().max(200).optional() }).strict(),
-  preview: async (ctx) => {
+  // Additive: if_revision, if_content_sha256 and if_theme_id bind the approval to the exact draft that was reviewed. The server fills
+  // them in when the proposal is stored, so an approval can only ever publish what the approver saw (WS-02).
+  input: z.object({ note: z.string().max(200).optional(), if_revision: z.string().max(32).optional(), if_content_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(), if_theme_id: z.string().max(40).optional() }).strict(),
+  bindProposal: async (ctx, i) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
-    // Additive: publishing an offline website also brings it back online.
-    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at) }
+    const rev = draftRevision(s.draft)
+    if (i.if_revision && i.if_revision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again before proposing a publish.", { reason: "revision_conflict", current_revision: rev })
+    if (i.if_content_sha256 && i.if_content_sha256 !== draftContentHash(s.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again before proposing a publish.", { reason: "revision_conflict", current_revision: rev })
+    if (i.if_theme_id && i.if_theme_id !== s.theme_id) throw new FouladError("conflict", "The website theme changed since you read it.", { reason: "revision_conflict", current_revision: rev })
+    return { ...i, if_revision: rev, if_content_sha256: draftContentHash(s.draft), if_theme_id: s.theme_id }
+  },
+  preview: async (ctx, i) => {
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    // Additive: publishing an offline website also brings it back online. The revision and the changes are what the approver reviews.
+    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at), draft_revision: i.if_revision ?? draftRevision(s.draft), changes: diffDraft(s.draft, s.published) }
   },
   handler: async (ctx, i) => {
-    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note)
+    // An approved run must carry the binding: an approval stored before binding existed is refused, never run against whatever the draft is now.
+    if (ctx.approvedExecution && (!i.if_revision || !i.if_theme_id)) throw new FouladError("conflict", "This approval is not bound to a draft revision. Propose the publish again and approve it.", { reason: "approval_not_bound" })
+    const expected = i.if_revision && i.if_theme_id ? { revision: i.if_revision, theme_id: i.if_theme_id, content_sha256: i.if_content_sha256, approval: true } : undefined
+    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note, true, expected)
     return { published_version: r.version }
   },
 })
@@ -98,9 +117,14 @@ defineCapability({
   name: "website.republish", title: "Bring the website back online",
   description: "Brings an offline website back online exactly as it was (the last published version; no new version, the draft is not published). Idempotent. AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({}).strict(),
+  input: z.object({ if_published_version: z.number().int().min(0).optional() }).strict(),
+  // Bound like website.publish: the approval restores the published version the approver saw (additive field, filled by the server).
+  bindProposal: async (ctx, i) => ({ ...i, if_published_version: (await getSite(ctx.container, ctx.tenantId!)).published_version ?? 0 }),
   preview: async (ctx) => republishPreview(ctx.container, ctx.tenantId!),
-  handler: async (ctx) => republish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
+  handler: async (ctx, i) => {
+    if (i.if_published_version !== undefined && i.if_published_version !== ((await getSite(ctx.container, ctx.tenantId!)).published_version ?? 0)) throw new FouladError("conflict", "The published version changed after this was approved. Nothing was changed: approve a new request.", { reason: "snapshot_changed" })
+    return republish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`)
+  },
 })
 
 defineCapability({
@@ -113,7 +137,6 @@ defineCapability({
   },
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
 
 defineCapability({
   name: "website.schema",
@@ -176,17 +199,43 @@ defineCapability({
   handler: async (ctx, i) => ({ published_version: (await rollback(ctx.container, ctx.tenantId!, i.version, `${ctx.actor.type}:${ctx.actor.id}`)).version }),
 })
 
+/**
+ * The generated draft goes through the SAME validator as every other write (content scan, links, library-only images,
+ * references, schema, compatibility), and what it carries over from the old draft is re-checked as if it were going live:
+ * a draft stored before the validators existed cannot ride through a template (WS-06).
+ */
+async function templateOutcome(ctx: any, p: { theme_id: string; draft: any }) {
+  const site = await getSite(ctx.container, ctx.tenantId!)
+  const patch = Object.fromEntries(Object.keys(p.draft).filter((k) => JSON.stringify(p.draft[k] ?? null) !== JSON.stringify(site.draft?.[k] ?? null)).map((k) => [k, p.draft[k]]))
+  const v = await validateDraft(ctx.container, ctx.tenantId!, { patch, theme_id: p.theme_id !== site.theme_id ? p.theme_id : undefined, assisted_by: "template" }, { vendorId: ctx.vendorId, compatAsWarnings: true })
+  if (v.valid) {
+    const carried = await contentIssues(ctx.container, ctx.tenantId!, p.draft, site.published)
+    if (carried.length) return { ...v, valid: false, normalized_patch: null, issues: carried }
+  }
+  return v
+}
+
 defineCapability({
   name: "website.apply_template",
   title: "Start from a professional design",
   description: "Builds a professional website DRAFT for a theme from the business's real data. New websites use the Sedra theme (ADR 0020); theme_id other than sedra or the website's own current theme is refused with theme_retired (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. The Sedra theme (the platform default) also applies the industry preset (artwork, accent, section order; pass industry to choose one). mode=switch is a theme switch that keeps all content and changes only the design tokens. Moving a website from a legacy theme to the Sedra theme cannot be reversed except by restoring an earlier published version: tell the merchant this and get their confirmation before switching. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry preset to use (default: the business industry)"), mode: z.enum(["replace", "switch"]).default("replace").describe("switch keeps all content and changes only design tokens (theme switching)") }).strict(),
-  preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
+  preview: async (ctx, i) => {
+    const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
+    const v = await templateOutcome(ctx, p)
+    return { ...p, validation: { valid: v.valid, issues: v.issues, warnings: v.warnings } }
+  },
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
+    const before = await getSite(ctx.container, ctx.tenantId!)
+    // Replacing the home page discards the draft without an undo: an AI client must say which draft it read (WS-06).
+    if (ctx.actor.type === "api_client" && i.mode !== "switch" && !i.if_revision) throw new FouladError("invalid_input", "if_revision is required to replace the draft: read it with website.get and send draft_revision", { reason: "if_revision_required", current_revision: draftRevision(before.draft) })
+    if (i.if_revision && i.if_revision !== draftRevision(before.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(before.draft) })
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
+    const v = await templateOutcome(ctx, p)
+    if (!v.valid) throw new FouladError("invalid_input", "The template did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as any, p.theme_id !== before.theme_id ? p.theme_id : undefined, i.if_revision, { ...changedBy(ctx), assisted_by: "template" })
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
 })
@@ -209,6 +258,8 @@ defineCapability({
   description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
+  // The draft has no history: an AI client only proposes, a person approves (WS-09). People at the screen discard directly.
+  apiClientApproval: { reason: "Discarding the draft throws away unpublished work and cannot be undone", when: () => true },
   preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
   handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
 })
@@ -270,5 +321,8 @@ defineCapability({
   description: "Cancels the scheduled website publish before it runs. Nothing on the live website changes.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
+  // A scheduled publish is a person's approved decision: an AI client may only propose cancelling it (WS-09).
+  apiClientApproval: { reason: "Cancelling removes a scheduled publish a person approved", when: () => true },
+  preview: async (ctx) => getSchedule(ctx.container, ctx.tenantId!),
   handler: async (ctx) => cancelSchedule(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
 })

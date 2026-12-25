@@ -9,6 +9,15 @@
  */
 import { loc, type Locale } from "./i18n"
 
+/**
+ * Render-time link rule for configuration-driven links (defence in depth, WS-01): a store path, #anchor, https, mailto or tel.
+ * Anything else (javascript:, data:, //host, /\host) is rendered as "#", whatever a stored configuration says.
+ */
+export const safeHref = (h: unknown): string => {
+  const v = String(h ?? "").trim()
+  if (/^\/(?![\/\\])[^\\\s]*$/.test(v) || /^#/.test(v) || /^https:\/\//i.test(v) || /^(mailto|tel):/i.test(v)) return v
+  return "#"
+}
 export type NavNode = { label: string; href: string; children: NavNode[] }
 export const STARTER_HREF = "/#contact"
 /**
@@ -69,7 +78,7 @@ const dedupe = (nodes: NavNode[]): NavNode[] => {
 
 /** The header menu: the merchant's links when there are any of their own, else the catalogue's categories (then the starter item). */
 export function headerNav(site: any, categories: any[] | null | undefined, locale: Locale): { items: NavNode[]; auto: boolean } {
-  const configured: NavNode[] = (site?.navigation?.header ?? []).map((n: any) => ({ label: tx(locale, n.label), href: String(n.href ?? ""), children: [] })).filter((n: NavNode) => n.label && n.href)
+  const configured: NavNode[] = (site?.navigation?.header ?? []).map((n: any) => ({ label: tx(locale, n.label), href: safeHref(n.href), children: [] })).filter((n: NavNode) => n.label && n.href)
   const own = configured.filter((n) => n.href !== STARTER_HREF)
   if (own.length) return { items: dedupe(configured), auto: false }
   const tree = categoryTree(categories, locale)
@@ -78,11 +87,19 @@ export function headerNav(site: any, categories: any[] | null | undefined, local
 
 const POLICY = /(terms|privacy|refund|return|shipping|deliver(y|ies)-?polic|polic(y|ies)|cookie|legal|warranty|exchange)/i
 const POLICY_AR = /(الشروط|الخصوصية|الاسترجاع|الإرجاع|الاستبدال|سياسة|السياسات|الشحن|الضمان)/
+/** The platform legal pages every storefront links (kept equal to LEGAL_LINKS in the backend's website-guard.ts). */
+export const MANDATORY_LEGAL = [
+  { href: "https://sedra.one/terms", label: { en: "Terms of service", ar: "شروط الخدمة" } },
+  { href: "https://sedra.one/privacy", label: { en: "Privacy policy", ar: "سياسة الخصوصية" } },
+]
+const legalKey = (h: string) => String(h).trim().toLowerCase().replace(/\/+$/, "").replace(/^https:\/\/www\.sedra\.one/, "https://sedra.one")
 export type FooterLinks = { shop: NavNode[]; help: NavNode[]; policies: NavNode[] }
 
 /** Footer link groups. `shop` is the store's top-level categories (at most `shopMax`); the merchant's footer links go to Help or Policies. */
 export function footerGroups(site: any, categories: any[] | null | undefined, locale: Locale, shopMax = 5): FooterLinks {
-  const links: NavNode[] = (site?.navigation?.footer ?? []).map((n: any) => ({ label: tx(locale, n.label), href: String(n.href ?? ""), children: [] })).filter((n: NavNode) => n.label && n.href)
+  const links: NavNode[] = (site?.navigation?.footer ?? []).map((n: any) => ({ label: tx(locale, n.label), href: safeHref(n.href), children: [] })).filter((n: NavNode) => n.label && n.href)
+  // Defence in depth (WS-05): the platform's terms and privacy pages are always linked, even from a stored configuration that lacks them.
+  for (const m of MANDATORY_LEGAL) if (!links.some((n) => legalKey(n.href) === legalKey(m.href))) links.push({ label: m.label[locale === "ar" ? "ar" : "en"], href: m.href, children: [] })
   const isPolicy = (n: NavNode) => POLICY.test(n.href) || POLICY.test(n.label) || POLICY_AR.test(n.label)
   const tops = categoryTree(categories, locale).slice(0, shopMax).map((n) => ({ ...n, children: [] }))
   return { shop: dedupe(tops), help: dedupe(links.filter((n) => !isPolicy(n))), policies: dedupe(links.filter(isPolicy)) }

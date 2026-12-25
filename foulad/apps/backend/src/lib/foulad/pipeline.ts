@@ -267,12 +267,13 @@ export async function invoke(
       return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
     }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
-      const preview = cap.preview ? await cap.preview(ctx, input) : null
+      const stored = cap.bindProposal ? await cap.bindProposal(ctx, input) : input
+      const preview = cap.preview ? await cap.preview(ctx, stored) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
         vendor_id: vendorId,
         capability: cap.name,
-        input: input as any,
+        input: stored as any,
         // Policy warnings are shown to the approver next to the preview (people and approved runs are warned, not refused).
         // A revision records its link in the same create, so the chain can never lose it between two writes.
         preview: redactDeep((() => {
@@ -287,7 +288,7 @@ export async function invoke(
       })
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "pending_approval", input_redacted: redactDeep(input), result_summary: { approval_id: approval.id }, idempotency_key: req.idempotency_key ?? null, duration_ms: Date.now() - started })
       try {
-        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name, ...approvalPresentation({ capability: cap.name, tenant_id: tenantId!, input }) } })
+        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name, ...approvalPresentation({ capability: cap.name, tenant_id: tenantId!, input: stored }) } })
       } catch {
         /* notification is best-effort */
       }

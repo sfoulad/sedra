@@ -5,7 +5,7 @@ import { FouladError } from "./errors"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
 import { isStudioTheme } from "./website-studio"
-import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
+import { assertPublishSafeguards, checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
 
 /**
  * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
@@ -143,6 +143,7 @@ async function publishable(c: C, tenantId: string, site: any) {
   if (!theme) throw new FouladError("conflict", "The draft's theme is not available", { reason: "theme_not_found" })
   const problems = checkCompat(theme, cfg.data, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { reason: "draft_incompatible", problems })
+  await assertPublishSafeguards(c, tenantId, site, cfg.data)
   return cfg.data
 }
 

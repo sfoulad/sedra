@@ -5,7 +5,7 @@
 import type { FC } from "hono/jsx"
 import { fmt, loc, money, type Locale } from "./i18n"
 import { ProductCard, VerifiedBadge, cardLead, type Ctx } from "./views"
-import { footerGroups } from "./nav"
+import { footerGroups, safeHref } from "./nav"
 import { LogoImg } from "./logo"
 import { appearanceOf } from "./appearance"
 import { HERO_SIZES, imagePreload, responsiveSrcset, type ImagePreload } from "./image-sizes"
@@ -165,7 +165,7 @@ const cls = (s: any, base: string) => {
   const st = s.style ?? {}
   return [base, "sec", st.background && st.background !== "default" ? `bg-${st.background}` : "", st.align ? `al-${st.align}` : "", st.spacing ? `sp-${st.spacing}` : "", st.width === "full" ? "w-full" : "", st.animation && st.animation !== "none" ? `anim anim-${st.animation}` : ""].filter(Boolean).join(" ")
 }
-const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) => (cta ? <a class={`btn${ghost ? " ghost" : ""}`} href={cta.href}>{tx(l, cta.label)}</a> : null)
+const Btn: FC<{ cta: any; l: Locale; ghost?: boolean }> = ({ cta, l, ghost }) => (cta ? <a class={`btn${ghost ? " ghost" : ""}`} href={safeHref(cta.href)}>{tx(l, cta.label)}</a> : null)
 
 /** How to book while the web has no booking flow (SFX-20): WhatsApp (prefilled), else a call; nothing when neither exists. */
 export const BookingAction: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) => {
@@ -243,7 +243,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           if (!list.length) return null
           return (
             <section {...id} {...at} class={cls(s, "block")}>
-              <div class="sec-head"><h2 {...el("title")}>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={s.cta.href}>{tx(l, s.cta.label)}</a> : null}</div>
+              <div class="sec-head"><h2 {...el("title")}>{tx(l, s.title) || ctx.t.featured}</h2>{s.cta ? <a class="more" href={safeHref(s.cta.href)}>{tx(l, s.cta.label)}</a> : null}</div>
               {s.subtitle ? <p class="muted">{tx(l, s.subtitle)}</p> : null}
               <div class={s.layout === "carousel" ? "rail" : "grid"}>{list.map((p, n) => <ProductCard p={p} ctx={ctx} rail={s.layout === "carousel"} lead={i === leadAt ? cardLead(n) : undefined} />)}</div>
             </section>
@@ -265,7 +265,7 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           const img = s.image_mobile_url ? <div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.alt)} eager={i === leadAt} /></div> : <Pic src={s.image_url} alt={tx(l, s.alt)} eager={i === leadAt} />
           return (
             <section {...id} {...at} class={cls(s, "block banner")}>
-              {s.href ? <a href={s.href} {...(s.image_mobile_url ? { "aria-label": tx(l, s.title) || tx(l, s.alt) || ctx.t.shop } : {})}>{img}</a> : img}
+              {s.href ? <a href={safeHref(s.href)} {...(s.image_mobile_url ? { "aria-label": tx(l, s.title) || tx(l, s.alt) || ctx.t.shop } : {})}>{img}</a> : img}
               {s.title ? <div class="banner-text"><h2>{tx(l, s.title)}</h2>{s.subtitle ? <p>{tx(l, s.subtitle)}</p> : null}</div> : null}
             </section>
           )
