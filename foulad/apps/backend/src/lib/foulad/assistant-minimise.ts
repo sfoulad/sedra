@@ -112,11 +112,29 @@ function helpdesk(v: any): any {
   return out
 }
 
+/**
+ * Prepared actions (workforce.actions.get): the preview is a sentence written for people and the stored output is what a
+ * person's run returned, so neither can be trimmed key by key. Both are withheld whatever the underlying capability; an
+ * assistant keeps the state and reads the current records through their own (minimised) capabilities.
+ */
+function preparedAction(a: any) {
+  if (!a || typeof a !== "object") return a
+  const { output, ...result } = a.result ?? {}
+  return {
+    ...a, preview: null, has_preview: present(a.preview),
+    result: a.result ? { ...result, ...(present(output) ? { has_output: true } : {}) } : a.result ?? null,
+  }
+}
+
 /** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
   if (isPerson(actor) || isWorkforce(actor)) return data
   if (capability === "approvals.list") {
     return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
+  }
+  if (capability === "workforce.actions.get") {
+    const d = data as any
+    return Array.isArray(d?.actions) ? { ...d, actions: d.actions.map(preparedAction) } : d
   }
   if (capability.startsWith("support.conversations.") || capability.startsWith("support.messages.")) return helpdesk(data)
   // Every purchasing capability (their approval previews carry the supplier as accounting will receive it).
