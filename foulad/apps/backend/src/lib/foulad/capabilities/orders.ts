@@ -9,6 +9,7 @@ import { maskEmail, maskPhone } from "../redact"
 import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
+import { businessCustomers, compactCustomerRows } from "../customers"
 import { PREPARATION_STATUSES } from "../order-preparation"
 import { orderRefundKey, refundLockKey, sumAmounts } from "../refund-lock"
 import { withOrderCreditLock } from "../order-credit-lock"
@@ -286,30 +287,22 @@ defineCapability({
 defineCapability({
   name: "customers.list",
   title: "Review customers",
-  description: "Lists customers of the selected business. Emails and phone numbers are masked; addresses and payment data are never returned. For AI assistants names and contact details are withheld (has_email, has_phone).",
+  description: "Lists customers of the selected business: the same customers, fields, counts and classification totals as customers.search (one source), paged with offset, newest first by default (order_by: activity, name, created, company). Emails and phone numbers are masked for everyone (contact_masked), even where customers.search shows managers full contact; addresses and payment data are never returned. For AI assistants names and contact details are withheld (has_email, has_phone). Rows carry id, first_name, last_name, email, phone, has_account, created_at plus spending and activity.",
   action: "read",
   scope: "customers:read",
   minRole: "viewer",
   tenantScoped: true,
   returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(100).optional(), kind: z.enum(["all", "business", "retail", "business_only", "retail_only", "both_only"]).default("all"), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
+  input: z.object({ q: z.string().max(100).optional(), kind: z.enum(["all", "business", "retail", "business_only", "retail_only", "both_only"]).default("all"), order_by: z.enum(["activity", "name", "created", "company"]).optional(), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
     assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
-    let ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
-    if (input.kind && input.kind !== "all" && ids.length) {
-      // One left join: a customer with no relationship row reads as retail (coalesce in the condition), so no second lookup is needed.
-      const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-        `select c.id from jsonb_array_elements_text(?::jsonb) as c(id)
-           left join foulad_customer_relationship r on r.customer_id = c.id and r.tenant_id = ? and r.deleted_at is null
-          where ${kindCondition(input.kind)!}`, [JSON.stringify(ids), ctx.tenantId])
-      const keep = new Set(rows.map((x: any) => x.id))
-      ids = ids.filter((id) => keep.has(id))
-    }
-    if (!ids.length) return { customers: [], count: 0 }
-    const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
+    // The released order is newest first (created_at); order_by asks for any order customers.search offers.
+    const out: any = await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, { q: input.q, kind: input.kind, sort: input.order_by ?? "created", limit: input.limit, cursor: input.offset ? Buffer.from(String(input.offset)).toString("base64url") : undefined })
+    const customers = compactCustomerRows(out.customers)
     return {
-      customers: ((list: any[]) => (isPerson(ctx.actor) ? list : withholdContact(list)))(rows.map((cu: any) => ({ id: cu.id, first_name: cu.first_name, last_name: cu.last_name ? `${cu.last_name[0]}.` : null, email: maskEmail(cu.email), phone: maskPhone(cu.phone), has_account: cu.has_account, created_at: cu.created_at }))),
-      count,
+      customers: isPerson(ctx.actor) ? customers : withholdContact(customers),
+      count: out.count, offset: input.offset, next_offset: out.next_cursor ? input.offset + out.customers.length : null, next_cursor: out.next_cursor,
+      kind: out.kind, sort: out.sort, counts: out.counts, note: out.note,
     }
   },
 })

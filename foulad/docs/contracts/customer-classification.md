@@ -72,3 +72,18 @@ reports `applied` as the rows it actually changed. Everyone else stays retail an
 
 Sara (commercial) and Zain (financial) read `kind`: retail opportunities and win-backs apply to retail and both; business
 receivables, payment terms and credit risk apply to business and both. See the workforce contracts.
+
+## customers.list and customers.search agree (additive)
+
+`customers.list` and `customers.search` (and the app route above) read one source, so for the same business, query and kind they return the same customers (ids are always `cus_...`), the same `count`, the same `counts` per classification and the same order when the same `order_by` is asked. `customers.list` rows keep every published field (`id`, `first_name`, `last_name`, `email`, `phone`, `has_account`, `created_at`) and now also carry the search fields (`account_type`, `orders_count`, `reservations_count`, `total_spent`, `first_activity_at`, `last_activity_at`, `marketing_consent`, `relationship_status`, classification, `contact_masked`); the response adds `offset`, `next_offset`, `next_cursor`, `kind`, `sort`, `counts` and `note`. `customers.search` rows gain `has_account` and `created_at`. `order_by` (activity, name, created, company) is accepted by both. Assistants get names and contact withheld in both (`has_email`, `has_phone`) and cannot look up by name, email or phone in either.
+
+Differences that remain on purpose:
+
+| | `customers.list` | `customers.search` |
+| --- | --- | --- |
+| Paging | `offset` (also returns `next_offset` and `next_cursor`) | `cursor` |
+| Default order | newest first (`created`), as released | `activity` |
+| Contact for owners and managers | always masked (last name to an initial, masked email and phone, `contact_masked: true`) | full contact, `contact_masked: false` |
+
+Below manager both mask. The memory search (`memory.entries.search`) searches the business's shared memory, not customers, and stores no customer contact data.
+

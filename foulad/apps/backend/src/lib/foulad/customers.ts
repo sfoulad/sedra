@@ -170,7 +170,7 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
     customers: rows.map((r: any) => ({
       id: r.id, first_name: r.first_name, last_name: full ? r.last_name : r.last_name ? `${r.last_name[0]}.` : null,
       email: full ? visibleEmail(r.email) : maskEmail(visibleEmail(r.email)), phone: full ? r.phone : maskPhone(r.phone), contact_masked: !full,
-      account_type: r.has_account ? "registered" : "guest", orders_count: r.orders_count, reservations_count: r.reservations_count,
+      account_type: r.has_account ? "registered" : "guest", has_account: !!r.has_account, created_at: r.created_at, orders_count: r.orders_count, reservations_count: r.reservations_count,
       total_spent: r.total_spent, first_activity_at: r.first_activity_at, last_activity_at: r.last_activity_at,
       marketing_consent: r.marketing_consent ?? false, relationship_status: r.relationship_status ?? "active",
       ...classificationView(r, actor, tenantId),
@@ -181,6 +181,15 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
     counts: await kindCounts(c, tenantId, LINK, filt, likeBinds),
     note: "total_spent sums non-canceled order totals per currency (decimal strings), before refunds; it is merchant sales, not payments collected. kind=business returns business and both; kind=retail returns retail and both; a customer with no classification is retail.",
   }
+}
+
+/**
+ * customers.list rows: the same customers, fields, counts, order options and paging as businessCustomers (customers.search and
+ * the app route), so the two cannot drift. The list keeps its published compact-review rule: contact stays masked even for managers
+ * (last name to an initial, masked email and phone), labelled with contact_masked: true. Search shows full contact to managers.
+ */
+export function compactCustomerRows(rows: any[]) {
+  return rows.map((r) => (r.contact_masked ? r : { ...r, last_name: r.last_name ? `${String(r.last_name)[0]}.` : null, email: maskEmail(r.email), phone: maskPhone(r.phone), contact_masked: true }))
 }
 
 export async function assertRelated(c: C, tenantId: string, customerId: string) {
