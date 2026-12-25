@@ -339,6 +339,12 @@ defineCapability({
         throw new FouladError("forbidden", "Reassigning or cancelling a person's task is done by a person", { reason: "person_required" })
       }
     }
+    // Who reads a task's words follows its executor and assignee (assistant-minimise.ts): only its author or a person changes them.
+    if (cur && !isPerson(ctx) && cur.source_actor_id !== ctx.actor.id) {
+      if ((i.executor && i.executor !== cur.executor) || (i.assignee && (i.assignee.type !== cur.assignee_type || (i.assignee.id ?? null) !== (cur.assignee_id ?? null)))) {
+        throw new FouladError("forbidden", "Who carries out this task is changed by a person", { reason: "person_required" })
+      }
+    }
     const { fields, redactions } = screenFields({ title: i.title, detail: i.detail, blocker: i.blocker ?? undefined, result_note: i.result_note })
     const data: any = {
       ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), ...(i.blocker === null ? { blocker: null } : {}),
